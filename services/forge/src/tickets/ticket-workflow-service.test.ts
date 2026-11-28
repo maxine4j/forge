@@ -1077,6 +1077,37 @@ test.each(["ordinary", "emergency"] as const)("a %s report-only turn can hand of
 	expect(f.merges.merge).not.toHaveBeenCalled();
 });
 
+test.each(["work turn", "report-only turn"] as const)(
+	"a research-only handoff from a %s resumes on the same worktree",
+	async (source) => {
+		const f = fixture();
+		const ticket = f.create();
+		await f.service.settings(actor, ticket, { skipPlanning: true });
+		await f.service.move(actor, ticket, { status: "todo" });
+		await f.service.tick(actor);
+		const initial = f.jobs.get(ticket.id)!;
+		const id = initial.implementerId!;
+		await f.service.message(actor, ticket, "Please hand off your findings", initial.turnId);
+		if (source === "report-only turn") {
+			f.agents.finalAnswer.mockResolvedValueOnce("I found the relevant module.");
+			f.complete(id);
+			await f.service.tick(actor);
+			await f.service.tick(actor);
+			expect(f.agents.dispatch.mock.lastCall?.[1]).toBe(id);
+			expect(f.agents.dispatch.mock.lastCall?.[2]).toContain("Do not edit files or commit");
+		}
+		f.agents.finalAnswer.mockResolvedValueOnce('{"status":"handoff","handover":"Located the search module"}');
+		f.complete(id);
+		await f.service.tick(actor);
+		await f.makeService().tick(actor);
+		expect(f.jobs.get(ticket.id)?.workspaceId).toBe(initial.workspaceId);
+		expect(f.jobs.get(ticket.id)?.implementerId).not.toBe(id);
+		expect(f.agents.dispatch.mock.lastCall?.[2]).toContain("Handover:\nLocated the search module");
+		expect(f.merges.candidate).not.toHaveBeenCalled();
+		expect(f.merges.merge).not.toHaveBeenCalled();
+	},
+);
+
 test.each(["ordinary", "emergency"] as const)("a direct %s handoff preserves uncommitted work", async (mode) => {
 	const f = fixture();
 	const ticket = f.create();
