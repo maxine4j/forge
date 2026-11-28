@@ -1011,7 +1011,6 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 						prompt: assignment,
 						handover,
 						previousSubtaskSummary: summary,
-						baseline: await this.merges.head(actor, job.workspaceId),
 						stage: "work",
 					};
 				}
@@ -1210,18 +1209,13 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				await this.store.save({ ...job, state: "failed", completionFailure: "incomplete" });
 				return;
 			}
-			if (checkpoint || (!emergency && report.status === "handoff")) {
-				let sha: string;
+			if (checkpoint) {
 				try {
 					if (!job.workspaceId) throw new Error("Missing workspace");
-					sha = await this.merges.candidate(actor, job.workspaceId);
-					if (checkpoint && sha !== job.context?.checkpoint) throw new Error("Checkpoint changed");
+					const sha = await this.merges.candidate(actor, job.workspaceId);
+					if (sha !== job.context?.checkpoint) throw new Error("Checkpoint changed");
 				} catch {
 					await this.store.save({ ...job, state: "failed", contextFailure: "checkpoint" });
-					return;
-				}
-				if (!emergency && (!job.context?.baseline || job.context.baseline === sha)) {
-					await this.store.save({ ...job, state: "failed", contextFailure: "no-progress" });
 					return;
 				}
 			}

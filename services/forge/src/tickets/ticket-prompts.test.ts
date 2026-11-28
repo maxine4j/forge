@@ -42,6 +42,10 @@ test("strips repeated exact historical completion blocks and preserves surroundi
 	const handoff =
 		'{"status":"handoff","handover":"…"} (handover is required and must be nonblank text of at most 1,500 tokens).';
 	const finish = "Report complete only after finishing your assigned scope and committing the required changes.";
+	const recentFinish =
+		"Report complete only when the full assignment is finished and the required changes are committed. Assess the full assignment even when the latest request is a diagnostic or recovery instruction.";
+	const recentCheckpoint =
+		"Report handoff only if the work turn created a new safe checkpoint commit. If the assignment is unfinished and there is no new safe checkpoint, report incomplete and list what remains.";
 	const emergencyCheckpoint =
 		"For a handoff, commit only existing uncommitted assignment changes if a safe checkpoint is immediately possible. Report promptly if there are no changes to commit or the checkpoint is blocked.";
 	const guidance =
@@ -51,6 +55,8 @@ test("strips repeated exact historical completion blocks and preserves surroundi
 		ticketCompletionInstructions(),
 		ticketCompletionInstructions(completionReportRequirements(true)),
 		...[complete, bounded].flatMap((outcome) => [
+			`${prefix} ${outcome} ${incomplete} ${handoff} ${recentFinish} ${recentCheckpoint} ${guidance}`,
+			`${prefix} ${outcome} ${incomplete} ${handoff} ${recentFinish} For a handoff, commit only existing uncommitted assignment changes if a safe checkpoint is immediately possible. ${recentCheckpoint} ${guidance}`,
 			`${prefix} ${outcome} ${incomplete} ${finish}${outcome === bounded ? ` ${guidance}` : ""}`,
 			`${prefix} ${outcome} ${handoff} ${finish} ${guidance}`,
 			`${prefix} ${outcome} ${incomplete} ${handoff} ${finish} Report handoff only after committing a safe checkpoint. ${guidance}`,
@@ -73,13 +79,16 @@ test("checkpoint guidance is conditional and report-only requests do not instruc
 	expect(ticketCompletionInstructions(requirements)).toContain(
 		"commit only existing uncommitted assignment changes if a safe checkpoint is immediately possible",
 	);
+	const handoff =
+		"If a handoff was requested and work remains, report handoff even if you only investigated or have no new checkpoint.";
+	expect(ticketCompletionInstructions(requirements)).toContain(handoff);
 	expect(ticketCompletionInstructions(requirements)).toContain(
-		"If the assignment is unfinished and there is no new safe checkpoint, report incomplete",
+		"Use incomplete when work remains and should continue in this thread.",
 	);
 	const report = ticketFinalizationPrompt(requirements);
 	expect(report).toContain("Do not edit files or commit");
 	expect(report).not.toContain("commit only existing");
-	expect(report).toContain("Report handoff only if the work turn created a new safe checkpoint commit");
+	expect(report).toContain(handoff);
 });
 
 test.each([false, true])("advertised report examples pass validation (has next subtask=%s)", (hasNextSubtask) => {

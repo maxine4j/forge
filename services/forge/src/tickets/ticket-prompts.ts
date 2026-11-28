@@ -8,9 +8,12 @@ import type { TicketWorkflowRecord } from "./types.ts";
 type TicketInstructions = Pick<ForgeSettings, "planningInstructions" | "implementationInstructions">;
 const completionInstruction =
 	"Report complete only when the full assignment is finished and the required changes are committed. Assess the full assignment even when the latest request is a diagnostic or recovery instruction.";
-const checkpointRequirement =
+const handoffInstruction =
+	" If a handoff was requested and work remains, report handoff even if you only investigated or have no new checkpoint. Use incomplete when work remains and should continue in this thread.";
+const checkpointInstruction =
+	" For a handoff, commit only existing uncommitted assignment changes if a safe checkpoint is immediately possible.";
+const legacyCheckpointRequirement =
 	" Report handoff only if the work turn created a new safe checkpoint commit. If the assignment is unfinished and there is no new safe checkpoint, report incomplete and list what remains.";
-const checkpointInstruction = ` For a handoff, commit only existing uncommitted assignment changes if a safe checkpoint is immediately possible.${checkpointRequirement}`;
 const legacyCompletionInstruction =
 	"Report complete only after finishing your assigned scope and committing the required changes.";
 const legacyCheckpointInstruction = " Report handoff only after committing a safe checkpoint.";
@@ -53,13 +56,17 @@ export function hasNextSubtask(ticket: Ticket | undefined, job: TicketWorkflowRe
 type CompletionRequirements = ReturnType<typeof completionReportRequirements>;
 
 export function ticketCompletionInstructions(requirements = completionReportRequirements()): string {
-	return renderCompletionInstructions(requirements, completionInstruction, checkpointInstruction);
+	return renderCompletionInstructions(
+		requirements,
+		completionInstruction,
+		handoffInstruction + checkpointInstruction,
+	);
 }
 
 function renderCompletionInstructions(
 	requirements: { [Status in keyof CompletionRequirements]: CompletionRequirements[Status] | undefined },
 	completion: string,
-	checkpoint: string,
+	handoff: string,
 ): string {
 	const outcomes = Object.entries(requirements).flatMap(([status, fields]) => {
 		if (!fields) return [];
@@ -76,14 +83,14 @@ function renderCompletionInstructions(
 		requirements.handoff || requirements.complete?.some(({ bounded }) => bounded)
 			? " In handover or the next-subtask summary, retain concise progress, next actions, decisions, blockers, and verification results as applicable. Omit code dumps, long logs, and repeated plan text."
 			: "";
-	return `End your final answer with exactly one JSON object, without Markdown fences or surrounding prose. Use only the fields shown for your outcome. ${outcomes.join(" ")} ${completion}${requirements.handoff ? checkpoint : ""}${guidance}`;
+	return `End your final answer with exactly one JSON object, without Markdown fences or surrounding prose. Use only the fields shown for your outcome. ${outcomes.join(" ")} ${completion}${requirements.handoff ? handoff : ""}${guidance}`;
 }
 
 export function ticketFinalizationPrompt(requirements: CompletionRequirements, emergency = false): string {
 	const report = renderCompletionInstructions(
 		requirements,
 		completionInstruction,
-		emergency ? ` ${emergencyHandoffInstruction}` : checkpointRequirement,
+		emergency ? ` ${emergencyHandoffInstruction}` : handoffInstruction,
 	);
 	return `Assess the full assignment against the work already done. Do not edit files or commit. Return only the explicit verdict. ${report}`;
 }
@@ -102,7 +109,13 @@ const completionBlocks = new Set([
 		const legacyReportInstruction = legacyCompletionInstruction.replace(" and committing the required changes", "");
 		return [
 			ticketCompletionInstructions(work),
-			renderCompletionInstructions(work, completionInstruction, checkpointRequirement),
+			renderCompletionInstructions(work, completionInstruction, handoffInstruction),
+			renderCompletionInstructions(work, completionInstruction, legacyCheckpointRequirement),
+			renderCompletionInstructions(
+				work,
+				completionInstruction,
+				checkpointInstruction + legacyCheckpointRequirement,
+			),
 			...[work, checkpoint].flatMap((requirements) => [
 				renderCompletionInstructions(requirements, legacyCompletionInstruction, legacyCheckpointInstruction),
 				renderCompletionInstructions(

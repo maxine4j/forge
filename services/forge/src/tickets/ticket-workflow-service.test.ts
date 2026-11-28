@@ -543,7 +543,6 @@ test("rebase handoff preserves the merge attempt, assignment and worktree", asyn
 	await f.service.tick(actor);
 	f.merges.merge.mockResolvedValueOnce("rebase");
 	await f.service.tick(actor);
-	f.merges.head.mockResolvedValue("b".repeat(40));
 	await f.service.tick(actor);
 	const rebase = f.jobs.get(ticket.id)!;
 	const prompt = f.agents.dispatch.mock.lastCall![2];
@@ -902,7 +901,7 @@ test("insufficient context waits for settlement before allowing a retry", async 
 	);
 });
 
-test("a diagnostic retry after a handoff without progress keeps the approved plan and can report incomplete", async () => {
+test("a diagnostic retry after a historical no-progress failure keeps the approved plan and can report incomplete", async () => {
 	const f = fixture();
 	const ticket = f.create();
 	await f.service.settings(actor, ticket, { workflowPreset: "planner-implementer" });
@@ -914,14 +913,11 @@ test("a diagnostic retry after a handoff without progress keeps the approved pla
 	f.complete(f.jobs.get(ticket.id)!.plannerId!, "Plan");
 	await f.service.tick(actor);
 	await f.service.approve(actor, ticket, 1);
-	f.merges.head.mockResolvedValue("b".repeat(40));
 	await f.service.tick(actor);
 	const initial = f.jobs.get(ticket.id)!;
 	const assignment = initial.context!.prompt!;
-	f.agents.finalAnswer.mockResolvedValueOnce('{"status":"handoff","handover":"Integration tests remain"}');
 	f.complete(initial.implementerId!);
-	await f.service.tick(actor);
-	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "failed", contextFailure: "no-progress" });
+	f.jobs.set(ticket.id, { ...initial, state: "failed", contextFailure: "no-progress" });
 
 	await f.service.message(actor, ticket, "  Report the current checkpoint without changing files  ");
 	const service = f.makeService();
@@ -1074,28 +1070,32 @@ test("rejects a checkpoint report if the recorded commit changes", async () => {
 	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "failed", contextFailure: "checkpoint", implementerId: id });
 });
 
-test.each(["dirty", "wrong branch", "unchanged", "missing baseline"] as const)(
-	"%s checkpoint prevents handoff",
-	async (condition) => {
+test.each(["work turn", "report-only turn"] as const)(
+	"a research-only handoff from a %s resumes on the same worktree",
+	async (source) => {
 		const f = fixture();
 		const ticket = f.create();
 		await f.service.settings(actor, ticket, { skipPlanning: true });
 		await f.service.move(actor, ticket, { status: "todo" });
 		await f.service.tick(actor);
-		const id = f.jobs.get(ticket.id)!.implementerId!;
-		if (condition === "dirty" || condition === "wrong branch")
-			f.merges.candidate.mockRejectedValueOnce(new Error(condition));
-		if (condition === "unchanged") f.merges.candidate.mockResolvedValue("a".repeat(40));
-		if (condition === "missing baseline") delete f.jobs.get(ticket.id)!.context!.baseline;
-		f.agents.finalAnswer.mockResolvedValue('{"status":"handoff","handover":"Work remains"}');
+		const initial = f.jobs.get(ticket.id)!;
+		const id = initial.implementerId!;
+		await f.service.message(actor, ticket, "Please hand off your findings", initial.turnId);
+		if (source === "report-only turn") {
+			f.agents.finalAnswer.mockResolvedValueOnce("I found the relevant module.");
+			f.complete(id);
+			await f.service.tick(actor);
+			await f.service.tick(actor);
+			expect(f.agents.dispatch.mock.lastCall?.[2]).toContain("If a handoff was requested");
+		}
+		f.agents.finalAnswer.mockResolvedValueOnce('{"status":"handoff","handover":"Located the search module"}');
 		f.complete(id);
 		await f.service.tick(actor);
-		expect(f.jobs.get(ticket.id)).toMatchObject({
-			state: "failed",
-			contextFailure: ["unchanged", "missing baseline"].includes(condition) ? "no-progress" : "checkpoint",
-		});
-		await f.service.tick(actor);
-		expect(f.agents.createTicketThread).toHaveBeenCalledOnce();
+		await f.makeService().tick(actor);
+		expect(f.jobs.get(ticket.id)?.workspaceId).toBe(initial.workspaceId);
+		expect(f.jobs.get(ticket.id)?.implementerId).not.toBe(id);
+		expect(f.agents.dispatch.mock.lastCall?.[2]).toContain("Handover:\nLocated the search module");
+		expect(f.merges.candidate).not.toHaveBeenCalled();
 		expect(f.merges.merge).not.toHaveBeenCalled();
 	},
 );

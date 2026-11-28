@@ -67,8 +67,8 @@ const reportBlock = (nonfinal = false) =>
 		reportIncomplete,
 		reportHandoff,
 		reportFinish,
+		"If a handoff was requested and work remains, report handoff even if you only investigated or have no new checkpoint. Use incomplete when work remains and should continue in this thread.",
 		"For a handoff, commit only existing uncommitted assignment changes if a safe checkpoint is immediately possible.",
-		"Report handoff only if the work turn created a new safe checkpoint commit. If the assignment is unfinished and there is no new safe checkpoint, report incomplete and list what remains.",
 		reportGuidance,
 	].join(" ");
 const legacyBlock =
