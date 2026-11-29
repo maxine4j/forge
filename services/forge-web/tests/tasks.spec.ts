@@ -3958,6 +3958,11 @@ for (const width of [390, 690, 820, 1023, 1024, 1280]) {
 		test(`responsive ticket geometry on ${view} at ${width}px`, async ({ page }) => {
 			await page.setViewportSize({ width, height: 900 });
 			await setup(page);
+			if (view === "notifications" && width >= 1024) {
+				await page.route("**/api/tickets/notifications", (route) =>
+					route.fulfill({ json: [notificationFixture("spacing")] }),
+				);
+			}
 			await page.goto(`/tasks?view=${view}&ticket=TASK-1&tab=details`);
 			const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
 			await expect(ticket).toBeVisible();
@@ -3976,6 +3981,18 @@ for (const width of [390, 690, 820, 1023, 1024, 1280]) {
 				expect(await ticket.evaluate((element) => element.matches(":modal"))).toBe(false);
 				const tasks = (await page.locator(".tasks-view").boundingBox())!;
 				expect(tasks.x + tasks.width).toBeLessThanOrEqual(rect.x);
+				const contentSelector = {
+					board: undefined,
+					backlog: ".backlog-section",
+					notifications: ".notification-card",
+					agents: ".task-agent-catalog",
+				}[view];
+				if (contentSelector) {
+					const content = page.locator(contentSelector).first();
+					await expect(content).toBeVisible();
+					const bounds = (await content.boundingBox())!;
+					expect(rect.x - (bounds.x + bounds.width)).toBe(16);
+				}
 				await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 				await expect(ticket).toBeVisible();
 			}

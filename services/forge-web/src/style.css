@@ -1465,6 +1465,9 @@
 	.ticket-docked-layout .task-board-actions {
 		margin-inline-end: 16px;
 	}
+	.ticket-docked-layout :is(#tasks-panel-backlog, #tasks-panel-agents) {
+		padding-inline-end: 16px;
+	}
 	.ticket-docked-layout .kanban-columns::after {
 		content: "";
 		flex: 0 0 0px;
