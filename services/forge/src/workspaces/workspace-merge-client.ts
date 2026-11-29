@@ -17,10 +17,8 @@ export interface ITicketMergeClient {
 		manual?: TicketMergeLocation,
 	): Promise<"merged" | "rebase">;
 	/** Requires clean, committed work on the owned branch, outside an unfinished rebase. */
-	verify(actor: Actor, workspaceId: string, candidate: string): Promise<void>;
 	candidate(actor: Actor, workspaceId: string, manual?: TicketMergeLocation): Promise<string>;
 	base(actor: Actor, workspaceId: string): Promise<string>;
-	head(actor: Actor, workspaceId: string): Promise<string>;
 }
 
 export class WorkspaceMergeClient implements ITicketMergeClient {
@@ -54,13 +52,6 @@ export class WorkspaceMergeClient implements ITicketMergeClient {
 		const { workspace } = await this.workspaces.resolve(actor, workspaceId);
 		if (!workspace.baseSha) throw new TicketError("ticket-unavailable");
 		return workspace.baseSha;
-	}
-	async head(actor: Actor, workspaceId: string): Promise<string> {
-		const { path } = await this.workspaces.resolve(actor, workspaceId);
-		return gitShaSchema.parse((await this.git.run(["-C", path, "rev-parse", "--verify", "HEAD^{commit}"])).trim());
-	}
-	async verify(actor: Actor, workspaceId: string, candidate: string): Promise<void> {
-		if ((await this.candidate(actor, workspaceId)) !== candidate) throw new TicketError("ticket-conflict");
 	}
 	async candidate(actor: Actor, workspaceId: string, manual?: TicketMergeLocation): Promise<string> {
 		try {
@@ -101,10 +92,8 @@ export class WorkspaceMergeClient implements ITicketMergeClient {
 		manual?: TicketMergeLocation,
 	): Promise<"merged" | "rebase"> {
 		try {
-			if (manual) {
-				if ((await this.candidate(actor, workspaceId, manual)) !== candidate)
-					throw new TicketError("ticket-ref-changed");
-			} else await this.verify(actor, workspaceId, candidate);
+			if ((await this.candidate(actor, workspaceId, manual)) !== candidate)
+				throw new TicketError(manual ? "ticket-ref-changed" : "ticket-conflict");
 			const { path, workspace } = manual ?? (await this.workspaces.resolve(actor, workspaceId));
 			if ((await this.git.run(["-C", path, "status", "--porcelain", "--untracked-files=all"])).trim())
 				throw new TicketError(manual ? "ticket-worktree-dirty" : "ticket-conflict");

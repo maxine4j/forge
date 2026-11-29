@@ -117,7 +117,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 			(prompt.includes("TASK94_LOW") || prompt.startsWith("Implement only subtask 2:"))
 			&& !prompt.includes("Recovery instruction:");
 		const checkpointMode = !prompt.includes("Handover:")
-			? prompt.match(/TASK94_CHECKPOINT_(REPORT|UNKNOWN|CHANGED|NO_PROGRESS|AMBIGUOUS)/)?.[1]
+			? prompt.match(/TASK94_CHECKPOINT_(REPORT|UNKNOWN|DIRTY|NO_PROGRESS|AMBIGUOUS)/)?.[1]
 			: undefined;
 		const highContext =
 			lowHeadroom || !!checkpointMode || (prompt.includes("TASK67_CONTROLLED") && !prompt.includes("Handover:"));
@@ -206,7 +206,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 			|| (!highContext
 				&& (prompt.startsWith("Implement the approved plan")
 					|| prompt.includes("TASK67_CONTROLLED")
-					|| (prompt.includes("TASK94_CHECKPOINT_NO_PROGRESS") && prompt.includes("Handover:"))
+					|| (/TASK94_CHECKPOINT_(DIRTY|NO_PROGRESS)/.test(prompt) && prompt.includes("Handover:"))
 					|| firstSubtask
 					|| (finalSubtask && prompt.includes("Recover ordered work"))
 					|| rebaseFollowUp
@@ -254,6 +254,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 						writeFileSync(join(thread.cwd, "partial.txt"), "Partial implementation\n");
 						git("add", "partial.txt");
 					}
+					if (prompt.includes("TASK94_CHECKPOINT_DIRTY")) git("add", "handover.txt");
 					git("commit", "--allow-empty", "-m", `Controlled implementation ${sequence}`);
 				}
 			}
@@ -273,11 +274,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 					? "Plan ready."
 					: firstSubtask
 						? '{"status":"complete","summary":"Search checkpoint verified"}'
-						: invalid
-							? "TASK-78 is **not complete**"
-							: incomplete
-								? '{"status":"incomplete","remaining":"Verify the rebased changes"}'
-								: JSON.stringify({ status: "complete" }),
+						: thread.checkpointMode === "DIRTY" && prompt.startsWith("Assess the full assignment")
+							? '{"status":"handoff","handover":"Finish controlled work"}'
+							: invalid
+								? "TASK-78 is **not complete**"
+								: incomplete
+									? '{"status":"incomplete","remaining":"Verify the rebased changes"}'
+									: JSON.stringify({ status: "complete" }),
 			});
 			turn.status = "completed";
 			thread.status = { type: "idle" };
@@ -316,7 +319,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 				write({ id, error: { code: -32603, message: "Controlled delivery failure" } });
 				return;
 			}
-			if (thread.checkpointMode !== "NO_PROGRESS")
+			if (thread.checkpointMode === "DIRTY") writeFileSync(join(thread.cwd, "handover.txt"), "Partial work\n");
+			else if (thread.checkpointMode !== "NO_PROGRESS")
 				execFileSync("git", [
 					"-C",
 					thread.cwd,

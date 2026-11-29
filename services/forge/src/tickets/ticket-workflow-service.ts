@@ -911,9 +911,9 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		if (!resolveAgentSettings(await this.options(actor, current.id, phase), settings).supported)
 			throw new TicketError("unsupported-settings");
 		const planning = job.phase === "planning";
-		const checkpoint = job.context?.stage === "report";
-		const finalizing = checkpoint || !!job.reportRetrySourceTurnId;
-		const requirements = completionReportRequirements(hasNextSubtask(current, job), checkpoint);
+		const emergencyReport = job.context?.stage === "report";
+		const finalizing = emergencyReport || !!job.reportRetrySourceTurnId;
+		const requirements = completionReportRequirements(hasNextSubtask(current, job), emergencyReport);
 		let id = planning ? job.plannerId : job.implementerId;
 		this.settingUp.add(current.id);
 		try {
@@ -944,26 +944,11 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				}
 			}
 			if (!job.baseSha && job.workspaceId) job.baseSha = await this.merges.base(actor, job.workspaceId);
-			if (checkpoint) {
-				try {
-					if (
-						!job.workspaceId
-						|| !job.context?.checkpoint
-						|| !job.context.workTurn
-						|| job.context.attempted !== job.context.workTurn
-					)
-						throw new Error("Checkpoint changed");
-					await this.merges.verify(actor, job.workspaceId, job.context.checkpoint);
-				} catch {
-					await this.store.save({ ...job, state: "failed", contextFailure: "checkpoint" });
-					return;
-				}
-			}
 			if (finalizing) {
 				const sourceTurn = job.reportRetrySourceTurnId ?? job.context?.workTurn;
 				const sample = sourceTurn && (await this.agents.contextSample?.(actor, id, sourceTurn));
 				const headroom = sample && sample.max !== undefined ? sample.max - sample.used : undefined;
-				if (headroom === undefined ? checkpoint : headroom < 4096) {
+				if (headroom === undefined ? emergencyReport : headroom < 4096) {
 					await this.store.save({
 						...job,
 						state: "failed",
@@ -989,7 +974,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			const followUp = priorTurn || job.turnId || job.previousTurnId ? job.message?.trim() : undefined;
 			let prompt: string;
 			if (finalizing) {
-				prompt = ticketFinalizationPrompt(requirements, checkpoint);
+				prompt = ticketFinalizationPrompt(requirements, emergencyReport);
 			} else if (job.phase === "implementation" || job.phase === "rebase") {
 				const ordered = !!assignedSubtask(current, job);
 				const recovery = followUp ? undefined : cleanTicketAssignment(job.message);
@@ -1011,7 +996,6 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 						prompt: assignment,
 						handover,
 						previousSubtaskSummary: summary,
-						baseline: await this.merges.head(actor, job.workspaceId),
 						stage: "work",
 					};
 				}
@@ -1078,8 +1062,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			await this.store.save(job);
 		}
 		const { thread, requests, turnFailure } = await this.agents.get(actor, id);
-		const checkpoint = job.context?.stage === "report";
-		const finalizing = checkpoint || !!job.reportRetrySourceTurnId;
+		const emergencyReport = job.context?.stage === "report";
+		const finalizing = emergencyReport || !!job.reportRetrySourceTurnId;
 		if (thread.status === "uncertain") {
 			await this.store.save({ ...job, state: "uncertain" });
 			return;
@@ -1092,7 +1076,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			const contextFailure =
 				finalizing && turnFailure === "context-window"
 					? ("headroom" as const)
-					: checkpoint
+					: emergencyReport
 						? ("report" as const)
 						: job.context?.insufficient
 							? ("headroom" as const)
@@ -1140,14 +1124,14 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 					try {
 						await this.agents.steer(actor, id, thread.turnId, emergencyHandoverSteer(nextSubtask));
 					} catch (err) {
-						this.log.warn({ err, ticketId: job.ticketId }, "Checkpoint steer outcome is uncertain");
+						this.log.warn({ err, ticketId: job.ticketId }, "Handoff steer outcome is uncertain");
 						await this.store.save({ ...job, state: "uncertain" });
 						try {
 							await this.agents.resume(actor, id);
 						} catch (reconcileError) {
 							this.log.warn(
 								{ err: reconcileError, ticketId: job.ticketId },
-								"Could not reconcile checkpoint turn",
+								"Could not reconcile handoff turn",
 							);
 						}
 						return;
@@ -1165,7 +1149,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		const nextSubtask = job.phase === "implementation" && hasNextSubtask(await this.tickets.get(job.ticketId), job);
 		let summary: string | undefined;
 		if (work) {
-			const emergency = checkpoint || job.context?.attempted === thread.turnId;
+			const emergency = emergencyReport || job.context?.attempted === thread.turnId;
 			const requirements = completionReportRequirements(nextSubtask, emergency);
 			const answer = (await this.agents.finalAnswer?.(actor, id, thread.turnId)) ?? "";
 			const report = parseCompletionReport(answer, requirements);
@@ -1179,16 +1163,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 					});
 					return;
 				}
-				if (job.context?.attempted === thread.turnId) {
-					try {
-						if (!job.workspaceId) throw new Error("Missing workspace");
-						const sha = await this.merges.candidate(actor, job.workspaceId);
-						job.context = { ...job.context, stage: "report", checkpoint: sha, workTurn: thread.turnId };
-					} catch {
-						await this.store.save({ ...job, state: "failed", contextFailure: "checkpoint" });
-						return;
-					}
-				}
+				if (job.context?.attempted === thread.turnId)
+					job.context = { ...job.context, stage: "report", workTurn: thread.turnId };
 				await this.store.save({ ...job, state: "queued", reportRetrySourceTurnId: thread.turnId });
 				this.wake();
 				return;
@@ -1197,7 +1173,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			if (report.status === "incomplete") {
 				const retry =
 					job.incompleteRetry?.threadId === id ? job.incompleteRetry : { threadId: id, attempts: 0 };
-				if (!checkpoint && job.context?.attempted !== thread.turnId && retry.attempts < 3) {
+				if (retry.attempts < 3) {
 					await this.store.save({
 						...job,
 						state: "queued",
@@ -1209,21 +1185,6 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				}
 				await this.store.save({ ...job, state: "failed", completionFailure: "incomplete" });
 				return;
-			}
-			if (checkpoint || (!emergency && report.status === "handoff")) {
-				let sha: string;
-				try {
-					if (!job.workspaceId) throw new Error("Missing workspace");
-					sha = await this.merges.candidate(actor, job.workspaceId);
-					if (checkpoint && sha !== job.context?.checkpoint) throw new Error("Checkpoint changed");
-				} catch {
-					await this.store.save({ ...job, state: "failed", contextFailure: "checkpoint" });
-					return;
-				}
-				if (!emergency && (!job.context?.baseline || job.context.baseline === sha)) {
-					await this.store.save({ ...job, state: "failed", contextFailure: "no-progress" });
-					return;
-				}
 			}
 			if (report.status === "handoff") {
 				await this.store.save({
@@ -1266,6 +1227,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		} else {
 			if (!job.workspaceId) throw new TicketError("ticket-conflict");
 			if (nextSubtask) {
+				if (emergencyReport) await this.merges.candidate(actor, job.workspaceId);
 				await this.store.save({
 					...job,
 					subtaskIndex: (job.subtaskIndex ?? 0) + 1,

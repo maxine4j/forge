@@ -149,7 +149,9 @@ test("rejects a branch changed after owner approval and verifies committed compl
 	const client = new WorkspaceMergeClient(workspaces, { run });
 	await expect(client.merge({ username: "owner" }, "id", "c".repeat(40))).rejects.toThrow("ticket-conflict");
 	expect(await client.candidate({ username: "owner" }, "id")).toBe("b".repeat(40));
-	await client.verify({ username: "owner" }, "id", "b".repeat(40));
-	run.mockImplementation(async (args) => (args.includes("status") ? "?? uncommitted" : "b".repeat(40)));
-	await expect(client.verify({ username: "owner" }, "id", "b".repeat(40))).rejects.toThrow("ticket-conflict");
+	run.mockImplementation(async (args) => {
+		if (args.includes("symbolic-ref")) return "refs/heads/forge/workspace/id";
+		return args.includes("status") ? "?? uncommitted" : "b".repeat(40);
+	});
+	await expect(client.merge({ username: "owner" }, "id", "b".repeat(40))).rejects.toThrow("ticket-conflict");
 });

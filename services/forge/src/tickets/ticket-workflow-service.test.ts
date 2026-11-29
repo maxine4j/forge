@@ -543,7 +543,6 @@ test("rebase handoff preserves the merge attempt, assignment and worktree", asyn
 	await f.service.tick(actor);
 	f.merges.merge.mockResolvedValueOnce("rebase");
 	await f.service.tick(actor);
-	f.merges.head.mockResolvedValue("b".repeat(40));
 	await f.service.tick(actor);
 	const rebase = f.jobs.get(ticket.id)!;
 	const prompt = f.agents.dispatch.mock.lastCall![2];
@@ -588,7 +587,7 @@ test("an ambiguous checkpoint steer is reconciled without replay", async () => {
 	expect(f.agents.resume).toHaveBeenCalledOnce();
 });
 test.each(["one-shot", "planner-implementer", "planner-subtasks"] as const)(
-	"%s checkpoint hands work to a fresh thread",
+	"%s research-only handoff starts a fresh thread",
 	async (workflowPreset) => {
 		const f = fixture();
 		const ticket = f.create();
@@ -609,8 +608,6 @@ test.each(["one-shot", "planner-implementer", "planner-subtasks"] as const)(
 		const id = first.implementerId!;
 		const prompt = f.agents.dispatch.mock.lastCall![2];
 		expect(prompt).toContain('{"status":"handoff","handover":"…"}');
-		f.agents.contextSample.mockResolvedValue({ used: 96000, peak: 96000, max: 128000, crossed: true });
-		await f.service.tick(actor);
 		const notes = "Finish tests ".repeat(700);
 		f.agents.finalAnswer.mockResolvedValue(JSON.stringify({ status: "handoff", handover: notes }));
 		f.complete(id);
@@ -625,6 +622,8 @@ test.each(["one-shot", "planner-implementer", "planner-subtasks"] as const)(
 		expect(f.agents.dispatch.mock.lastCall![2]).toContain(`Handover:\n${notes.slice(0, 8000).trimEnd()}\n\n`);
 		expect(f.agents.dispatch.mock.lastCall![2]).not.toContain(notes);
 		expect(f.agents.dispatch.mock.lastCall![2]).not.toContain("Plan wide title");
+		expect(f.merges.candidate).not.toHaveBeenCalled();
+		expect(f.merges.merge).not.toHaveBeenCalled();
 	},
 );
 
@@ -815,7 +814,6 @@ test("retry count survives completion and rebase, and a successor chat gets a fr
 	await f.service.tick(actor);
 	expect(f.jobs.get(ticket.id)?.incompleteRetry).toMatchObject({ threadId: id, attempts: 1 });
 	await f.service.tick(actor);
-	f.merges.candidate.mockResolvedValueOnce("b".repeat(40));
 	f.agents.finalAnswer.mockResolvedValueOnce('{"status":"handoff","handover":"Continue rebase"}');
 	f.complete(id);
 	await f.service.tick(actor);
@@ -902,7 +900,7 @@ test("insufficient context waits for settlement before allowing a retry", async 
 	);
 });
 
-test("a diagnostic retry after a handoff without progress keeps the approved plan and can report incomplete", async () => {
+test("a diagnostic retry after a legacy checkpoint failure keeps the approved plan and can report incomplete", async () => {
 	const f = fixture();
 	const ticket = f.create();
 	await f.service.settings(actor, ticket, { workflowPreset: "planner-implementer" });
@@ -914,14 +912,11 @@ test("a diagnostic retry after a handoff without progress keeps the approved pla
 	f.complete(f.jobs.get(ticket.id)!.plannerId!, "Plan");
 	await f.service.tick(actor);
 	await f.service.approve(actor, ticket, 1);
-	f.merges.head.mockResolvedValue("b".repeat(40));
 	await f.service.tick(actor);
 	const initial = f.jobs.get(ticket.id)!;
 	const assignment = initial.context!.prompt!;
-	f.agents.finalAnswer.mockResolvedValueOnce('{"status":"handoff","handover":"Integration tests remain"}');
 	f.complete(initial.implementerId!);
-	await f.service.tick(actor);
-	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "failed", contextFailure: "no-progress" });
+	f.jobs.set(ticket.id, { ...initial, state: "failed", contextFailure: "no-progress" });
 
 	await f.service.message(actor, ticket, "  Report the current checkpoint without changing files  ");
 	const service = f.makeService();
@@ -1052,7 +1047,7 @@ test("pending requests defer steering until they resolve", async () => {
 	expect(f.agents.steer).toHaveBeenCalledOnce();
 });
 
-test("rejects a checkpoint report if the recorded commit changes", async () => {
+test.each(["ordinary", "emergency"] as const)("a %s report-only turn can hand off a dirty worktree", async (mode) => {
 	const f = fixture();
 	const ticket = f.create();
 	await f.service.settings(actor, ticket, { skipPlanning: true });
@@ -1060,55 +1055,39 @@ test("rejects a checkpoint report if the recorded commit changes", async () => {
 	await f.service.tick(actor);
 	const job = f.jobs.get(ticket.id)!;
 	const id = job.implementerId!;
-	f.agents.contextSample.mockResolvedValue({ used: 96000, peak: 96000, max: 128000, crossed: true });
-	await f.service.tick(actor);
+	if (mode === "emergency") {
+		f.agents.contextSample.mockResolvedValue({ used: 96000, peak: 96000, max: 128000, crossed: true });
+		await f.service.tick(actor);
+	}
+	f.merges.candidate.mockRejectedValue(new Error("dirty"));
 	f.agents.finalAnswer.mockResolvedValueOnce(undefined);
 	f.complete(id);
 	await f.service.tick(actor);
 	await f.service.tick(actor);
-	expect(f.merges.verify).toHaveBeenCalledWith(actor, job.workspaceId, "b".repeat(40));
-	f.merges.candidate.mockResolvedValue("c".repeat(40));
+	expect(f.agents.dispatch.mock.lastCall?.[1]).toBe(id);
+	expect(f.agents.dispatch.mock.lastCall?.[2]).toContain("Do not edit files or commit");
 	f.agents.finalAnswer.mockResolvedValueOnce('{"status":"handoff","handover":"Continue work"}');
 	f.complete(id);
 	await f.service.tick(actor);
-	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "failed", contextFailure: "checkpoint", implementerId: id });
+	await f.makeService().tick(actor);
+	expect(f.jobs.get(ticket.id)?.implementerId).not.toBe(id);
+	expect(f.jobs.get(ticket.id)?.workspaceId).toBe(job.workspaceId);
+	expect(f.agents.dispatch.mock.lastCall?.[2]).toContain("Handover:\nContinue work");
+	expect(f.merges.candidate).not.toHaveBeenCalled();
+	expect(f.merges.merge).not.toHaveBeenCalled();
 });
 
-test.each(["dirty", "wrong branch", "unchanged", "missing baseline"] as const)(
-	"%s checkpoint prevents handoff",
-	async (condition) => {
-		const f = fixture();
-		const ticket = f.create();
-		await f.service.settings(actor, ticket, { skipPlanning: true });
-		await f.service.move(actor, ticket, { status: "todo" });
-		await f.service.tick(actor);
-		const id = f.jobs.get(ticket.id)!.implementerId!;
-		if (condition === "dirty" || condition === "wrong branch")
-			f.merges.candidate.mockRejectedValueOnce(new Error(condition));
-		if (condition === "unchanged") f.merges.candidate.mockResolvedValue("a".repeat(40));
-		if (condition === "missing baseline") delete f.jobs.get(ticket.id)!.context!.baseline;
-		f.agents.finalAnswer.mockResolvedValue('{"status":"handoff","handover":"Work remains"}');
-		f.complete(id);
-		await f.service.tick(actor);
-		expect(f.jobs.get(ticket.id)).toMatchObject({
-			state: "failed",
-			contextFailure: ["unchanged", "missing baseline"].includes(condition) ? "no-progress" : "checkpoint",
-		});
-		await f.service.tick(actor);
-		expect(f.agents.createTicketThread).toHaveBeenCalledOnce();
-		expect(f.merges.merge).not.toHaveBeenCalled();
-	},
-);
-
-test("an emergency handoff can resume with uncommitted changes and no checkpoint", async () => {
+test.each(["ordinary", "emergency"] as const)("a direct %s handoff preserves uncommitted work", async (mode) => {
 	const f = fixture();
 	const ticket = f.create();
 	await f.service.settings(actor, ticket, { skipPlanning: true });
 	await f.service.move(actor, ticket, { status: "todo" });
 	await f.service.tick(actor);
 	const first = f.jobs.get(ticket.id)!;
-	f.agents.contextSample.mockResolvedValue({ used: 96000, peak: 96000, max: 128000, crossed: true });
-	await f.service.tick(actor);
+	if (mode === "emergency") {
+		f.agents.contextSample.mockResolvedValue({ used: 96000, peak: 96000, max: 128000, crossed: true });
+		await f.service.tick(actor);
+	}
 	f.merges.candidate.mockRejectedValue(new Error("dirty"));
 	f.agents.finalAnswer.mockResolvedValueOnce(
 		'Investigation is underway.\n{"status":"handoff","handover":"Inspect local edits"}\n\n',
@@ -1236,10 +1215,8 @@ const fixture = (
 	const merges = {
 		isMerged: vi.fn(async () => false),
 		candidate: vi.fn(async () => "b".repeat(40)),
-		verify: vi.fn(async () => {}),
 		merge: vi.fn(async (): Promise<"merged" | "rebase"> => "merged"),
 		base: vi.fn(async () => "a".repeat(40)),
-		head: vi.fn(async () => "a".repeat(40)),
 	};
 	const wake = vi.fn();
 	const checkpoint = vi.fn(async (_message: string) => ({ outcome: "committed" as const, sha: "b".repeat(40) }));

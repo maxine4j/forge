@@ -67,8 +67,7 @@ const reportBlock = (nonfinal = false) =>
 		reportIncomplete,
 		reportHandoff,
 		reportFinish,
-		"For a handoff, commit only existing uncommitted assignment changes if a safe checkpoint is immediately possible.",
-		"Report handoff only if the work turn created a new safe checkpoint commit. If the assignment is unfinished and there is no new safe checkpoint, report incomplete and list what remains.",
+		"Report handoff when a fresh thread should continue, including after research or with uncommitted changes. A commit is optional for handoff. Report incomplete and list what remains when work should continue in this thread.",
 		reportGuidance,
 	].join(" ");
 const legacyBlock =
@@ -935,7 +934,7 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 		for (const [mode, failure] of [
 			["REPORT", undefined],
 			["UNKNOWN", "telemetry"],
-			["CHANGED", "checkpoint"],
+			["DIRTY", undefined],
 			["NO_PROGRESS", undefined],
 			["AMBIGUOUS", undefined],
 		] as const) {
@@ -943,25 +942,14 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 			const id = await startTicket(`TASK94_CHECKPOINT_${mode}`, "one-shot");
 			const initial = (await jobs.get(id))!;
 			const threadId = await codexId(initial.implementerId!);
-			if (mode === "CHANGED") {
+			if (mode === "DIRTY") {
 				await expect.poll(() => pollJob(id)).toMatchObject({ state: "queued", context: { stage: "report" } });
-				const { path: checkpointPath } = await workspaces.resolve(owner, initial.workspaceId!);
-				await git.run([
-					"-C",
-					checkpointPath,
-					"-c",
-					"user.name=Owner",
-					"-c",
-					"user.email=owner@example.com",
-					"commit",
-					"--allow-empty",
-					"-m",
-					"Change recorded checkpoint",
-				]);
+				const { path } = await workspaces.resolve(owner, initial.workspaceId!);
+				expect(await git.run(["-C", path, "status", "--porcelain"])).toContain("?? handover.txt");
 			}
 			if (failure) {
 				await expect.poll(() => pollJob(id)).toMatchObject({ state: "failed", contextFailure: failure });
-			} else if (mode === "REPORT" || mode === "NO_PROGRESS") {
+			} else if (mode === "REPORT" || mode === "DIRTY" || mode === "NO_PROGRESS") {
 				await expect
 					.poll(async () => {
 						await pollJob(id);
@@ -974,21 +962,23 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 			await assertQuiet();
 			const actual = turns(offset);
 			expect(actual.map(([method]) => method)).toEqual(
-				mode === "REPORT" || mode === "NO_PROGRESS"
-					? ["turn/start", "turn/steer", "turn/start"]
-					: ["turn/start", "turn/steer"],
+				mode === "DIRTY"
+					? ["turn/start", "turn/steer", "turn/start", "turn/start"]
+					: mode === "REPORT" || mode === "NO_PROGRESS"
+						? ["turn/start", "turn/steer", "turn/start"]
+						: ["turn/start", "turn/steer"],
 			);
 			expect(actual[1]![1]).toMatchObject({ threadId, expectedTurnId: initial.turnId });
-			if (mode === "REPORT")
+			if (mode === "REPORT" || mode === "DIRTY")
 				expect(actual[2]![1]).toMatchObject({
 					threadId,
 					input: input(ticketFinalizationPrompt(completionReportRequirements(false, true), true)),
 				});
-			if (mode === "NO_PROGRESS") {
+			if (mode === "NO_PROGRESS" || mode === "DIRTY") {
 				const successor = (await jobs.get(id))!;
 				expect(successor.implementerId).not.toBe(initial.implementerId);
 				expect(successor.workspaceId).toBe(initial.workspaceId);
-				expect(turnText(actual[2]![1])).toContain("Handover:\nFinish controlled work");
+				expect(turnText(actual.at(-1)![1])).toContain("Handover:\nFinish controlled work");
 			}
 			if (mode === "AMBIGUOUS") {
 				await agents!.interrupt(owner, initial.implementerId!);
