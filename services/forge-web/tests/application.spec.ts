@@ -50,6 +50,11 @@ test("account verification code/link, completion, cancellation, uncertainty and 
 		route.fulfill({ json: [{ id, name: "OpenAI", kind: "openai", retired: false }] }),
 	);
 	await page.route("**/api/settings", (route) => route.fulfill({ json: defaultForgeSettings }));
+	await page.route("**/api/settings/disk-usage", (route) =>
+		route.fulfill({
+			json: { filesystem: null, entries: [], docker: null, pipelineBusy: false, mountCheckAvailable: true },
+		}),
+	);
 	await page.route("**/api/settings/model-options", (route) => route.fulfill({ json: { models: [], skills: [] } }));
 	await page.route("**/api/projects", (route) =>
 		route.fulfill({
