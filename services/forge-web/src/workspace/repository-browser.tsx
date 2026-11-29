@@ -368,23 +368,28 @@ const BranchBrowser = ({
 		<div className='branch-browser' aria-busy={disabled}>
 			<div className='repository-toolbar'>
 				{branchControl}
-				<nav aria-label='File path'>
-					<button disabled={disabled} onClick={() => browse("")}>
-						{repositoryName}
-					</button>
-					{breadcrumbPath
-						.split("/")
-						.filter(Boolean)
-						.map((part, index, parts) => (
-							<span key={index}>
-								{" / "}
-								<button disabled={disabled} onClick={() => browse(parts.slice(0, index + 1).join("/"))}>
-									{part}
-								</button>
-							</span>
-						))}
-					{active && <span> / {active.split("/").at(-1)}</span>}
-				</nav>
+				{(path || active || Object.keys(drafts).length > 0) && (
+					<nav aria-label='File path'>
+						<button disabled={disabled} onClick={() => browse("")}>
+							{repositoryName}
+						</button>
+						{breadcrumbPath
+							.split("/")
+							.filter(Boolean)
+							.map((part, index, parts) => (
+								<span key={index}>
+									{" / "}
+									<button
+										disabled={disabled}
+										onClick={() => browse(parts.slice(0, index + 1).join("/"))}
+									>
+										{part}
+									</button>
+								</span>
+							))}
+						{active && <span> / {active.split("/").at(-1)}</span>}
+					</nav>
+				)}
 				{syncVisible && syncStatus?.state !== "unconfigured" && (
 					<div className='repository-sync-actions'>
 						<DropdownSurface
@@ -408,7 +413,7 @@ const BranchBrowser = ({
 							)}
 						</DropdownSurface>
 						<ToolbarButton
-							className='repository-sync-button'
+							className={`repository-sync-button${readyDrift && (readyDrift.ahead > 0 || readyDrift.behind > 0) ? " primary" : ""}`}
 							type='button'
 							disabled={syncDisabled}
 							aria-busy={syncing}

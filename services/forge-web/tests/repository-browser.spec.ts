@@ -135,7 +135,10 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("editor sidebar shows every root file without expansion controls", async ({ page }) => {
+	await expect(page.getByRole("button", { name: "file-0.ts", exact: true })).toBeVisible();
+	await expect(page.getByRole("navigation", { name: "File path" })).toHaveCount(0);
 	await page.getByRole("button", { name: "file-0.ts", exact: true }).click();
+	await expect(page.getByRole("navigation", { name: "File path" })).toBeVisible();
 	await expect(page.locator(".repository-sidebar .tree-entry")).toHaveCount(14);
 	await expect(page.getByRole("button", { name: /Show all|Show fewer/ })).toHaveCount(0);
 });
@@ -318,6 +321,7 @@ test("Code shows main drift, refreshes after sync, and reports merge conflicts",
 	const sync = page.getByRole("button", { name: /Sync/ });
 	const spinner = sync.locator(".repository-sync-spinner");
 	await expect(sync).toHaveText("↑2 ↓1 Sync main");
+	await expect(sync).toHaveClass(/\bprimary\b/);
 	expect(posts).toBe(0);
 	await page.getByRole("button", { name: "file-0.ts", exact: true }).click();
 	await expect(page.getByRole("textbox", { name: "File editor" })).toHaveText("original file");
@@ -337,6 +341,7 @@ test("Code shows main drift, refreshes after sync, and reports merge conflicts",
 		pending.resolve();
 	}
 	await expect(sync).toHaveText("Sync main");
+	await expect(sync).not.toHaveClass(/\bprimary\b/);
 	await expect(sync).toBeEnabled();
 	await expect(sync).toHaveAttribute("aria-busy", "false");
 	await expect(spinner).toHaveCount(0);
@@ -614,7 +619,7 @@ test("directory listings have named columns, repository breadcrumbs and a parent
 	const list = page.getByRole("table", { name: "Repository files" });
 	const breadcrumb = page.getByRole("navigation", { name: "File path" });
 	await expect(list.getByRole("columnheader")).toHaveText(["Name", "Last commit message", "Last commit date"]);
-	await expect(breadcrumb.getByRole("button", { name: "Forge", exact: true })).toBeVisible();
+	await expect(breadcrumb).toHaveCount(0);
 	await expect(list.getByRole("button", { name: "..", exact: true })).toHaveCount(0);
 	await expect(page.getByText("New file", { exact: true })).toHaveCount(0);
 	await list.getByRole("button", { name: "src", exact: true }).click();

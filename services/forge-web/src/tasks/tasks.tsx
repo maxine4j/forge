@@ -316,7 +316,6 @@ export const Tasks = ({
 		<div className='tasks'>
 			{project && (
 				<div className={`tasks-toolbar tasks-toolbar-${view}`}>
-					<h1 className='project-board-heading'>{project.name}</h1>
 					<div
 						className='task-board-actions'
 						role='group'
@@ -346,6 +345,7 @@ export const Tasks = ({
 								</ToolbarButton>
 							</>
 						) : null}
+						{view === "backlog" && <BacklogFilterControl filters={filters} changeFilter={changeFilter} />}
 						<ToolbarButton
 							type='button'
 							disabled={actionsBusy}
@@ -376,7 +376,6 @@ export const Tasks = ({
 								{loading ? "Loading tickets…" : `${backlogTickets.length} visible tickets`}
 								{notice && ` · ${notice}`}
 							</p>
-							<BacklogFilterControl filters={filters} changeFilter={changeFilter} />
 						</>
 					)}
 				</div>

@@ -6,6 +6,7 @@ import { useLocation } from "react-router";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { useErrorState } from "../toasts/toasts.tsx";
+import { ToolbarButton } from "../toolbar-button.tsx";
 import { TerminalKeyboardToolbar } from "./terminal-keyboard-toolbar.tsx";
 import { controlInput } from "./terminal-keyboard.ts";
 import { TerminalStream } from "./terminal-stream.ts";
@@ -202,9 +203,9 @@ export const WorkspaceTerminal = ({ id, api }: { id: string; api: IWorkspaceApi 
 		<section aria-label='Terminal' ref={root}>
 			<div className='terminal-status'>
 				<p role='status'>{connection}</p>
-				<button type='button' disabled={resetting} onClick={() => reset.current()}>
+				<ToolbarButton disabled={resetting} onClick={() => reset.current()}>
 					Reset terminal
-				</button>
+				</ToolbarButton>
 			</div>
 
 			{gap !== undefined && (

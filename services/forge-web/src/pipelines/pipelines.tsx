@@ -171,6 +171,7 @@ export function Pipelines({ projectId, api }: { projectId: string; api: IWorkspa
 					</Dropdown>
 				</label>
 				<button
+					className='toolbar-button primary pipeline-run'
 					disabled={
 						busy
 						|| !workflow
