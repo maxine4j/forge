@@ -2999,8 +2999,9 @@ small {
 	margin-left: auto;
 }
 .cost-load-more {
-	margin-top: 12px;
-	padding: 0;
+	display: block;
+	margin: 12px auto 0;
+	padding: 8px 16px;
 	border: 0;
 	background: transparent;
 	color: #58a6ff;
@@ -3190,6 +3191,21 @@ small {
 .cost-ticket-main > th,
 .cost-ticket-main > td {
 	border-bottom: 0;
+}
+.cost-ticket-identity {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+.cost-ticket-identity a {
+	text-decoration: none;
+}
+.cost-ticket-link {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: inherit;
 }
 .cost-table .cost-ticket-details > td {
 	padding: 0 0 9px;

@@ -562,9 +562,17 @@ export class MockApi implements IMockApi {
 				totals: usage,
 				days: daily,
 				phases: phaseFixtures(usage),
-				tickets: tickets.map(({ id, title, archivedAt }, index) => {
+				tickets: tickets.map(({ id, title, epicId, status, archivedAt }, index) => {
 					const summary = index === 1 ? usage : costFixture({ input: 0, cached: 0, output: 0, turns: 0 });
-					return { id, title, archivedAt, ...summary, phases: phaseFixtures(summary) };
+					return {
+						id,
+						title,
+						...(epicId && { epicId }),
+						status,
+						archivedAt,
+						...summary,
+						phases: phaseFixtures(summary),
+					};
 				}),
 				limits: {
 					plan: "plus",

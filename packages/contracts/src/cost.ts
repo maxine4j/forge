@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { epicIdSchema, ticketStatusSchema } from "./tickets/index.ts";
+
 const count = z.int().nonnegative();
 const amount = z.number().nonnegative();
 const tokens = z.object({ input: count, cached: count, output: count });
@@ -93,6 +95,8 @@ export const costsSchema = z.object({
 		ticketEstimateSchema.extend({
 			id: z.string(),
 			title: z.string(),
+			epicId: epicIdSchema.optional(),
+			status: ticketStatusSchema.optional(),
 			archivedAt: z.iso.datetime().optional(),
 			phases: z.array(phaseSummary),
 		}),

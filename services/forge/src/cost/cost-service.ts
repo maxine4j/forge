@@ -15,7 +15,15 @@ import { weeklyBudget } from "./weekly-budget.ts";
 
 export interface ICostTickets {
 	/** Includes archived tickets and tickets without recorded usage. */
-	listForCost(): Promise<{ id: string; title: string; archivedAt?: string }[]>;
+	listForCost(): Promise<
+		{
+			id: string;
+			title: string;
+			epicId?: string;
+			status?: Costs["tickets"][number]["status"];
+			archivedAt?: string;
+		}[]
+	>;
 	get(id: string): Promise<{ id: string } | undefined>;
 }
 export interface ICostProviders {

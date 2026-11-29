@@ -81,6 +81,8 @@ const cost = {
 		{
 			id: "TASK-2",
 			title: "Search",
+			epicId: "EPIC-1",
+			status: "in-progress",
 			...tokens,
 			phases: phaseFixtures(tokens),
 		},
@@ -244,6 +246,8 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await expect(page.getByText("5-hour window")).toBeVisible();
 	await expect(page.getByText("Weekly window")).toBeVisible();
 	const ticket = page.getByRole("row", { name: /TASK-2 Search/ });
+	await expect(ticket.getByRole("link", { name: "EPIC-1" })).toHaveAttribute("href", "/tasks?epic=EPIC-1");
+	await expect(ticket.getByRole("link", { name: "TASK-2 Search" })).toBeVisible();
 	await expect(ticket.getByRole("cell", { name: "1.22m", exact: true })).toBeVisible();
 	await expect(ticket.getByText("AUD $0.02", { exact: true })).toBeVisible();
 	await expect(
@@ -264,7 +268,7 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await chooseDropdown(page.getByRole("combobox", { name: "Sort tickets", exact: true }), "ticket");
 	await expect(page.getByRole("region", { name: "Ticket costs" }).getByRole("row").nth(1)).toContainText("TASK-1");
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-	await expect(ticket.getByRole("link")).toHaveAttribute("href", `/costs?ticket=TASK-2`);
+	await expect(ticket.getByRole("link", { name: "TASK-2 Search" })).toHaveAttribute("href", `/costs?ticket=TASK-2`);
 	const previousReads = costReads;
 	await page.clock.fastForward(300_000);
 	await expect.poll(() => costReads).toBeGreaterThan(previousReads);
@@ -276,6 +280,7 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 test("ticket costs load in sorted batches", async ({ page }) => {
 	const tickets = Array.from({ length: 32 }, (_, index) => ({
 		...cost.tickets[0]!,
+		epicId: undefined,
 		id: `TASK-${index + 1}`,
 		title: `Ticket ${index + 1}`,
 		input: index + 1,
