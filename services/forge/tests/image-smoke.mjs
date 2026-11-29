@@ -141,9 +141,6 @@ try {
 		),
 		/FROM busybox/,
 	);
-	// Leave state to verify startup removes it on restart, including named volumes.
-	nested("volume", "create", "restart-disposable");
-	nested("run", "-d", "--name", "restart-workload", "busybox:1.37.0", "sleep", "300");
 	const settings = {
 		localCurrency: "AUD",
 		monthlyPlanLocal: 30,
@@ -434,6 +431,9 @@ try {
 			"true",
 		),
 	);
+	// Seed Docker state for this restart after the pipeline recovery probe has finished.
+	nested("volume", "create", "restart-disposable");
+	nested("run", "-d", "--name", "restart-workload", "busybox:1.37.0", "sleep", "300");
 	docker("stop", "--time", "10", name);
 	assert.equal(JSON.parse(docker("inspect", name))[0].State.ExitCode, 0);
 	assert.doesNotMatch(docker("logs", name), /exited unsuccessfully|Forge shutting down|Codex disconnected/);
