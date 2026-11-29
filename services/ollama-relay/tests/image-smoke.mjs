@@ -50,7 +50,7 @@ try {
 		import { once } from "node:events";
 		import WebSocket from "ws";
 		import { WorkerSession } from "./dist/worker-session.js";
-		const request = (port, body = '{"stream":true}') => fetch(\`http://127.0.0.1:\${port}/v1/responses\`, {
+		const request = (port, body = '{"stream":true}', path = "/v1/responses") => fetch(\`http://127.0.0.1:\${port}\${path}\`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body,
@@ -73,7 +73,6 @@ try {
 			if (Date.now() >= deadline) throw new Error("Named telemetry did not arrive");
 			await new Promise((resolve) => setTimeout(resolve, 25));
 		}
-		named.terminate();
 		const rejected = (headers) => new Promise((resolve, reject) => {
 			const socket = new WebSocket("ws://127.0.0.1:8080/pair", { headers });
 			socket.once("unexpected-response", (_request, response) => { response.resume(); resolve(response); });
@@ -89,20 +88,22 @@ try {
 		const body = 'data: {"type":"response.completed"}\\n\\n';
 		const limit = 16 * 1024 * 1024;
 		const large = '{"input":"' + "a".repeat(limit - 12) + '"}';
-		let waitingForRelease;
-		let release;
-		new WorkerSession(worker, {
+		const bothStarted = Promise.withResolvers();
+		const release = Promise.withResolvers();
+		let largeRequests = 0;
+		const fixture = {
 			infer: async (input) => {
-				if (waitingForRelease) {
-					const gate = waitingForRelease;
-					waitingForRelease = undefined;
-					await gate;
+				if (input.length === limit) {
+					if (++largeRequests === 2) bothStarted.resolve();
+					await release.promise;
+					return new Response(String(input.length));
 				}
-				if (input.length === limit) return new Response(String(input.length));
 				assert.equal(input.toString(), '{"stream":true}');
 				return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
 			},
-		});
+		};
+		new WorkerSession(worker, fixture);
+		new WorkerSession(named, fixture);
 		try {
 			await once(worker, "open");
 			const response = await request(8081);
@@ -110,19 +111,21 @@ try {
 			assert.equal(response.headers.get("content-type"), "text/event-stream");
 			assert.equal(await response.text(), body);
 			assert.equal(Buffer.byteLength(large), limit);
-			assert.equal(await (await request(8081, large)).text(), String(limit));
-			waitingForRelease = new Promise((resolve) => { release = resolve; });
-			const requests = [request(8081, large), request(8081, large), request(8081, large)];
-			assert.equal((await Promise.race(requests)).status, 429);
-			release();
-			const statuses = await Promise.all(requests.map(async (pending) => {
-				const response = await pending;
-				await response.text();
-				return response.status;
-			}));
-			assert.deepEqual(statuses.sort(), [200, 200, 429]);
+			// Both workers hold their full request bodies against the shared byte budget.
+			const accepted = Promise.all([request(8081, large), request(8081, large, "/smoke-gpu/openai/v1/responses")]);
+			await Promise.race([bothStarted.promise, accepted.then(() => assert.fail("Large requests settled before release"))]);
+			const rejectedUpload = await request(8081);
+			assert.equal(rejectedUpload.status, 429);
+			assert.equal((await rejectedUpload.json()).error.message, "Inference request byte budget exceeded");
+			release.resolve();
+			for (const result of await accepted) {
+				assert.equal(result.status, 200);
+				assert.equal(await result.text(), String(limit));
+			}
 		} finally {
+			release.resolve();
 			worker.terminate();
+			named.terminate();
 		}
 	`);
 	docker("stop", "--time", "5", name);
