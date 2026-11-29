@@ -205,7 +205,7 @@ function ProviderEditor({
 	return (
 		<dialog
 			ref={dialog}
-			className='ticket-dialog'
+			className='ticket-dialog model-provider-dialog'
 			aria-label={remove ? "Remove provider" : "Model provider"}
 			{...dismissal}
 		>
@@ -214,6 +214,7 @@ function ProviderEditor({
 				<p>The provider will be retired. Existing executions and credentials are preserved.</p>
 			) : (
 				<form
+					id='model-provider-form'
 					onSubmit={(event) => {
 						event.preventDefault();
 						void save();
@@ -302,13 +303,10 @@ function ProviderEditor({
 							</>
 						)}
 						{kind === "openai" && persisted && account}
-						<button className='primary' type='submit'>
-							{busy ? "Saving…" : kind === "openai" && !persisted ? "Continue" : "Save provider"}
-						</button>
 					</fieldset>
 				</form>
 			)}
-			<div className='ticket-dialog-actions'>
+			<div className='ticket-dialog-actions model-provider-actions'>
 				{!remove && persisted && (
 					<button
 						type='button'
@@ -328,6 +326,11 @@ function ProviderEditor({
 				<button type='button' disabled={busy} onClick={() => navigation.dismiss()}>
 					Close
 				</button>
+				{!remove && (
+					<button className='primary' type='submit' form='model-provider-form' disabled={busy}>
+						{busy ? "Saving…" : kind === "openai" && !persisted ? "Continue" : "Save provider"}
+					</button>
+				)}
 			</div>
 		</dialog>
 	);

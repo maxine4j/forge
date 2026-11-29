@@ -2556,6 +2556,19 @@ small {
 	border: 1px solid #30363d;
 	border-radius: 6px;
 }
+.forge-settings .model-provider-dialog fieldset {
+	margin: 16px 0 0;
+	padding: 0;
+	border: 0;
+}
+.model-provider-actions {
+	justify-content: flex-start;
+	flex-wrap: wrap;
+}
+.model-provider-actions .primary {
+	width: auto;
+	margin: 0 0 0 auto;
+}
 .forge-settings legend {
 	padding: 0 4px;
 	font-weight: 600;
