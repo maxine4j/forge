@@ -352,6 +352,8 @@ Breadcrumbs start with the repository's project name followed by directory segme
 File tabs appear above and encapsulate the active
 file heading, Back to files, history action and editor. Tabs have a distinct active
 surface and accent border, rather than standalone button styling.
+When editing a file, the editor fills the space below the navigation and toolbar;
+long file contents and the file tree scroll within their respective panes.
 The history icon sits to the right of **Last commit date** in the directory and
 history views. It opens the selected branch's commits, thirty at a time.
 Pagination rejects a changed branch head rather than mixing histories.

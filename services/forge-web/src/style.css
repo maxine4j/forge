@@ -3743,10 +3743,43 @@ summary {
 .repository-code .code-editor {
 	margin-top: 12px;
 }
-@media (min-width: 741px) {
-	.repository-code .cm-editor {
-		height: max(400px, calc(100dvh - 250px));
-	}
+.shell:has(#panel-Code:not([hidden]) .repository-browser > div:not([hidden]) .repository-layout.has-file) {
+	display: flex;
+	flex-direction: column;
+	height: var(--forge-viewport-height, 100dvh);
+	box-sizing: border-box;
+}
+.shell:has(#panel-Code:not([hidden]) .repository-browser > div:not([hidden]) .repository-layout.has-file)
+	:is(
+		main,
+		.project-view,
+		.workbench,
+		#panel-Code,
+		#panel-Code > div,
+		.repository-browser,
+		.repository-browser > div:not([hidden]),
+		.branch-browser,
+		.repository-main,
+		.editor-pane,
+		.editor-pane > section,
+		.repository-code,
+		.repository-code .code-editor
+	) {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
+}
+.repository-layout.has-file {
+	flex: 1;
+	min-height: 0;
+}
+.repository-layout.has-file .repository-sidebar {
+	overflow: auto;
+}
+.repository-code .cm-editor {
+	height: 100%;
+	min-height: 0;
 }
 .repository-readme {
 	margin-top: 24px;

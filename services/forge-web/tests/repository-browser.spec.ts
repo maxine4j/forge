@@ -682,6 +682,29 @@ test("file tree is visible on Pixel Tablet and laptops, hidden on slab phones wi
 	}
 });
 
+test("file editor fits the viewport and scrolls long content internally", async ({ page }) => {
+	for (const width of [1280, 390]) {
+		await page.setViewportSize({ width, height: 800 });
+		await page.getByRole("tab", { name: "Code", exact: true }).click();
+		await page.getByRole("button", { name: "README.md", exact: true }).click();
+		const editor = page.getByRole("textbox", { name: "File editor" });
+		await editor.fill(Array.from({ length: 150 }, (_, index) => `Line ${index}`).join("\n"));
+		const geometry = await page.evaluate(() => {
+			const pane = document.querySelector(".repository-main")!.getBoundingClientRect();
+			const scroller = document.querySelector(".repository-code .cm-scroller")!;
+			return {
+				bottom: pane.bottom,
+				viewport: innerHeight,
+				pageHeight: document.documentElement.scrollHeight,
+				editorScrolls: scroller.scrollHeight > scroller.clientHeight,
+			};
+		});
+		expect(geometry.bottom).toBeLessThanOrEqual(geometry.viewport);
+		expect(geometry.pageHeight).toBeLessThanOrEqual(geometry.viewport);
+		expect(geometry.editorScrolls).toBe(true);
+	}
+});
+
 test("left file tree expands folders while keeping the open editor and drafts", async ({ page }) => {
 	await page
 		.getByRole("table", { name: "Repository files" })
