@@ -79,6 +79,7 @@ test("account verification code/link, completion, cancellation, uncertainty and 
 	});
 	await page.goto("/projects");
 	await page.getByRole("link", { name: "Agents", exact: true }).click();
+	await page.getByRole("button", { name: "Edit OpenAI", exact: true }).click();
 	const card = page.getByRole("region", { name: "ChatGPT" });
 	await card.getByRole("button", { name: "Sign in" }).click();
 	await expect(card.getByText("ABCD-EFGH")).toBeVisible();

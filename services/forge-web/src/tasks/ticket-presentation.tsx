@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 import { useLocation } from "react-router";
 
 import { useModalNavigation } from "../navigation/controller.tsx";
+import { isTicketWorkspace, resolveRoute } from "../navigation/routes.ts";
 
 export type TicketPresentation = "docked" | "centred" | "full-screen";
 const desktopQuery = "(min-width: 1024px)";
@@ -17,7 +18,7 @@ export const useTicketPresentation = (): TicketPresentation => {
 		return () => query.removeEventListener("change", update);
 	}, []);
 	if (!desktop) return "full-screen";
-	return location.pathname === "/backlog" || location.pathname.endsWith("/board") ? "docked" : "centred";
+	return isTicketWorkspace(resolveRoute(location.pathname)) ? "docked" : "centred";
 };
 
 // Changing presentation promotes the same DOM node; form and conversation state survive.

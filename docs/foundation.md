@@ -2,10 +2,11 @@
 
 ## Navigation
 
-Forge opens Projects (`/projects`). The left-aligned global navigation contains
-[Backlog](tickets.md#agentic-ticket-board) (`/backlog`), Projects, Agents (`/agents`)
-and Config (`/config`). Projects handles repository creation, import and retry.
-A project opens at Code and offers Code, Pipelines and Board tabs. Agents offers
+Forge opens Projects (`/projects`). The right-aligned global navigation contains
+Projects, Agents (`/agents`), Config (`/config`) and a
+[notification bell](tickets.md#pending-notifications) (`/notifications`).
+Projects handles repository creation, import and retry. A project opens at Code and
+offers Code, Pipelines, Board and [Backlog](tickets.md#agentic-ticket-board) tabs. Agents offers
 Model providers, Agents and [Costs](agents.md#cost-and-usage) tabs.
 React Router owns navigation and modal history. Deliberate opens and section
 changes add entries; selecting the displayed section does not. Back and Forward
@@ -19,7 +20,7 @@ Every page accepts `ticket=TASK-n` with `tab=details|chat|history|cost|utils`. D
 links establish a dismissible parent preserving the pathname, unrelated query
 parameters and hash. Costs opens tickets over its own `/agents?view=costs` URL. The shared
 application ticket host stays outside retained page containers and uses one
-collection poller with Backlog and project boards. At widths ≥1024px those views shrink beside a
+collection poller for project backlogs, boards and the notification feed. At widths ≥1024px those views shrink beside a
 580px non-modal right panel below navigation; other pages show a centred 580px
 native modal. Below 1024px the native modal fills the visible viewport and covers
 navigation, adapting to safe areas and keyboard changes. Resizing retains the
@@ -240,10 +241,11 @@ power probe.
 
 Providers may specify a compaction threshold in tokens. Codex uses the configured override where applicable. Managed Implementers use Codex's default compaction behavior and Forge uses their pinned threshold for [implementation and rebase handoffs](tickets.md#implementation-context-handover). With no configured value, Forge uses 75% of the reported model window for handoff steering. Clearing an existing value removes the override for future pins. For Ollama, choose a threshold below the deployed context size with headroom for instructions, tool output, and generation. See [Codex lifecycle](agents.md#codex-harness-and-lifecycle) and [ticket execution settings](tickets.md#ticket-execution-settings).
 
-Fresh installations have no providers before relay discovery. Named cards show the name, type, OpenAI
-account status or Ollama endpoint, the ticket concurrency limit, and Edit/Remove actions. Add and edit use
-routed dialogs at `/agents?provider=new|<id>`; removal adds `remove=true` and
-requires confirmation. Dialogs use shared history, dismissal, draft guards,
+Fresh installations have no providers before relay discovery. The Model providers
+tab uses the [provider overview cards](#provider-overview) with an Edit action on each.
+Add and edit use routed dialogs at `/agents?provider=new|<id>`. The editor shows the
+OpenAI account or Ollama endpoint and offers Remove provider, which adds `remove=true`
+and requires confirmation. Dialogs use shared history, dismissal, draft guards,
 dropdowns and toasts. Cancelling OpenAI authentication leaves its saved card
 reconnectable. Existing verified credentials can be reused.
 
@@ -275,8 +277,8 @@ across all named Agents. New phases skip full providers and skip OpenAI while
 its account reports an exhausted Codex quota window. Existing phases keep
 their pinned provider.
 
-OpenAI cards reuse the [account APIs](#account-login-and-application-access) and device-code flow.
-Model and thinking selections live in [Tasks → Agents](tickets.md#named-agents).
+The OpenAI provider editor reuses the [account APIs](#account-login-and-application-access) and device-code flow.
+Model and thinking selections live in the [Agents tab](tickets.md#named-agents).
 Ollama providers can optionally select a comparison model from the pricing table.
 An empty selection uses `gpt-6.1-terra`. Historical snapshots keep their saved prices.
 See [Ollama cost estimates](agents.md#cost-and-usage).
@@ -434,14 +436,13 @@ eval or inline style attributes. Browser validation configures Zod's supported
 
 # Provider overview
 
-Tasks → Agents shows each active provider's type icon, name, and health in the
+Agents → Model providers shows each active provider's type icon, name, and health in the
 card header. Each capacity bar fills according to reserved slots and shows the
 running count over the configured limit inside the bar. The cards also show
 capabilities and recent usage. Create agent sits beside the Agents heading above
 the Agent queues. Token counts use compact suffixes, and the Input
 line includes the cached share when input is positive. Health and usage load when
-the view opens, and scheduler capacity updates while the tab is visible. Ollama
-endpoints are shown in Config. Reserved capacity can exceed the configured limit
+the view opens, and scheduler capacity updates while the tab is visible. Reserved capacity can exceed the configured limit
 after a limit reduction. See [ticket scheduler metrics](tickets.md#agent-scheduler-metrics) and
 [agent usage](agents.md#agent-usage-overview).
 

@@ -1,6 +1,6 @@
 export type ForgeRoute =
-	| { page: "projects" | "backlog" | "config" | "agents" | "not-found" }
-	| { page: "project"; projectId: string; section: "code" | "pipelines" | "board" | "terminals" };
+	| { page: "projects" | "legacy-backlog" | "notifications" | "config" | "agents" | "not-found" }
+	| { page: "project"; projectId: string; section: "code" | "pipelines" | "board" | "backlog" | "terminals" };
 
 export type ModalOwner =
 	| "ticket"

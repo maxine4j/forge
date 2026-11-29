@@ -16,13 +16,13 @@ import {
 	useModalNavigation,
 } from "./navigation/controller.tsx";
 import { InterfaceIcon } from "./navigation/interface-icon.tsx";
-import { redirectRoute, resolveRoute } from "./navigation/routes.ts";
+import { isTicketWorkspace, redirectRoute, resolveRoute } from "./navigation/routes.ts";
 import { SectionTab, SectionTabs } from "./section-tabs.tsx";
 import { ModelProviders } from "./settings/model-providers.tsx";
 import { ForgeSettingsForm } from "./settings/settings-form.tsx";
 import { TaskAgents } from "./tasks/task-agents.tsx";
 import { Tasks } from "./tasks/tasks.tsx";
-import { TicketProvider, TicketHost } from "./tasks/ticket-controller.tsx";
+import { TicketProvider, TicketHost, useTickets } from "./tasks/ticket-controller.tsx";
 import { useTicketPresentation } from "./tasks/ticket-presentation.tsx";
 import { useErrorState, useFailureToast, ToastVisibility } from "./toasts/toasts.tsx";
 import { Workbench } from "./workspace/workbench.tsx";
@@ -132,6 +132,45 @@ export const App = (props: { api: IApiClient; workspaceApi: IWorkspaceApi }) => 
 	</NavigationProvider>
 );
 
+const NotificationLink = ({ selected }: { selected: boolean }) => {
+	const { notifications, notificationsLoaded, pulse, setPulse } = useTickets();
+	return (
+		<Link
+			id='global-notifications'
+			to='/notifications'
+			aria-current={selected ? "page" : undefined}
+			aria-label={notificationsLoaded ? `Notifications (${notifications.length})` : "Notifications"}
+			title='Notifications'
+			className={`global-notifications${notifications.length ? " has-notifications" : ""}${pulse ? ` notifications-pulse${pulse % 2 ? "" : " notifications-pulse-repeat"}` : ""}`}
+			onAnimationEnd={() => setPulse(0)}
+		>
+			<InterfaceIcon name='notifications' />
+			{notifications.length > 0 && <span aria-hidden='true'>{notifications.length}</span>}
+		</Link>
+	);
+};
+
+const LegacyBacklogRedirect = () => {
+	const location = useLocation();
+	const query = new URLSearchParams(location.search);
+	const { linked, epics, loading } = useTickets();
+	const legacyTicket = query.get("ticket");
+	const legacyEpic = query.get("epic");
+	const legacyProjectId = legacyTicket
+		? linked?.id === legacyTicket
+			? (linked.ticket?.projectId ?? null)
+			: undefined
+		: legacyEpic && !loading
+			? (epics.find(({ id }) => id === legacyEpic)?.projectId ?? null)
+			: undefined;
+	const redirect = redirectRoute(location.pathname, location.search, location.hash, legacyProjectId);
+	return redirect ? (
+		<Navigate to={redirect} state={location.state} replace />
+	) : (
+		<p role='status'>Opening saved link…</p>
+	);
+};
+
 const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWorkspaceApi }) => {
 	const location = useLocation();
 	const navigation = useModalNavigation();
@@ -139,7 +178,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 	const presentation = useTicketPresentation();
 	const docked = new URLSearchParams(location.search).has("ticket") && presentation === "docked";
 	const redirect = redirectRoute(location.pathname, location.search, location.hash);
-	const constrained = route.page === "backlog" || (route.page === "project" && route.section === "board");
+	const constrained = isTicketWorkspace(route);
 	const [viewport, setViewport] = useState({ height: window.visualViewport?.height ?? window.innerHeight, top: 0 });
 	useEffect(() => {
 		const update = () =>
@@ -158,7 +197,8 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 		};
 	}, []);
 	const config = route.page === "config";
-	const global = config || route.page === "agents" || route.page === "backlog";
+	const global =
+		config || route.page === "agents" || route.page === "notifications" || route.page === "legacy-backlog";
 	const [retained, setRetained] = useState<Project>();
 	const [projects, setProjects] = useState<Project[]>();
 	const selected = global
@@ -178,7 +218,8 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 				dirty
 				&& next.page !== "config"
 				&& next.page !== "agents"
-				&& next.page !== "backlog"
+				&& next.page !== "notifications"
+				&& next.page !== "legacy-backlog"
 				&& !(next.page === "project" && next.projectId === selected?.id);
 			if (blocked) setNavigationError("Uncommitted drafts remain. Commit or discard them before leaving.");
 			return blocked;
@@ -302,10 +343,6 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 					forge
 				</Link>
 				<nav className='global-nav' aria-label='Forge'>
-					<Link to='/backlog' aria-current={route.page === "backlog" ? "page" : undefined}>
-						<InterfaceIcon name='backlog' />
-						Backlog
-					</Link>
 					<Link
 						to='/projects'
 						aria-current={route.page === "projects" || route.page === "project" ? "page" : undefined}
@@ -321,13 +358,15 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 						<InterfaceIcon name='settings' />
 						Config
 					</Link>
+					<NotificationLink selected={route.page === "notifications"} />
 				</nav>
 			</header>
 			<main className={docked ? "ticket-docked-layout" : undefined}>
-				{route.page === "backlog" && (
+				{route.page === "legacy-backlog" && !redirect && <LegacyBacklogRedirect />}
+				{route.page === "notifications" && (
 					<div className='tasks-view'>
 						<AgentOptionsRevision.Provider value={agentOptionsRevision}>
-							<Tasks api={workspaceApi} />
+							<Tasks api={workspaceApi} view='notifications' />
 						</AgentOptionsRevision.Provider>
 					</div>
 				)}

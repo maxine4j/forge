@@ -133,14 +133,18 @@ test("dark project tabs hide infrastructure and keep model account setup in Agen
 	expect(shells).toBe(1);
 	await page.getByRole("link", { name: "Agents", exact: true }).click();
 	await expect(page).toHaveURL(/\/agents$/);
-	await expect(page.getByRole("region", { name: "ChatGPT" })).toBeVisible();
+	const editProvider = page.getByRole("button", { name: "Edit OpenAI", exact: true });
+	await expect(editProvider).toBeVisible();
 	await expect(page.getByRole("tablist", { name: "Project sections" })).toBeHidden();
 	await page.goBack();
 	await expect(page).toHaveURL(`/projects/${projectId}/terminals`);
 	await expect(page.getByRole("region", { name: "Terminal", exact: true })).toContainText("Connected");
 	expect(shells).toBe(1);
 	await page.goForward();
+	await editProvider.click();
 	await expect(page.getByRole("region", { name: "ChatGPT" })).toBeVisible();
+	await page.getByRole("dialog", { name: "Model provider" }).getByRole("button", { name: "Close" }).click();
+	await expect(page).toHaveURL("/agents");
 	await page.goBack();
 	await page.getByRole("tab", { name: "Code", exact: true }).click();
 	await expect(page.getByRole("button", { name: "readme.md", exact: true })).toBeVisible();
@@ -173,7 +177,7 @@ test("dark project tabs hide infrastructure and keep model account setup in Agen
 				};
 			});
 		const expected = await spacing();
-		for (const name of ["Code", "Pipelines", "Board"]) {
+		for (const name of ["Code", "Pipelines", "Board", "Backlog"]) {
 			await page.getByRole("tab", { name, exact: true }).click();
 			await expect(page.getByRole("tab", { name, exact: true })).toHaveAttribute("aria-selected", "true");
 			await expect.poll(spacing, `${name} spacing at ${size.width}px`).toEqual(expected);

@@ -71,8 +71,8 @@ test("existing file edits remain local, navigation guards drafts, and typing dur
 	await page.getByRole("tab", { name: "index.ts *", exact: true }).click();
 	await expect(editor).toContainText("first snapshot");
 	expect(mutations).toEqual([]);
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
-	await expect(page).toHaveURL("/backlog");
+	await page.getByRole("link", { name: /^Notifications/ }).click();
+	await expect(page).toHaveURL("/notifications");
 	await page.goBack();
 	await expect(editor).toContainText("first snapshot");
 	await page.getByRole("link", { name: "Agents", exact: true }).click();

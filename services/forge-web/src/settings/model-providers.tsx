@@ -12,7 +12,8 @@ import {
 	useModalDraft,
 	useModalNavigation,
 } from "../navigation/controller.tsx";
-import { ToastVisibility, useToast } from "../toasts/toasts.tsx";
+import { ProviderMetrics, useProviderMetrics } from "../tasks/provider-metrics.tsx";
+import { useToast } from "../toasts/toasts.tsx";
 
 export function ModelProviders({
 	api,
@@ -26,6 +27,7 @@ export function ModelProviders({
 	connectOpenAI: () => void;
 }) {
 	const [providers, setProviders] = useState<ModelProvider[]>([]);
+	const metrics = useProviderMetrics(api);
 	const [revision, setRevision] = useState(0);
 	const [loaded, setLoaded] = useState(false);
 	const [loadError, setLoadError] = useState(false);
@@ -53,7 +55,7 @@ export function ModelProviders({
 		void api.read("model-providers", modelProvidersSchema).then(
 			(values) => {
 				if (active) {
-					setProviders(values);
+					setProviders(values.filter((provider) => !provider.retired));
 					setLoaded(true);
 					setLoadError(false);
 				}
@@ -72,38 +74,20 @@ export function ModelProviders({
 	const selected = query.get("provider");
 	const current = providers.find((p) => p.id === selected);
 	return (
-		<section className='forge-settings' aria-labelledby='model-providers-heading'>
-			<h2 id='model-providers-heading'>Model providers</h2>
-			{providers.map((p) => (
-				<article className='account-card model-provider-card' key={p.id}>
-					<h3>{p.name}</h3>
-					<p>{p.kind === "openai" ? "OpenAI account" : "Ollama"}</p>
-					<p>Max concurrent agents: {p.maxConcurrentAgents}</p>
-					{p.kind === "openai" ? (
-						<ToastVisibility value={!selected}>{account}</ToastVisibility>
-					) : (
-						<p>
-							{p.endpoint}
-							<br />
-							{p.comparisonModel && `Comparison model: ${p.comparisonModel}`}
-						</p>
-					)}
-					<button
-						type='button'
-						aria-label={`Edit ${p.name}`}
-						onClick={() => navigation.open("model-provider", `/agents?provider=${p.id}`)}
-					>
-						Edit
-					</button>
-					<button
-						type='button'
-						aria-label={`Remove ${p.name}`}
-						onClick={() => navigation.open("remove-provider", `/agents?provider=${p.id}&remove=true`)}
-					>
-						Remove
-					</button>
-				</article>
-			))}
+		<section className='forge-settings task-agent-catalog' aria-labelledby='model-providers-heading'>
+			<div className='task-agent-section-heading'>
+				<h2 className='task-agent-section-title' id='model-providers-heading'>
+					Model providers
+				</h2>
+				<button
+					type='button'
+					className='primary'
+					disabled={!loaded}
+					onClick={() => navigation.open("model-provider", "/agents?provider=new")}
+				>
+					Add provider
+				</button>
+			</div>
 			{loaded && !providers.length && <p>No model providers. Add one to configure agents.</p>}
 			{!loaded && !loadError && <p role='status'>Loading model providers…</p>}
 			{loadError && (
@@ -111,13 +95,11 @@ export function ModelProviders({
 					Retry loading providers
 				</button>
 			)}
-			<button
-				type='button'
-				disabled={!loaded}
-				onClick={() => navigation.open("model-provider", "/agents?provider=new")}
-			>
-				Add provider
-			</button>
+			<ProviderMetrics
+				providers={providers}
+				metrics={metrics}
+				edit={(provider) => navigation.open("model-provider", `/agents?provider=${provider.id}`)}
+			/>
 			{selected && (selected === "new" || current) && (
 				<ProviderEditor
 					key={`${selected}:${query.has("remove")}`}
@@ -327,6 +309,17 @@ function ProviderEditor({
 				</form>
 			)}
 			<div className='ticket-dialog-actions'>
+				{!remove && persisted && (
+					<button
+						type='button'
+						disabled={busy || dirty}
+						onClick={() =>
+							navigation.replace("remove-provider", `/agents?provider=${persisted.id}&remove=true`)
+						}
+					>
+						Remove provider
+					</button>
+				)}
 				{remove && (
 					<button type='button' disabled={busy} onClick={() => void save()}>
 						Remove provider

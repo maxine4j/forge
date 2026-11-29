@@ -178,7 +178,8 @@ test("a replacement OpenAI provider reuses a verified account without starting a
 		await dialog.getByRole("button", { name: "Close", exact: true }).click();
 		expect(f.loginRequests()).toBe(0);
 		if (name === "Original") {
-			await page.getByRole("button", { name: "Remove Original", exact: true }).click();
+			await page.getByRole("button", { name: "Edit Original", exact: true }).click();
+			await dialog.getByRole("button", { name: "Remove provider", exact: true }).click();
 			await page
 				.getByRole("dialog", { name: "Remove provider", exact: true })
 				.getByRole("button", { name: "Remove provider", exact: true })
@@ -264,7 +265,8 @@ for (const width of [1280, 390]) {
 		await dialog.getByRole("button", { name: "Save provider", exact: true }).click();
 		await expect.poll(() => f.providers.at(1)?.maxConcurrentAgents).toBe(3);
 		expect(f.writes.at(-1)).toMatchObject({ compactionThresholdTokens: null });
-		await page.getByRole("button", { name: "Remove Renamed", exact: true }).click();
+		await page.getByRole("button", { name: "Edit Renamed", exact: true }).click();
+		await dialog.getByRole("button", { name: "Remove provider", exact: true }).click();
 		await page
 			.getByRole("dialog", { name: "Remove provider", exact: true })
 			.getByRole("button", { name: "Remove provider", exact: true })

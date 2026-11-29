@@ -14,7 +14,7 @@ import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { useDialogDismissal, useModalDialog, useModalDraft, useModalNavigation } from "../navigation/controller.tsx";
 import { ToolbarButton } from "../toolbar-button.tsx";
 import { AgentAvatar } from "./agent-avatar.tsx";
-import { ProviderMetrics, useProviderMetrics } from "./provider-metrics.tsx";
+import { useSchedulerMetrics } from "./provider-metrics.tsx";
 
 export function TaskAgents({
 	api,
@@ -34,7 +34,7 @@ export function TaskAgents({
 	const [attempt, retry] = useState(0);
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
-	const metrics = useProviderMetrics(api);
+	const scheduler = useSchedulerMetrics(api);
 	useEffect(() => {
 		let active = true;
 		void Promise.all([
@@ -96,7 +96,6 @@ export function TaskAgents({
 		);
 	return (
 		<section className='forge-settings task-agent-catalog' aria-label='Agents'>
-			<ProviderMetrics providers={catalog.providers} metrics={metrics} />
 			<div className='task-agent-section-heading'>
 				<h2 className='task-agent-section-title'>Agents</h2>
 				<ToolbarButton className='primary' disabled={creating} onClick={openCreate}>
@@ -123,9 +122,9 @@ export function TaskAgents({
 							{agent.name}
 						</h3>
 						<p>
-							{metrics.scheduler.value
-								? `${metrics.scheduler.value.agents.find((row) => row.agentId === agent.id)?.queued ?? 0} in queue${metrics.scheduler.failed ? " (Stale)" : ""}`
-								: metrics.scheduler.failed
+							{scheduler.value
+								? `${scheduler.value.agents.find((row) => row.agentId === agent.id)?.queued ?? 0} in queue${scheduler.failed ? " (Stale)" : ""}`
+								: scheduler.failed
 									? "Queue unavailable"
 									: "Loading queue…"}
 						</p>

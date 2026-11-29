@@ -10,6 +10,7 @@ import { expectToastPlacement } from "./toast-placement.ts";
 
 const projectId = "123e4567-e89b-42d3-a456-426614174000";
 const boardPath = `/projects/${projectId}/board`;
+const backlogPath = `/projects/${projectId}/backlog`;
 const createdAt = "2026-11-03T00:00:00.000Z";
 
 const openChatPreview = async (page: Page, events = (route: Route) => route.abort()) => {
@@ -145,7 +146,7 @@ const notificationFixture = (id: string, ticketId = "TASK-1"): TicketNotificatio
 
 const setupNotifications = async (page: Page, initial: TicketNotification[]) => {
 	await setup(page, false, true);
-	await page.goto("/backlog");
+	await page.goto(backlogPath);
 	const state = {
 		items: initial,
 		fail: false,
@@ -179,7 +180,7 @@ const setupNotifications = async (page: Page, initial: TicketNotification[]) => 
 		});
 	});
 	await page.reload();
-	await expect(page.getByRole("tab", { name: `Notifications (${initial.length})`, exact: true })).toBeVisible();
+	await expect(page.getByRole("link", { name: `Notifications (${initial.length})`, exact: true })).toBeVisible();
 	return state;
 };
 
@@ -220,7 +221,7 @@ for (const width of [1280, 390]) {
 			state.items = [];
 			await route.fulfill({ status: 204 });
 		});
-		await page.getByRole("tab", { name: "Notifications (1)" }).click();
+		await page.getByRole("link", { name: "Notifications (1)" }).click();
 		const button = page.getByRole("button", { name: "Archive notification" });
 		await button.click();
 		await expect(button).toBeDisabled();
@@ -241,7 +242,7 @@ for (const width of [1280, 390]) {
 			state.items = state.items.filter((item) => !route.request().url().includes(`/${item.id}/archive`));
 			return route.fulfill({ status: 204 });
 		});
-		await page.getByRole("tab", { name: "Notifications (2)" }).click();
+		await page.getByRole("link", { name: "Notifications (2)" }).click();
 		const cards = page.locator(".notification-card");
 		const button = cards.first().getByRole("button", { name: "Archive notification" });
 		const box = (await button.boundingBox())!;
@@ -254,7 +255,7 @@ for (const width of [1280, 390]) {
 		await button.press("Enter");
 		await expect(cards).toHaveCount(1);
 		await expect(cards.first()).toBeFocused();
-		await expect(page.getByRole("tab", { name: "Notifications (1)" })).not.toHaveClass(/notifications-pulse/);
+		await expect(page.getByRole("link", { name: "Notifications (1)" })).not.toHaveClass(/notifications-pulse/);
 		expect(posts).toBe(2);
 		await cards.first().getByRole("button", { name: "Archive notification" }).click();
 		await expect(page.getByRole("heading", { name: "No pending notifications" })).toBeFocused();
@@ -264,10 +265,10 @@ for (const width of [1280, 390]) {
 	}) => {
 		await page.setViewportSize({ width, height: 900 });
 		const state = await setupNotifications(page, [notificationFixture("1"), notificationFixture("2", "TASK-2")]);
-		const tab = page.getByRole("tab", { name: "Notifications (2)", exact: true });
-		await page.getByRole("tab", { name: "Backlog", exact: true }).press("End");
+		const tab = page.getByRole("link", { name: "Notifications (2)", exact: true });
+		await tab.press("Enter");
 		await expect(tab).toBeFocused();
-		await expect(page).toHaveURL("/backlog?view=notifications");
+		await expect(page).toHaveURL("/notifications");
 		await expect(page.getByRole("button", { name: "Create ticket", exact: true })).toHaveCount(0);
 		const cards = page.locator(".notification-card");
 		await expect(cards).toHaveCount(2);
@@ -276,7 +277,7 @@ for (const width of [1280, 390]) {
 		await cards.first().getByRole("button", { name: "Staging", exact: true }).click();
 		await cards.first().getByLabel("Access token").fill("private-value");
 		await expect(cards.first().getByLabel("Access token")).toHaveAttribute("type", "password");
-		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+		await page.goBack();
 		await tab.click();
 		await expect(cards.first().getByLabel("Target environment")).toHaveValue("Staging");
 		state.failAction = true;
@@ -295,13 +296,13 @@ for (const width of [1280, 390]) {
 		await expect(ticket).toBeVisible();
 		await expect(ticket.getByRole("tab", { name: "Chat", exact: true })).toHaveAttribute("aria-selected", "true");
 		expect(await ticket.evaluate((element) => element.matches(":modal"))).toBe(width < 1024);
-		await expect(page).toHaveURL(/view=notifications&ticket=TASK-2&tab=chat/);
+		await expect(page).toHaveURL(/notifications\?ticket=TASK-2&tab=chat/);
 		await page.goBack();
-		await expect(page).toHaveURL("/backlog?view=notifications");
+		await expect(page).toHaveURL("/notifications");
 		await expect(opener).toBeFocused();
 		state.items = [];
 		await expect(page.getByRole("heading", { name: "No pending notifications" })).toBeVisible();
-		await expect(page.getByRole("tab", { name: "Notifications (0)", exact: true })).toBeVisible();
+		await expect(page.getByRole("link", { name: "Notifications (0)", exact: true })).toBeVisible();
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 	});
 }
@@ -312,7 +313,7 @@ test("notifications show relative times while retaining the source timestamps", 
 		notificationFixture("hours"),
 		{ ...notificationFixture("minutes", "TASK-2"), at: "2026-11-03T03:17:00.000Z" },
 	]);
-	await page.getByRole("tab", { name: "Notifications (2)", exact: true }).click();
+	await page.getByRole("link", { name: "Notifications (2)", exact: true }).click();
 	const hours = page.locator('[data-notification="hours"] time');
 	await expect(hours).toHaveText("3 hours ago");
 	await expect(hours).toHaveAttribute("datetime", createdAt);
@@ -361,7 +362,7 @@ test("notifications approvals, plan feedback, plan approval and recovery use inl
 		const [removed] = state.items.splice(index, 1);
 		return route.fulfill({ json: removed!.workflow });
 	});
-	await page.getByRole("tab", { name: "Notifications (7)", exact: true }).click();
+	await page.getByRole("link", { name: "Notifications (7)", exact: true }).click();
 	await page.locator('[data-notification="command"]').getByRole("button", { name: "Allow once" }).click();
 	await expect(page.locator('[data-notification="command"]')).toHaveCount(0);
 	await page.locator('[data-notification="file"]').getByRole("button", { name: "Decline" }).click();
@@ -404,7 +405,7 @@ test("notifications identity arrivals pulse at unchanged count, errors retain sn
 	page,
 }) => {
 	const state = await setupNotifications(page, [notificationFixture("1")]);
-	const tab = page.getByRole("tab", { name: "Notifications (1)", exact: true });
+	const tab = page.getByRole("link", { name: "Notifications (1)", exact: true });
 	await expect(tab).not.toHaveClass(/notifications-pulse/);
 	await tab.click();
 	state.items = [notificationFixture("2", "TASK-2")];
@@ -422,7 +423,7 @@ test("notifications identity arrivals pulse at unchanged count, errors retain sn
 	await expect(tab).toHaveClass(/notifications-pulse/);
 	await expect(tab).toHaveCSS("animation-name", "none");
 	state.items = [];
-	await expect(page.getByRole("tab", { name: "Notifications (0)", exact: true })).toBeVisible();
+	await expect(page.getByRole("link", { name: "Notifications (0)", exact: true })).toBeVisible();
 });
 
 for (const width of [1280, 390]) {
@@ -431,7 +432,7 @@ for (const width of [1280, 390]) {
 	}) => {
 		await page.setViewportSize({ width, height: 900 });
 		await setup(page);
-		await page.getByRole("link", { name: "Backlog", exact: true }).click();
+		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 		await expect(page).toHaveURL(/tab=details/);
@@ -461,7 +462,7 @@ for (const width of [1280, 390]) {
 		await page.reload();
 		await expect(dialog.getByRole("tab", { name: "Cost", exact: true })).toHaveAttribute("aria-selected", "true");
 		await dialog.getByRole("button", { name: "Close ticket", exact: true }).click();
-		await expect(page).toHaveURL("/backlog");
+		await expect(page).toHaveURL(backlogPath);
 		await page.goBack();
 		await expect(page).toHaveURL(boardPath);
 		await expect(dialog).toHaveCount(0);
@@ -545,7 +546,7 @@ for (const width of [1280, 390]) {
 		const f = await setup(page);
 		f.epics.push({ id: "EPIC-1", projectId, title: "Milestone", description: "Epic scope", createdAt });
 		f.tickets()[0]!.epicId = "EPIC-1";
-		await page.getByRole("link", { name: "Backlog", exact: true }).click();
+		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		await page.getByRole("button", { name: "Create epic", exact: true }).click();
 		const creation = page.getByRole("dialog", { name: "Create epic", exact: true });
 		await creation.getByLabel("Title", { exact: true }).fill("Unsaved epic");
@@ -1194,7 +1195,7 @@ const dragToReady = async (page: Page, id = "TASK-1") => {
 	const dialog = page.getByRole("dialog", { name: id, exact: true });
 	await expect(dialog).toBeVisible();
 	await page.emulateMedia({ reducedMotion: "reduce" });
-	const backlog = new URL(page.url()).pathname === "/backlog";
+	const backlog = new URL(page.url()).pathname === backlogPath;
 	await dialog.getByRole("button", { name: "Close ticket" }).click();
 	await expect(dialog).toBeHidden();
 	if (backlog) await page.goto(boardPath);
@@ -1206,7 +1207,7 @@ const dragToReady = async (page: Page, id = "TASK-1") => {
 	await expect(ready.locator(".ticket-drop-placeholder")).toBeVisible();
 	await page.mouse.up();
 	await expect(ready.locator(`[data-ticket-id="${id}"]`)).toBeAttached();
-	if (backlog) await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	if (backlog) await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	await page.getByRole("button", { name: new RegExp(`^${id} `) }).click();
 };
 
@@ -1255,7 +1256,7 @@ for (const conversationPlan of [false, true]) {
 for (const view of ["Board", "Backlog"]) {
 	test(`return confirmation cancels, retries, and follows eligibility in ${view}`, async ({ page }) => {
 		const f = await setup(page, false, true);
-		if (view === "Backlog") await page.getByRole("link", { name: "Backlog", exact: true }).click();
+		if (view === "Backlog") await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const details = page.getByRole("dialog", { name: "TASK-1", exact: true });
 		const trigger = details.getByRole("button", { name: "Ticket actions", exact: true });
@@ -1464,7 +1465,7 @@ for (const status of ["backlog", "todo"] as const) {
 for (const view of ["board", "backlog"]) {
 	test(`unclaimed Ready confirms return in ${view} and restores editing`, async ({ page }) => {
 		const f = await setup(page);
-		if (view === "backlog") await page.getByRole("link", { name: "Backlog", exact: true }).click();
+		if (view === "backlog") await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 		await dragToReady(page);
@@ -1513,15 +1514,20 @@ test("Ready drag returns to Backlog and stale return refreshes pickup eligibilit
 	await expect(page.getByRole("button", { name: /^Edit title:/ })).toHaveCount(0);
 });
 
-test("Backlog tabs and ticket deep links preserve browser history", async ({ page }) => {
+test("Project Backlog and the global notification bell preserve browser history", async ({ page }) => {
 	await setup(page);
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
-	const backlog = page.getByRole("tab", { name: "Backlog", exact: true });
-	const notifications = page.getByRole("tab", { name: /^Notifications/ });
+	const projectTabs = page.getByRole("tablist", { name: "Project sections" });
+	const nav = page.getByRole("navigation", { name: "Forge" });
+	await expect(nav.getByRole("link", { name: "Backlog", exact: true })).toHaveCount(0);
+	const backlog = projectTabs.getByRole("tab", { name: "Backlog", exact: true });
+	const notifications = nav.getByRole("link", { name: /^Notifications/ });
+	await backlog.click();
 	await expect(backlog).toHaveAttribute("aria-selected", "true");
-	await backlog.press("End");
-	await expect(notifications).toBeFocused();
-	await expect(page).toHaveURL("/backlog?view=notifications");
+	await expect(page).toHaveURL(backlogPath);
+	await notifications.click();
+	await expect(page).toHaveURL("/notifications");
+	await expect(notifications).toHaveAttribute("aria-current", "page");
+	await page.goBack();
 	await backlog.click();
 	await expect(backlog).toBeFocused();
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
@@ -1529,25 +1535,26 @@ test("Backlog tabs and ticket deep links preserve browser history", async ({ pag
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await expect(dialog).toBeVisible();
 	await dialog.getByRole("button", { name: "Close ticket" }).click();
-	await expect(page).toHaveURL("/backlog");
-	await page.goBack();
-	await expect(notifications).toHaveAttribute("aria-selected", "true");
+	await expect(page).toHaveURL(backlogPath);
 	await page.goto("/tasks?view=unknown&ticket=TASK-2");
+	await expect(page).toHaveURL(`${backlogPath}?ticket=TASK-2&tab=details`);
 	await expect(backlog).toHaveAttribute("aria-selected", "true");
 	await expect(page.getByRole("dialog", { name: "TASK-2", exact: true })).toBeVisible();
 });
 
-test("Backlog actions share the Filters row when the tabs run out of room", async ({ page }) => {
+test("Backlog actions share the Filters row when the project heading needs its own row", async ({ page }) => {
 	await setup(page);
 	await page.emulateMedia({ reducedMotion: "reduce" });
-	await page.goto("/backlog?ticket=TASK-1");
-	const tab = page.getByRole("tab", { name: "Backlog", exact: true });
+	await page.goto(`${backlogPath}?ticket=TASK-1`);
+	const heading = page.getByRole("heading", { name: "Forge", exact: true });
 	const actions = page.getByRole("group", { name: "Backlog actions" });
 	const filters = page.getByRole("button", { name: "Filters", exact: true });
 	const createTicket = actions.getByRole("button", { name: "Create ticket", exact: true });
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await expect(actions).toBeVisible();
-	expect((await actions.boundingBox())!.y).toBeCloseTo((await tab.boundingBox())!.y, 0);
+	const actionBoxWide = (await actions.boundingBox())!;
+	const headingBox = (await heading.boundingBox())!;
+	expect(actionBoxWide.y + actionBoxWide.height / 2).toBeCloseTo(headingBox.y + headingBox.height / 2, 0);
 	for (const width of [1165, 390]) {
 		if (width === 390) await page.getByRole("button", { name: "Close ticket" }).click();
 		await page.setViewportSize({ width, height: 900 });
@@ -1586,7 +1593,7 @@ test("backlog sorts visible tickets and polling retains an open completed or arc
 	f.tickets().push({ ...f.tickets()[0]!, id: "TASK-3", status: "done" });
 	f.tickets().push({ ...f.tickets()[0]!, id: "TASK-4", status: "in-progress", needsAttention: true });
 	f.tickets().push({ ...f.tickets()[0]!, id: "TASK-5", status: "backlog", archivedAt: createdAt });
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	const table = page.getByRole("table");
 	await expect(page.getByRole("status").filter({ hasText: "3 visible tickets" })).toBeVisible();
 	await expect(table.getByRole("button")).toHaveText([/TASK-4$/, /TASK-1$/, /TASK-2$/]);
@@ -1634,7 +1641,7 @@ test("backlog and epic children sort shuffled sections and reorder on polling wi
 		];
 	});
 	f.tickets().splice(0, f.tickets().length, ...rows.reverse());
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	await expect(page.locator(".backlog-section h3")).toHaveText(["No epic", "EPIC-2 · Epic 2", "EPIC-10 · Epic 10"]);
 	const tables = page.locator(".backlog-section table");
 	const keys = (offset: number, numbers: number[]) => numbers.map((n) => `✓TASK-${offset + n}`);
@@ -1684,7 +1691,7 @@ for (const width of [1280, 375]) {
 			{ ...f.tickets()[0]!, id: "TASK-6", status: "todo", archivedAt: createdAt },
 			{ ...f.tickets()[0]!, id: "TASK-7", status: "in-progress", epicId: "EPIC-1", archivedAt: createdAt },
 		);
-		await page.getByRole("link", { name: "Backlog", exact: true }).click();
+		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		const count = page.getByRole("status");
 		await expect(count).toHaveText("2 visible tickets");
 		const trigger = page.getByRole("button", { name: "Filters", exact: true });
@@ -1741,7 +1748,7 @@ for (const width of [1280, 375]) {
 		await expect(popup).toBeHidden();
 		await page.goto(boardPath);
 		await expect(page.getByRole("button", { name: /TASK-4|TASK-5/ })).toHaveCount(0);
-		await page.getByRole("link", { name: "Backlog", exact: true }).click();
+		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		await expect(count).toHaveText("6 visible tickets");
 		await page.reload();
 		await expect(count).toHaveText("6 visible tickets");
@@ -1769,7 +1776,7 @@ for (const storage of ["malformed", "unavailable"] as const) {
 			}
 		}, storage);
 		await setup(page);
-		await page.getByRole("link", { name: "Backlog", exact: true }).click();
+		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		await page.getByRole("button", { name: "Filters", exact: true }).click();
 		const done = page.getByRole("checkbox", { name: "Show done", exact: true });
 		await expect(done).not.toBeChecked();
@@ -1795,7 +1802,7 @@ test("epic groups include empty and completed sections, preserve collapse throug
 	f.tickets()[0]!.epicId = "EPIC-1";
 	f.tickets().push({ ...f.tickets()[0]!, id: "TASK-3", status: "done", epicId: "EPIC-3" });
 	f.tickets().push({ ...f.tickets()[0]!, id: "TASK-4", status: "done", epicId: "EPIC-1" });
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	await expect(page.getByRole("table")).toHaveCount(4);
 	await expect(page.locator(".backlog-section-header")).toHaveText([
 		/No epic.*Create ticket/,
@@ -1821,7 +1828,7 @@ test("epic groups include empty and completed sections, preserve collapse throug
 	await page.goto(boardPath);
 	await expect(page.getByRole("button", { name: "TASK-1 Polled title", exact: true })).toBeVisible();
 	await expect(page.locator(".kanban-card").filter({ hasText: "EPIC-1" })).toHaveCount(0);
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	await expect(expand).toHaveAttribute("aria-expanded", "false");
 	await page.reload();
 	await expect(expand).toHaveAttribute("aria-expanded", "false");
@@ -1839,12 +1846,12 @@ test("epic details edit with retry, restore history, link Done children and pres
 	page,
 }) => {
 	const f = await setup(page);
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	await page.getByRole("button", { name: "Create epic", exact: true }).click();
 	let dialog = page.getByRole("dialog", { name: "Create epic", exact: true });
 	await dialog.getByLabel("Title", { exact: true }).fill("First milestone");
 	await dialog.getByLabel("Description", { exact: true }).fill("Epic scope");
-	await dialog.getByLabel("Project", { exact: true }).selectOption(projectId);
+	await expect(dialog.getByLabel("Project", { exact: true })).toHaveValue(projectId);
 	f.failSaves(true);
 	await dialog.getByRole("button", { name: "Create", exact: true }).click();
 	await expect(dialog.getByRole("alert")).toContainText("Epics are unavailable");
@@ -1861,7 +1868,7 @@ test("epic details edit with retry, restore history, link Done children and pres
 	f.failLists(false);
 	await dialog.getByRole("button", { name: "Refresh", exact: true }).click();
 	await expect(dialog.getByRole("alert")).toHaveCount(0);
-	await expect(page).toHaveURL("/backlog?epic=EPIC-1");
+	await expect(page).toHaveURL(`${backlogPath}?epic=EPIC-1`);
 	await dialog.getByRole("button", { name: "Edit title: First milestone", exact: true }).click();
 	await dialog.getByLabel("Title", { exact: true }).fill("Edited milestone");
 	await page.waitForTimeout(1200);
@@ -1924,7 +1931,7 @@ test("epic breadcrumb assigns, changes and removes a draft parent and links to t
 		})),
 	);
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	for (const [action, choice, epicId] of [
 		["Add epic", "EPIC-1 · Milestone 1", "EPIC-1"],
 		["Change epic", "EPIC-2 · Milestone 2", "EPIC-2"],
@@ -1960,7 +1967,7 @@ test("epic disclosure works without browser storage and section creation presele
 	});
 	const f = await setup(page);
 	f.epics.push({ id: "EPIC-1", projectId, title: "Milestone", description: "", createdAt });
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	const header = page.locator(".backlog-section-header").filter({ hasText: "EPIC-1" });
 	await header.getByRole("button", { name: "Collapse EPIC-1", exact: true }).click();
 	await expect(header.getByRole("button", { name: "Expand EPIC-1", exact: true })).toHaveAttribute(
@@ -1979,7 +1986,9 @@ test("epic disclosure works without browser storage and section creation presele
 		.getByRole("region", { name: "No epic", exact: true })
 		.getByRole("button", { name: "Create ticket", exact: true });
 	await createUnassigned.click();
-	await expect(dialog.getByRole("combobox", { name: "Epic", exact: true })).toBeDisabled();
+	const epic = dialog.getByRole("combobox", { name: "Epic", exact: true });
+	await expect(epic).toBeEnabled();
+	await expect(epic).toHaveText("No epic");
 	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(createUnassigned).toBeFocused();
 });
@@ -2002,12 +2011,12 @@ for (const width of [1280, 390]) {
 				createdAt,
 			})),
 		);
-		await page.getByRole("link", { name: "Backlog", exact: true }).click();
+		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		await page.getByRole("button", { name: "Create ticket", exact: true }).first().click();
 		const dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
 		const epic = dialog.getByRole("combobox", { name: "Epic", exact: true });
 		const list = dialog.getByRole("listbox", { name: "Epic", exact: true });
-		await dialog.getByLabel("Project", { exact: true }).selectOption(projectId);
+		await expect(dialog.getByLabel("Project", { exact: true })).toHaveValue(projectId);
 		await expect(epic).toHaveText("No epic");
 		await expect(epic.locator("svg")).toHaveCount(0);
 		await epic.press("Enter");
@@ -2161,7 +2170,7 @@ test("inline ticket title saves independently and supports keyboard save and but
 
 test("backlog creation and scope saves retain failed drafts and share changes with Board", async ({ page }) => {
 	const f = await setup(page);
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	const create = page
 		.getByRole("group", { name: "Backlog actions" })
 		.getByRole("button", { name: "Create ticket", exact: true });
@@ -2169,7 +2178,7 @@ test("backlog creation and scope saves retain failed drafts and share changes wi
 	let dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
 	await dialog.getByLabel("Title", { exact: true }).fill("  New task  ");
 	await dialog.getByLabel("Description", { exact: true }).fill("Plain text <script>scope</script>");
-	await dialog.getByLabel("Project", { exact: true }).selectOption(projectId);
+	await expect(dialog.getByLabel("Project", { exact: true })).toHaveValue(projectId);
 	f.failSaves(true);
 	await dialog.getByRole("button", { name: "Create", exact: true }).click();
 	await expect(dialog.getByRole("alert")).toBeVisible();
@@ -2218,7 +2227,7 @@ test("backlog creation and scope saves retain failed drafts and share changes wi
 	await dragToReady(page, "TASK-3");
 	await expect(dialog.getByRole("button", { name: /^Edit title:/ })).toHaveCount(0);
 	await dialog.getByRole("button", { name: "Close ticket" }).click();
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	await expect(page.getByRole("row").filter({ hasText: "Updated task" })).toContainText("Ready for development");
 });
 
@@ -2227,11 +2236,11 @@ test("switching views shares tickets and the single pending list request", async
 	await expect(page.locator(".ticket-card")).toHaveCount(2);
 	f.blockReads();
 	await expect.poll(f.held).toBe(1);
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	await expect(page.getByRole("table").locator("tbody tr:has(td)")).toHaveCount(2);
 	await page.goBack();
 	await expect(page.locator(".ticket-card")).toHaveCount(2);
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	expect(f.held()).toBe(1);
 	f.releaseReads();
 	await expect(page.getByRole("status")).toHaveText("2 visible tickets");
@@ -2239,7 +2248,7 @@ test("switching views shares tickets and the single pending list request", async
 
 test("backlog recovers from list errors on the next successful poll", async ({ page }) => {
 	const f = await setup(page);
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	await expect(page.getByRole("table").locator("tbody tr:has(td)")).toHaveCount(2);
 	await expect(page.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
 	f.failLists(true);
@@ -2283,7 +2292,7 @@ for (const width of [320, 390, 600, 601, 1280]) {
 			{ ...base, id: "TASK-5", epicId: "EPIC-2", status: "done" },
 			{ ...base, id: "TASK-6", epicId: "EPIC-3", status: "done" },
 		);
-		await page.getByRole("link", { name: "Backlog", exact: true }).click();
+		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		await page.emulateMedia({ reducedMotion: "reduce" });
 		const assertRows = async (table: Locator) => {
 			await expect(table.locator(".backlog-title-text")).toHaveCount(4);
@@ -2389,7 +2398,7 @@ for (const width of [1280, 390]) {
 		await page.setViewportSize({ width, height: 844 });
 		const f = await setup(page, true);
 		f.tickets()[0]!.title = "Long ticket title ".repeat(6);
-		await page.getByRole("link", { name: "Backlog", exact: true }).click();
+		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		await expect(page.getByRole("table").locator("tbody tr:has(td)")).toHaveCount(60);
 		await expect(page.getByRole("alert")).toHaveCount(0);
 		const scroll = page.getByRole("region", { name: "Visible tickets" });
@@ -2405,24 +2414,31 @@ for (const width of [1280, 390]) {
 }
 
 for (const width of [1280, 390]) {
-	test(`tickets belong to one project and project boards filter at ${width}px`, async ({ page }) => {
+	test(`project backlog and board scope work items and creation at ${width}px`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 844 });
 		const fixture = await setup(page);
-		await page.getByRole("link", { name: "Backlog", exact: true }).click();
+		const otherProject = "123e4567-e89b-42d3-a456-426614174001";
+		fixture.epics.push(
+			{ id: "EPIC-1", projectId, title: "First project epic", description: "", createdAt },
+			{ id: "EPIC-2", projectId: otherProject, title: "Other project epic", description: "", createdAt },
+		);
+		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+		await expect(page.getByRole("heading", { name: "EPIC-1 · First project epic" })).toBeVisible();
+		await expect(page.getByRole("heading", { name: "EPIC-2 · Other project epic" })).toHaveCount(0);
+		await page.getByRole("link", { name: "Projects", exact: true }).click();
+		await page.getByRole("link", { name: "Open Reference repo", exact: true }).click();
+		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+		await expect(page.getByRole("heading", { name: "EPIC-2 · Other project epic" })).toBeVisible();
+		await expect(page.getByRole("button", { name: "TASK-1 First task", exact: true })).toHaveCount(0);
 		await page
 			.getByRole("group", { name: "Backlog actions" })
 			.getByRole("button", { name: "Create ticket" })
 			.click();
 		const dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
 		const project = dialog.getByLabel("Project", { exact: true });
-		await expect(project).toHaveValue("");
+		await expect(project).toHaveValue(otherProject);
+		await expect(project).toBeDisabled();
 		await dialog.getByLabel("Title", { exact: true }).fill("Other project's task");
-		const otherProject = "123e4567-e89b-42d3-a456-426614174001";
-		fixture.epics.push(
-			{ id: "EPIC-1", projectId, title: "First project epic", description: "", createdAt },
-			{ id: "EPIC-2", projectId: otherProject, title: "Other project epic", description: "", createdAt },
-		);
-		await project.selectOption(otherProject);
 		await chooseDropdown(dialog.getByRole("combobox", { name: "Epic", exact: true }), "EPIC-2");
 		await dialog.getByRole("button", { name: "Create", exact: true }).click();
 		await expect(dialog).toBeHidden();
@@ -2455,7 +2471,8 @@ test("Back protects creation drafts and discarded forms restore empty through Fo
 	await setup(page);
 	await page.getByRole("link", { name: "Projects", exact: true }).click();
 	await expect(page.getByRole("heading", { name: /^Projects/ })).toBeVisible();
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	await page.getByRole("link", { name: "Open Forge", exact: true }).click();
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	await page.getByRole("group", { name: "Backlog actions" }).getByRole("button", { name: "Create ticket" }).click();
 	const dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
 	await dialog.getByLabel("Title", { exact: true }).fill("Keep this board draft");
@@ -2465,7 +2482,7 @@ test("Back protects creation drafts and discarded forms restore empty through Fo
 	await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue("Keep this board draft");
 	await page.goBack();
 	await guard.getByRole("button", { name: "Discard changes" }).click();
-	await expect(page).toHaveURL("/backlog");
+	await expect(page).toHaveURL(backlogPath);
 	await expect(dialog).toHaveCount(0);
 	await page.goForward();
 	await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue("");
@@ -3963,9 +3980,9 @@ for (const width of [390, 690, 820, 1023, 1024, 1280]) {
 					route.fulfill({ json: [notificationFixture("spacing")] }),
 				);
 			}
-			const destination = view === "board" ? boardPath : view === "agents" ? "/agents" : "/backlog";
+			const destination = view === "board" ? boardPath : view === "backlog" ? backlogPath : `/${view}`;
 			const query = new URLSearchParams({ ticket: "TASK-1", tab: "details" });
-			if (view === "notifications" || view === "agents") query.set("view", view);
+			if (view === "agents") query.set("view", view);
 			await page.goto(`${destination}?${query}`);
 			const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
 			await expect(ticket).toBeVisible();
@@ -3985,7 +4002,9 @@ for (const width of [390, 690, 820, 1023, 1024, 1280]) {
 				expect(rect.y).toBe(header.y + header.height);
 				expect(rect.x).toBe(width - 580);
 				expect(await ticket.evaluate((element) => element.matches(":modal"))).toBe(false);
-				const tasks = (await page.locator(view === "board" ? ".project-view" : ".tasks-view").boundingBox())!;
+				const tasks = (await page
+					.locator(view === "notifications" ? ".tasks-view" : ".project-view")
+					.boundingBox())!;
 				expect(tasks.x + tasks.width).toBeLessThanOrEqual(rect.x);
 				const contentSelector = {
 					board: undefined,
@@ -4149,6 +4168,8 @@ test("docked tickets leave board scrolling and keyboard navigation usable, with 
 	const boardTab = page.getByRole("tab", { name: "Board", exact: true });
 	await boardTab.focus();
 	await page.keyboard.press("Tab");
+	await expect(page.getByRole("tab", { name: "Backlog", exact: true })).toBeFocused();
+	await page.keyboard.press("Tab");
 	await expect(page.getByRole("button", { name: "Board settings", exact: true })).toBeFocused();
 	await ticket.getByRole("combobox", { name: "Add epic", exact: true }).click();
 	await page.keyboard.press("Escape");
@@ -4279,7 +4300,8 @@ test("Agents deep links preserve section and history beside the ticket", async (
 	await page.goto("/agents?view=agents&ticket=TASK-1&tab=details");
 	const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await expect(ticket).toBeVisible();
-	await expect(page.locator(".provider-metrics-grid").first()).toBeVisible();
+	await expect(page.locator(".task-agent-catalog")).toBeVisible();
+	await expect(page.locator(".provider-metrics-grid")).toHaveCount(0);
 	await expect(ticket).toHaveClass(/ticket-centred/);
 	await ticket.getByRole("tab", { name: "Chat", exact: true }).click();
 	await page.reload();

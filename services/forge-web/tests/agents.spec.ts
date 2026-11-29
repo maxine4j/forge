@@ -178,15 +178,27 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await page.goto("/agents");
 	const tabs = page.getByRole("tablist", { name: "Agent views" }).getByRole("tab");
 	await expect(tabs).toHaveText(["Model providers", "Agents", "Costs"]);
+	const providerCard = page.locator(".provider-metrics-card").filter({ hasText: "Local" });
+	await providerCard.getByRole("button", { name: "Edit Local", exact: true }).click();
+	const editor = page.getByRole("dialog", { name: "Model provider" });
+	await expect(editor.getByLabel("Name", { exact: true })).toHaveValue("Local");
+	await editor.getByRole("button", { name: "Close", exact: true }).click();
 	await tabs.getByText("Agents", { exact: true }).click();
+	await expect(page.getByRole("region", { name: "Model providers" })).toHaveCount(0);
 	await expect(page).toHaveURL("/agents?view=agents");
-	const health = page.getByRole("region", { name: "Model providers" });
 	const agents = page.getByRole("region", { name: "Agents", exact: true });
-	await expect(health.getByRole("heading", { name: "Model providers", level: 2 })).toBeVisible();
 	const agentsHeading = agents.getByRole("heading", { name: "Agents", level: 2, exact: true });
 	const createAgent = agents.getByRole("button", { name: "Create agent", exact: true });
-	await expect(agentsHeading).toBeVisible();
-	await expect(createAgent).toBeVisible();
+	for (const width of [1280, 820, 390]) {
+		await page.setViewportSize({ width, height: 900 });
+		const button = (await createAgent.boundingBox())!;
+		const heading = (await agentsHeading.boundingBox())!;
+		expect(button.x).toBeGreaterThan(heading.x);
+		expect(button.y + button.height / 2).toBeCloseTo(heading.y + heading.height / 2, 0);
+	}
+	await tabs.getByText("Model providers", { exact: true }).click();
+	const health = page.getByRole("region", { name: "Model providers" });
+	await expect(health.getByRole("heading", { name: "Model providers", level: 2 })).toBeVisible();
 	await expect(health.getByRole("button", { name: "Refresh metrics" })).toHaveCount(0);
 	const cloudCard = health
 		.getByRole("article")
@@ -263,10 +275,6 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 			expect(top).toBeCloseTo(usageRows.at(index - (index % columns))!, 0);
 		}
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-		const button = (await createAgent.boundingBox())!;
-		const heading = (await agentsHeading.boundingBox())!;
-		expect(button.x).toBeGreaterThan(heading.x);
-		expect(button.y + button.height / 2).toBeCloseTo(heading.y + heading.height / 2, 0);
 		const bar = (await capacity.boundingBox())!;
 		const caption = (await cloudCard.getByText("Running 2 / 1", { exact: true }).boundingBox())!;
 		const header = (await cloudCard.locator(".provider-metrics-heading").boundingBox())!;
@@ -293,6 +301,7 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await page.reload();
 	await expect(cloudCard.getByText("Healthy", { exact: true })).toBeVisible();
 	await expect(cloudCard.getByText("Input: 1.3m (80% cached)", { exact: true })).toBeVisible();
+	await tabs.getByText("Agents", { exact: true }).click();
 	await expect(page.getByRole("tab", { name: "Agents", exact: true })).toHaveAttribute("aria-selected", "true");
 	await createAgent.click();
 	await page.getByLabel("Name", { exact: true }).fill("Reviewer");
@@ -458,7 +467,7 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	const key = (await active.locator(".ticket-key").boundingBox())!;
 	expect(key.x + key.width).toBeLessThan(indicators.x);
 	await expect(page.getByRole("button", { name: "TASK-3 Unassigned" }).locator(".agent-avatar")).toHaveCount(0);
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	await expect(
 		page.getByRole("row").filter({ hasText: "TASK-1" }).getByRole("img", { name: "Reviewer updated" }),
 	).toHaveAttribute("data-colour", "Mint");

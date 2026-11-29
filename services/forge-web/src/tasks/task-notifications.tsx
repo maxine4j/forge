@@ -112,7 +112,7 @@ const NotificationCard = ({
 							<>
 								<a
 									className='ticket-epic-link'
-									href={`/backlog?view=notifications&epic=${item.epic.id}`}
+									href={`/notifications?epic=${item.epic.id}`}
 									aria-label={`${item.epic.id} ${item.epic.title}`}
 									title={item.epic.title}
 									onClick={(event) => {
@@ -129,7 +129,7 @@ const NotificationCard = ({
 						)}
 						<a
 							className='notification-ticket-link'
-							href={`/backlog?view=notifications&ticket=${item.ticket.id}&tab=chat`}
+							href={`/notifications?ticket=${item.ticket.id}&tab=chat`}
 							onClick={(event) => {
 								event.preventDefault();
 								open(item.ticket);
@@ -269,6 +269,7 @@ export const TaskNotifications = ({
 					};
 			}}
 		>
+			<h1>Notifications</h1>
 			{loading && <p role='status'>Loading notifications…</p>}
 			{error && (
 				<p role='alert'>

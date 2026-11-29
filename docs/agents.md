@@ -605,4 +605,4 @@ Forge reads the completed turn's marked final answer. If Codex supplies no marke
 
 # Agent usage overview
 
-The Agents overview joins provider usage from the existing Costs API for the last seven days. Cached input tokens are included in input tokens; incomplete token records are flagged. See [provider overview](foundation.md#provider-overview) and [ticket scheduler metrics](tickets.md#agent-scheduler-metrics).
+The Model providers tab shows provider usage from the Costs API for the last seven days. Input totals include cached tokens, and the cards flag incomplete records. See [provider overview](foundation.md#provider-overview) and [ticket scheduler metrics](tickets.md#agent-scheduler-metrics).

@@ -147,6 +147,6 @@ test("request retries count once each and toasts survive application route chang
 		.getByRole("dialog", { name: "Unsaved changes" })
 		.getByRole("button", { name: "Discard changes" })
 		.click();
-	await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	await page.getByRole("link", { name: /^Notifications/ }).click();
 	await expect(page.getByRole("alert")).toHaveText(`2x ${message}`);
 });

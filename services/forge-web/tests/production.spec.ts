@@ -282,7 +282,7 @@ test("integrated production bundle styles editor/terminal on desktop/mobile and 
 
 		const mobile = await page.context().newCDPSession(page);
 		await mobile.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 30, bottom: 24 } });
-		await page.getByRole("link", { name: "Backlog", exact: true }).click();
+		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		expect((await page.getByRole("link", { name: "Forge home" }).boundingBox())!.y).toBeGreaterThanOrEqual(30);
 		const tasks = (await page.getByRole("main").boundingBox())!;
 		expect(tasks.y + tasks.height).toBeLessThanOrEqual(844 - 24);

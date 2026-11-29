@@ -159,10 +159,19 @@ for (const width of [1280, 820, 390]) {
 					padding: style.padding,
 				};
 			});
-		await page.goto("/backlog");
-		const tasks = await metrics("Backlog views");
-		await page.getByRole("tab", { name: "Backlog", exact: true }).press("End");
-		await expect(page.getByRole("tab", { name: /^Notifications/ })).toBeFocused();
+		await page.goto(`/projects/${projectId}/backlog`);
+		const tasks = await metrics("Project sections");
+		const nav = page.getByRole("navigation", { name: "Forge" });
+		const rightInset = await nav.evaluate((element) => {
+			const header = element.parentElement!;
+			return (
+				header.getBoundingClientRect().right
+				- element.getBoundingClientRect().right
+				- Number.parseFloat(getComputedStyle(header).paddingRight)
+			);
+		});
+		expect(rightInset).toBeCloseTo(0, 0);
+		await expect(nav.getByRole("link", { name: /^Notifications/ })).toBeVisible();
 		await page.screenshot({ path: `../../artifacts/forge/tasks-toolbar-${width}.png` });
 		await page.goto(`/projects/${projectId}/code`);
 		await expect(page.getByRole("combobox", { name: "Branch" })).toBeVisible();

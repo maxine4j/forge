@@ -14,6 +14,7 @@ import { useLocation, useNavigate } from "react-router";
 import { ResourcePoller } from "../api/resource-poller.ts";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { directModalParent, nextModal, useModalNavigation, useDialogDismissal } from "../navigation/controller.tsx";
+import { isTicketWorkspace, projectBacklogPath, resolveRoute } from "../navigation/routes.ts";
 import { useErrorState, useFailureToast, ToastVisibility } from "../toasts/toasts.tsx";
 import { TicketDetails, type TicketReadingState } from "./ticket-details.tsx";
 import { ticketLabels as labels } from "./ticket-labels.ts";
@@ -185,10 +186,11 @@ const useController = (api: IWorkspaceApi) => {
 const TicketContext = createContext<ReturnType<typeof useController> | null>(null);
 export const TicketProvider = ({ api, children }: { api: IWorkspaceApi; children: ReactNode }) => {
 	const location = useLocation();
+	const route = resolveRoute(location.pathname);
 	const visible =
-		location.pathname === "/backlog"
-		|| location.pathname.endsWith("/board")
-		|| !!new URLSearchParams(location.search).get("ticket");
+		isTicketWorkspace(route)
+		|| route.page === "legacy-backlog"
+		|| new URLSearchParams(location.search).has("ticket");
 	return (
 		<ToastVisibility value={visible}>
 			<TicketStateProvider api={api}>{children}</TicketStateProvider>
@@ -229,8 +231,9 @@ export const TicketHost = () => {
 	const navigation = useModalNavigation();
 	const initializing = useRef(false);
 	const presentation = useTicketPresentation();
+	const legacy = resolveRoute(location.pathname).page === "legacy-backlog";
 	useEffect(() => {
-		if (!linkedId || navigation.modal || initializing.current) return;
+		if (legacy || !linkedId || navigation.modal || initializing.current) return;
 		const base = directModalParent(location);
 		if (!base) return;
 		initializing.current = true;
@@ -239,17 +242,20 @@ export const TicketHost = () => {
 			await navigate(location.pathname + location.search + location.hash, { state: nextModal(base, "ticket") });
 			initializing.current = false;
 		})();
-	}, [linkedId, navigation.modal, location, navigate]);
+	}, [legacy, linkedId, navigation.modal, location, navigate]);
 	const close = () => navigation.dismissOwner("ticket");
 	const openEpic = (id: string) => {
 		const next = new URLSearchParams(location.search);
 		next.delete("ticket");
 		next.delete("tab");
-		if (location.pathname !== "/backlog") next.delete("view");
+		next.delete("view");
 		next.set("epic", id);
-		navigation.open("epic", `/backlog?${next}${location.hash}`);
+		const projectId = epics.find((epic) => epic.id === id)?.projectId ?? selectedTicket?.projectId;
+		const path =
+			location.pathname === "/notifications" || !projectId ? "/notifications" : projectBacklogPath(projectId);
+		navigation.open("epic", `${path}?${next}${location.hash}`);
 	};
-	if (!linkedId || !navigation.modal) return null;
+	if (legacy || !linkedId || !navigation.modal) return null;
 	return selectedTicket ? (
 		<TicketDetails
 			key={selectedTicket.id}

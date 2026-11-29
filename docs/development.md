@@ -127,14 +127,15 @@ and ticket planning conversations. Open TASK-14 in Chat to exercise the composer
 inference overlay and a seven-file [change summary](agents.md#following-chat-activity).
 Board settings includes two
 sample running containers with resource statistics.
-Tasks → Agents shows quota-limited OpenAI and three sample MacBooks behind the
+Agents → Model providers shows quota-limited OpenAI and three sample MacBooks behind the
 Ollama relay. The workers are busy, idle, and offline, with varied capabilities,
 reservations, and recent usage. See [scheduler metrics](tickets.md#agent-scheduler-metrics).
 Commit history opens shareable commit pages with parent navigation, structured
 replacement hunks, renamed files, mode changes and binary placeholders. Preview
 fixtures support unified/split rendering and whitespace filtering. Commit browser
 coverage captures desktop/mobile screenshots under `artifacts/forge-browser/`.
-Both sample projects can be opened. File navigation and client-side editor drafts
+Both sample projects can be opened. Each has a Backlog, and the top navigation bell
+opens the shared notification feed. File navigation and client-side editor drafts
 work; all API mutations return 405 and no terminal session or
 WebSocket execution is provided. Unknown API paths, identities, branches and
 files return JSON 404 responses. Fixtures are not persisted. Normal Vite mode

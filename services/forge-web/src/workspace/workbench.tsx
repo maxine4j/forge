@@ -124,6 +124,7 @@ export const Workbench = ({
 						["Code", "code"],
 						["Pipelines", "pipelines"],
 						["Board", "board"],
+						["Backlog", "backlog"],
 					] as const
 				).map(([name, section]) => (
 					<SectionTab
@@ -139,7 +140,7 @@ export const Workbench = ({
 						to={
 							name === "Code"
 								? codeFiles
-								: section === "board" && tab === "Board"
+								: (section === "board" || section === "backlog") && tab === name
 									? url
 									: `/projects/${project.id}/${section}`
 						}
@@ -176,7 +177,10 @@ export const Workbench = ({
 				{tab === "Pipelines" && <Pipelines key={project.id} projectId={project.id} api={api} />}
 			</section>
 			<section id='panel-Board' role='tabpanel' aria-labelledby='tab-Board' hidden={tab !== "Board"}>
-				{tab === "Board" && route.page === "project" && <Tasks api={api} project={project} />}
+				{tab === "Board" && route.page === "project" && <Tasks api={api} project={project} view='board' />}
+			</section>
+			<section id='panel-Backlog' role='tabpanel' aria-labelledby='tab-Backlog' hidden={tab !== "Backlog"}>
+				{tab === "Backlog" && route.page === "project" && <Tasks api={api} project={project} view='backlog' />}
 			</section>
 		</section>
 	);

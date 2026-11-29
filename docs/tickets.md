@@ -49,11 +49,10 @@ estimates are not displayed. Worktree cleanup preserves measurements. See
 
 ## Pending notifications
 
-Tasks has Board, Backlog, **🔔 Notifications (N)** and [Agents](#named-agents) tabs. The notification view
-is `/backlog?view=notifications`; ticket and epic modal links preserve that parent
-through reload and Back/Forward. Arrow keys wrap across all three tabs; Home and
-End select the first and last. The count stays visible at zero and uses orange
-emphasis when positive. New identities pulse for two seconds after the initial
+The bell in the global navigation opens `/notifications`. Ticket and epic
+links in the feed preserve that parent through reload and Back/Forward. The bell
+announces the count and shows an orange badge when positive.
+New identities pulse for two seconds after the initial
 successful snapshot; unchanged polling and removals do not pulse. Reduced motion
 disables animation.
 
@@ -88,7 +87,9 @@ and [metadata persistence](architecture.md#notification-metadata).
 
 ## Task navigation
 
-Tasks retains `view=backlog|notifications|agents` and `epic=EPIC-n` links. Every page accepts
+Legacy Tasks and Backlog links redirect to the corresponding view. Saved ticket
+and epic links from the old Backlog resolve through their project where available.
+Every page accepts
 `ticket=TASK-n` and `tab=details|chat|history|cost`, including repository sections.
 Ticket details render descriptions and plans as Markdown, initially showing ten source lines
 with independent link-style Show more and Show less controls for longer text. Editing a description
@@ -120,7 +121,7 @@ all ticket selections and sections to return to the original parent. Unsaved
 scope/title edits and busy actions also guard ticket switching.
 See [browser and gesture verification](development.md#android-back-verification).
 
-At viewport widths of at least 1024px, Backlog and project boards allocate a fixed 580px
+At viewport widths of at least 1024px, project backlogs, boards and Notifications allocate a fixed 580px
 right column below the usable global header. The board shrinks in place as the panel first slides in from the right
 (without animation under reduced motion). Selecting another ticket keeps the open panel in place.
 Its non-modal dialog has no backdrop
@@ -178,10 +179,9 @@ Retry and reconciliation controls remain available after expiry; saved failure
 snapshots announce once on display or change. Historical ticket events remain in
 History. Native confirmation dialogs host the same notification viewport.
 
-Backlog at `/backlog` shows tickets and epics across projects and includes
-[Notifications](#pending-notifications). Each project has a Board at
-`/projects/:projectId/board` that displays only that project's tickets.
-Both views preserve `?ticket=:id` for selection, reload and history. The reusable
+Each project has a Backlog at `/projects/:projectId/backlog` for its tickets and epics,
+and a Board at `/projects/:projectId/board` for its tickets. Creation from either
+view uses the current project. Both views preserve `?ticket=:id` for selection, reload and history. The reusable
 [Agents](#named-agents) catalog lives under the global Agents page.
 Board and Backlog actions sit beside the tabs when space allows. At narrower widths,
 Board shows a `+` for Create ticket and Backlog groups Filters, Create epic and
@@ -559,7 +559,7 @@ sorting contract as Backlog regardless of its filters. The status
 shows Done when complete, In progress when any child is In progress or Done
 and work remains, Ready for development when any remaining child is Ready
 and work has yet to start, and Backlog otherwise. The URL
-`/backlog?epic=EPIC-n` restores it on reload and Back/Forward. Ticket
+`/projects/:projectId/backlog?epic=EPIC-n` restores it on reload and Back/Forward. Ticket
 creation offers an optional Epic selector. In ticket details, the header shows a
 linked breadcrumb for an assigned epic. Backlog drafts can add, change or remove
 their parent there and save it immediately. Create ticket in an epic header or its details
@@ -729,7 +729,7 @@ without repositories, and zero-usage tickets remain queryable. Invalid IDs retur
 400 and missing tickets return 404.
 
 Costs links to `/agents?view=costs&ticket=:ticketId`, opening over Costs. Backlog
-links use `/backlog?ticket=:ticketId`. The details surface loads the
+links use `/projects/:projectId/backlog?ticket=:ticketId`. The details surface loads the
 ticket by ID independently of the active board, including archived tickets.
 Closing returns to the original page URL; reload and Back/Forward restore selection.
 Missing tickets show errors. Archived panels retain
@@ -817,4 +817,4 @@ With adequate headroom, Forge asks once for a report-only clarification on the s
 
 # Agent scheduler metrics
 
-The Agents view shows queued ticket phases per Agent and running and reserved ticket capacity per provider. The owner-only `GET /api/tickets/agent-metrics` returns sparse aggregate UUID/count rows with `Cache-Control: no-store`. It reads persisted ticket workflows, excludes standalone chats, and does not dispatch or probe providers. See [provider configuration](foundation.md) and [agent usage](agents.md).
+The Agents tab shows queued ticket phases per Agent. The Model providers tab shows running and reserved ticket capacity per provider. The owner-only `GET /api/tickets/agent-metrics` returns sparse aggregate UUID/count rows with `Cache-Control: no-store`. It reads persisted ticket workflows, excludes standalone chats, and does not dispatch or probe providers. See [provider configuration](foundation.md#provider-overview) and [agent usage](agents.md#agent-usage-overview).

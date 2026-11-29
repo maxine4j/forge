@@ -20,7 +20,6 @@ import {
 	useDialogDismissal,
 } from "../navigation/controller.tsx";
 import { InterfaceIcon } from "../navigation/interface-icon.tsx";
-import { SectionTabs, SectionTab } from "../section-tabs.tsx";
 import { useErrorState, useFailureToast } from "../toasts/toasts.tsx";
 import { ToolbarButton } from "../toolbar-button.tsx";
 import { backlogFiltersKey, readBacklogFilters, type BacklogFilters } from "./backlog-filters.ts";
@@ -149,7 +148,14 @@ const TicketEditor = ({
 	);
 };
 
-export const Tasks = ({ api, project }: { api: IWorkspaceApi; project?: Project }) => {
+export const Tasks = ({
+	api,
+	view,
+	project,
+}: { api: IWorkspaceApi } & (
+	| { view: "notifications"; project?: never }
+	| { view: "board" | "backlog"; project: Project }
+)) => {
 	const projectId = project?.id;
 	const location = useLocation();
 	const [search] = useSearchParams();
@@ -222,7 +228,7 @@ export const Tasks = ({ api, project }: { api: IWorkspaceApi; project?: Project 
 	const {
 		tickets,
 		setTickets,
-		epics,
+		epics: allEpics,
 		setEpics,
 		loading,
 		setLoading,
@@ -235,14 +241,13 @@ export const Tasks = ({ api, project }: { api: IWorkspaceApi; project?: Project 
 		notifications,
 		notificationError,
 		notificationsLoaded,
-		pulse,
-		setPulse,
 		load,
 		mutate,
 		move,
 	} = useTickets();
 	const showSettings = navigation.modal?.owner === "board-settings";
-	const board = useBoardSettings(api, !!projectId);
+	const board = useBoardSettings(api, view === "board");
+	const epics = projectId ? allEpics.filter((epic) => epic.projectId === projectId) : allEpics;
 	const closeTicket = () => navigation.dismiss();
 	useFailureToast(
 		epicLink && !creatingEpic && !loading && !error && !epics.some((epic) => epic.id === epicLink)
@@ -251,12 +256,10 @@ export const Tasks = ({ api, project }: { api: IWorkspaceApi; project?: Project 
 		epicLink ?? undefined,
 	);
 
-	const views = ["backlog", "notifications"] as const;
-	const view = projectId ? "board" : search.get("view") === "notifications" ? "notifications" : "backlog";
-	const panels = projectId ? (["board"] as const) : views;
+	const projectTickets = tickets.filter((ticket) => ticket.projectId === projectId);
 	const backlogTickets =
 		view === "backlog"
-			? tickets.filter((ticket) =>
+			? projectTickets.filter((ticket) =>
 					ticket.archivedAt ? filters.showArchived : filters.showDone || ticket.status !== "done",
 				)
 			: [];
@@ -273,7 +276,12 @@ export const Tasks = ({ api, project }: { api: IWorkspaceApi; project?: Project 
 		wasOpen.current = false;
 		const target = opener.current;
 		if (target?.isConnected && !target.matches(":disabled")) target.focus();
-		else document.getElementById(projectId ? "tab-Board" : `tasks-tab-${view}`)?.focus();
+		else
+			document
+				.getElementById(
+					view === "notifications" ? "global-notifications" : view === "board" ? "tab-Board" : "tab-Backlog",
+				)
+				?.focus();
 	}, [linkedId, creating, epicLink, creatingEpic, busy, view, projectId]);
 	const rememberFocus = () => {
 		opener.current = document.activeElement as HTMLElement;
@@ -304,171 +312,116 @@ export const Tasks = ({ api, project }: { api: IWorkspaceApi; project?: Project 
 		setError("");
 		load();
 	};
-	const selectView = (name: string, focus = false) => {
-		const next = new URLSearchParams(search);
-		if (name === "notifications") next.set("view", name);
-		else next.delete("view");
-		if (name !== view) navigation.select(`${location.pathname}${next.size ? `?${next}` : ""}`);
-		if (focus) document.getElementById(`tasks-tab-${name}`)?.focus();
-	};
 	return (
 		<div className='tasks'>
-			<div className={`tasks-toolbar tasks-toolbar-${view}`}>
-				{project && <h1 className='project-board-heading'>{project.name}</h1>}
-				{!projectId && (
-					<SectionTabs aria-label='Backlog views' className='tasks-tabs'>
-						{views.map((name, index) => (
-							<SectionTab
-								key={name}
-								className={
-									name === "notifications"
-										? `notifications-tab ${notifications.length ? "has-notifications" : ""} ${pulse ? `notifications-pulse ${pulse % 2 ? "" : "notifications-pulse-repeat"}` : ""}`
-										: undefined
-								}
-								onAnimationEnd={() => setPulse(0)}
-								id={`tasks-tab-${name}`}
-								panel={`tasks-panel-${name}`}
-								icon={<InterfaceIcon name={name} />}
-								selected={view === name}
-								tabIndex={view === name ? 0 : -1}
-								onClick={() => selectView(name)}
-								onKeyDown={(event) => {
-									const next = {
-										ArrowLeft: (index + views.length - 1) % views.length,
-										ArrowRight: (index + 1) % views.length,
-										Home: 0,
-										End: views.length - 1,
-									}[event.key];
-									if (next === undefined) return;
-									event.preventDefault();
-									selectView(views[next]!, true);
-								}}
-							>
-								{name === "backlog"
-									? "Backlog"
-									: `Notifications (${notificationsLoaded ? notifications.length : "…"})`}
-							</SectionTab>
-						))}
-					</SectionTabs>
-				)}
-				<div
-					className='task-board-actions'
-					hidden={view === "notifications"}
-					role='group'
-					aria-label={view === "board" ? "Board actions" : "Backlog actions"}
-				>
-					{view === "board" ? (
+			{project && (
+				<div className={`tasks-toolbar tasks-toolbar-${view}`}>
+					<h1 className='project-board-heading'>{project.name}</h1>
+					<div
+						className='task-board-actions'
+						role='group'
+						aria-label={view === "board" ? "Board actions" : "Backlog actions"}
+					>
+						{view === "board" ? (
+							<>
+								<ToolbarButton
+									type='button'
+									className='board-icon-button'
+									aria-label='Board settings'
+									title='Board settings'
+									disabled={dragging}
+									onClick={() => navigation.open("board-settings")}
+								>
+									<InterfaceIcon name='settings' />
+								</ToolbarButton>
+								<ToolbarButton
+									type='button'
+									className='board-icon-button'
+									aria-label={board.dispatchLabel}
+									title={board.dispatchLabel}
+									disabled={!board.settings || board.busy || dragging}
+									onClick={() => void board.toggleDispatch()}
+								>
+									<InterfaceIcon name={board.settings?.dispatch === "running" ? "pause" : "play"} />
+								</ToolbarButton>
+							</>
+						) : null}
+						<ToolbarButton
+							type='button'
+							disabled={actionsBusy}
+							onClick={() => {
+								rememberFocus();
+								navigation.open("create-epic");
+							}}
+						>
+							Create epic
+						</ToolbarButton>
+						<ToolbarButton
+							type='button'
+							className='primary task-create-button'
+							aria-label='Create ticket'
+							title='Create ticket'
+							disabled={actionsBusy}
+							onClick={create}
+						>
+							<span className='task-create-label'>Create ticket</span>
+							<span className='task-create-plus' aria-hidden='true'>
+								+
+							</span>
+						</ToolbarButton>
+					</div>
+					{view === "backlog" && (
 						<>
-							<ToolbarButton
-								type='button'
-								className='board-icon-button'
-								aria-label='Board settings'
-								title='Board settings'
-								disabled={dragging}
-								onClick={() => navigation.open("board-settings")}
-							>
-								<InterfaceIcon name='settings' />
-							</ToolbarButton>
-							<ToolbarButton
-								type='button'
-								className='board-icon-button'
-								aria-label={board.dispatchLabel}
-								title={board.dispatchLabel}
-								disabled={!board.settings || board.busy || dragging}
-								onClick={() => void board.toggleDispatch()}
-							>
-								<InterfaceIcon name={board.settings?.dispatch === "running" ? "pause" : "play"} />
-							</ToolbarButton>
+							<p className='backlog-count' role='status'>
+								{loading ? "Loading tickets…" : `${backlogTickets.length} visible tickets`}
+								{notice && ` · ${notice}`}
+							</p>
+							<BacklogFilterControl filters={filters} changeFilter={changeFilter} />
 						</>
-					) : null}
-					<ToolbarButton
-						type='button'
-						disabled={actionsBusy}
-						onClick={() => {
-							rememberFocus();
-							navigation.open("create-epic");
-						}}
-					>
-						Create epic
-					</ToolbarButton>
-					<ToolbarButton
-						type='button'
-						className='primary task-create-button'
-						aria-label='Create ticket'
-						title='Create ticket'
-						disabled={actionsBusy}
-						onClick={create}
-					>
-						<span className='task-create-label'>Create ticket</span>
-						<span className='task-create-plus' aria-hidden='true'>
-							+
-						</span>
-					</ToolbarButton>
+					)}
 				</div>
-				{view === "backlog" && (
-					<>
-						<p className='backlog-count' role='status'>
-							{loading ? "Loading tickets…" : `${backlogTickets.length} visible tickets`}
-							{notice && ` · ${notice}`}
-						</p>
-						<BacklogFilterControl filters={filters} changeFilter={changeFilter} />
-					</>
+			)}
+			<div id={`tasks-panel-${view}`} className='tasks-panel' tabIndex={0}>
+				{view === "notifications" ? (
+					<TaskNotifications
+						items={notifications}
+						api={api}
+						drafts={drafts}
+						loading={!notificationsLoaded && !notificationError}
+						error={notificationError || error}
+						refresh={load}
+						open={open}
+						openEpic={openEpic}
+					/>
+				) : view === "board" ? (
+					<TaskBoard
+						selectedId={linkedId}
+						tickets={projectTickets.filter((ticket) => !ticket.archivedAt)}
+						busy={busy}
+						loading={loading}
+						error={error || board.error}
+						notice={board.notice || notice}
+						open={open}
+						move={move}
+						onDragChange={setDragging}
+						reportError={setError}
+					/>
+				) : (
+					<TaskBacklog
+						epics={epics}
+						collapsed={collapsed}
+						toggleEpic={toggleEpic}
+						openEpic={openEpic}
+						createInEpic={createInEpic}
+						createUnassigned={create}
+						tickets={backlogTickets}
+						busy={busy}
+						loading={loading}
+						error={error}
+						open={open}
+					/>
 				)}
 			</div>
-			{panels.map((name) => (
-				<div
-					key={name}
-					id={`tasks-panel-${name}`}
-					role={projectId ? undefined : "tabpanel"}
-					aria-labelledby={projectId ? undefined : `tasks-tab-${name}`}
-					hidden={view !== name}
-					className='tasks-panel'
-					tabIndex={0}
-				>
-					{view === name
-						&& (name === "notifications" ? (
-							<TaskNotifications
-								items={notifications}
-								api={api}
-								drafts={drafts}
-								loading={!notificationsLoaded && !notificationError}
-								error={notificationError || error}
-								refresh={load}
-								open={open}
-								openEpic={openEpic}
-							/>
-						) : name === "board" ? (
-							<TaskBoard
-								selectedId={linkedId}
-								tickets={tickets.filter(
-									(ticket) => ticket.projectId === projectId && !ticket.archivedAt,
-								)}
-								busy={busy}
-								loading={loading}
-								error={error || board.error}
-								notice={board.notice || notice}
-								open={open}
-								move={move}
-								onDragChange={setDragging}
-								reportError={setError}
-							/>
-						) : (
-							<TaskBacklog
-								epics={epics}
-								collapsed={collapsed}
-								toggleEpic={toggleEpic}
-								openEpic={openEpic}
-								createInEpic={createInEpic}
-								createUnassigned={create}
-								tickets={backlogTickets}
-								busy={busy}
-								loading={loading}
-								error={error}
-								open={open}
-							/>
-						))}
-				</div>
-			))}
 			{showSettings && <BoardSettingsDialog api={api} board={board} close={navigation.dismiss} />}
 			{creating && (
 				<TicketEditor

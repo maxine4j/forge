@@ -9,7 +9,7 @@ const paths = {
 	board: "M3 4h18v16H3zM9 4v16m6-16v16",
 	backlog: "M3 4h18v16H3zM3 9h18M3 14h18M8 9v11",
 	code: "m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16",
-	agents: "M4 4h16v12H9l-5 4zM8 8h8m-8 4h5",
+	agents: "M12 3v4m-2-4h4M7 7h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3ZM2 12v4m20-4v4M9 12h.01m6 0h.01m-5 5h4",
 	pipelines: "M3 3h6v6H3zM15 15h6v6h-6zM6 9v9h9m-3-3 3 3-3 3",
 	terminals: "M3 4h18v16H3zM7 8l4 4-4 4m6 0h4",
 	play: "M8 5v14l11-7z",

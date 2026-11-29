@@ -244,7 +244,7 @@ that would discard uncommitted code is guarded.
 
 Projects opens the project list, also Forge's home page. Create project opens the
 [creation and import dialog](foundation.md#repositories-and-imports). Ready cards
-link to `/projects/:projectId/code`. Projects offer Code, Pipelines and Board.
+link to `/projects/:projectId/code`. Projects offer Code, Pipelines, Board and Backlog.
 Code is the default section and provides the link to Terminals. Pipelines provides
 [local workflows](git-and-ci.md#manual-local-pipelines).
 Tab navigation stays usable on narrow screens without widening the page.
@@ -275,9 +275,10 @@ independent content, the chat composer stays visible, and only the conversation
 log scrolls within the chat view. Planning history remains readable after starting
 the fresh implementation conversation.
 
-React Router uses the browser History API for project Code, Pipelines, Board and
+React Router uses the browser History API for project Code, Pipelines, Board, Backlog and
 Terminals under `/projects/:projectId`. The [Agents catalog](tickets.md#named-agents)
-is at `/agents?view=agents`. Backlog ticket selection uses `/backlog?ticket=:id`.
+is at `/agents?view=agents`. [Backlog ticket selection](tickets.md#task-navigation)
+uses `/projects/:projectId/backlog?ticket=:id`.
 Code selection uses URL query parameters: `branch` is the exact Git branch name, `path` is the
 directory, `file` is the repository-relative active file, and `view=history` opens
 branch commit history. Query values are URL encoded, including slashes in branch
