@@ -1,11 +1,17 @@
 import type { PipelineRun } from "@forge/contracts/pipelines";
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { chooseDropdown, expectDropdownValue } from "./dropdown-helpers.ts";
 
 const projectId = "123e4567-e89b-42d3-a456-426614174000";
 const createdAt = "2026-11-12T00:00:00.000Z";
+async function openRunDialog(page: Page): Promise<Locator> {
+	await page.getByRole("button", { name: "Run", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "Run pipeline" });
+	await expect(dialog).toBeVisible();
+	return dialog;
+}
 async function setup(page: Page) {
 	let run: PipelineRun | undefined;
 	let reads = 0;
@@ -137,10 +143,41 @@ async function setup(page: Page) {
 		},
 	};
 }
+test("starts runs from a dialog and keeps the graph on a shareable run page", async ({ page }) => {
+	await setup(page);
+	await page.goto(`/projects/${projectId}/pipelines`);
+	await expect(page.getByRole("combobox", { name: "Branch" })).toHaveCount(0);
+	await expect(page.getByRole("region", { name: "Pipeline graph" })).toHaveCount(0);
+	await page.getByRole("button", { name: "Run", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "Run pipeline" });
+	await expect(dialog.getByRole("combobox", { name: "Branch" })).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(dialog).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Run", exact: true })).toBeFocused();
+	await page.getByRole("button", { name: "Run", exact: true }).click();
+	await dialog.getByRole("button", { name: "Run", exact: true }).click();
+	await expect(page).toHaveURL(/\/pipelines\/runs\/[a-f0-9-]+$/u);
+	const runUrl = page.url();
+	await expect(page.getByRole("region", { name: "Pipeline graph" })).toBeVisible();
+	await page.reload();
+	await expect(page.getByRole("region", { name: "Pipeline graph" })).toBeVisible();
+	await page.getByRole("link", { name: "All runs" }).click();
+	await expect(page.getByRole("region", { name: "Pipeline graph" })).toHaveCount(0);
+	await page.getByRole("link", { name: "CI", exact: true }).click();
+	await expect(page).toHaveURL(runUrl);
+	await expect(page.getByRole("region", { name: "Pipeline graph" })).toBeVisible();
+	await page.goBack();
+	await expect(page.getByRole("link", { name: "CI", exact: true })).toBeVisible();
+	await page.goto(runUrl.replace("/projects/forge/", `/projects/${projectId}/`));
+	await expect(page).toHaveURL(runUrl);
+	await expect(page.getByRole("region", { name: "Pipeline graph" })).toBeVisible();
+});
+
 test("opens a build from the dependency graph and switches builds from the flat list", async ({ page }) => {
 	const state = await setup(page);
 	await page.goto(`/projects/${projectId}/pipelines`);
-	await page.getByRole("button", { name: "Run", exact: true }).click();
+	const dialog = await openRunDialog(page);
+	await dialog.getByRole("button", { name: "Run", exact: true }).click();
 	state.complete(true);
 	const graph = page.getByRole("region", { name: "Pipeline graph" });
 	await expect(graph.getByRole("button", { name: /Package.*skipped/u })).toBeVisible();
@@ -159,6 +196,7 @@ test("branch-dependent workflows, default events, submission, live states, histo
 }) => {
 	const state = await setup(page);
 	await page.goto(`/projects/${projectId}/pipelines`);
+	const dialog = await openRunDialog(page);
 	await expectDropdownValue(page.getByRole("combobox", { name: "Event", exact: true }), "workflow_dispatch");
 	await chooseDropdown(page.getByRole("combobox", { name: "Pipeline", exact: true }), ".github/workflows/review.yml");
 	await expectDropdownValue(page.getByRole("combobox", { name: "Event", exact: true }), "pull_request");
@@ -167,7 +205,7 @@ test("branch-dependent workflows, default events, submission, live states, histo
 	await chooseDropdown(page.getByRole("combobox", { name: "Branch", exact: true }), "feature");
 	await expectDropdownValue(page.getByRole("combobox", { name: "Event", exact: true }), "push");
 	await chooseDropdown(page.getByRole("combobox", { name: "Event", exact: true }), "pull_request");
-	await page.getByRole("button", { name: "Run", exact: true }).click();
+	await dialog.getByRole("button", { name: "Run", exact: true }).click();
 	await page
 		.getByRole("region", { name: "Pipeline graph" })
 		.getByRole("button", { name: /Tests.*running/u })
@@ -191,22 +229,24 @@ test("branch-dependent workflows, default events, submission, live states, histo
 test("empty, invalid and unavailable Docker states", async ({ page }) => {
 	const state = await setup(page);
 	await page.goto(`/projects/${projectId}/pipelines`);
+	const dialog = await openRunDialog(page);
 	await chooseDropdown(page.getByRole("combobox", { name: "Branch", exact: true }), "empty");
 	await expect(page.getByText("No workflows found", { exact: false })).toBeVisible();
 	await chooseDropdown(page.getByRole("combobox", { name: "Branch", exact: true }), "invalid");
 	await expect(page.getByText("Unsupported runner")).toBeVisible();
-	await expect(page.getByRole("button", { name: "Run", exact: true })).toBeDisabled();
+	await expect(dialog.getByRole("button", { name: "Run", exact: true })).toBeDisabled();
 	await chooseDropdown(page.getByRole("combobox", { name: "Branch", exact: true }), "main");
-	await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+	await expect(dialog.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
 	state.fail();
-	await page.getByRole("button", { name: "Run", exact: true }).click();
+	await dialog.getByRole("button", { name: "Run", exact: true }).click();
 	await expect(page.getByRole("alert")).toContainText("Docker is unavailable");
 });
 
 test("a newer history selection cancels an older failed read without a toast", async ({ page }) => {
 	const state = await setup(page);
 	await page.goto(`/projects/${projectId}/pipelines`);
-	await page.getByRole("button", { name: "Run", exact: true }).click();
+	const dialog = await openRunDialog(page);
+	await dialog.getByRole("button", { name: "Run", exact: true }).click();
 	await expect(page.getByRole("region", { name: "Selected pipeline run" })).toBeVisible();
 	state.complete();
 	await expect(page.getByRole("region", { name: "Selected pipeline run" })).toContainText("succeeded", {
@@ -222,9 +262,12 @@ test("a newer history selection cancels an older failed read without a toast", a
 	const cancelled = page.waitForEvent("requestfailed", {
 		predicate: (request) => request.url().includes("/pipeline-runs/"),
 	});
-	const history = page.getByRole("button", { name: /CI · main/ });
+	const back = page.getByRole("link", { name: "All runs" });
+	await back.click();
+	const history = page.getByRole("link", { name: "CI", exact: true });
 	await history.click();
 	await expect.poll(() => reads).toBe(1);
+	await back.click();
 	const loaded = page.waitForResponse(
 		(response) => response.url().includes("/pipeline-runs/") && response.status() === 200,
 	);

@@ -378,7 +378,7 @@ export class MockApi implements IMockApi {
 			};
 			const projectRoot = `/api/projects/${project.id}`;
 			const workflowPath = ".github/workflows/ci.yml";
-			const completed = { startedAt: date, finishedAt: date };
+			const completed = { startedAt: date, finishedAt: "2026-11-02T00:08:27.000Z" };
 			const builds: Omit<PipelineRun["jobs"][number], keyof typeof completed | "steps">[] = [
 				{ id: "lint", name: "Lint", needs: [], matrix: {}, state: "succeeded" },
 				{ id: "test", name: "Tests", needs: ["lint"], matrix: { node: 22 }, state: "succeeded" },
@@ -410,40 +410,72 @@ export class MockApi implements IMockApi {
 					})),
 				})),
 			};
-			const { jobs, ...summary } = pipeline;
-			const runRoute = `${projectRoot}/pipeline-runs/${pipeline.id}`;
+			const earlier: PipelineRun = {
+				...pipeline,
+				id: project.id.replace(/0$/u, "9"),
+				workflowName: "Package verification",
+				workflowPath: ".github/workflows/package.yml",
+				branch: "feature/navigation",
+				commit: baseSha,
+				event: "workflow_dispatch",
+				state: "succeeded",
+				createdAt: "2026-11-01T21:04:00.000Z",
+				startedAt: "2026-11-01T21:04:02.000Z",
+				finishedAt: "2026-11-01T21:07:18.000Z",
+				jobs: pipeline.jobs.map((job) => ({
+					...job,
+					state: "succeeded",
+					steps: job.steps.map((step) => ({ ...step, state: "succeeded" })),
+				})),
+			};
+			const runs = [pipeline, earlier];
 			this.routes.set(`${projectRoot}/pipelines`, (url) => {
 				if (!this.validBranch(url)) return undefined;
 				return {
 					commit: url.searchParams.get("branch") === "main" ? head : baseSha,
-					workflows: [{ path: workflowPath, name: pipeline.workflowName, events: ["push"], messages: [] }],
+					workflows: runs.map((run) => ({
+						path: run.workflowPath,
+						name: run.workflowName,
+						events: ["push", "workflow_dispatch"],
+						messages: [],
+					})),
 				};
 			});
 			this.routes.set(`${projectRoot}/pipeline-runs`, (url) => ({
-				runs: Number(url.searchParams.get("offset")) > 0 ? [] : [summary],
+				runs:
+					Number(url.searchParams.get("offset")) > 0
+						? []
+						: runs.map(({ jobs: _jobs, ...summary }) => summary),
 				hasMore: false,
 			}));
-			this.routes.set(runRoute, () => pipeline);
-			jobs.forEach((job, index) => {
-				this.routes.set(`${runRoute}/builds/${index}/logs`, () => ({
-					available: true,
-					truncated: false,
-					lines:
-						job.state === "skipped"
-							? []
-							: [
-									{ stepId: "0", phase: "Main", text: "Checked out source at " + head.slice(0, 7) },
-									{
-										stepId: "1",
-										phase: "Main",
-										text:
-											job.state === "failed"
-												? "FAIL repository navigation\nExpected 3 entries, received 2."
-												: `${job.name} completed successfully.`,
-									},
-								],
-				}));
-			});
+			for (const run of runs) {
+				const runRoute = `${projectRoot}/pipeline-runs/${run.id}`;
+				this.routes.set(runRoute, () => run);
+				run.jobs.forEach((job, index) => {
+					this.routes.set(`${runRoute}/builds/${index}/logs`, () => ({
+						available: true,
+						truncated: false,
+						lines:
+							job.state === "skipped"
+								? []
+								: [
+										{
+											stepId: "0",
+											phase: "Main",
+											text: "Checked out source at " + run.commit.slice(0, 7),
+										},
+										{
+											stepId: "1",
+											phase: "Main",
+											text:
+												job.state === "failed"
+													? "FAIL repository navigation\nExpected 3 entries, received 2."
+													: `${job.name} completed successfully.`,
+										},
+									],
+					}));
+				});
+			}
 			const agent = {
 				id: project.id.replace(/0$/, "5"),
 				projectId: project.id,

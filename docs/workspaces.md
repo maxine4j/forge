@@ -493,8 +493,10 @@ behavior is verified separately in Linux integration and the real image smoke.
 ## Pipelines
 
 The project Pipelines tab runs committed workflows from disposable clones, separate
-from editor and ticket worktrees. Branch/pipeline/event dropdowns and a Run button
-sit above recent run history. Selected runs show the immutable commit and a graph
+from editor and ticket worktrees. Recent run history lists statuses, branches,
+events, commits and timings. The Run button opens the branch, pipeline and event
+selectors in a dialog. Selecting or starting a run opens
+`/projects/:projectId/pipelines/runs/:runId`, which shows the immutable commit and a graph
 with dependencies and statuses for each build, including matrix variants. Open a
 build to see its ordered steps and expandable logs alongside a flat build list
 in dependency order. Logs are available after the run finishes. Active runs poll

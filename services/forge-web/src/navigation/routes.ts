@@ -29,6 +29,15 @@ export const resolveRoute = (pathname: string): ForgeRoute => {
 	if (matchPath("/projects", pathname)) return { page: "projects" };
 	if (matchPath("/config", pathname)) return { page: "config" };
 	if (matchPath("/agents", pathname)) return { page: "agents" };
+	const pipeline = matchPath("/projects/:projectKey/pipelines/runs/:runId", pathname)?.params;
+	if (pipeline?.projectKey && pipeline.runId && projectIdSchema.safeParse(pipeline.runId).success) {
+		return {
+			page: "project",
+			projectKey: pipeline.projectKey,
+			section: "pipelines",
+			pipelineRunId: pipeline.runId,
+		};
+	}
 	const match = matchPath("/projects/:projectKey/:section", pathname);
 	const { projectKey, section } = match?.params ?? {};
 	if (
@@ -45,6 +54,9 @@ export const resolveRoute = (pathname: string): ForgeRoute => {
 
 export const projectPath = (projectKey: string, section: ProjectSection): string =>
 	`/projects/${projectKey}/${section}`;
+
+export const pipelineRunPath = (projectKey: string, runId: string): string =>
+	`${projectPath(projectKey, "pipelines")}/runs/${runId}`;
 
 export const isTicketWorkspace = (route: ForgeRoute) =>
 	route.page === "notifications"

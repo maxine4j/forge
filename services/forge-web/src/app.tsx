@@ -20,6 +20,7 @@ import { InterfaceIcon } from "./navigation/interface-icon.tsx";
 import {
 	indexProjectRoutes,
 	isTicketWorkspace,
+	pipelineRunPath,
 	projectPath,
 	redirectRoute,
 	resolveRoute,
@@ -219,7 +220,11 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 	const projectRoute = route.page === "project" ? projectRoutes.get(route.projectKey) : undefined;
 	const redirect =
 		route.page === "project" && projectRoute && route.projectKey !== projectRoute.slug
-			? projectPath(projectRoute.slug, route.section) + location.search + location.hash
+			? (route.pipelineRunId
+					? pipelineRunPath(projectRoute.slug, route.pipelineRunId)
+					: projectPath(projectRoute.slug, route.section))
+				+ location.search
+				+ location.hash
 			: legacyRedirect;
 	const selected = global ? retained : projectRoute?.project.status === "ready" ? projectRoute.project : undefined;
 	const navigationProject =

@@ -171,7 +171,7 @@ test("dark project tabs hide infrastructure and keep model account setup in Agen
 	for (const name of ["Pipelines"]) {
 		await page.getByRole("tab", { name, exact: true }).click();
 		await expect(page.getByRole("tab", { name, exact: true })).toHaveAttribute("aria-selected", "true");
-		await expect(page.getByRole("tabpanel", { name, exact: true })).toContainText("No workflows found");
+		await expect(page.getByRole("tabpanel", { name, exact: true })).toContainText("No pipeline runs yet");
 	}
 	await page.getByRole("tab", { name: "Code", exact: true }).click();
 	await page.getByRole("tab", { name: "Terminals", exact: true }).click();

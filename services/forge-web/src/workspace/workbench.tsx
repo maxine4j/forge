@@ -8,7 +8,7 @@ import { projectPath, resolveRoute } from "../navigation/routes.ts";
 import { Pipelines } from "../pipelines/pipelines.tsx";
 import { SectionTabs, SectionTab } from "../section-tabs.tsx";
 import { Tasks } from "../tasks/tasks.tsx";
-import { useErrorState } from "../toasts/toasts.tsx";
+import { ToastVisibility, useErrorState } from "../toasts/toasts.tsx";
 import { RepositoryBrowser } from "./repository-browser.tsx";
 import { WorkspaceTerminal } from "./terminal.tsx";
 
@@ -155,21 +155,25 @@ export const Workbench = ({
 			</SectionTabs>
 			<section id='panel-Code' role='tabpanel' aria-labelledby='tab-Code' hidden={tab !== "Code"}>
 				<div>
-					<RepositoryBrowser
-						projectId={project.id}
-						codePath={codePath}
-						repositoryName={project.name}
-						upstreamSyncAvailable={project.upstreamSyncAvailable === true}
-						api={api}
-						dirtyChange={dirtyChange}
-					/>
+					<ToastVisibility value={tab === "Code" && projectActive}>
+						<RepositoryBrowser
+							projectId={project.id}
+							codePath={codePath}
+							repositoryName={project.name}
+							upstreamSyncAvailable={project.upstreamSyncAvailable === true}
+							api={api}
+							dirtyChange={dirtyChange}
+						/>
+					</ToastVisibility>
 				</div>
 			</section>
 			<section id='panel-Terminals' role='tabpanel' aria-labelledby='tab-Terminals' hidden={tab !== "Terminals"}>
 				{navigation.opened.includes("terminals") && <ProjectTerminal projectId={project.id} api={api} />}
 			</section>
 			<section id='panel-Pipelines' role='tabpanel' aria-labelledby='tab-Pipelines' hidden={tab !== "Pipelines"}>
-				{tab === "Pipelines" && <Pipelines key={project.id} projectId={project.id} api={api} />}
+				{tab === "Pipelines" && projectActive && (
+					<Pipelines projectId={project.id} projectSlug={projectSlug} runId={route.pipelineRunId} api={api} />
+				)}
 			</section>
 			<section id='panel-Board' role='tabpanel' aria-labelledby='tab-Board' hidden={tab !== "Board"}>
 				{tab === "Board" && projectActive && <Tasks api={api} project={project} view='board' />}

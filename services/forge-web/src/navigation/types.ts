@@ -5,7 +5,7 @@ export type ProjectRouteIndex = ReadonlyMap<string, { project: Project; slug: st
 
 export type ForgeRoute =
 	| { page: "projects" | "legacy-backlog" | "notifications" | "config" | "agents" | "not-found" }
-	| { page: "project"; projectKey: string; section: ProjectSection };
+	| { page: "project"; projectKey: string; section: ProjectSection; pipelineRunId?: string };
 
 export type ModalOwner =
 	| "ticket"
