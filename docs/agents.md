@@ -472,7 +472,9 @@ of at most 24 hours. The page also shows a ticket phase breakdown and
 [per-ticket estimates](tickets.md#ticket-cost)
 for every board ticket, including archived tickets, tickets with no repository
 references and tickets without usage in the selected range. Ticket rows open
-details on Costs and show no single-repository label. Ticket usage is aggregated
+details on Costs and show no single-repository label. The table initially shows
+15 tickets in the selected sort order and loads 15 more at a time. Changing the
+sort resets the visible count. Ticket usage is aggregated
 by ticket ID, independently of a turn's execution repository. See
 [board ownership and execution context](tickets.md#agentic-ticket-board).
 The OpenAI and Ollama cards compare token counts and AUD estimates for the selected

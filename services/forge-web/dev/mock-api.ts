@@ -506,6 +506,17 @@ export class MockApi implements IMockApi {
 					archivedAt: date,
 				},
 			];
+			tickets.push(
+				...Array.from({ length: 2 }, (_, index): Ticket => ({
+					id: `TASK-${15 + index + (project.id === projects.at(0)!.id ? 0 : 2)}`,
+					repositoryIds: [project.id],
+					title: `Archived preview task ${index + 1}`,
+					description: "Completed preview task.",
+					status: "done",
+					createdAt: date,
+					archivedAt: date,
+				})),
+			);
 			boardTickets.push(...tickets);
 			const usage = previewUsage(8);
 			const daily = Array.from({ length: 30 }, (_, index) => ({

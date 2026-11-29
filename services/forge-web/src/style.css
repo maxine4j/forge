@@ -2998,6 +2998,15 @@ small {
 	gap: 8px;
 	margin-left: auto;
 }
+.cost-load-more {
+	margin-top: 12px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: #58a6ff;
+	text-decoration: underline;
+	cursor: pointer;
+}
 .cost-card {
 	min-width: 0;
 	padding: 16px;
