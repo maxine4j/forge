@@ -264,17 +264,14 @@ try {
 	const agent = JSON.parse(agentResponse.body);
 	assert.equal(agent.models[0].providerId, provider.id);
 	assert.equal(agent.retired, false);
+	const projectGit = (...args) =>
+		docker("exec", name, "git", "--git-dir", `/data/repositories/${project.id}.git`, ...args);
+	// New repositories start empty. Seed main before creating the review worktree.
+	const emptyTree = projectGit("hash-object", "-t", "tree", "-w", "/dev/null");
+	const initialCommit = projectGit("commit-tree", emptyTree, "-m", "Initial smoke commit");
+	projectGit("update-ref", "refs/heads/main", initialCommit);
 	assert.equal(
-		docker(
-			"exec",
-			name,
-			"git",
-			"--git-dir",
-			`/data/repositories/${project.id}.git`,
-			"log",
-			"-1",
-			"--format=%an|%ae|%cn|%ce",
-		),
+		projectGit("log", "-1", "--format=%an|%ae|%cn|%ce"),
 		`${settings.gitName}|${settings.gitEmail}|${settings.gitName}|${settings.gitEmail}`,
 	);
 	assert.equal(request(`/api/projects/${project.id}/agents`, { headers }).status, 404);
