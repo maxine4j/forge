@@ -91,7 +91,7 @@ test("terminal automatically creates, fits, reconnects, replaces lost shells and
 	});
 	await page.goto("/projects");
 	await page.getByRole("link", { name: "Open Project" }).click();
-	await page.getByRole("link", { name: "Terminals", exact: true }).click();
+	await page.getByRole("tab", { name: "Terminals", exact: true }).click();
 	await expect.poll(() => creates).toBe(1);
 	await expect(page.getByRole("region", { name: "Terminal", exact: true }).getByRole("button")).toHaveCount(0);
 	await expect(page.locator(".xterm")).toBeVisible();
@@ -134,7 +134,7 @@ test("terminal automatically creates, fits, reconnects, replaces lost shells and
 	status = "lost";
 	session = current();
 	await page.getByRole("link", { name: "Open Project" }).click();
-	await page.getByRole("link", { name: "Terminals", exact: true }).click();
+	await page.getByRole("tab", { name: "Terminals", exact: true }).click();
 	await expect.poll(() => creates).toBe(3);
 	await expect.poll(() => attaches).toBe(4);
 	await expect(page.getByText("Connected", { exact: true })).toBeVisible();

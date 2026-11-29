@@ -183,7 +183,7 @@ for (const device of ["phone", "tablet"] as const) {
 		await ctrl.tap();
 		await page.getByRole("tab", { name: "Code", exact: true }).click();
 		await expect(toolbar).toHaveCount(0);
-		await page.getByRole("link", { name: "Terminals", exact: true }).click();
+		await page.getByRole("tab", { name: "Terminals", exact: true }).click();
 		await expect(page.getByRole("region", { name: "Terminal", exact: true })).toBeVisible();
 		await textarea.focus();
 		await expect(textarea).toBeFocused();

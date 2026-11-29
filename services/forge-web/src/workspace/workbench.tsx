@@ -1,6 +1,6 @@
 import { workspaceSchema, workspacesSchema, type Project, type Workspace } from "@forge/contracts";
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
-import { Link, useLocation } from "react-router";
+import { useLocation } from "react-router";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { InterfaceIcon } from "../navigation/interface-icon.tsx";
@@ -125,6 +125,7 @@ export const Workbench = ({
 				{(
 					[
 						["Code", "code"],
+						["Terminals", "terminals"],
 						["Pipelines", "pipelines"],
 						["Board", "board"],
 						["Backlog", "backlog"],
@@ -133,7 +134,7 @@ export const Workbench = ({
 					<SectionTab
 						key={name}
 						id={`tab-${name}`}
-						selected={tab === name || (name === "Code" && tab === "Terminals")}
+						selected={tab === name}
 						onClick={(event: MouseEvent<HTMLAnchorElement>) => {
 							if (event.currentTarget.getAttribute("href") === location.pathname + location.search)
 								event.preventDefault();
@@ -152,21 +153,8 @@ export const Workbench = ({
 					</SectionTab>
 				))}
 			</SectionTabs>
-			<section
-				id='panel-Code'
-				role='tabpanel'
-				aria-labelledby='tab-Code'
-				hidden={tab !== "Code" && tab !== "Terminals"}
-			>
-				{(tab === "Code" || tab === "Terminals") && projectActive && (
-					<Link to={tab === "Code" ? projectPath(projectSlug, "terminals") : codeFiles}>
-						{tab === "Code" ? "Terminals" : "Repository files"}
-					</Link>
-				)}
-				<div hidden={tab !== "Terminals"}>
-					{navigation.opened.includes("terminals") && <ProjectTerminal projectId={project.id} api={api} />}
-				</div>
-				<div hidden={tab === "Terminals"}>
+			<section id='panel-Code' role='tabpanel' aria-labelledby='tab-Code' hidden={tab !== "Code"}>
+				<div>
 					<RepositoryBrowser
 						projectId={project.id}
 						codePath={codePath}
@@ -176,6 +164,9 @@ export const Workbench = ({
 						dirtyChange={dirtyChange}
 					/>
 				</div>
+			</section>
+			<section id='panel-Terminals' role='tabpanel' aria-labelledby='tab-Terminals' hidden={tab !== "Terminals"}>
+				{navigation.opened.includes("terminals") && <ProjectTerminal projectId={project.id} api={api} />}
 			</section>
 			<section id='panel-Pipelines' role='tabpanel' aria-labelledby='tab-Pipelines' hidden={tab !== "Pipelines"}>
 				{tab === "Pipelines" && <Pipelines key={project.id} projectId={project.id} api={api} />}

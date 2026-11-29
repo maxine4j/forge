@@ -2150,6 +2150,14 @@ main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden])) {
 	flex: 1;
 	min-height: 0;
 }
+.shell-constrained .workbench {
+	width: 100%;
+	max-width: 1440px;
+	margin-inline: auto;
+}
+.project-tabs {
+	width: 100%;
+}
 @media (max-width: 700px) {
 	main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden])) {
 		padding: 8px;

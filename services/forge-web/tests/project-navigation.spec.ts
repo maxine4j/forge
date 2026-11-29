@@ -150,7 +150,8 @@ test("dark project tabs hide infrastructure and keep model account setup in Agen
 		await expect(page.getByRole("tabpanel", { name, exact: true })).toContainText("No workflows found");
 	}
 	await page.getByRole("tab", { name: "Code", exact: true }).click();
-	await page.getByRole("link", { name: "Terminals", exact: true }).click();
+	await page.getByRole("tab", { name: "Terminals", exact: true }).click();
+	await expect(page.getByRole("tabpanel", { name: "Terminals", exact: true })).toBeVisible();
 	await expect(page.getByRole("region", { name: "Terminal", exact: true })).toContainText("Connected");
 	await expect(page.getByRole("button", { name: "Create shell", exact: true })).toHaveCount(0);
 	expect(shells).toBe(1);
