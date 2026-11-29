@@ -1553,6 +1553,45 @@ test("task views persist URL selection, history and ticket deep links with keybo
 	await expect(page.getByRole("dialog", { name: "TASK-2", exact: true })).toBeVisible();
 });
 
+test("Backlog actions share the Filters row when the tabs run out of room", async ({ page }) => {
+	await setup(page);
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await page.goto("/tasks?view=backlog&ticket=TASK-1");
+	const tab = page.getByRole("tab", { name: "Backlog", exact: true });
+	const actions = page.getByRole("group", { name: "Backlog actions" });
+	const filters = page.getByRole("button", { name: "Filters", exact: true });
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await expect(actions).toBeVisible();
+	expect((await actions.boundingBox())!.y).toBeCloseTo((await tab.boundingBox())!.y, 0);
+	for (const width of [1165, 390]) {
+		if (width === 390) await page.getByRole("button", { name: "Close ticket" }).click();
+		await page.setViewportSize({ width, height: 900 });
+		const actionBox = (await actions.boundingBox())!;
+		const filterBox = (await filters.boundingBox())!;
+		expect(actionBox.y).toBeCloseTo(filterBox.y, 0);
+		expect(actionBox.x + actionBox.width).toBeLessThan(filterBox.x);
+	}
+	await filters.click();
+	await expect(page.getByRole("checkbox", { name: "Show done" })).toBeVisible();
+});
+
+test("Board uses a plus to keep Create ticket on the tab row at the docked width", async ({ page }) => {
+	await setup(page);
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await page.goto("/tasks?ticket=TASK-1");
+	const tab = page.getByRole("tab", { name: "Board", exact: true });
+	const create = page.getByRole("button", { name: "Create ticket", exact: true });
+	await expect(create).toHaveAccessibleName("Create ticket");
+	await expect.poll(() => create.innerText()).toBe("Create ticket");
+	await page.setViewportSize({ width: 1165, height: 900 });
+	await expect.poll(() => create.innerText()).toBe("+");
+	const createBox = (await create.boundingBox())!;
+	const tabBox = (await tab.boundingBox())!;
+	expect(createBox.y).toBeLessThan(tabBox.y + tabBox.height);
+	await create.click();
+	await expect(page.getByRole("dialog", { name: "Create ticket" })).toBeVisible();
+});
+
 test("backlog sorts visible tickets and polling retains an open completed or archived ticket", async ({ page }) => {
 	const f = await setup(page);
 	f.tickets()[0]!.status = "todo";
@@ -3991,6 +4030,7 @@ for (const width of [390, 690, 820, 1023, 1024, 1280]) {
 					const content = page.locator(contentSelector).first();
 					await expect(content).toBeVisible();
 					const bounds = (await content.boundingBox())!;
+					expect(bounds.x - tasks.x).toBe(16);
 					expect(rect.x - (bounds.x + bounds.width)).toBe(16);
 				}
 				await page.getByRole("tab", { name: "Backlog", exact: true }).click();

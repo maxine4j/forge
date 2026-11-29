@@ -765,6 +765,10 @@
 .tasks-panel[hidden] {
 	display: none;
 }
+.tasks {
+	container-type: inline-size;
+	container-name: tasks;
+}
 .tasks-toolbar {
 	display: flex;
 	flex-wrap: wrap;
@@ -776,20 +780,69 @@
 	margin-bottom: 12px;
 	border-bottom: 1px solid #30363d;
 }
-.backlog-toolbar {
-	display: flex;
-	flex-shrink: 0;
-	align-items: center;
-	justify-content: space-between;
-	gap: 16px;
-	margin-bottom: 12px;
+.tasks-toolbar-backlog {
+	row-gap: 0;
+	border-bottom: 0;
 }
-.backlog-toolbar > p {
+.tasks-toolbar-backlog::after {
+	content: "";
+	flex: 0 0 100%;
+	order: 1;
+	margin-bottom: 12px;
+	border-bottom: 1px solid #30363d;
+}
+.backlog-count {
+	flex: 1;
+	align-self: center;
+	order: 2;
 	min-width: 0;
 	margin: 0;
 }
-.backlog-toolbar .backlog-filters {
+.tasks-toolbar-backlog .backlog-filters {
+	order: 4;
 	flex-shrink: 0;
+}
+.task-create-plus {
+	display: none;
+}
+@container tasks (width < 42.5rem) {
+	.tasks-toolbar-backlog .tasks-tabs {
+		flex-basis: 100%;
+	}
+	.tasks-toolbar-backlog .task-board-actions {
+		order: 3;
+		margin-block-end: 0;
+	}
+}
+@container tasks (width < 28rem) {
+	.tasks-toolbar-backlog {
+		column-gap: 8px;
+	}
+	.backlog-count {
+		flex-basis: 100%;
+		margin-bottom: 8px;
+	}
+}
+@container tasks (width < 42rem) {
+	.tasks-toolbar-board {
+		column-gap: 0;
+	}
+	.tasks-toolbar-board .task-board-actions {
+		gap: 8px;
+	}
+	.tasks-toolbar-board .toolbar-button.task-create-button {
+		display: inline-grid;
+		place-content: center;
+		width: 36px;
+		padding: 0;
+		font-size: 18px;
+	}
+	.tasks-toolbar-board .task-create-label {
+		display: none;
+	}
+	.tasks-toolbar-board .task-create-plus {
+		display: inline;
+	}
 }
 .backlog-scroll {
 	min-height: 0;
@@ -1458,22 +1511,18 @@
 		height: 100%;
 		max-height: 100%;
 	}
-	.ticket-docked-layout .backlog-toolbar,
-	.ticket-docked-layout .backlog-filters {
-		flex-wrap: wrap;
+	.ticket-docked-layout .tasks-toolbar-backlog {
+		padding-inline-end: 16px;
 	}
-	.ticket-docked-layout .task-board-actions {
+	.ticket-docked-layout .tasks-toolbar-board .task-board-actions {
 		margin-inline-end: 16px;
 	}
-	.ticket-docked-layout :is(#tasks-panel-backlog, #tasks-panel-agents) {
+	.ticket-docked-layout :is(#tasks-panel-backlog, #tasks-panel-notifications, #tasks-panel-agents) {
 		padding-inline-end: 16px;
 	}
 	.ticket-docked-layout .kanban-columns::after {
 		content: "";
 		flex: 0 0 0px;
-	}
-	.ticket-docked-layout .backlog-toolbar .backlog-filters {
-		flex-shrink: 1;
 	}
 }
 @media (width < 1024px) {
@@ -4152,7 +4201,7 @@ summary {
 	}
 }
 .task-notifications {
-	padding: 1rem;
+	padding-block: 1rem;
 	overflow: auto;
 	display: grid;
 	gap: 1rem;

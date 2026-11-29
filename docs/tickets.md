@@ -180,11 +180,12 @@ Tasks has nested Board, Backlog, [Notifications](#pending-notifications) and [Ag
 `/tasks?view=notifications` selects Notifications and `/tasks?view=agents` selects Agents. Missing or unknown `view` values
 select Board. All preserve `?ticket=:id` for details, reload and browser history,
 including existing archived-ticket links from [Costs](#ticket-cost).
-Board and Backlog actions sit beside the tabs and wrap below them when space is limited.
+Board and Backlog actions sit beside the tabs when space allows. At narrower widths,
+Board shows a `+` for Create ticket and Backlog places its create buttons beside Filters.
 
 Backlog shows compact Key, Title and Status tables. The right-aligned Filters
-dropdown sits below the tabs divider and creation actions, on the same row as the
-visible ticket count, and contains labelled Show done and Show archived
+dropdown sits below the tabs divider, alongside the visible ticket count when it fits,
+and contains labelled Show done and Show archived
 checkboxes. Changes apply immediately and leave the dropdown open. Both default
 off. Browser storage key `forge.backlog.filters.v1` retains `{showDone,showArchived}`
 across reloads and view switches; missing or invalid preferences default both to

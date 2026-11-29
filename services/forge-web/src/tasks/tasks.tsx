@@ -27,7 +27,7 @@ import { BoardSettingsDialog, useBoardSettings } from "./board-settings-dialog.t
 import { EpicDetails, EpicSelection } from "./epic-details.tsx";
 import { RepositorySelection } from "./repository-selection.tsx";
 import { TaskAgents } from "./task-agents.tsx";
-import { TaskBacklog } from "./task-backlog.tsx";
+import { BacklogFilterControl, TaskBacklog } from "./task-backlog.tsx";
 import { TaskBoard } from "./task-board.tsx";
 import { TaskNotifications } from "./task-notifications.tsx";
 import { useTickets } from "./ticket-controller.tsx";
@@ -232,6 +232,12 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 
 	const views = ["board", "backlog", "notifications", "agents"] as const;
 	const view = views.find((name) => name === search.get("view")) ?? "board";
+	const backlogTickets =
+		view === "backlog"
+			? tickets.filter((ticket) =>
+					ticket.archivedAt ? filters.showArchived : filters.showDone || ticket.status !== "done",
+				)
+			: [];
 	const [dragging, setDragging] = useState(false);
 	const [creatingAgent, setCreatingAgent] = useState(false);
 	const actionsBusy = busy || loading || (view === "board" && dragging);
@@ -286,7 +292,7 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 	};
 	return (
 		<div className='tasks'>
-			<div className='tasks-toolbar'>
+			<div className={`tasks-toolbar tasks-toolbar-${view}`}>
 				<SectionTabs aria-label='Task views' className='tasks-tabs'>
 					{views.map((name, index) => (
 						<SectionTab
@@ -368,10 +374,29 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 							</ToolbarButton>
 						</>
 					)}
-					<ToolbarButton type='button' className='primary' disabled={actionsBusy} onClick={create}>
-						Create ticket
+					<ToolbarButton
+						type='button'
+						className='primary task-create-button'
+						aria-label='Create ticket'
+						title='Create ticket'
+						disabled={actionsBusy}
+						onClick={create}
+					>
+						<span className='task-create-label'>Create ticket</span>
+						<span className='task-create-plus' aria-hidden='true'>
+							+
+						</span>
 					</ToolbarButton>
 				</div>
+				{view === "backlog" && (
+					<>
+						<p className='backlog-count' role='status'>
+							{loading ? "Loading tickets…" : `${backlogTickets.length} visible tickets`}
+							{notice && ` · ${notice}`}
+						</p>
+						<BacklogFilterControl filters={filters} changeFilter={changeFilter} />
+					</>
+				)}
 			</div>
 			{views.map((name) => (
 				<div
@@ -417,19 +442,16 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 							/>
 						) : (
 							<TaskBacklog
-								filters={filters}
-								changeFilter={changeFilter}
 								epics={epics}
 								collapsed={collapsed}
 								toggleEpic={toggleEpic}
 								openEpic={openEpic}
 								createInEpic={createInEpic}
 								createUnassigned={create}
-								tickets={tickets}
+								tickets={backlogTickets}
 								busy={busy}
 								loading={loading}
 								error={error}
-								notice={notice}
 								open={open}
 							/>
 						))}
