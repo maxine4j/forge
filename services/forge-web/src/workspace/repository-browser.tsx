@@ -732,12 +732,14 @@ const BranchBrowser = ({
 
 export const RepositoryBrowser = ({
 	projectId,
+	codePath,
 	repositoryName,
 	upstreamSyncAvailable,
 	api,
 	dirtyChange,
 }: {
 	projectId: string;
+	codePath: string;
 	repositoryName: string;
 	upstreamSyncAvailable: boolean;
 	api: IWorkspaceApi;
@@ -802,9 +804,7 @@ export const RepositoryBrowser = ({
 			{showingCommit && <CommitView root={root} api={api} />}
 			{!showingCommit && branches.length > 0 && !branchExists && (
 				<p>
-					<ToolbarButton onClick={() => void navigate(`/projects/${projectId}/code`)}>
-						Open default branch
-					</ToolbarButton>
+					<ToolbarButton onClick={() => void navigate(codePath)}>Open default branch</ToolbarButton>
 				</p>
 			)}
 			{error && (
@@ -827,7 +827,7 @@ export const RepositoryBrowser = ({
 				<div key={value} hidden={branch !== value || showingCommit}>
 					<BranchBrowser
 						root={root}
-						codePath={`/projects/${projectId}/code`}
+						codePath={codePath}
 						repositoryName={repositoryName}
 						branch={value}
 						search={inCode && branch === value && !showingCommit ? location.search : undefined}
@@ -868,7 +868,7 @@ export const RepositoryBrowser = ({
 									onChange={(value) => {
 										void navigate(
 											branchLocations.current.get(value)
-												?? `/projects/${projectId}/code?${new URLSearchParams({ branch: value })}`,
+												?? `${codePath}?${new URLSearchParams({ branch: value })}`,
 										);
 									}}
 								>

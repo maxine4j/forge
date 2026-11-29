@@ -60,10 +60,10 @@ test("existing file edits remain local, navigation guards drafts, and typing dur
 	await editor.fill("first snapshot");
 	const fileUrl = page.url();
 	await page.goBack();
-	await expect(page).toHaveURL(`/projects/${projectId}/code`);
+	await expect(page).toHaveURL("/projects/project/code");
 	await page.goBack();
 	await expect(page.getByRole("alert")).toContainText("Uncommitted drafts remain");
-	await expect(page).toHaveURL(`/projects/${projectId}/code`);
+	await expect(page).toHaveURL("/projects/project/code");
 	await page.goForward();
 	await expect(page).toHaveURL(fileUrl);
 	await expect(editor).toContainText("first snapshot");

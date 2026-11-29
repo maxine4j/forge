@@ -14,7 +14,8 @@ import { useLocation, useNavigate } from "react-router";
 import { ResourcePoller } from "../api/resource-poller.ts";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { directModalParent, nextModal, useModalNavigation, useDialogDismissal } from "../navigation/controller.tsx";
-import { isTicketWorkspace, projectBacklogPath, resolveRoute } from "../navigation/routes.ts";
+import { isTicketWorkspace, projectPath, resolveRoute } from "../navigation/routes.ts";
+import type { ProjectRouteIndex } from "../navigation/types.ts";
 import { useErrorState, useFailureToast, ToastVisibility } from "../toasts/toasts.tsx";
 import { TicketDetails, type TicketReadingState } from "./ticket-details.tsx";
 import { ticketLabels as labels } from "./ticket-labels.ts";
@@ -210,7 +211,7 @@ export const useTickets = () => {
 	if (!controller) throw new Error("TicketProvider is required");
 	return controller;
 };
-export const TicketHost = () => {
+export const TicketHost = ({ projectRoutes }: { projectRoutes: ProjectRouteIndex }) => {
 	const {
 		api,
 		linkedId,
@@ -252,7 +253,9 @@ export const TicketHost = () => {
 		next.set("epic", id);
 		const projectId = epics.find((epic) => epic.id === id)?.projectId ?? selectedTicket?.projectId;
 		const path =
-			location.pathname === "/notifications" || !projectId ? "/notifications" : projectBacklogPath(projectId);
+			location.pathname === "/notifications" || !projectId
+				? "/notifications"
+				: projectPath(projectRoutes.get(projectId)?.slug ?? projectId, "backlog");
 		navigation.open("epic", `${path}?${next}${location.hash}`);
 	};
 	if (legacy || !linkedId || !navigation.modal) return null;

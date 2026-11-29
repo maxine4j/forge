@@ -1,6 +1,27 @@
+import { projectIdSchema, type Project } from "@forge/contracts";
 import { matchPath } from "react-router";
 
-import type { ForgeRoute } from "./types.ts";
+import type { ForgeRoute, ProjectRouteIndex, ProjectSection } from "./types.ts";
+
+export const indexProjectRoutes = (projects: readonly Project[]): ProjectRouteIndex => {
+	const routes = new Map<string, { project: Project; slug: string }>();
+	for (const project of projects.toSorted(
+		(a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+	)) {
+		const base =
+			project.name
+				.normalize("NFKD")
+				.replace(/\p{Mark}/gu, "")
+				.toLowerCase()
+				.replace(/[^a-z0-9_]+/gu, "-")
+				.replace(/^-|-$/gu, "") || "repository";
+		const slug = routes.has(base) || projectIdSchema.safeParse(base).success ? `${base}~${project.id}` : base;
+		const entry = { project, slug };
+		routes.set(slug, entry);
+		routes.set(project.id, entry);
+	}
+	return routes;
+};
 
 export const resolveRoute = (pathname: string): ForgeRoute => {
 	if (matchPath("/backlog", pathname) || matchPath("/tasks", pathname)) return { page: "legacy-backlog" };
@@ -8,21 +29,22 @@ export const resolveRoute = (pathname: string): ForgeRoute => {
 	if (matchPath("/projects", pathname)) return { page: "projects" };
 	if (matchPath("/config", pathname)) return { page: "config" };
 	if (matchPath("/agents", pathname)) return { page: "agents" };
-	const match = matchPath("/projects/:projectId/:section", pathname);
-	const { projectId, section } = match?.params ?? {};
+	const match = matchPath("/projects/:projectKey/:section", pathname);
+	const { projectKey, section } = match?.params ?? {};
 	if (
-		projectId
+		projectKey
 		&& (section === "code"
 			|| section === "pipelines"
 			|| section === "board"
 			|| section === "backlog"
 			|| section === "terminals")
 	)
-		return { page: "project", projectId, section };
+		return { page: "project", projectKey, section };
 	return { page: "not-found" };
 };
 
-export const projectBacklogPath = (projectId: string) => `/projects/${projectId}/backlog`;
+export const projectPath = (projectKey: string, section: ProjectSection): string =>
+	`/projects/${projectKey}/${section}`;
 
 export const isTicketWorkspace = (route: ForgeRoute) =>
 	route.page === "notifications"
@@ -32,7 +54,7 @@ export const redirectRoute = (
 	pathname: string,
 	search: string,
 	hash: string,
-	legacyProjectId?: string | null,
+	legacyProjectSlug?: string | null,
 ): string | undefined => {
 	const query = new URLSearchParams(search);
 	let path: string;
@@ -49,19 +71,19 @@ export const redirectRoute = (
 			query.set("view", "agents");
 		} else if (view === "notifications") path = "/notifications";
 		else if (query.has("ticket") || query.has("epic")) {
-			if (legacyProjectId === undefined) return;
-			path = legacyProjectId
-				? projectBacklogPath(legacyProjectId)
+			if (legacyProjectSlug === undefined) return;
+			path = legacyProjectSlug
+				? projectPath(legacyProjectSlug, "backlog")
 				: query.has("ticket")
 					? "/projects"
 					: "/notifications";
 		} else path = "/projects";
 	} else {
-		const legacy = matchPath("/repos/:projectId/:section", pathname);
-		const project = matchPath("/projects/:projectId", pathname);
-		if (legacy) path = `/projects/${legacy.params.projectId}/${legacy.params.section}`;
-		else if (project) path = `/projects/${project.params.projectId}/code`;
-		else return undefined;
+		const legacy = matchPath("/repos/:projectKey/:section", pathname);
+		const project = matchPath("/projects/:projectKey", pathname);
+		if (legacy) return `/projects/${legacy.params.projectKey}/${legacy.params.section}${search}${hash}`;
+		if (project?.params.projectKey) return projectPath(project.params.projectKey, "code") + search + hash;
+		return undefined;
 	}
 	return path + (query.size ? `?${query}` : "") + hash;
 };

@@ -9,8 +9,8 @@ import { chooseDropdown, expectDropdownValue } from "./dropdown-helpers.ts";
 import { expectToastPlacement } from "./toast-placement.ts";
 
 const projectId = "123e4567-e89b-42d3-a456-426614174000";
-const boardPath = `/projects/${projectId}/board`;
-const backlogPath = `/projects/${projectId}/backlog`;
+const boardPath = "/projects/forge/board";
+const backlogPath = "/projects/forge/backlog";
 const createdAt = "2026-11-03T00:00:00.000Z";
 
 const openChatPreview = async (page: Page, events = (route: Route) => route.abort()) => {
@@ -4030,9 +4030,9 @@ for (const pathname of [
 	"/agents",
 	"/config",
 	"/projects",
-	`/projects/${projectId}/code`,
-	`/projects/${projectId}/pipelines`,
-	`/projects/${projectId}/terminals`,
+	"/projects/forge/code",
+	"/projects/forge/pipelines",
+	"/projects/forge/terminals",
 ]) {
 	test(`site-wide ticket links retain the parent on ${pathname}`, async ({ page }) => {
 		await setup(page);
@@ -4051,6 +4051,17 @@ for (const pathname of [
 		await expect(ticket).toBeVisible();
 	});
 }
+
+test("a UUID ticket link dismisses to the canonical project URL", async ({ page }) => {
+	await setup(page);
+	await page.goto(`/projects/${projectId}/backlog?filter=kept&ticket=TASK-1&tab=details#reading`);
+	const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await expect(ticket).toBeVisible();
+	await expect(page).toHaveURL(`${backlogPath}?filter=kept&ticket=TASK-1&tab=details#reading`);
+	await ticket.getByRole("button", { name: "Close ticket" }).click();
+	await expect(page).toHaveURL(`${backlogPath}?filter=kept#reading`);
+	await expect(ticket).toBeHidden();
+});
 
 test("docked ticket switching guards drafts, retains one owner and restores the original parent", async ({ page }) => {
 	await setup(page);

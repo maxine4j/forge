@@ -8,6 +8,14 @@ Projects, Agents (`/agents`), Config (`/config`) and a
 Projects handles repository creation, import and retry. A project opens at Code and
 offers Code, Pipelines, Board and [Backlog](tickets.md#agentic-ticket-board) tabs. Agents offers
 Model providers, Agents and [Costs](agents.md#cost-and-usage) tabs.
+
+Project browser URLs use the local repository name, for example
+`/projects/homelab-dashboard/code`. Slugs use lowercase ASCII letters, digits,
+underscores and hyphens. Names that yield an empty slug use `repository`.
+The earliest project keeps the plain slug when names normalize to the same value.
+Later duplicates and UUID-shaped slugs append `~` and the project UUID. Existing
+UUID URLs redirect to the slug with the section, query and fragment preserved.
+
 React Router owns navigation and modal history. Deliberate opens and section
 changes add entries; selecting the displayed section does not. Back and Forward
 traverse one entry. X/Cancel and Escape dismiss the top modal to its parent,

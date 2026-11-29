@@ -3,10 +3,9 @@ import { expect, test } from "@playwright/test";
 import { MockApi } from "../dev/mock-api.ts";
 import { chooseDropdown, expectDropdownValue } from "./dropdown-helpers.ts";
 
-const id = "123e4567-e89b-42d3-a456-426614174000";
 const sha = "a".repeat(40),
 	parent = "b".repeat(40);
-const code = `/projects/${id}/code`;
+const code = "/projects/forge/code";
 const commitUrl = `${code}?branch=main&view=commit&sha=${sha}`;
 test.beforeEach(async ({ page }) => {
 	page.on("pageerror", (error) => {

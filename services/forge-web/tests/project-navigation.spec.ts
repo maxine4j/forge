@@ -1,5 +1,31 @@
 import { expect, test } from "@playwright/test";
 
+import { MockApi } from "../dev/mock-api.ts";
+
+test("repository slugs are shareable and legacy paths preserve the section, query and fragment", async ({ page }) => {
+	const api = new MockApi();
+	const projectId = "123e4567-e89b-42d3-a456-426614174010";
+	await page.route(
+		(url) => url.pathname.startsWith("/api/"),
+		(route) => {
+			const json = api.read(new URL(route.request().url()));
+			return route.fulfill({ status: json === undefined ? 404 : 200, json: json ?? { error: "not-found" } });
+		},
+	);
+	await page.goto(`/repos/${projectId}/code?branch=main#reading`);
+	await expect(page).toHaveURL("/projects/homelab-dashboard/code?branch=main#reading");
+	await expect(page.getByRole("tab", { name: "Code", exact: true })).toHaveAttribute("aria-selected", "true");
+	await page.goto(`/projects/${projectId}/pipelines?branch=main#runs`);
+	await expect(page).toHaveURL("/projects/homelab-dashboard/pipelines?branch=main#runs");
+	await page.goto("/projects/homelab-dashboard");
+	await expect(page).toHaveURL("/projects/homelab-dashboard/code");
+	await page.getByRole("link", { name: "Projects", exact: true }).click();
+	await expect(page.getByRole("link", { name: "Open Homelab dashboard" })).toHaveAttribute(
+		"href",
+		"/projects/homelab-dashboard/code",
+	);
+});
+
 test("dark project tabs hide infrastructure and keep model account setup in Agents", async ({ page }) => {
 	const projectId = "123e4567-e89b-42d3-a456-426614174000";
 	const id = "123e4567-e89b-42d3-a456-426614174001";
@@ -91,10 +117,10 @@ test("dark project tabs hide infrastructure and keep model account setup in Agen
 		socket.send(JSON.stringify({ type: "status", session }));
 	});
 	await page.goto("/");
-	await expect(page.getByRole("link", { name: "Open Forge" })).toHaveAttribute("href", `/projects/${projectId}/code`);
+	await expect(page.getByRole("link", { name: "Open Forge" })).toHaveAttribute("href", "/projects/forge/code");
 	await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
 	await page.getByRole("link", { name: "Open Forge" }).click();
-	await expect(page).toHaveURL(`/projects/${projectId}/code`);
+	await expect(page).toHaveURL("/projects/forge/code");
 	for (const size of [
 		{ width: 1280, height: 900 },
 		{ width: 448, height: 960 },
@@ -137,7 +163,7 @@ test("dark project tabs hide infrastructure and keep model account setup in Agen
 	await expect(editProvider).toBeVisible();
 	await expect(page.getByRole("tablist", { name: "Project sections" })).toBeHidden();
 	await page.goBack();
-	await expect(page).toHaveURL(`/projects/${projectId}/terminals`);
+	await expect(page).toHaveURL("/projects/forge/terminals");
 	await expect(page.getByRole("region", { name: "Terminal", exact: true })).toContainText("Connected");
 	expect(shells).toBe(1);
 	await page.goForward();

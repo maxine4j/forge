@@ -1,6 +1,24 @@
 import { expect, test } from "vitest";
 
-import { redirectRoute, resolveRoute } from "./routes.ts";
+import { indexProjectRoutes, redirectRoute, resolveRoute } from "./routes.ts";
+
+test("repository slugs resolve to the same projects as legacy UUIDs", () => {
+	const firstId = "123e4567-e89b-42d3-a456-426614174000";
+	const secondId = "123e4567-e89b-42d3-a456-426614174010";
+	const thirdId = "123e4567-e89b-42d3-a456-426614174020";
+	const fourthId = "123e4567-e89b-42d3-a456-426614174030";
+	const first = { id: firstId, name: "Café Tools.js", status: "ready", createdAt: "2026-11-01T00:00:00Z" } as const;
+	const second = { ...first, id: secondId, name: "CAFE--TOOLS.js", createdAt: "2026-11-02T00:00:00Z" };
+	const third = { ...first, id: thirdId, name: firstId };
+	const fourth = { ...first, id: fourthId, name: ".." };
+	expect(indexProjectRoutes([first]).get("cafe-tools-js")?.project).toBe(first);
+	const routes = indexProjectRoutes([fourth, second, third, first]);
+	expect(routes.get("cafe-tools-js")).toEqual({ project: first, slug: "cafe-tools-js" });
+	expect(routes.get(firstId)).toBe(routes.get("cafe-tools-js"));
+	expect(routes.get(`cafe-tools-js~${secondId}`)?.project).toBe(second);
+	expect(routes.get(`${firstId}~${thirdId}`)?.project).toBe(third);
+	expect(routes.get("repository")?.project).toBe(fourth);
+});
 
 test("recognizes global views and project sections", () => {
 	for (const page of ["projects", "notifications", "agents", "config"])
@@ -8,7 +26,7 @@ test("recognizes global views and project sections", () => {
 	for (const section of ["code", "pipelines", "board", "backlog", "terminals"])
 		expect(resolveRoute(`/projects/repository/${section}`)).toEqual({
 			page: "project",
-			projectId: "repository",
+			projectKey: "repository",
 			section,
 		});
 });
@@ -26,7 +44,9 @@ test("redirects retired URLs and preserves ticket deep links", () => {
 	expect(redirectRoute("/tasks", "?view=agents", "")).toBe("/agents?view=agents");
 	expect(redirectRoute("/config", "?provider=new", "")).toBe("/agents?provider=new");
 	expect(redirectRoute("/costs", "?ticket=TASK-1", "")).toBe("/agents?ticket=TASK-1&view=costs");
-	expect(redirectRoute("/repos/repository/code", "?branch=main", "")).toBe("/projects/repository/code?branch=main");
+	expect(redirectRoute("/repos/repository/code", "?file=docs%2fmy%20file", "#reading")).toBe(
+		"/projects/repository/code?file=docs%2fmy%20file#reading",
+	);
 	expect(redirectRoute("/projects/repository", "", "")).toBe("/projects/repository/code");
 });
 

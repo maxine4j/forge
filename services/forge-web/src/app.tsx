@@ -1,6 +1,6 @@
 import type { AccountProvider, AccountStatus, AccountsStatus, Project } from "@forge/contracts";
 import { createProjectSchema } from "@forge/contracts";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, Navigate, useLocation } from "react-router";
 
@@ -16,7 +16,14 @@ import {
 	useModalNavigation,
 } from "./navigation/controller.tsx";
 import { InterfaceIcon } from "./navigation/interface-icon.tsx";
-import { isTicketWorkspace, redirectRoute, resolveRoute } from "./navigation/routes.ts";
+import {
+	indexProjectRoutes,
+	isTicketWorkspace,
+	projectPath,
+	redirectRoute,
+	resolveRoute,
+} from "./navigation/routes.ts";
+import type { ProjectRouteIndex } from "./navigation/types.ts";
 import { SectionTab, SectionTabs } from "./section-tabs.tsx";
 import { ModelProviders } from "./settings/model-providers.tsx";
 import { ForgeSettingsForm } from "./settings/settings-form.tsx";
@@ -150,7 +157,7 @@ const NotificationLink = ({ selected }: { selected: boolean }) => {
 	);
 };
 
-const LegacyBacklogRedirect = () => {
+const LegacyBacklogRedirect = ({ projectRoutes }: { projectRoutes: ProjectRouteIndex }) => {
 	const location = useLocation();
 	const query = new URLSearchParams(location.search);
 	const { linked, epics, loading } = useTickets();
@@ -163,7 +170,8 @@ const LegacyBacklogRedirect = () => {
 		: legacyEpic && !loading
 			? (epics.find(({ id }) => id === legacyEpic)?.projectId ?? null)
 			: undefined;
-	const redirect = redirectRoute(location.pathname, location.search, location.hash, legacyProjectId);
+	const slug = legacyProjectId ? (projectRoutes.get(legacyProjectId)?.slug ?? legacyProjectId) : legacyProjectId;
+	const redirect = redirectRoute(location.pathname, location.search, location.hash, slug);
 	return redirect ? (
 		<Navigate to={redirect} state={location.state} replace />
 	) : (
@@ -177,7 +185,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 	const route = resolveRoute(location.pathname);
 	const presentation = useTicketPresentation();
 	const docked = new URLSearchParams(location.search).has("ticket") && presentation === "docked";
-	const redirect = redirectRoute(location.pathname, location.search, location.hash);
+	const legacyRedirect = redirectRoute(location.pathname, location.search, location.hash);
 	const constrained = isTicketWorkspace(route);
 	const [viewport, setViewport] = useState({ height: window.visualViewport?.height ?? window.innerHeight, top: 0 });
 	useEffect(() => {
@@ -201,11 +209,13 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 		config || route.page === "agents" || route.page === "notifications" || route.page === "legacy-backlog";
 	const [retained, setRetained] = useState<Project>();
 	const [projects, setProjects] = useState<Project[]>();
-	const selected = global
-		? retained
-		: route.page === "project"
-			? projects?.find((project) => project.id === route.projectId && project.status === "ready")
-			: undefined;
+	const projectRoutes = useMemo(() => indexProjectRoutes(projects ?? []), [projects]);
+	const projectRoute = route.page === "project" ? projectRoutes.get(route.projectKey) : undefined;
+	const redirect =
+		route.page === "project" && projectRoute && route.projectKey !== projectRoute.slug
+			? projectPath(projectRoute.slug, route.section) + location.search + location.hash
+			: legacyRedirect;
+	const selected = global ? retained : projectRoute?.project.status === "ready" ? projectRoute.project : undefined;
 	if (!global && retained !== selected) setRetained(selected);
 	const [dirty, setDirty] = useState(false);
 	const dirtyChange = useCallback((value: boolean) => setDirty(value), []);
@@ -220,7 +230,11 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 				&& next.page !== "agents"
 				&& next.page !== "notifications"
 				&& next.page !== "legacy-backlog"
-				&& !(next.page === "project" && next.projectId === selected?.id);
+				&& !(
+					selected
+					&& next.page === "project"
+					&& projectRoutes.get(next.projectKey)?.project.id === selected.id
+				);
 			if (blocked) setNavigationError("Uncommitted drafts remain. Commit or discard them before leaving.");
 			return blocked;
 		},
@@ -362,7 +376,13 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 				</nav>
 			</header>
 			<main className={docked ? "ticket-docked-layout" : undefined}>
-				{route.page === "legacy-backlog" && !redirect && <LegacyBacklogRedirect />}
+				{route.page === "legacy-backlog"
+					&& !redirect
+					&& (projects || projectError ? (
+						<LegacyBacklogRedirect projectRoutes={projectRoutes} />
+					) : (
+						<p role='status'>Opening saved link…</p>
+					))}
 				{route.page === "notifications" && (
 					<div className='tasks-view'>
 						<AgentOptionsRevision.Provider value={agentOptionsRevision}>
@@ -453,6 +473,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 								<Workbench
 									key={selected.id}
 									project={selected}
+									projectSlug={projectRoutes.get(selected.id)?.slug ?? selected.id}
 									api={workspaceApi}
 									dirtyChange={dirtyChange}
 								/>
@@ -520,7 +541,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 										<Link
 											key={project.id}
 											className='project-link'
-											to={`/projects/${project.id}/code`}
+											to={projectPath(projectRoutes.get(project.id)?.slug ?? project.id, "code")}
 											aria-label={`Open ${project.name}`}
 										>
 											{card}
@@ -618,7 +639,9 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 					/>
 				)}
 				<AgentOptionsRevision.Provider value={agentOptionsRevision}>
-					{!redirect && <TicketHost />}
+					{!redirect && (route.page !== "project" || projects || projectError) && (
+						<TicketHost projectRoutes={projectRoutes} />
+					)}
 				</AgentOptionsRevision.Provider>
 			</main>
 		</div>

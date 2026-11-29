@@ -1,6 +1,11 @@
+import type { Project } from "@forge/contracts";
+
+export type ProjectSection = "code" | "pipelines" | "board" | "backlog" | "terminals";
+export type ProjectRouteIndex = ReadonlyMap<string, { project: Project; slug: string }>;
+
 export type ForgeRoute =
 	| { page: "projects" | "legacy-backlog" | "notifications" | "config" | "agents" | "not-found" }
-	| { page: "project"; projectId: string; section: "code" | "pipelines" | "board" | "backlog" | "terminals" };
+	| { page: "project"; projectKey: string; section: ProjectSection };
 
 export type ModalOwner =
 	| "ticket"

@@ -4,7 +4,7 @@ import { Link, useLocation } from "react-router";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { InterfaceIcon } from "../navigation/interface-icon.tsx";
-import { resolveRoute } from "../navigation/routes.ts";
+import { projectPath, resolveRoute } from "../navigation/routes.ts";
 import { Pipelines } from "../pipelines/pipelines.tsx";
 import { SectionTabs, SectionTab } from "../section-tabs.tsx";
 import { Tasks } from "../tasks/tasks.tsx";
@@ -69,23 +69,26 @@ const ProjectTerminal = ({ projectId, api }: { projectId: string; api: IWorkspac
 
 export const Workbench = ({
 	project,
+	projectSlug,
 	api,
 	dirtyChange: reportDirty,
 }: {
 	project: Project;
+	projectSlug: string;
 	api: IWorkspaceApi;
 	dirtyChange: (dirty: boolean) => void;
 }) => {
 	const location = useLocation();
 	const route = resolveRoute(location.pathname);
+	const projectActive = route.page === "project" && route.projectKey === projectSlug;
 	const [navigation, setNavigation] = useState<{
 		section: string;
 		locations: Record<string, string>;
 		opened: string[];
 	}>({ section: "code", locations: {}, opened: [] });
-	const section = route.page === "project" ? route.section : navigation.section;
+	const section = projectActive ? route.section : navigation.section;
 	const url = location.pathname + location.search;
-	if (route.page === "project" && navigation.locations[section] !== url) {
+	if (projectActive && navigation.locations[section] !== url) {
 		setNavigation({
 			section,
 			locations: { ...navigation.locations, [section]: url },
@@ -93,7 +96,7 @@ export const Workbench = ({
 		});
 	}
 	const tab = section.charAt(0).toUpperCase() + section.slice(1);
-	const codePath = `/projects/${project.id}/code`;
+	const codePath = projectPath(projectSlug, "code");
 	const codeSearch = new URLSearchParams(navigation.locations["code"]?.split("?").at(1));
 	const filesSearch = new URLSearchParams();
 	for (const key of ["branch", "path"]) {
@@ -142,7 +145,7 @@ export const Workbench = ({
 								? codeFiles
 								: (section === "board" || section === "backlog") && tab === name
 									? url
-									: `/projects/${project.id}/${section}`
+									: projectPath(projectSlug, section)
 						}
 					>
 						{name}
@@ -155,8 +158,8 @@ export const Workbench = ({
 				aria-labelledby='tab-Code'
 				hidden={tab !== "Code" && tab !== "Terminals"}
 			>
-				{(tab === "Code" || tab === "Terminals") && route.page === "project" && (
-					<Link to={tab === "Code" ? `/projects/${project.id}/terminals` : codeFiles}>
+				{(tab === "Code" || tab === "Terminals") && projectActive && (
+					<Link to={tab === "Code" ? projectPath(projectSlug, "terminals") : codeFiles}>
 						{tab === "Code" ? "Terminals" : "Repository files"}
 					</Link>
 				)}
@@ -166,6 +169,7 @@ export const Workbench = ({
 				<div hidden={tab === "Terminals"}>
 					<RepositoryBrowser
 						projectId={project.id}
+						codePath={codePath}
 						repositoryName={project.name}
 						upstreamSyncAvailable={project.upstreamSyncAvailable === true}
 						api={api}
@@ -177,10 +181,10 @@ export const Workbench = ({
 				{tab === "Pipelines" && <Pipelines key={project.id} projectId={project.id} api={api} />}
 			</section>
 			<section id='panel-Board' role='tabpanel' aria-labelledby='tab-Board' hidden={tab !== "Board"}>
-				{tab === "Board" && route.page === "project" && <Tasks api={api} project={project} view='board' />}
+				{tab === "Board" && projectActive && <Tasks api={api} project={project} view='board' />}
 			</section>
 			<section id='panel-Backlog' role='tabpanel' aria-labelledby='tab-Backlog' hidden={tab !== "Backlog"}>
-				{tab === "Backlog" && route.page === "project" && <Tasks api={api} project={project} view='backlog' />}
+				{tab === "Backlog" && projectActive && <Tasks api={api} project={project} view='backlog' />}
 			</section>
 		</section>
 	);
