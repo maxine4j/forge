@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "@forge/backend-infrastructure/file";
 import { afterEach, expect, test } from "vitest";
 
 import { SqliteDatabase } from "../database/sqlite-database.ts";
+import { EpicStore } from "../epics/epic-store.ts";
 import { ProjectStore } from "../projects/project-store.ts";
 import { TicketStore } from "./ticket-store.ts";
 
@@ -28,6 +29,7 @@ test("SQLite allocates global sequential ticket keys, preserves global order and
 	for (const id of [projectId, otherId]) await projects.insert({ id, name: "Project", status: "ready", createdAt });
 	const store = new TicketStore(db);
 	await store.initialize();
+	const epic = await new EpicStore(db).insert({ title: "Epic", description: "" }, createdAt);
 	const input = { title: "Task", description: "Details" };
 	const [a, b, c] = await Promise.all([
 		store.insert({ ...input, repositoryIds: [projectId] }, createdAt),
@@ -40,7 +42,9 @@ test("SQLite allocates global sequential ticket keys, preserves global order and
 	await store.move(b.id, { status: "backlog", beforeId: a.id });
 	expect((await store.list()).map((ticket) => ticket.id)).toEqual([b.id, a.id, c.id]);
 	await store.move(b.id, { status: "done" });
-	await store.update(a.id, { title: "Edited", description: "Updated" });
+	await store.update(a.id, { title: "Edited", description: "Updated", epicId: epic.id });
+	expect(await store.listForCost()).toContainEqual({ id: a.id, title: "Edited", status: "backlog", epicId: epic.id });
+	expect(await store.listForCost()).toContainEqual({ id: b.id, title: "Task", status: "done" });
 	await store.updateSettings(a.id, {
 		skipPlanning: true,
 		acceptRecommendations: true,
@@ -171,11 +175,13 @@ test("archiving an existing ticket retains its contents and frees board capacity
 	expect(costTickets).toContainEqual({
 		id: otherTicket.id,
 		title: "Other task",
+		status: "backlog",
 	});
 	expect(costTickets).toContainEqual({
 		id: "TASK-1000",
 		title: "Original",
+		status: "backlog",
 		archivedAt,
 	});
-	expect(costTickets).toContainEqual({ id: created.id, title: "New task" });
+	expect(costTickets).toContainEqual({ id: created.id, title: "New task", status: "backlog" });
 });

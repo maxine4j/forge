@@ -33,7 +33,16 @@ test("cost route uses owner access, removes project routes and returns browser-s
 		providers: [],
 		totals: summarizeCosts([], []),
 		phases: [],
-		tickets: [],
+		tickets: [
+			{
+				id: "TASK-1",
+				title: "Example",
+				epicId: "EPIC-1",
+				status: "done" as const,
+				...summarizeCosts([], []),
+				phases: [],
+			},
+		],
 		days: [],
 	};
 	const read = vi.fn(async () => response);

@@ -69,7 +69,7 @@ test("aggregates all phases, chats, archived and repository-free tickets without
 		{
 			get: async (id) => ({ id }),
 			listForCost: async () => [
-				{ id: "TASK-1", title: "Search", archivedAt: startedAt },
+				{ id: "TASK-1", title: "Search", epicId: "EPIC-1", status: "done", archivedAt: startedAt },
 				{ id: "TASK-2", title: "No repository or usage" },
 				{ id: "TASK-3", title: "Other" },
 			],
@@ -121,6 +121,8 @@ test("aggregates all phases, chats, archived and repository-free tickets without
 	expect(result.days.at(-2)).toMatchObject({ date: "2026-10-31", input: 6000000 });
 	expect(result.tickets[0]).toMatchObject({
 		id: "TASK-1",
+		epicId: "EPIC-1",
+		status: "done",
 		archivedAt: startedAt,
 		turns: 4,
 		apiUsd: 8.625,

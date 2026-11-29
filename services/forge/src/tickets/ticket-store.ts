@@ -153,18 +153,28 @@ export class TicketStore implements ITicketStore {
 			).map(decode),
 		);
 	}
-	async listForCost(): Promise<{ id: string; title: string; archivedAt?: string }[]> {
+	async listForCost(): Promise<
+		{ id: string; title: string; status: Ticket["status"]; epicId?: string; archivedAt?: string }[]
+	> {
 		return this.guard(async () => {
-			const tickets: { id: string; title: string; archivedAt?: string }[] = [];
-			const schema = ticketSchema.pick({ id: true, title: true }).extend({ archivedAt: z.string().nullable() });
+			const tickets: {
+				id: string;
+				title: string;
+				status: Ticket["status"];
+				epicId?: string;
+				archivedAt?: string;
+			}[] = [];
+			const schema = ticketSchema
+				.pick({ id: true, title: true, status: true, epicId: true })
+				.extend({ archivedAt: z.string().nullable() });
 			for (let offset = 0; ; offset += 500) {
 				const rows = await this.database.all(
-					"SELECT id,title,archivedAt FROM tickets ORDER BY number LIMIT 500 OFFSET ?",
+					"SELECT id,title,status,epicId,archivedAt FROM tickets ORDER BY number LIMIT 500 OFFSET ?",
 					[offset],
 				);
 				for (const row of rows) {
-					const { archivedAt, ...ticket } = schema.parse(row);
-					tickets.push(archivedAt ? { ...ticket, archivedAt } : ticket);
+					const { archivedAt, epicId, ...ticket } = schema.parse(row);
+					tickets.push({ ...ticket, ...(epicId && { epicId }), ...(archivedAt && { archivedAt }) });
 				}
 				if (rows.length < 500) return tickets;
 			}

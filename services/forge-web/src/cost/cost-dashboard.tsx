@@ -8,6 +8,7 @@ import ollamaIcon from "../assets/ollama.svg";
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
 import { nextModal } from "../navigation/controller.tsx";
 import { InterfaceIcon } from "../navigation/interface-icon.tsx";
+import { EpicIcon } from "../tasks/epic-icon.tsx";
 import { useToast } from "../toasts/toasts.tsx";
 import { InputTokens, Money, PhaseCosts, WeeklyUsage, formatPercent, formatTokens, money } from "./cost-metrics.tsx";
 import { WeeklyBudgetChart } from "./weekly-budget.tsx";
@@ -383,9 +384,35 @@ const TicketCosts = ({ cost }: { cost: Costs }) => {
 								<tbody key={ticket.id}>
 									<tr className='cost-ticket-main'>
 										<th>
-											<Link to={ticketUrl(ticket.id)} state={nextModal(location, "ticket")}>
-												{ticket.id} {ticket.title}
-											</Link>
+											<div className='cost-ticket-identity'>
+												{ticket.epicId && (
+													<>
+														<Link
+															className='ticket-epic-link'
+															to={`/tasks?epic=${ticket.epicId}`}
+															state={nextModal(location, "epic")}
+														>
+															<EpicIcon /> <span>{ticket.epicId}</span>
+														</Link>
+														<span className='ticket-breadcrumb-divider' aria-hidden='true'>
+															/
+														</span>
+													</>
+												)}
+												<Link
+													className='cost-ticket-link'
+													to={ticketUrl(ticket.id)}
+													state={nextModal(location, "ticket")}
+												>
+													<span
+														className={`ticket-type ${ticket.status === "done" ? "ticket-complete" : ""}`}
+														aria-hidden='true'
+													>
+														✓
+													</span>
+													{ticket.id} {ticket.title}
+												</Link>
+											</div>
 											{ticket.archivedAt && <small>Archived</small>}
 										</th>
 										<td>{formatTokens(tokens(ticket))}</td>
