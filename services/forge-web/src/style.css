@@ -2992,6 +2992,12 @@ small {
 .cost-controls input {
 	width: 6rem;
 }
+.cost-ticket-sort {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-left: auto;
+}
 .cost-card {
 	min-width: 0;
 	padding: 16px;
@@ -3087,8 +3093,7 @@ small {
 .cost-output {
 	background: var(--cost-output);
 }
-.cost-legend,
-.cost-daily-details ul {
+.cost-legend {
 	list-style: none;
 	padding: 0;
 	margin: 8px 0 0;
@@ -3106,12 +3111,6 @@ small {
 	margin-right: 5px;
 	border-radius: 2px;
 }
-.cost-daily-details {
-	margin-top: 12px;
-	font-size: 12px;
-	color: var(--cost-muted);
-}
-.cost-daily-details li,
 .cost-phase > div {
 	display: flex;
 	justify-content: space-between;
@@ -3178,6 +3177,13 @@ small {
 	min-width: 160px;
 	padding-left: 0;
 	text-align: left;
+}
+.cost-ticket-main > th,
+.cost-ticket-main > td {
+	border-bottom: 0;
+}
+.cost-table .cost-ticket-details > td {
+	padding: 0 0 9px;
 }
 .cost-table th button {
 	padding: 3px 0;

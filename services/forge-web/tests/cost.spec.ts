@@ -193,8 +193,15 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await expect(page.getByText("Input : 1.2m (25% cached)", { exact: true })).toBeVisible();
 	await expect(page.getByText(/^Cached input :/u)).toHaveCount(0);
 	await expect(page.getByText("Output : 24.7k")).toBeVisible();
-	await page.getByText("Daily values (UTC)", { exact: true }).click();
-	await expect(page.getByText("1.22m tokens", { exact: true })).toBeVisible();
+	await expect(page.getByText("Daily values (UTC)", { exact: true })).toHaveCount(0);
+	const limits = page.getByRole("heading", { name: "Current Codex account limits" });
+	const providerHeading = page.getByRole("heading", { name: "Usage and cost by provider" });
+	expect(
+		await limits.evaluate(
+			(element, other) => Boolean(element.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING),
+			await providerHeading.elementHandle(),
+		),
+	).toBe(true);
 	const period = page.getByRole("combobox", { name: "Cost time range", exact: true });
 	await expect(period).toHaveText("-7d");
 	expect(requestedRange).toBe("-7d");
@@ -246,6 +253,14 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await expect(ticket).toContainText("1 turn missing pricing or usage");
 	await expect(page.getByRole("row", { name: /TASK-1 Cleanup/ })).toContainText("Archived");
 	await expect(ticket).toContainText("0.123%");
+	const phaseDetails = page
+		.getByRole("region", { name: "Ticket costs" })
+		.locator("tbody")
+		.filter({ has: ticket })
+		.locator("details");
+	await phaseDetails.locator("summary").click();
+	await expect(phaseDetails.getByRole("table", { name: "Cost by phase" })).toBeVisible();
+	await expect(phaseDetails.locator("xpath=..")).toHaveAttribute("colspan", "5");
 	await chooseDropdown(page.getByRole("combobox", { name: "Sort tickets", exact: true }), "ticket");
 	await expect(page.getByRole("region", { name: "Ticket costs" }).getByRole("row").nth(1)).toContainText("TASK-1");
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

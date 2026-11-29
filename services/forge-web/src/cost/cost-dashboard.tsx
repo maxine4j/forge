@@ -105,17 +105,6 @@ const UsageCharts = ({ cost }: { cost: Costs }) => {
 								Output
 							</li>
 						</ul>
-						<details className='cost-daily-details'>
-							<summary>{cost.hours ? "Hourly" : "Daily"} values (UTC)</summary>
-							<ul>
-								{series.map((entry) => (
-									<li key={entry.date}>
-										<time dateTime={entry.date}>{format(entry.date)}</time>{" "}
-										<span>{formatTokens(tokens(entry))} tokens</span>
-									</li>
-								))}
-							</ul>
-						</details>
 					</>
 				)}
 			</section>
@@ -260,6 +249,7 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 					);
 				})}
 			</div>
+			<Quotas limits={cost.limits} />
 			<section className='cost-card'>
 				<h3>Usage and cost by provider</h3>
 				{cost.providers.length ? (
@@ -322,7 +312,6 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 				)}
 			</section>
 			<WeeklyBudgetChart budget={cost.weeklyBudget} />
-			<Quotas limits={cost.limits} />
 		</>
 	);
 };
@@ -356,17 +345,19 @@ const TicketCosts = ({ cost }: { cost: Costs }) => {
 	);
 	return (
 		<section className='cost-card'>
-			<h3>Usage and cost by ticket</h3>
-			<label>
-				Sort tickets
-				<Dropdown aria-label='Sort tickets' value={sort} onChange={(value) => setSort(value)}>
-					<DropdownOption value='ticket'>Ticket</DropdownOption>
-					<DropdownOption value='tokens'>Tokens</DropdownOption>
-					<DropdownOption value='api'>Estimated API cost</DropdownOption>
-					<DropdownOption value='weekly'>Weekly limit spent</DropdownOption>
-					<DropdownOption value='effective'>Effective cost</DropdownOption>
-				</Dropdown>
-			</label>
+			<div className='cost-heading'>
+				<h3>Usage and cost by ticket</h3>
+				<label className='cost-ticket-sort'>
+					Sort tickets
+					<Dropdown aria-label='Sort tickets' value={sort} onChange={(value) => setSort(value)}>
+						<DropdownOption value='ticket'>Ticket</DropdownOption>
+						<DropdownOption value='tokens'>Tokens</DropdownOption>
+						<DropdownOption value='api'>Estimated API cost</DropdownOption>
+						<DropdownOption value='weekly'>Weekly limit spent</DropdownOption>
+						<DropdownOption value='effective'>Effective cost</DropdownOption>
+					</Dropdown>
+				</label>
+			</div>
 			{!tickets.length ? (
 				<p>No tickets yet.</p>
 			) : (
@@ -381,18 +372,14 @@ const TicketCosts = ({ cost }: { cost: Costs }) => {
 								<th>Effective cost (estimate)</th>
 							</tr>
 						</thead>
-						<tbody>
-							{tickets.map((ticket) => (
-								<tr key={ticket.id}>
+						{tickets.map((ticket) => (
+							<tbody key={ticket.id}>
+								<tr className='cost-ticket-main'>
 									<th>
 										<Link to={ticketUrl(ticket.id)} state={nextModal(location, "ticket")}>
 											{ticket.id} {ticket.title}
 										</Link>
 										{ticket.archivedAt && <small>Archived</small>}
-										<details>
-											<summary>Phase breakdown</summary>
-											<PhaseCosts phases={ticket.phases} />
-										</details>
 									</th>
 									<td>{formatTokens(tokens(ticket))}</td>
 									<td>
@@ -405,8 +392,16 @@ const TicketCosts = ({ cost }: { cost: Costs }) => {
 										<Money summary={ticket} metric='effective' />
 									</td>
 								</tr>
-							))}
-						</tbody>
+								<tr className='cost-ticket-details'>
+									<td colSpan={5}>
+										<details>
+											<summary>Phase breakdown</summary>
+											<PhaseCosts phases={ticket.phases} />
+										</details>
+									</td>
+								</tr>
+							</tbody>
+						))}
 					</table>
 				</div>
 			)}
