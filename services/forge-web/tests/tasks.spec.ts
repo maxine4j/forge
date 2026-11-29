@@ -1560,6 +1560,7 @@ test("Backlog actions share the Filters row when the tabs run out of room", asyn
 	const tab = page.getByRole("tab", { name: "Backlog", exact: true });
 	const actions = page.getByRole("group", { name: "Backlog actions" });
 	const filters = page.getByRole("button", { name: "Filters", exact: true });
+	const createTicket = actions.getByRole("button", { name: "Create ticket", exact: true });
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await expect(actions).toBeVisible();
 	expect((await actions.boundingBox())!.y).toBeCloseTo((await tab.boundingBox())!.y, 0);
@@ -1569,7 +1570,9 @@ test("Backlog actions share the Filters row when the tabs run out of room", asyn
 		const actionBox = (await actions.boundingBox())!;
 		const filterBox = (await filters.boundingBox())!;
 		expect(actionBox.y).toBeCloseTo(filterBox.y, 0);
-		expect(actionBox.x + actionBox.width).toBeLessThan(filterBox.x);
+		expect(filterBox.x + filterBox.width).toBeLessThan(actionBox.x);
+		const ticketBox = (await createTicket.boundingBox())!;
+		expect(ticketBox.x + ticketBox.width).toBeCloseTo(actionBox.x + actionBox.width, 0);
 	}
 	await filters.click();
 	await expect(page.getByRole("checkbox", { name: "Show done" })).toBeVisible();

@@ -806,11 +806,19 @@
 	display: none;
 }
 @container tasks (width < 42.5rem) {
+	.tasks-toolbar-backlog {
+		reading-flow: flex-visual;
+	}
 	.tasks-toolbar-backlog .tasks-tabs {
 		flex-basis: 100%;
 	}
-	.tasks-toolbar-backlog .task-board-actions {
+	.tasks-toolbar-backlog .backlog-filters {
 		order: 3;
+		margin-inline-start: auto;
+	}
+	.tasks-toolbar-backlog .task-board-actions {
+		order: 4;
+		margin-inline-start: 0;
 		margin-block-end: 0;
 	}
 }
