@@ -40,7 +40,7 @@ round to one decimal. Hover, keyboard focus or tapping the button reveals output
 tokens, model-request time, time to first token, generation speed and effective
 rate. The tooltip describes client-observed requests including transport latency.
 
-New turns show “Measuring…” until completed requests arrive; tools, approvals,
+New turns show “Prefilling...” until completed requests arrive; tools, approvals,
 clarifications and plan review retain the current value. Missing telemetry is
 labelled “Partial” or “Unavailable”; zero, infinity and historical wall-clock
 estimates are not displayed. Worktree cleanup preserves measurements. See

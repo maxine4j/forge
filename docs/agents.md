@@ -78,7 +78,7 @@ Tools, approvals, clarification, scheduling and plan review add no time. WebSock
 warmups, catalog traffic and unrelated/automatic-review threads are excluded.
 Failed transport attempts do not duplicate successful responses. Missing tokens or
 timing produce partial/unavailable results, with no wall-clock fallback. A new
-turn starts at Measuring; source-only measurements never bridge a disconnect or
+turn starts at “Prefilling...”; source-only measurements never bridge a disconnect or
 restart. Existing measured responses remain visible during tool and review waits.
 
 Normalized samples have idempotent `(thread, turn, sampling attempt)` identities in

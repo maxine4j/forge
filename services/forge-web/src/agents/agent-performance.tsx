@@ -16,7 +16,7 @@ export const AgentPerformanceStat = ({ view }: { view: AgentView }) => {
 	const label = measured
 		? `${generationMs !== undefined ? rate(p.outputTokens, generationMs) : rate(p.outputTokens, p.requestDurationMs)}${p.state === "partial" ? " · Partial" : ""}`
 		: ["running", "waiting"].includes(view.thread.status) && !p?.requestCount
-			? "Measuring…"
+			? "Prefilling..."
 			: "Unavailable";
 	return (
 		<div
