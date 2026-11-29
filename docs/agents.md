@@ -478,7 +478,7 @@ by ticket ID, independently of a turn's execution repository. See
 The OpenAI and Ollama cards compare token counts and AUD estimates for the selected
 range, including historical repository chat usage. OpenAI shows the live weekly allowance remaining.
 Ollama shows the OpenAI API equivalent and estimated weekly allowance saved. The
-provider table groups named providers by type and shows API estimates to the cent
+provider table lists named providers and shows API estimates to the cent
 and each provider's share of recorded input plus output tokens to one decimal place.
 `GET /api/costs` returns `providerTotals` by type and `providers` with those metrics
 per named provider. Retired providers appear only when they have usage in range.
