@@ -1756,10 +1756,12 @@
 	border-bottom-color: transparent;
 }
 .section-tabs-toolbar {
+	width: 100%;
 	min-width: 0;
 	max-width: 100%;
 	min-height: 42px;
 	align-self: flex-start;
+	margin-bottom: 12px;
 }
 .section-tabs-toolbar > :is(button, a) {
 	box-sizing: border-box;
@@ -2135,7 +2137,7 @@ body:has(.shell-constrained) {
 .shell-constrained > header {
 	flex-shrink: 0;
 }
-main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden])) {
+main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden]), > .agents-view) {
 	width: 100%;
 	margin: 0 auto;
 	padding: 16px 32px;
@@ -2155,14 +2157,11 @@ main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden])) {
 	max-width: 1376px;
 	margin-inline: auto;
 }
-.project-tabs {
-	width: 100%;
-}
 @media (max-width: 700px) {
-	main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden])) {
+	main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden]), > .agents-view) {
 		padding: 8px;
 	}
-	.project-view .project-tabs {
+	.section-tabs-toolbar {
 		margin-bottom: 6px;
 	}
 }
@@ -2485,6 +2484,10 @@ small {
 	max-width: 960px;
 	margin-inline: auto;
 	margin-top: 32px;
+}
+.agents-view .forge-settings {
+	max-width: none;
+	width: 100%;
 }
 .disk-usage {
 	margin-top: 32px;
@@ -2942,9 +2945,6 @@ small {
 }
 .workbench {
 	min-width: 0;
-}
-.project-tabs {
-	margin-bottom: 12px;
 }
 .feature-empty {
 	margin: 32px 0;

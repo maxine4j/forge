@@ -121,7 +121,7 @@ export const Workbench = ({
 	}, [dirty]);
 	return (
 		<section className='workbench' aria-label='Project'>
-			<SectionTabs className='project-tabs' aria-label='Project sections'>
+			<SectionTabs aria-label='Project sections'>
 				{(
 					[
 						["Code", "code"],

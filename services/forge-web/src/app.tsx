@@ -391,8 +391,8 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 					</div>
 				)}
 				{route.page === "agents" && (
-					<section className='tasks'>
-						<SectionTabs aria-label='Agent views' className='tasks-tabs'>
+					<section className='tasks agents-view'>
+						<SectionTabs aria-label='Agent views'>
 							{(
 								[
 									["providers", "Model providers"],
