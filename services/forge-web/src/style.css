@@ -781,28 +781,12 @@
 .tasks-toolbar-backlog {
 	row-gap: 12px;
 }
-.task-create-plus {
-	display: none;
-}
 @container tasks (width < 42rem) {
 	.tasks-toolbar-board {
 		column-gap: 0;
 	}
 	.tasks-toolbar-board .task-board-actions {
 		gap: 8px;
-	}
-	.tasks-toolbar-board .toolbar-button.task-create-button {
-		display: inline-grid;
-		place-content: center;
-		width: 36px;
-		padding: 0;
-		font-size: 18px;
-	}
-	.tasks-toolbar-board .task-create-label {
-		display: none;
-	}
-	.tasks-toolbar-board .task-create-plus {
-		display: inline;
 	}
 }
 .backlog-scroll {
@@ -3656,9 +3640,6 @@ summary {
 .repository-files tr + tr {
 	border-top: 1px solid #21262d;
 }
-.repository-files tr:hover {
-	background: #161b22;
-}
 .repository-files td,
 .repository-files th {
 	padding: 9px 16px;
@@ -3697,6 +3678,7 @@ summary {
 	text-align: left;
 }
 .repository-files td button:hover {
+	background: transparent;
 	color: #58a6ff;
 	text-decoration: underline;
 }

@@ -358,16 +358,13 @@ export const Tasks = ({
 						</ToolbarButton>
 						<ToolbarButton
 							type='button'
-							className='primary task-create-button'
+							className='primary'
 							aria-label='Create ticket'
 							title='Create ticket'
 							disabled={actionsBusy}
 							onClick={create}
 						>
-							<span className='task-create-label'>Create ticket</span>
-							<span className='task-create-plus' aria-hidden='true'>
-								+
-							</span>
+							Create ticket
 						</ToolbarButton>
 					</div>
 				</div>

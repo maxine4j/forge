@@ -184,7 +184,7 @@ and a Board at `/projects/:projectId/board` for its tickets. Creation from eithe
 view uses the current project. Both views preserve `?ticket=:id` for selection, reload and history. The reusable
 [Agents](#named-agents) catalog lives in Settings.
 Board and Backlog actions sit beside the tabs when space allows. At narrower widths,
-Board shows a `+` for Create ticket and Backlog groups Filters, Create epic and
+Board retains the Create ticket label, and Backlog groups Filters, Create epic and
 Create ticket at the right end of the same row, in that order.
 
 Backlog shows compact Key, Title and Status tables. The right-aligned Filters

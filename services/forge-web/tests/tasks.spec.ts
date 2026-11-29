@@ -1571,19 +1571,19 @@ test("Backlog actions share the Filters row when the project heading needs its o
 	await expect(page.getByRole("checkbox", { name: "Show done" })).toBeVisible();
 });
 
-test("Board keeps Create ticket beside the project name at the docked width", async ({ page }) => {
+test("Board keeps Create ticket labeled at narrow widths", async ({ page }) => {
 	await setup(page);
 	await page.emulateMedia({ reducedMotion: "reduce" });
 	await page.goto(`${boardPath}?ticket=TASK-1`);
-	const heading = page.getByRole("heading", { name: "Forge", exact: true });
 	const create = page.getByRole("button", { name: "Create ticket", exact: true });
 	await expect(create).toHaveAccessibleName("Create ticket");
 	await expect.poll(() => create.innerText()).toBe("Create ticket");
 	await page.setViewportSize({ width: 1165, height: 900 });
-	await expect.poll(() => create.innerText()).toBe("+");
-	const createBox = (await create.boundingBox())!;
-	const titleBox = (await heading.boundingBox())!;
-	expect(createBox.y).toBeLessThan(titleBox.y + titleBox.height);
+	await expect.poll(() => create.innerText()).toBe("Create ticket");
+	await page.getByRole("button", { name: "Close ticket" }).click();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(create).toBeVisible();
+	await expect.poll(() => create.innerText()).toBe("Create ticket");
 	await create.click();
 	await expect(page.getByRole("dialog", { name: "Create ticket" })).toBeVisible();
 });
