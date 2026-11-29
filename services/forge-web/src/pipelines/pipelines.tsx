@@ -105,7 +105,7 @@ export function Pipelines({ projectId, api }: { projectId: string; api: IWorkspa
 				if (!active(value)) current.stop();
 			},
 			setError,
-			2000,
+			{ interval: 2000 },
 		);
 		poll.current = current;
 		current.refresh();

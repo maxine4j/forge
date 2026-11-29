@@ -371,9 +371,13 @@ and untouched empty chats need no resume. Sidebar chats hide the internal
 history loading indicator and blocks sending until recovery completes. Recovery failures show a retry action;
 polling does not repeatedly retry failed recovery. Drafts survive recovery.
 Truncation is visible. SSE reconnects and periodic polling read current snapshots
-through a serialized, coalesced reader; selected chats recover newly uncertain
-state without replaying messages or approvals. No Markdown or tool HTML is
-executed from conversation text.
+through a serialized, coalesced reader. If the browser stops retrying a failed
+event stream, Forge opens a new stream after three seconds. The reconnect notice
+appears after three consecutive stream errors and clears when a stream opens.
+Background snapshot failures toast once per streak at the third consecutive
+failure. A successful read resets the streak. Selected chats recover newly
+uncertain state without replaying messages or approvals. No Markdown or tool HTML
+is executed from conversation text.
 
 ### Following chat activity
 

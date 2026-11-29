@@ -108,7 +108,7 @@ const useController = (api: IWorkspaceApi) => {
 				setError(message);
 				setLoading(false);
 			},
-			1000,
+			{ interval: 1000, notifyAfterReadFailures: 3 },
 		);
 		poller.current = polling;
 		polling.refresh();

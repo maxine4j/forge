@@ -72,7 +72,10 @@ attention use the existing action APIs. Plan feedback can carry `revision` and
 rejects stale revisions under workflow serialization. Cleanup reconciliation can
 retry a failed merged-workspace cleanup without repeating the merge.
 
-All Tasks tabs share one-second feed polling. Fetch failures retain the last
+All Tasks tabs share one-second feed polling. Background ticket collection and
+workflow reads toast once at the third consecutive failure. A successful read
+resets the count. [Chat reconnects and snapshot failures](agents.md#interactive-agents)
+follow the same threshold. Notification feed failures retain the last
 successful count and cards and expose Retry; opening a tab or ticket never
 dismisses a condition. Actions check the current identity, prevent repeated local
 submission, then refresh on success or failure. Only authoritative resolution

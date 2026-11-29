@@ -289,7 +289,7 @@ export const TicketDetails = ({
 				setError("");
 			},
 			setError,
-			1000,
+			{ interval: 1000, notifyAfterReadFailures: 3 },
 		);
 		poller.current = resource;
 		resource.refresh();

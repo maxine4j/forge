@@ -1,7 +1,7 @@
 import type { DockerOverview, DockerOperation } from "@forge/contracts/docker";
 import type { Epic, TicketWorkflow, TicketNotification } from "@forge/contracts/tickets";
 import { expect, test } from "@playwright/test";
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 
 import { costFixture, phaseFixtures } from "../dev/cost-fixture.ts";
 import { historyFixture } from "../dev/history-fixture.ts";
@@ -11,7 +11,7 @@ import { expectToastPlacement } from "./toast-placement.ts";
 const projectId = "123e4567-e89b-42d3-a456-426614174000";
 const createdAt = "2026-11-03T00:00:00.000Z";
 
-const openChatPreview = async (page: Page) => {
+const openChatPreview = async (page: Page, events = (route: Route) => route.abort()) => {
 	const fixture = await setup(page, false, true, false, false, true);
 	fixture.setAgentStatus("working");
 	fixture.setWorkflow({ state: "running" });
@@ -19,7 +19,7 @@ const openChatPreview = async (page: Page) => {
 	await page.route("**/api/workspaces/*/change-summary", (route) =>
 		route.fulfill({ json: { files: paths, fileCount: 7, additions: 123, deletions: 45, truncated: false } }),
 	);
-	await page.route("**/api/agents/*/events", (route) => route.abort());
+	await page.route("**/api/agents/*/events", events);
 	await page.goto("/tasks?ticket=TASK-1&tab=chat");
 	const chat = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await expect(chat.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
@@ -82,11 +82,22 @@ for (const width of [390, 1280]) {
 	});
 }
 
-test("chat connection notices and inference speed overlay the transcript", async ({ page }) => {
-	const chat = await openChatPreview(page);
+test("chat retries failed streams before showing a reconnect notice over the transcript", async ({ page }) => {
+	let attempts = 0;
+	let recovered = false;
+	const chat = await openChatPreview(page, (route) => {
+		attempts++;
+		return recovered
+			? route.fulfill({ contentType: "text/event-stream", body: "data: changed\n\n" })
+			: route.fulfill({ status: 503 });
+	});
 	const history = chat.getByLabel("Conversation history", { exact: true });
 	const status = chat.getByText("Reconnecting to live updates…", { exact: true });
 	const performance = chat.getByRole("button", { name: "Inference speed: 25.0 tokens/s" });
+	await expect.poll(() => attempts).toBe(2);
+	await expect(status).toBeHidden();
+	await expect(status).toBeVisible();
+	recovered = true;
 	const bounds = (await history.boundingBox())!;
 	const notice = (await status.boundingBox())!;
 	const stat = (await performance.boundingBox())!;
@@ -95,6 +106,7 @@ test("chat connection notices and inference speed overlay the transcript", async
 	expect(notice.y + notice.height).toBeLessThan(bounds.y + bounds.height);
 	expect(stat.y + stat.height).toBeLessThanOrEqual(bounds.y + bounds.height);
 	expect(stat.y).toBeGreaterThan(bounds.y);
+	await expect(status).toBeHidden();
 });
 
 test("ticket header uses the same running activity icon as the board", async ({ page }) => {

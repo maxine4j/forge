@@ -5,11 +5,12 @@ export class ResourcePoller<T> {
 	private queue: Promise<void> = Promise.resolve();
 	private reading = false;
 	private invalidated = false;
+	private readFailures = 0;
 	constructor(
 		private readonly read: (signal: AbortSignal) => Promise<T>,
 		private readonly changed: (value: T) => void,
 		private readonly failed: (message: string) => void,
-		private readonly interval = 4000,
+		private readonly options: { interval?: number; notifyAfterReadFailures?: number } = {},
 	) {}
 	refresh(): void {
 		if (this.controller.signal.aborted) return;
@@ -18,7 +19,17 @@ export class ResourcePoller<T> {
 			return;
 		}
 		this.reading = true;
-		void this.mutate(this.read).finally(() => {
+		void this.enqueue(
+			async (signal) => {
+				const value = await this.read(signal);
+				this.readFailures = 0;
+				return value;
+			},
+			(message) => {
+				const threshold = this.options.notifyAfterReadFailures;
+				if (threshold === undefined || ++this.readFailures === threshold) this.failed(message);
+			},
+		).finally(() => {
 			this.reading = false;
 			if (this.invalidated) {
 				this.invalidated = false;
@@ -27,6 +38,16 @@ export class ResourcePoller<T> {
 		});
 	}
 	mutate(operation: (signal: AbortSignal) => Promise<T | void>): Promise<void> {
+		return this.enqueue(operation, this.failed);
+	}
+	stop(): void {
+		this.controller.abort();
+		clearTimeout(this.timer);
+	}
+	private enqueue(
+		operation: (signal: AbortSignal) => Promise<T | void>,
+		failed: (message: string) => void,
+	): Promise<void> {
 		clearTimeout(this.timer);
 		this.queue = this.queue.then(async () => {
 			clearTimeout(this.timer);
@@ -36,15 +57,12 @@ export class ResourcePoller<T> {
 				if (!this.controller.signal.aborted && value !== undefined) this.changed(value);
 			} catch (error) {
 				if (!this.controller.signal.aborted)
-					this.failed(error instanceof Error ? error.message : "Request failed. Try again.");
+					failed(error instanceof Error ? error.message : "Request failed. Try again.");
 			} finally {
-				if (!this.controller.signal.aborted) this.timer = setTimeout(() => this.refresh(), this.interval);
+				if (!this.controller.signal.aborted)
+					this.timer = setTimeout(() => this.refresh(), this.options.interval ?? 4000);
 			}
 		});
 		return this.queue;
-	}
-	stop(): void {
-		this.controller.abort();
-		clearTimeout(this.timer);
 	}
 }

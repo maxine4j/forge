@@ -171,7 +171,7 @@ export const Conversation = ({
 	};
 	const [, setError] = useErrorState();
 	const [busy, setBusy] = useState(false);
-	const [connected, setConnected] = useState(false);
+	const [reconnecting, setReconnecting] = useState(false);
 	const poller = useRef<ResourcePoller<AgentView> | undefined>(undefined);
 	const acting = useRef(false);
 	const [loadingHistory, setLoadingHistory] = useState(true);
@@ -183,7 +183,7 @@ export const Conversation = ({
 		const resource = new ResourcePoller(
 			async (signal) => {
 				if (selection.current && historyNeeded.current) setLoadingHistory(true);
-				const value = await api.read(`agents/${id}`, agentViewSchema);
+				const value = await api.read(`agents/${id}`, agentViewSchema, "GET", undefined, signal);
 				if (signal.aborted) return value;
 				if (!selection.current || recoveryBlocked.current) return value;
 				const status = value.thread.status;
@@ -192,7 +192,7 @@ export const Conversation = ({
 				if (!recover || ["idle", "creating", "running", "waiting"].includes(status)) return value;
 				setLoadingHistory(true);
 				try {
-					const recovered = await api.read(`agents/${id}/resume`, agentViewSchema, "POST", {});
+					const recovered = await api.read(`agents/${id}/resume`, agentViewSchema, "POST", {}, signal);
 					if (recovered.thread.status === "uncertain") throw new Error("History recovery incomplete");
 					if (!signal.aborted) {
 						historyNeeded.current = false;
@@ -221,22 +221,32 @@ export const Conversation = ({
 				setLoadingHistory(false);
 				setError(message);
 			},
+			{ notifyAfterReadFailures: 3 },
 		);
 		poller.current = resource;
 		resource.refresh();
-		const events = new EventSource(`/api/agents/${id}/events`);
-		events.onopen = () => {
-			setConnected(true);
-			resource.refresh();
+		let events: EventSource | undefined;
+		let retry: ReturnType<typeof setTimeout> | undefined;
+		let failures = 0;
+		const connect = () => {
+			const stream = new EventSource(`/api/agents/${id}/events`);
+			events = stream;
+			stream.onopen = () => {
+				failures = 0;
+				setReconnecting(false);
+			};
+			stream.onmessage = () => resource.refresh();
+			stream.onerror = () => {
+				if (++failures === 3) setReconnecting(true);
+				// EventSource retries while connecting. A terminal error needs a new stream.
+				if (stream.readyState === EventSource.CLOSED) retry = setTimeout(connect, 3000);
+			};
 		};
-		events.onmessage = () => resource.refresh();
-		events.onerror = () => {
-			setConnected(false);
-			resource.refresh();
-		};
+		connect();
 		return () => {
 			resource.stop();
-			events.close();
+			clearTimeout(retry);
+			events?.close();
 			poller.current = undefined;
 		};
 	}, [api, id, changed, snapshots, setError]);
@@ -321,7 +331,7 @@ export const Conversation = ({
 			)}
 			<div className='agent-history'>
 				<div className='agent-chat-notices'>
-					{!connected && <p role='status'>Reconnecting to live updates…</p>}
+					{reconnecting && <p role='status'>Reconnecting to live updates…</p>}
 					{loadingHistory && <p role='status'>Loading history…</p>}
 					{!ticketChat && view?.truncated && <p>Some history or output was omitted.</p>}
 					{notices}

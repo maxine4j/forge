@@ -41,7 +41,7 @@ test("polls serially, coalesces refresh, serializes actions and aborts/unsubscri
 			read,
 			(value) => values.push(value),
 			() => {},
-			100,
+			{ interval: 100 },
 		);
 		poller.refresh();
 		poller.refresh();
@@ -62,6 +62,33 @@ test("polls serially, coalesces refresh, serializes actions and aborts/unsubscri
 		expect(values).toEqual([1, 2]);
 		expect(read).toHaveBeenCalledTimes(2);
 	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test("reports once after three consecutive read failures and reports action failures immediately", async () => {
+	vi.useFakeTimers();
+	const read = vi.fn<() => Promise<number>>().mockRejectedValue(new Error("read failed"));
+	const changed = vi.fn();
+	const failed = vi.fn();
+	const poller = new ResourcePoller(read, changed, failed, { interval: 100, notifyAfterReadFailures: 3 });
+	try {
+		poller.refresh();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(read).toHaveBeenCalledTimes(2);
+		expect(failed).not.toHaveBeenCalled();
+		await poller.mutate(() => Promise.reject(new Error("action failed")));
+		expect(failed.mock.calls).toEqual([["action failed"]]);
+		await vi.advanceTimersByTimeAsync(200);
+		expect(failed.mock.calls).toEqual([["action failed"], ["read failed"]]);
+		read.mockResolvedValueOnce(7);
+		await vi.advanceTimersByTimeAsync(300);
+		expect(changed).toHaveBeenCalledWith(7);
+		expect(failed).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(100);
+		expect(failed.mock.calls).toEqual([["action failed"], ["read failed"], ["read failed"]]);
+	} finally {
+		poller.stop();
 		vi.useRealTimers();
 	}
 });
