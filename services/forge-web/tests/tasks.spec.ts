@@ -2408,7 +2408,7 @@ for (const width of [1280, 390]) {
 	test(`tickets belong to one project and project boards filter at ${width}px`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 844 });
 		const fixture = await setup(page);
-		await page.goto("/backlog");
+		await page.getByRole("link", { name: "Backlog", exact: true }).click();
 		await page
 			.getByRole("group", { name: "Backlog actions" })
 			.getByRole("button", { name: "Create ticket" })
@@ -2425,12 +2425,17 @@ for (const width of [1280, 390]) {
 		await project.selectOption(otherProject);
 		await chooseDropdown(dialog.getByRole("combobox", { name: "Epic", exact: true }), "EPIC-2");
 		await dialog.getByRole("button", { name: "Create", exact: true }).click();
+		await expect(dialog).toBeHidden();
 		await expect(page.getByRole("button", { name: "TASK-3 Other project's task", exact: true })).toBeVisible();
 		expect(fixture.tickets().at(-1)).toMatchObject({ projectId: otherProject, epicId: "EPIC-2" });
-		await page.goto(boardPath);
+		await page.getByRole("link", { name: "Projects", exact: true }).click();
+		await page.getByRole("link", { name: "Open Forge", exact: true }).click();
+		await page.getByRole("tab", { name: "Board", exact: true }).click();
 		await expect(page.getByRole("button", { name: "TASK-1 First task", exact: true })).toBeVisible();
 		await expect(page.getByRole("button", { name: "TASK-3 Other project's task", exact: true })).toHaveCount(0);
-		await page.goto(`/projects/${otherProject}/board`);
+		await page.getByRole("link", { name: "Projects", exact: true }).click();
+		await page.getByRole("link", { name: "Open Reference repo", exact: true }).click();
+		await page.getByRole("tab", { name: "Board", exact: true }).click();
 		await expect(page.getByRole("button", { name: "TASK-3 Other project's task", exact: true })).toBeVisible();
 		await expect(page.getByRole("button", { name: "TASK-1 First task", exact: true })).toHaveCount(0);
 		await page.getByRole("button", { name: "TASK-3 Other project's task", exact: true }).click();
