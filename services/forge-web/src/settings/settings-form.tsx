@@ -5,7 +5,6 @@ import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
 import { useErrorState } from "../toasts/toasts.tsx";
 import { DiskUsageSettings } from "./disk-usage.tsx";
-import { ModelProviders } from "./model-providers.tsx";
 
 const currencyFlags: Partial<Record<ForgeSettings["localCurrency"], string>> = {
 	AUD: "🇦🇺",
@@ -44,14 +43,10 @@ export const ForgeSettingsForm = ({
 	api,
 	defaultsSaved,
 	githubAccount,
-	chatgptAccount,
-	connectOpenAI,
 }: {
 	api: IWorkspaceApi;
 	defaultsSaved: () => void;
 	githubAccount: ReactNode;
-	chatgptAccount: ReactNode;
-	connectOpenAI: () => void;
 }) => {
 	const [draft, setDraft] = useState<ForgeSettings>();
 	const [loadAttempt, setLoadAttempt] = useState(0);
@@ -109,7 +104,7 @@ export const ForgeSettingsForm = ({
 	return (
 		<section className='forge-settings' aria-labelledby='forge-settings-heading'>
 			<h2 id='forge-settings-heading'>Forge settings</h2>
-			<ModelProviders api={api} account={chatgptAccount} changed={defaultsSaved} connectOpenAI={connectOpenAI} />
+
 			{draft ? (
 				<form onSubmit={(event) => void save(event)}>
 					<fieldset disabled={saving}>

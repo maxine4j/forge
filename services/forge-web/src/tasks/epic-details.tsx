@@ -1,11 +1,20 @@
-import { editEpicSchema, type EditEpic, type EpicSummary, type Ticket } from "@forge/contracts/tickets";
+import {
+	createEpicSchema,
+	editEpicSchema,
+	type CreateEpic,
+	type EditEpic,
+	type EpicSummary,
+	type Ticket,
+} from "@forge/contracts/tickets";
 import { useEffect, useRef, useState } from "react";
 
+import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
 import { useDialogDismissal, useModalDialog, useModalDraft } from "../navigation/controller.tsx";
 import { useErrorState } from "../toasts/toasts.tsx";
 import { EpicIcon } from "./epic-icon.tsx";
 import { InlineTicketDescription, InlineTicketTitle } from "./inline-ticket-fields.tsx";
+import { ProjectSelection } from "./project-selection.tsx";
 import { ticketLabels } from "./ticket-labels.ts";
 import { EpicProgress, TicketTable } from "./ticket-table.tsx";
 
@@ -110,6 +119,8 @@ const EpicFields = ({
 };
 
 export const EpicDetails = ({
+	api,
+	initialProject,
 	epic,
 	tickets,
 	busy,
@@ -120,21 +131,24 @@ export const EpicDetails = ({
 	create,
 	open,
 }: {
+	api: IWorkspaceApi;
+	initialProject: string | null;
 	epic?: EpicSummary;
 	tickets: Ticket[];
 	busy: boolean;
 	error: string;
 	close: () => void;
 	refresh: () => void;
-	save: (input: EditEpic) => Promise<void>;
+	save: (input: EditEpic | CreateEpic) => Promise<void>;
 	create: () => void;
 	open: (ticket: Ticket) => void;
 }) => {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const [title, setTitle] = useState("");
+	const [projectId, setProjectId] = useState(initialProject);
 	const [description, setDescription] = useState("");
 	const [failure, setFailure] = useErrorState();
-	const release = useModalDraft(!epic && !!(title || description), busy);
+	const release = useModalDraft(!epic && !!(title || description || projectId !== initialProject), busy);
 	const dismissal = useDialogDismissal(busy);
 	const status = epic?.complete
 		? "done"
@@ -182,9 +196,11 @@ export const EpicDetails = ({
 				<form
 					onSubmit={(event) => {
 						event.preventDefault();
-						const parsed = editEpicSchema.safeParse({ title, description });
+						const parsed = createEpicSchema.safeParse({ title, description, projectId });
 						if (!parsed.success) {
-							setFailure("Enter a title up to 120 characters and a description up to 4000 characters.");
+							setFailure(
+								"Select a project and enter a title up to 120 characters and a description up to 4000 characters.",
+							);
 							return;
 						}
 						setFailure("");
@@ -217,6 +233,12 @@ export const EpicDetails = ({
 							onChange={(event) => setDescription(event.target.value)}
 						/>
 					</label>
+					<ProjectSelection
+						api={api}
+						value={projectId}
+						change={setProjectId}
+						disabled={busy || !!initialProject}
+					/>
 					<div className='ticket-dialog-actions'>
 						<button type='button' disabled={busy} onClick={close}>
 							Close

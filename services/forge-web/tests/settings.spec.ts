@@ -168,6 +168,7 @@ test("Config protects active storage and confirms orphan deletion and Docker pru
 
 test("a replacement OpenAI provider reuses a verified account without starting another login", async ({ page }) => {
 	const f = await setup(page, true);
+	await page.goto("/agents");
 	for (const name of ["Original", "Replacement"]) {
 		await page.getByRole("button", { name: "Add provider", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "Model provider", exact: true });
@@ -190,7 +191,6 @@ test("a replacement OpenAI provider reuses a verified account without starting a
 
 test("Config retains billing, instructions and Git identity", async ({ page }) => {
 	const f = await setup(page);
-	await expect(page.getByText("No model providers. Add one to configure agents.")).toBeVisible();
 	await page.getByLabel("Planning instructions").fill("Check migrations.");
 	await page.getByLabel("Implementation instructions").fill("Run tests.");
 	await page.getByLabel("Git name").fill("Forge Developer");
@@ -209,6 +209,7 @@ for (const width of [1280, 390]) {
 	test(`provider flows, comparison pricing, retirement and modal navigation at ${width}px`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 900 });
 		const f = await setup(page);
+		await page.goto("/agents");
 		await page.getByRole("button", { name: "Add provider", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "Model provider", exact: true });
 		await dialog.getByLabel("Name", { exact: true }).fill("Account");
@@ -269,7 +270,7 @@ for (const width of [1280, 390]) {
 			.getByRole("button", { name: "Remove provider", exact: true })
 			.click();
 		await expect(page.getByRole("heading", { name: "Renamed", exact: true })).toHaveCount(0);
-		await page.goto(`/config?provider=${f.providers[0]!.id}`);
+		await page.goto(`/agents?provider=${f.providers[0]!.id}`);
 		await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Account");
 		await dialog.getByRole("button", { name: "Save provider", exact: true }).click();
 		await expect(dialog).toHaveCount(0);

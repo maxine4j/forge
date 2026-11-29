@@ -97,13 +97,9 @@ export type TicketHistoryEvent = z.infer<typeof ticketHistoryEventSchema>;
 export type TicketHistory = z.infer<typeof ticketHistorySchema>;
 export const ticketIdSchema = z.string().regex(/^TASK-[1-9]\d{0,14}$/u);
 export const epicIdSchema = z.string().regex(/^EPIC-[1-9]\d{0,14}$/u);
-export const repositoryIdsSchema = z
-	.array(z.uuid())
-	.max(1000)
-	.refine((ids) => new Set(ids).size === ids.length, "Duplicate repositories");
 export const createTicketSchema = z.strictObject({
 	epicId: epicIdSchema.nullable().optional(),
-	repositoryIds: repositoryIdsSchema.default([]),
+	projectId: z.uuid(),
 	executionSettings: ticketExecutionSettingsSchema.optional(),
 	title: z.string().trim().min(1).max(120),
 	description: z.string().max(4000).default(""),
@@ -120,7 +116,7 @@ export const ticketSchema = z.strictObject({
 	epicId: epicIdSchema.nullable().optional(),
 	executionSettings: ticketExecutionSettingsSchema.optional(),
 	id: ticketIdSchema,
-	repositoryIds: repositoryIdsSchema,
+	projectId: z.uuid().nullable(),
 	title: z.string().min(1).max(120),
 	description: z.string().max(4000),
 	status: ticketStatusSchema,
@@ -136,7 +132,12 @@ export const ticketSchema = z.strictObject({
 // The active board is capped by the store; retained archives can exceed that cap.
 export const ticketsSchema = z.array(ticketSchema);
 export const editEpicSchema = createTicketSchema.pick({ title: true, description: true });
-export const epicSchema = editEpicSchema.extend({ id: epicIdSchema, createdAt: z.iso.datetime() });
+export const createEpicSchema = editEpicSchema.extend({ projectId: z.uuid() });
+export const epicSchema = editEpicSchema.extend({
+	id: epicIdSchema,
+	projectId: z.uuid().nullable(),
+	createdAt: z.iso.datetime(),
+});
 export const epicSummarySchema = epicSchema.extend({
 	counts: z.strictObject({
 		backlog: z.number().int().nonnegative(),
@@ -151,6 +152,7 @@ export const epicSummarySchema = epicSchema.extend({
 export const epicsSchema = z.array(epicSummarySchema);
 export const epicDetailSchema = epicSummarySchema.extend({ children: ticketsSchema });
 export type Epic = z.infer<typeof epicSchema>;
+export type CreateEpic = z.input<typeof createEpicSchema>;
 export type EditEpic = z.input<typeof editEpicSchema>;
 export type EpicSummary = z.infer<typeof epicSummarySchema>;
 export type EpicDetail = z.infer<typeof epicDetailSchema>;

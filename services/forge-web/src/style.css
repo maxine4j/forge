@@ -780,6 +780,12 @@
 	margin-bottom: 12px;
 	border-bottom: 1px solid #30363d;
 }
+.project-board-heading {
+	align-self: center;
+	min-width: 0;
+	margin: 0;
+	font-size: 18px;
+}
 .tasks-toolbar-backlog {
 	row-gap: 0;
 	border-bottom: 0;
@@ -1079,57 +1085,6 @@
 }
 .task-board > :not(.kanban-columns) {
 	flex-shrink: 0;
-}
-.ticket-repositories {
-	min-width: 0;
-	margin: 12px 0;
-	padding: 0;
-	border: 0;
-}
-.ticket-repositories legend {
-	margin-bottom: 6px;
-	padding: 0;
-	font-size: 13px;
-	font-weight: 600;
-}
-.ticket-repositories-trigger {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	width: 100%;
-	min-height: 38px;
-	background: #0d1117;
-	text-align: left;
-}
-.ticket-repositories-trigger:disabled {
-	opacity: 1;
-	color: #b1bac4;
-}
-.ticket-repository-values {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 4px;
-	min-width: 0;
-}
-.ticket-repository-values > span {
-	padding: 2px 7px;
-	border-radius: 4px;
-	background: #21262d;
-	overflow-wrap: anywhere;
-}
-.ticket-repository-values > .ticket-repository-placeholder {
-	padding: 0;
-	background: transparent;
-	color: #8b949e;
-	font-weight: 400;
-}
-.ticket-dialog .ticket-repository-option input[type="checkbox"] {
-	width: 14px;
-	height: 14px;
-	margin: 0;
-	flex: none;
-	accent-color: #58a6ff;
 }
 .task-board-actions,
 .ticket-dialog-heading,
@@ -1484,7 +1439,8 @@
 	border-radius: 10px;
 }
 @media (min-width: 1024px) {
-	.shell.shell-constrained main:has(> .tasks-view:not([hidden])):not(.ticket-docked-layout) {
+	.shell.shell-constrained
+		main:has(> .tasks-view:not([hidden]), > .project-view:not([hidden])):not(.ticket-docked-layout) {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) 0px;
 		grid-template-rows: minmax(0, 1fr);
@@ -1493,11 +1449,14 @@
 		overflow: clip;
 		transition: grid-template-columns 180ms ease-out;
 	}
-	.shell-constrained main > .tasks-view {
+	.shell-constrained main > :is(.tasks-view, .project-view) {
 		grid-column: 1;
 		min-width: 0;
 		padding: 16px;
 		overflow: hidden;
+	}
+	.shell-constrained main:not(.ticket-docked-layout) > .project-view {
+		padding-inline: 32px;
 	}
 	.shell.shell-constrained main.ticket-docked-layout {
 		display: grid;
@@ -1508,7 +1467,7 @@
 		overflow: clip;
 		transition: grid-template-columns 180ms ease-out;
 	}
-	.shell-constrained main.ticket-docked-layout > .tasks-view {
+	.shell-constrained main.ticket-docked-layout > :is(.tasks-view, .project-view) {
 		grid-column: 1;
 		min-width: 0;
 		padding: 16px 0 16px 16px;
@@ -1548,7 +1507,7 @@
 	}
 }
 @media (prefers-reduced-motion: reduce) {
-	.shell.shell-constrained main:where(:has(> .tasks-view:not([hidden]))) {
+	.shell.shell-constrained main:where(:has(> .tasks-view:not([hidden]), > .project-view:not([hidden]))) {
 		transition: none !important;
 	}
 }
@@ -1927,9 +1886,6 @@
 .ticket-chat > .ticket-agent-selection {
 	flex-shrink: 0;
 }
-.ticket-agent-settings .ticket-repositories {
-	margin: 10px 0 0;
-}
 .ticket-execution-flag {
 	margin-top: 12px;
 }
@@ -2251,7 +2207,7 @@ button:disabled {
 header {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
+	justify-content: flex-start;
 	gap: 24px;
 	min-height: 64px;
 	padding: 12px 32px;

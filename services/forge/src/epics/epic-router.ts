@@ -1,4 +1,4 @@
-import { editEpicSchema, epicDetailSchema, epicsSchema } from "@forge/contracts/tickets";
+import { createEpicSchema, editEpicSchema, epicDetailSchema, epicsSchema } from "@forge/contracts/tickets";
 import Router from "@koa/router";
 
 import type { Actor } from "../auth/types.ts";
@@ -17,7 +17,7 @@ export class EpicRouter implements IHttpRouter {
 			ctx.body = epicDetailSchema.parse(await this.service.get(ctx.state.actor, ctx.params["id"]!));
 		});
 		router.post("/api/epics", async (ctx) => {
-			const input = editEpicSchema.safeParse(ctx.request.body);
+			const input = createEpicSchema.safeParse(ctx.request.body);
 			if (!input.success) throw new EpicError("invalid-request");
 			ctx.body = epicDetailSchema.parse(await this.service.create(ctx.state.actor, input.data));
 			ctx.status = 201;

@@ -23,23 +23,23 @@ async function setup() {
 	const db = new SqliteDatabase(join(directory, "db.sqlite"));
 	cleanup.push(() => db.close());
 	await db.initialize();
-	await new ProjectStore(db).initialize();
+	const projectId = "123e4567-e89b-42d3-a456-426614174000";
+	const projects = new ProjectStore(db);
+	await projects.initialize();
+	await projects.insert({ id: projectId, name: "Project", status: "ready", createdAt: at });
 	const tickets = new TicketStore(db, () => new Date(at));
 	await tickets.initialize();
 	const workflow = new TicketWorkflowStore(db, () => new Date(at));
 	await workflow.initialize();
 	const history = new TicketHistoryStore(db, () => new Date(at));
-	const ticket = await tickets.insert({ title: "History", description: "private scope", repositoryIds: [] }, at);
+	const ticket = await tickets.insert({ title: "History", description: "private scope", projectId }, at);
 	return { directory, db, tickets, workflow, history, ticket };
 }
 
 test("ordered visits are atomic, survive archive/restart, and ignore reordering", async () => {
 	const { directory, db, tickets, workflow, history, ticket } = await setup();
 	await expect(
-		tickets.insert(
-			{ title: "Rejected", description: "", repositoryIds: ["123e4567-e89b-42d3-a456-426614174000"] },
-			at,
-		),
+		tickets.insert({ title: "Rejected", description: "", projectId: "123e4567-e89b-42d3-a456-426614174099" }, at),
 	).rejects.toThrow();
 	expect(await db.all("SELECT ticketId FROM ticket_history")).toEqual([{ ticketId: ticket.id }]);
 	const job: TicketWorkflowRecord = { ticketId: ticket.id, phase: "planning", state: "queued", mergeAttempts: 0 };

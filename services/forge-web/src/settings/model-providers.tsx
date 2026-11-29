@@ -91,14 +91,14 @@ export function ModelProviders({
 					<button
 						type='button'
 						aria-label={`Edit ${p.name}`}
-						onClick={() => navigation.open("model-provider", `/config?provider=${p.id}`)}
+						onClick={() => navigation.open("model-provider", `/agents?provider=${p.id}`)}
 					>
 						Edit
 					</button>
 					<button
 						type='button'
 						aria-label={`Remove ${p.name}`}
-						onClick={() => navigation.open("remove-provider", `/config?provider=${p.id}&remove=true`)}
+						onClick={() => navigation.open("remove-provider", `/agents?provider=${p.id}&remove=true`)}
 					>
 						Remove
 					</button>
@@ -114,7 +114,7 @@ export function ModelProviders({
 			<button
 				type='button'
 				disabled={!loaded}
-				onClick={() => navigation.open("model-provider", "/config?provider=new")}
+				onClick={() => navigation.open("model-provider", "/agents?provider=new")}
 			>
 				Add provider
 			</button>
@@ -210,7 +210,7 @@ function ProviderEditor({
 			release();
 			if (kind === "ollama" || persisted) navigation.dismiss();
 			else {
-				navigation.replace("model-provider", `/config?provider=${value.id}`);
+				navigation.replace("model-provider", `/agents?provider=${value.id}`);
 				connectOpenAI();
 				notify("Provider saved. Connect your OpenAI account below, or reuse the verified account.", "success");
 			}

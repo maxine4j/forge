@@ -290,7 +290,7 @@ try {
 		body: JSON.stringify({
 			title: "Persistent ticket",
 			description: "Simple scope",
-			repositoryIds: [project.id],
+			projectId: project.id,
 			epicId: epic.id,
 			executionSettings: { plannerAgentId: agent.id, implementerAgentId: agent.id },
 		}),

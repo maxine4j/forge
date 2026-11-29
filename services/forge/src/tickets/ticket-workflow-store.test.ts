@@ -24,8 +24,8 @@ test("workflow intent and board movement are atomic, durable, and scheduled in b
 		await tickets.initialize();
 		let jobs = new TicketWorkflowStore(db);
 		await jobs.initialize();
-		const one = await tickets.insert({ repositoryIds: [projectId], title: "One", description: "" }, createdAt);
-		const two = await tickets.insert({ repositoryIds: [projectId], title: "Two", description: "" }, createdAt);
+		const one = await tickets.insert({ projectId, title: "One", description: "" }, createdAt);
+		const two = await tickets.insert({ projectId, title: "Two", description: "" }, createdAt);
 		const job = {
 			ticketId: one.id,
 			phase: "planning" as const,
@@ -82,10 +82,7 @@ test("workflow intent and board movement are atomic, durable, and scheduled in b
 		expect((await jobs.boardSummary()).map((record) => record.ticketId)).toEqual([two.id, one.id]);
 		const otherProjectId = "123e4567-e89b-42d3-a456-426614174001";
 		await new ProjectStore(db).insert({ id: otherProjectId, name: "Other", status: "ready", createdAt });
-		const other = await tickets.insert(
-			{ repositoryIds: [otherProjectId], title: "Other", description: "" },
-			createdAt,
-		);
+		const other = await tickets.insert({ projectId: otherProjectId, title: "Other", description: "" }, createdAt);
 		await jobs.save({ ...job, ticketId: other.id }, { status: "todo" });
 		expect((await jobs.boardSummary()).map((record) => record.ticketId)).toEqual([two.id, other.id, one.id]);
 		await tickets.archive(one.id, createdAt);

@@ -258,7 +258,12 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			if (!current || current.archivedAt) throw new TicketError("ticket-conflict");
 			if (input.beforeId) {
 				const before = await this.tickets.get(input.beforeId);
-				if (before?.id === ticket.id || before?.archivedAt || before?.status !== input.status)
+				if (
+					before?.id === ticket.id
+					|| before?.archivedAt
+					|| before?.projectId !== current.projectId
+					|| before?.status !== input.status
+				)
 					throw new TicketError("ticket-conflict");
 			}
 			if (job.state === "resetting") {
@@ -272,7 +277,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				if (this.taskAgents)
 					await this.validateAssignees(actor, current.executionSettings ?? {}, undefined, job, true);
 				else await this.validateSettings(actor, current.executionSettings ?? {});
-				const repositoryId = current.repositoryIds[0];
+				const repositoryId = current.projectId;
 				if (!repositoryId) throw new TicketError("ticket-conflict");
 				await this.requireExecutionRepository(actor, repositoryId);
 				await this.store.save(
@@ -886,7 +891,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		}
 		const starting = ticket.status === "todo";
 		if (starting || next.reservation !== job.reservation) {
-			next.executionRepositoryId ??= ticket.repositoryIds.at(0);
+			next.executionRepositoryId ??= ticket.projectId ?? undefined;
 			await this.store.save(next, starting ? { status: "in-progress" } : undefined);
 		}
 		Object.assign(job, next);
@@ -895,7 +900,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 	private async dispatch(actor: Actor, current: Ticket, job: TicketWorkflowRecord): Promise<void> {
 		const phase = job.phase === "planning" ? "planning" : "implementation";
 		const snapshotKey = phase === "planning" ? "planningProviderSnapshot" : "implementationProviderSnapshot";
-		const repositoryId = job.executionRepositoryId ?? current.repositoryIds[0];
+		const repositoryId = job.executionRepositoryId ?? current.projectId;
 		if (!repositoryId) throw new TicketError("ticket-conflict");
 		await this.requireExecutionRepository(actor, repositoryId);
 		if (!job.executionRepositoryId) {

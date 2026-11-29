@@ -20,15 +20,18 @@ test("feed bootstraps once, globally orders requests, counts multiple questions 
 	let at = "2026-11-14T01:00:00.000Z";
 	try {
 		await db.initialize();
-		await new ProjectStore(db).initialize();
+		const projectId = "123e4567-e89b-42d3-a456-426614174000";
+		const projects = new ProjectStore(db);
+		await projects.initialize();
+		await projects.insert({ id: projectId, name: "Project", status: "ready", createdAt: at });
 		const tickets = new TicketStore(db);
 		await tickets.initialize();
 		const metadata = new NotificationStore(db, () => new Date(at));
 		await metadata.initialize();
 		const jobs = new TicketWorkflowStore(db, () => new Date(at), metadata);
 		await jobs.initialize();
-		const one = await tickets.insert({ title: "First", description: "", repositoryIds: [] }, at);
-		const two = await tickets.insert({ title: "Second", description: "", repositoryIds: [] }, at);
+		const one = await tickets.insert({ title: "First", description: "", projectId }, at);
+		const two = await tickets.insert({ title: "Second", description: "", projectId }, at);
 		const agentId = "123e4567-e89b-42d3-a456-426614174010";
 		const question = { id: "question", question: "Which?", secret: false, options: ["A", "B"] };
 		const agent: AgentThreadRecord = {

@@ -434,7 +434,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		workspaces,
 	);
 	const tickets = new TicketService(ticketStore, store, access, () => new Date(), workflow, epicStore);
-	const epics = new EpicService(epicStore, ticketStore, access, () => new Date());
+	const epics = new EpicService(epicStore, ticketStore, access, () => new Date(), store);
 	const notifications = new NotificationService(notificationStore, tickets, epicStore, agentStore, access);
 	await notifications.initialize();
 	const actor = { username: config.owner };

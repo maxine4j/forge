@@ -158,7 +158,7 @@ const epics = [
 		description: "Improve how people browse and navigate repositories.",
 	},
 	{ id: "EPIC-2", title: "Dashboard foundations", description: "Build the first set of Homelab dashboard features." },
-];
+].map((epic, index) => ({ ...epic, projectId: projects.at(index)!.id }));
 const navigationPlan = {
 	revision: 1,
 	text: "## Repository navigation\n\n- Keep the active section visible on mobile.\n- Preserve links to each section when the layout changes.",
@@ -447,7 +447,7 @@ export class MockApi implements IMockApi {
 			const tickets: Ticket[] = [
 				{
 					id: `TASK-${project.id === projects.at(0)!.id ? 11 : 13}`,
-					repositoryIds: [project.id],
+					projectId: project.id,
 					title: "Add keyboard navigation",
 					epicId,
 					description: "Support keyboard shortcuts.",
@@ -458,7 +458,7 @@ export class MockApi implements IMockApi {
 				},
 				{
 					id: `TASK-${project.id === projects.at(0)!.id ? 12 : 14}`,
-					repositoryIds: [project.id],
+					projectId: project.id,
 					title: "Improve search results",
 					description: "Implement search ranking.",
 					status: "in-progress",
@@ -468,7 +468,7 @@ export class MockApi implements IMockApi {
 				},
 				{
 					id: `TASK-${project.id === projects.at(0)!.id ? 1 : 4}`,
-					repositoryIds: [],
+					projectId: project.id,
 					title: "Define the next change",
 					epicId,
 					description: "Write a small, clear scope before starting work.",
@@ -477,7 +477,7 @@ export class MockApi implements IMockApi {
 				},
 				{
 					id: `TASK-${project.id === projects.at(0)!.id ? 2 : 5}`,
-					repositoryIds: [project.id],
+					projectId: project.id,
 					title: "Improve repository navigation",
 					epicId,
 					description:
@@ -489,7 +489,7 @@ export class MockApi implements IMockApi {
 				},
 				{
 					id: `TASK-${project.id === projects.at(0)!.id ? 3 : 6}`,
-					repositoryIds: [project.id],
+					projectId: project.id,
 					title: "Set up the repository",
 					epicId,
 					description: "Create the initial repository.",
@@ -498,7 +498,7 @@ export class MockApi implements IMockApi {
 				},
 				{
 					id: `TASK-${project.id === projects.at(0)!.id ? 7 : 8}`,
-					repositoryIds: [project.id],
+					projectId: project.id,
 					title: "Explore initial requirements",
 					description: "Capture requirements for the first release.",
 					status: "done",
@@ -509,7 +509,7 @@ export class MockApi implements IMockApi {
 			tickets.push(
 				...Array.from({ length: 2 }, (_, index): Ticket => ({
 					id: `TASK-${15 + index + (project.id === projects.at(0)!.id ? 0 : 2)}`,
-					repositoryIds: [project.id],
+					projectId: project.id,
 					title: `Archived preview task ${index + 1}`,
 					description: "Completed preview task.",
 					status: "done",

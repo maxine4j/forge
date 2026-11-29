@@ -443,7 +443,7 @@ const TicketCosts = ({ cost }: { cost: Costs }) => {
 													<>
 														<Link
 															className='ticket-epic-link'
-															to={`/tasks?epic=${ticket.epicId}`}
+															to={`/backlog?epic=${ticket.epicId}`}
 															state={nextModal(location, "epic")}
 														>
 															<EpicIcon /> <span>{ticket.epicId}</span>

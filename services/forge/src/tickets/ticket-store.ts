@@ -13,19 +13,19 @@ import type { SqlStatement } from "../database/types.ts";
 import { epicTable } from "../epics/epic-store.ts";
 import { TicketError } from "./errors.ts";
 import { historyTables } from "./ticket-history-store.ts";
+import { migrateTicketProjects } from "./ticket-project-migration.ts";
 
 export const ticketCompletionsTable: SqlStatement = {
 	sql: "CREATE TABLE IF NOT EXISTS ticket_completions (ticketId TEXT PRIMARY KEY REFERENCES tickets(id), completedAt TEXT NOT NULL)",
 };
 
-const columns = `id, epicId, title, description, status, createdAt, archivedAt, executionSettings,
+const fields = "id, epicId, title, description, status, createdAt, archivedAt, executionSettings, projectId";
+const columns = `${fields},
  CASE WHEN status='done' THEN COALESCE(
   (SELECT at FROM ticket_history WHERE ticketId=tickets.id AND type='status' AND status='done' AND bootstrapped=0 ORDER BY id DESC LIMIT 1),
   (SELECT completedAt FROM ticket_completions WHERE ticketId=tickets.id)
- ) END AS completedAt,
- (SELECT json_group_array(repositoryId) FROM (SELECT repositoryId FROM ticket_repositories WHERE ticketId=tickets.id ORDER BY position)) AS repositoryIds`;
+ ) END AS completedAt`;
 const rowSchema = ticketSchema.extend({
-	repositoryIds: z.string().transform((value) => JSON.parse(value)),
 	executionSettings: z
 		.string()
 		.nullable()
@@ -60,13 +60,6 @@ export const boardMoveStatements = (id: string, input: MoveTicket, at: string): 
 		parameters: [input.status, input.beforeId ?? null, input.status, id],
 	},
 ];
-const associations = (id: string, ids: string[]): SqlStatement[] => [
-	{ sql: "DELETE FROM ticket_repositories WHERE ticketId=?", parameters: [id] },
-	{
-		sql: "INSERT INTO ticket_repositories(ticketId,repositoryId,position) SELECT ?,value,CAST(key AS INTEGER) FROM json_each(?)",
-		parameters: [id, JSON.stringify(ids)],
-	},
-];
 export interface ITicketStore {
 	updateSettings(id: string, settings: TicketExecutionSettings): Promise<void>;
 	/** Allocates an immutable global key; at most 1000 active tickets on the board. */
@@ -78,7 +71,6 @@ export interface ITicketStore {
 	move(id: string, input: MoveTicket): Promise<void>;
 }
 export class TicketStore implements ITicketStore {
-	private insertTail: Promise<unknown> = Promise.resolve();
 	constructor(
 		private readonly database: IDatabase,
 		private readonly now: () => Date = () => new Date(),
@@ -88,10 +80,7 @@ export class TicketStore implements ITicketStore {
 			this.database.transaction([
 				epicTable,
 				{
-					sql: "CREATE TABLE IF NOT EXISTS tickets (number INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT GENERATED ALWAYS AS ('TASK-' || number) STORED UNIQUE, epicId TEXT REFERENCES epics(id), title TEXT NOT NULL, description TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'backlog' CHECK(status IN ('backlog','todo','in-progress','done')), position INTEGER NOT NULL, createdAt TEXT NOT NULL, archivedAt TEXT, executionSettings TEXT)",
-				},
-				{
-					sql: "CREATE TABLE IF NOT EXISTS ticket_repositories (ticketId TEXT NOT NULL REFERENCES tickets(id), repositoryId TEXT NOT NULL REFERENCES projects(id), position INTEGER NOT NULL CHECK(position>=0), PRIMARY KEY(ticketId,repositoryId), UNIQUE(ticketId,position))",
+					sql: "CREATE TABLE IF NOT EXISTS tickets (number INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT GENERATED ALWAYS AS ('TASK-' || number) STORED UNIQUE, epicId TEXT REFERENCES epics(id), title TEXT NOT NULL, description TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'backlog' CHECK(status IN ('backlog','todo','in-progress','done')), position INTEGER NOT NULL, createdAt TEXT NOT NULL, archivedAt TEXT, executionSettings TEXT, projectId TEXT REFERENCES projects(id))",
 				},
 				{
 					sql: "CREATE INDEX IF NOT EXISTS tickets_board ON tickets(status,position,number) WHERE archivedAt IS NULL",
@@ -108,35 +97,27 @@ export class TicketStore implements ITicketStore {
 				},
 			]),
 		);
+		await this.guard(() => migrateTicketProjects(this.database));
 	}
 	async insert(input: CreateTicket, createdAt: string): Promise<Ticket> {
-		const operation = this.insertTail.then(() =>
-			this.guard(async () => {
-				const fields = createTicketSchema.parse(input);
-				ticketSchema.shape.createdAt.parse(createdAt);
-				await this.database.transaction([
-					{
-						sql: "INSERT INTO tickets(title,description,createdAt,executionSettings,epicId,position) VALUES(?,?,?,?,?,COALESCE((SELECT MAX(position)+1 FROM tickets WHERE status='backlog' AND archivedAt IS NULL),1))",
-						parameters: [
-							fields.title,
-							fields.description,
-							createdAt,
-							fields.executionSettings ? JSON.stringify(fields.executionSettings) : null,
-							fields.epicId ?? null,
-						],
-					},
-					{
-						sql: "INSERT INTO ticket_repositories(ticketId,repositoryId,position) SELECT (SELECT id FROM tickets ORDER BY number DESC LIMIT 1),value,CAST(key AS INTEGER) FROM json_each(?)",
-						parameters: [JSON.stringify(fields.repositoryIds)],
-					},
-				]);
-				return decode(
-					(await this.database.all(`SELECT ${columns} FROM tickets ORDER BY number DESC LIMIT 1`)).at(0),
-				);
-			}),
-		);
-		this.insertTail = operation.catch(() => {});
-		return operation;
+		return this.guard(async () => {
+			const ticket = createTicketSchema.parse(input);
+			ticketSchema.shape.createdAt.parse(createdAt);
+			const rows = await this.database.all(
+				`INSERT INTO tickets(title,description,createdAt,executionSettings,epicId,projectId,position)
+				 VALUES(?,?,?,?,?,?,COALESCE((SELECT MAX(position)+1 FROM tickets WHERE status='backlog' AND archivedAt IS NULL),1))
+				 RETURNING ${fields}, NULL AS completedAt`,
+				[
+					ticket.title,
+					ticket.description,
+					createdAt,
+					ticket.executionSettings ? JSON.stringify(ticket.executionSettings) : null,
+					ticket.epicId ?? null,
+					ticket.projectId,
+				],
+			);
+			return decode(rows.at(0));
+		});
 	}
 	async get(id: string): Promise<Ticket | undefined> {
 		return this.guard(async () => {
@@ -198,10 +179,9 @@ export class TicketStore implements ITicketStore {
 			if (!(await this.get(id))) throw new TicketError("ticket-not-found");
 			await this.database.transaction([
 				{
-					sql: "UPDATE tickets SET title=?,description=? WHERE id=?",
-					parameters: [fields.title, fields.description, id],
+					sql: "UPDATE tickets SET title=?,description=?,projectId=? WHERE id=?",
+					parameters: [fields.title, fields.description, fields.projectId, id],
 				},
-				...associations(id, fields.repositoryIds),
 				...(fields.epicId === undefined
 					? []
 					: [{ sql: "UPDATE tickets SET epicId=? WHERE id=?", parameters: [fields.epicId, id] }]),

@@ -130,7 +130,7 @@ test.beforeEach(async ({ page }) => {
 			return route.fulfill({ status: 404, json: {} });
 		},
 	);
-	await page.goto("/repos");
+	await page.goto("/projects");
 	await page.getByRole("link", { name: "Open Forge" }).click();
 });
 
@@ -141,7 +141,7 @@ test("editor sidebar shows every root file without expansion controls", async ({
 });
 
 for (const width of [1280, 820, 390]) {
-	test(`shared Tasks and repository controls fit at ${width}px`, async ({ page }) => {
+	test(`shared Backlog and project controls fit at ${width}px`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 900 });
 		await page.route("**/api/tickets?includeArchived=true", (route) => route.fulfill({ json: [] }));
 		await page.route("**/api/epics", (route) => route.fulfill({ json: [] }));
@@ -159,14 +159,14 @@ for (const width of [1280, 820, 390]) {
 					padding: style.padding,
 				};
 			});
-		await page.goto("/tasks");
-		const tasks = await metrics("Task views");
-		await page.getByRole("tab", { name: "Board", exact: true }).press("End");
-		await expect(page.getByRole("tab", { name: "Agents", exact: true })).toBeFocused();
+		await page.goto("/backlog");
+		const tasks = await metrics("Backlog views");
+		await page.getByRole("tab", { name: "Backlog", exact: true }).press("End");
+		await expect(page.getByRole("tab", { name: /^Notifications/ })).toBeFocused();
 		await page.screenshot({ path: `../../artifacts/forge/tasks-toolbar-${width}.png` });
-		await page.goto(`/repos/${projectId}/code`);
+		await page.goto(`/projects/${projectId}/code`);
 		await expect(page.getByRole("combobox", { name: "Branch" })).toBeVisible();
-		expect(await metrics("Repository sections")).toEqual(tasks);
+		expect(await metrics("Project sections")).toEqual(tasks);
 		const branch = page.getByRole("combobox", { name: "Branch" });
 		const sync = page.getByRole("button", { name: /Sync/ });
 		await expect(branch).toHaveCSS("min-height", "36px");

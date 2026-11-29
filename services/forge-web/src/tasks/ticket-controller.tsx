@@ -185,7 +185,10 @@ const useController = (api: IWorkspaceApi) => {
 const TicketContext = createContext<ReturnType<typeof useController> | null>(null);
 export const TicketProvider = ({ api, children }: { api: IWorkspaceApi; children: ReactNode }) => {
 	const location = useLocation();
-	const visible = location.pathname === "/tasks" || !!new URLSearchParams(location.search).get("ticket");
+	const visible =
+		location.pathname === "/backlog"
+		|| location.pathname.endsWith("/board")
+		|| !!new URLSearchParams(location.search).get("ticket");
 	return (
 		<ToastVisibility value={visible}>
 			<TicketStateProvider api={api}>{children}</TicketStateProvider>
@@ -242,8 +245,9 @@ export const TicketHost = () => {
 		const next = new URLSearchParams(location.search);
 		next.delete("ticket");
 		next.delete("tab");
+		if (location.pathname !== "/backlog") next.delete("view");
 		next.set("epic", id);
-		navigation.open("epic", `/tasks?${next}${location.hash}`);
+		navigation.open("epic", `/backlog?${next}${location.hash}`);
 	};
 	if (!linkedId || !navigation.modal) return null;
 	return selectedTicket ? (

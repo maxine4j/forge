@@ -64,8 +64,8 @@ export class TicketService implements ITicketService {
 		const parsed = createTicketSchema.safeParse(input);
 		if (!parsed.success) throw new TicketError("invalid-request");
 		return this.serialize(async () => {
-			await this.requireReferences(parsed.data.repositoryIds);
-			await this.requireEpic(parsed.data.epicId);
+			await this.requireProject(parsed.data.projectId);
+			await this.requireEpic(parsed.data.epicId, parsed.data.projectId);
 			if (parsed.data.executionSettings)
 				await this.workflow.validateSettings(actor, parsed.data.executionSettings);
 			return this.store.insert(parsed.data, this.now().toISOString());
@@ -85,8 +85,10 @@ export class TicketService implements ITicketService {
 		return this.serialize(async () => {
 			const ticket = await this.get(actor, id);
 			if (ticket.archivedAt || ticket.status !== "backlog") throw new TicketError("ticket-conflict");
-			await this.requireReferences(parsed.data.repositoryIds);
-			await this.requireEpic(parsed.data.epicId);
+			await this.requireProject(parsed.data.projectId);
+			const epicId = parsed.data.epicId === undefined ? ticket.epicId : parsed.data.epicId;
+			if (epicId !== ticket.epicId || parsed.data.projectId !== ticket.projectId)
+				await this.requireEpic(epicId, parsed.data.projectId);
 			await this.workflow.update(actor, id, parsed.data);
 			return this.get(actor, id);
 		});
@@ -109,18 +111,24 @@ export class TicketService implements ITicketService {
 			if (ticket.archivedAt) throw new TicketError("ticket-conflict");
 			if (parsed.data.beforeId) {
 				const target = await this.store.get(parsed.data.beforeId);
-				if (!target || target.archivedAt || target.id === id || target.status !== parsed.data.status)
+				if (
+					!target
+					|| target.archivedAt
+					|| target.id === id
+					|| target.projectId !== ticket.projectId
+					|| target.status !== parsed.data.status
+				)
 					throw new TicketError("ticket-conflict");
 			}
 			await this.workflow.move(actor, ticket, parsed.data);
 			return this.get(actor, id);
 		});
 	}
-	private async requireReferences(ids: string[]): Promise<void> {
-		for (const id of ids) if (!(await this.projects.get(id))) throw new TicketError("invalid-request");
+	private async requireProject(id: string): Promise<void> {
+		if (!(await this.projects.get(id))) throw new TicketError("invalid-request");
 	}
-	private async requireEpic(id: string | null | undefined): Promise<void> {
-		if (id && !(await this.epics.get(id))) throw new TicketError("invalid-request");
+	private async requireEpic(id: string | null | undefined, projectId: string): Promise<void> {
+		if (id && (await this.epics.get(id))?.projectId !== projectId) throw new TicketError("invalid-request");
 	}
 	private serialize<T>(operation: () => Promise<T>): Promise<T> {
 		const next = this.tail.then(operation);

@@ -124,7 +124,7 @@ test("branch-dependent workflows, default events, submission, live states, histo
 	page,
 }) => {
 	const state = await setup(page);
-	await page.goto(`/repos/${projectId}/pipelines`);
+	await page.goto(`/projects/${projectId}/pipelines`);
 	await expectDropdownValue(page.getByRole("combobox", { name: "Event", exact: true }), "workflow_dispatch");
 	await chooseDropdown(page.getByRole("combobox", { name: "Pipeline", exact: true }), ".github/workflows/review.yml");
 	await expectDropdownValue(page.getByRole("combobox", { name: "Event", exact: true }), "pull_request");
@@ -152,7 +152,7 @@ test("branch-dependent workflows, default events, submission, live states, histo
 });
 test("empty, invalid and unavailable Docker states", async ({ page }) => {
 	const state = await setup(page);
-	await page.goto(`/repos/${projectId}/pipelines`);
+	await page.goto(`/projects/${projectId}/pipelines`);
 	await chooseDropdown(page.getByRole("combobox", { name: "Branch", exact: true }), "empty");
 	await expect(page.getByText("No workflows found", { exact: false })).toBeVisible();
 	await chooseDropdown(page.getByRole("combobox", { name: "Branch", exact: true }), "invalid");
@@ -167,7 +167,7 @@ test("empty, invalid and unavailable Docker states", async ({ page }) => {
 
 test("a newer history selection cancels an older failed read without a toast", async ({ page }) => {
 	const state = await setup(page);
-	await page.goto(`/repos/${projectId}/pipelines`);
+	await page.goto(`/projects/${projectId}/pipelines`);
 	await page.getByRole("button", { name: "Run", exact: true }).click();
 	await expect(page.getByRole("region", { name: "Selected pipeline run" })).toBeVisible();
 	state.complete();

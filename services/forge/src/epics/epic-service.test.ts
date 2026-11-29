@@ -6,9 +6,11 @@ import type { ITicketStore } from "../tickets/ticket-store.ts";
 import { EpicService } from "./epic-service.ts";
 import type { IEpicStore } from "./epic-store.ts";
 
+const projectId = "123e4567-e89b-42d3-a456-426614174000";
 const fixture = () => {
 	const epic: Epic = {
 		id: "EPIC-1",
+		projectId,
 		title: "Milestone",
 		description: "Scope",
 		createdAt: "2026-11-03T00:00:00.000Z",
@@ -34,12 +36,23 @@ const fixture = () => {
 		tickets,
 		new AccessService({ owner: "owner", origin: "https://forge.example.com" }),
 		() => new Date(epic.createdAt),
+		{
+			get: vi.fn(async () => ({
+				id: projectId,
+				status: "ready" as const,
+				createdAt: epic.createdAt,
+				name: "Project",
+			})),
+			list: vi.fn(),
+			insert: vi.fn(),
+			setStatus: vi.fn(),
+		},
 	);
 	const child = (id: number, status: Ticket["status"], epicId: string | null = epic.id): Ticket => ({
 		id: `TASK-${id}`,
 		title: "Child",
 		description: "",
-		repositoryIds: [],
+		projectId,
 		createdAt: epic.createdAt,
 		status,
 		epicId,
@@ -83,7 +96,7 @@ test("service validates scope and identity and authorizes every operation before
 	for (const operation of [
 		() => service.list(stranger),
 		() => service.get(stranger, epic.id),
-		() => service.create(stranger, { title: "Denied" }),
+		() => service.create(stranger, { projectId, title: "Denied" }),
 		() => service.update(stranger, epic.id, { title: "Denied" }),
 	])
 		await expect(operation()).rejects.toThrow("Access denied");
@@ -94,10 +107,10 @@ test("service validates scope and identity and authorizes every operation before
 	expect(tickets.list).not.toHaveBeenCalled();
 	await expect(service.get(owner, "TASK-1")).rejects.toThrow("invalid-request");
 	await expect(service.get(owner, "EPIC-999")).rejects.toThrow("epic-not-found");
-	await expect(service.create(owner, { title: " " })).rejects.toThrow("invalid-request");
+	await expect(service.create(owner, { projectId, title: " " })).rejects.toThrow("invalid-request");
 	await expect(service.update(owner, epic.id, { title: "Valid", description: "x".repeat(4001) })).rejects.toThrow(
 		"invalid-request",
 	);
-	await service.create(owner, { title: "  Trimmed  " });
-	expect(store.insert).toHaveBeenCalledWith({ title: "Trimmed", description: "" }, epic.createdAt);
+	await service.create(owner, { projectId, title: "  Trimmed  " });
+	expect(store.insert).toHaveBeenCalledWith({ projectId, title: "Trimmed", description: "" }, epic.createdAt);
 });

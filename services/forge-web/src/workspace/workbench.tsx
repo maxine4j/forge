@@ -1,12 +1,13 @@
 import { workspaceSchema, workspacesSchema, type Project, type Workspace } from "@forge/contracts";
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
-import { useLocation } from "react-router";
+import { Link, useLocation } from "react-router";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { InterfaceIcon } from "../navigation/interface-icon.tsx";
 import { resolveRoute } from "../navigation/routes.ts";
 import { Pipelines } from "../pipelines/pipelines.tsx";
 import { SectionTabs, SectionTab } from "../section-tabs.tsx";
+import { Tasks } from "../tasks/tasks.tsx";
 import { useErrorState } from "../toasts/toasts.tsx";
 import { RepositoryBrowser } from "./repository-browser.tsx";
 import { WorkspaceTerminal } from "./terminal.tsx";
@@ -82,9 +83,9 @@ export const Workbench = ({
 		locations: Record<string, string>;
 		opened: string[];
 	}>({ section: "code", locations: {}, opened: [] });
-	const section = route.page === "repo" ? route.section : navigation.section;
+	const section = route.page === "project" ? route.section : navigation.section;
 	const url = location.pathname + location.search;
-	if (route.page === "repo" && navigation.locations[section] !== url) {
+	if (route.page === "project" && navigation.locations[section] !== url) {
 		setNavigation({
 			section,
 			locations: { ...navigation.locations, [section]: url },
@@ -92,7 +93,7 @@ export const Workbench = ({
 		});
 	}
 	const tab = section.charAt(0).toUpperCase() + section.slice(1);
-	const codePath = `/repos/${project.id}/code`;
+	const codePath = `/projects/${project.id}/code`;
 	const codeSearch = new URLSearchParams(navigation.locations["code"]?.split("?").at(1));
 	const filesSearch = new URLSearchParams();
 	for (const key of ["branch", "path"]) {
@@ -116,19 +117,19 @@ export const Workbench = ({
 		return () => window.removeEventListener("beforeunload", guard);
 	}, [dirty]);
 	return (
-		<section className='workbench' aria-label='Repository'>
-			<SectionTabs className='project-tabs' aria-label='Repository sections'>
+		<section className='workbench' aria-label='Project'>
+			<SectionTabs className='project-tabs' aria-label='Project sections'>
 				{(
 					[
 						["Code", "code"],
 						["Pipelines", "pipelines"],
-						["Terminals", "terminals"],
+						["Board", "board"],
 					] as const
 				).map(([name, section]) => (
 					<SectionTab
 						key={name}
 						id={`tab-${name}`}
-						selected={tab === name}
+						selected={tab === name || (name === "Code" && tab === "Terminals")}
 						onClick={(event: MouseEvent<HTMLAnchorElement>) => {
 							if (event.currentTarget.getAttribute("href") === location.pathname + location.search)
 								event.preventDefault();
@@ -138,28 +139,44 @@ export const Workbench = ({
 						to={
 							name === "Code"
 								? codeFiles
-								: (navigation.locations[section] ?? `/repos/${project.id}/${section}`)
+								: section === "board" && tab === "Board"
+									? url
+									: `/projects/${project.id}/${section}`
 						}
 					>
 						{name}
 					</SectionTab>
 				))}
 			</SectionTabs>
-			<section id='panel-Code' role='tabpanel' aria-labelledby='tab-Code' hidden={tab !== "Code"}>
-				<RepositoryBrowser
-					projectId={project.id}
-					repositoryName={project.name}
-					upstreamSyncAvailable={project.upstreamSyncAvailable === true}
-					api={api}
-					dirtyChange={dirtyChange}
-				/>
+			<section
+				id='panel-Code'
+				role='tabpanel'
+				aria-labelledby='tab-Code'
+				hidden={tab !== "Code" && tab !== "Terminals"}
+			>
+				{(tab === "Code" || tab === "Terminals") && route.page === "project" && (
+					<Link to={tab === "Code" ? `/projects/${project.id}/terminals` : codeFiles}>
+						{tab === "Code" ? "Terminals" : "Repository files"}
+					</Link>
+				)}
+				<div hidden={tab !== "Terminals"}>
+					{navigation.opened.includes("terminals") && <ProjectTerminal projectId={project.id} api={api} />}
+				</div>
+				<div hidden={tab === "Terminals"}>
+					<RepositoryBrowser
+						projectId={project.id}
+						repositoryName={project.name}
+						upstreamSyncAvailable={project.upstreamSyncAvailable === true}
+						api={api}
+						dirtyChange={dirtyChange}
+					/>
+				</div>
 			</section>
-			<section id='panel-Agents' role='tabpanel' aria-labelledby='tab-Agents' hidden={tab !== "Agents"}></section>
 			<section id='panel-Pipelines' role='tabpanel' aria-labelledby='tab-Pipelines' hidden={tab !== "Pipelines"}>
 				{tab === "Pipelines" && <Pipelines key={project.id} projectId={project.id} api={api} />}
 			</section>
-			<section id='panel-Terminals' role='tabpanel' aria-labelledby='tab-Terminals' hidden={tab !== "Terminals"}>
-				{navigation.opened.includes("terminals") && <ProjectTerminal projectId={project.id} api={api} />}
+			<section id='panel-Board' role='tabpanel' aria-labelledby='tab-Board' hidden={tab !== "Board"}>
+				{tab === "Board" && route.page === "project" && <Tasks api={api} project={project} />}
 			</section>
 		</section>
 	);

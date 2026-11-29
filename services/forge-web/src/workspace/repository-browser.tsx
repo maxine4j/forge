@@ -746,7 +746,7 @@ export const RepositoryBrowser = ({
 	const location = useLocation();
 	const navigate = useNavigate();
 	const route = resolveRoute(location.pathname);
-	const inCode = route.page === "repo" && route.section === "code";
+	const inCode = route.page === "project" && route.section === "code";
 	const showingCommit = inCode && new URLSearchParams(location.search).get("view") === "commit";
 	const [branches, setBranches] = useState<RepositoryBranch[]>([]);
 	const [retainedBranch, setRetainedBranch] = useState("");
@@ -802,7 +802,7 @@ export const RepositoryBrowser = ({
 			{showingCommit && <CommitView root={root} api={api} />}
 			{!showingCommit && branches.length > 0 && !branchExists && (
 				<p>
-					<ToolbarButton onClick={() => void navigate(`/repos/${projectId}/code`)}>
+					<ToolbarButton onClick={() => void navigate(`/projects/${projectId}/code`)}>
 						Open default branch
 					</ToolbarButton>
 				</p>
@@ -827,7 +827,7 @@ export const RepositoryBrowser = ({
 				<div key={value} hidden={branch !== value || showingCommit}>
 					<BranchBrowser
 						root={root}
-						codePath={`/repos/${projectId}/code`}
+						codePath={`/projects/${projectId}/code`}
 						repositoryName={repositoryName}
 						branch={value}
 						search={inCode && branch === value && !showingCommit ? location.search : undefined}
@@ -868,7 +868,7 @@ export const RepositoryBrowser = ({
 									onChange={(value) => {
 										void navigate(
 											branchLocations.current.get(value)
-												?? `/repos/${projectId}/code?${new URLSearchParams({ branch: value })}`,
+												?? `/projects/${projectId}/code?${new URLSearchParams({ branch: value })}`,
 										);
 									}}
 								>

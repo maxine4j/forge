@@ -71,7 +71,7 @@ test("ticket collections can include retained archives beyond active board capac
 		id: `TASK-${index + 1}`,
 		title: "Archived ticket",
 		description: "",
-		repositoryIds: [],
+		projectId: null,
 		status: "done",
 		createdAt: "2026-11-03T00:00:00.000Z",
 		archivedAt: "2026-11-04T00:00:00.000Z",
@@ -90,6 +90,7 @@ test("ticket-only flags are optional booleans with omitted values off", () => {
 	expect(
 		createTicketSchema.parse({
 			title: "Direct",
+			projectId,
 			executionSettings: { skipPlanning: true, acceptRecommendations: false },
 		}).executionSettings,
 	).toEqual({ skipPlanning: true, acceptRecommendations: false });
@@ -100,7 +101,7 @@ test("return capability is optional and only true when supplied", () => {
 		id: "TASK-1",
 		title: "Task",
 		description: "",
-		repositoryIds: [],
+		projectId: null,
 		status: "todo",
 		createdAt: "2026-11-03T00:00:00.000Z",
 	};
@@ -114,39 +115,45 @@ test("board exposes exactly four workflow stages", () => {
 	expect(moveTicketSchema.safeParse({ status: "planning" }).success).toBe(false);
 });
 
+const projectId = "123e4567-e89b-42d3-a456-426614174000";
+
 test("membership is optional, nullable or an epic key and ticket keys use TASK", () => {
-	expect(updateTicketSchema.parse({ title: "Draft" })).not.toHaveProperty("epicId");
+	expect(updateTicketSchema.parse({ projectId, title: "Draft" })).not.toHaveProperty("epicId");
 	for (const epicId of [null, "EPIC-1", "EPIC-100"])
-		expect(createTicketSchema.parse({ title: "Draft", epicId }).epicId).toBe(epicId);
+		expect(createTicketSchema.parse({ projectId, title: "Draft", epicId }).epicId).toBe(epicId);
 	for (const epicId of ["EPIC-0", "EPIC-01", "TASK-1", "missing", 1])
-		expect(createTicketSchema.safeParse({ title: "Draft", epicId }).success).toBe(false);
+		expect(createTicketSchema.safeParse({ projectId, title: "Draft", epicId }).success).toBe(false);
 	expect(moveTicketSchema.safeParse({ status: "todo", beforeId: "FORGE-1" }).success).toBe(false);
 });
 
 test("ticket settings are optional on creation and independent of scope edits", () => {
 	const input = {
 		title: "Ticket",
+		projectId,
 		executionSettings: { model: "runtime-id", reasoningEffort: "high", permissions: "full-access" },
 	};
-	expect(createTicketSchema.parse(input)).toEqual({ ...input, description: "", repositoryIds: [] });
+	expect(createTicketSchema.parse(input)).toEqual({ ...input, description: "" });
 	expect(updateTicketSchema.safeParse(input).success).toBe(false);
-	expect(createTicketSchema.safeParse({ title: "Ticket", executionSettings: { reasoningEffort: "" } }).success).toBe(
-		false,
+	expect(
+		createTicketSchema.safeParse({ projectId, title: "Ticket", executionSettings: { reasoningEffort: "" } })
+			.success,
+	).toBe(false);
+	expect(createTicketSchema.parse({ projectId, title: "Ticket", executionSettings: {} }).executionSettings).toEqual(
+		{},
 	);
-	expect(createTicketSchema.parse({ title: "Ticket", executionSettings: {} }).executionSettings).toEqual({});
 });
 
 test("tickets have bounded plain fields, immutable keys and explicit manual moves", () => {
-	expect(createTicketSchema.parse({ title: "  First task  ", description: "Details" })).toEqual({
+	expect(createTicketSchema.parse({ projectId, title: "  First task  ", description: "Details" })).toEqual({
 		title: "First task",
 		description: "Details",
-		repositoryIds: [],
+		projectId,
 	});
 	for (const value of [
-		{ title: " " },
-		{ title: "x".repeat(121) },
-		{ title: "Task", description: "x".repeat(4001) },
-		{ title: "Task", status: "done" },
+		{ projectId, title: " " },
+		{ projectId, title: "x".repeat(121) },
+		{ projectId, title: "Task", description: "x".repeat(4001) },
+		{ projectId, title: "Task", status: "done" },
 	])
 		expect(createTicketSchema.safeParse(value).success).toBe(false);
 	expect(moveTicketSchema.parse({ status: "done", beforeId: "TASK-2" })).toEqual({
@@ -157,18 +164,12 @@ test("tickets have bounded plain fields, immutable keys and explicit manual move
 	expect(ticketSchema.safeParse({ id: "TASK-0" }).success).toBe(false);
 });
 
-test("tickets have ordered references and reject ownership and duplicates", () => {
-	const one = "123e4567-e89b-42d3-a456-426614174000";
-	const two = "123e4567-e89b-42d3-a456-426614174001";
-	expect(createTicketSchema.parse({ title: "Unassigned" }).repositoryIds).toEqual([]);
-	expect(createTicketSchema.parse({ title: "References", repositoryIds: [two, one] }).repositoryIds).toEqual([
-		two,
-		one,
-	]);
+test("tickets require one project and reject the legacy repository field", () => {
+	expect(createTicketSchema.parse({ title: "Owned", projectId }).projectId).toBe(projectId);
 	for (const value of [
-		{ title: "Duplicate", repositoryIds: [one, one] },
-		{ title: "Invalid", repositoryIds: ["invalid"] },
-		{ title: "Owned", projectId: one },
+		{ title: "Missing" },
+		{ title: "Invalid", projectId: "invalid" },
+		{ title: "Legacy", projectId, repositoryIds: [projectId] },
 	])
 		expect(createTicketSchema.safeParse(value).success).toBe(false);
 });

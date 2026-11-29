@@ -9,6 +9,7 @@ import { chooseDropdown, expectDropdownValue } from "./dropdown-helpers.ts";
 import { expectToastPlacement } from "./toast-placement.ts";
 
 const projectId = "123e4567-e89b-42d3-a456-426614174000";
+const boardPath = `/projects/${projectId}/board`;
 const createdAt = "2026-11-03T00:00:00.000Z";
 
 const openChatPreview = async (page: Page, events = (route: Route) => route.abort()) => {
@@ -20,7 +21,7 @@ const openChatPreview = async (page: Page, events = (route: Route) => route.abor
 		route.fulfill({ json: { files: paths, fileCount: 7, additions: 123, deletions: 45, truncated: false } }),
 	);
 	await page.route("**/api/agents/*/events", events);
-	await page.goto("/tasks?ticket=TASK-1&tab=chat");
+	await page.goto(`${boardPath}?ticket=TASK-1&tab=chat`);
 	const chat = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await expect(chat.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
 	return chat;
@@ -124,12 +125,12 @@ const notificationFixture = (id: string, ticketId = "TASK-1"): TicketNotificatio
 		id: ticketId,
 		title: ticketId === "TASK-1" ? "First task" : "Second task",
 		description: "",
-		repositoryIds: [],
+		projectId: null,
 		status: "in-progress",
 		createdAt,
 		needsAttention: true,
 	},
-	epic: { id: "EPIC-1", title: "Notifications epic", description: "", createdAt },
+	epic: { id: "EPIC-1", projectId, title: "Notifications epic", description: "", createdAt },
 	workflow: { ticketId, state: "running", phase: "planning", mergeAttempts: 0 },
 	request: {
 		id: `request-${id}`,
@@ -144,6 +145,7 @@ const notificationFixture = (id: string, ticketId = "TASK-1"): TicketNotificatio
 
 const setupNotifications = async (page: Page, initial: TicketNotification[]) => {
 	await setup(page, false, true);
+	await page.goto("/backlog");
 	const state = {
 		items: initial,
 		fail: false,
@@ -263,13 +265,9 @@ for (const width of [1280, 390]) {
 		await page.setViewportSize({ width, height: 900 });
 		const state = await setupNotifications(page, [notificationFixture("1"), notificationFixture("2", "TASK-2")]);
 		const tab = page.getByRole("tab", { name: "Notifications (2)", exact: true });
-		const agentsTab = page.getByRole("tab", { name: "Agents", exact: true });
-		await page.getByRole("tab", { name: "Board", exact: true }).press("End");
-		await expect(agentsTab).toBeFocused();
-		await expect(agentsTab).toHaveAttribute("aria-selected", "true");
-		await agentsTab.press("ArrowLeft");
+		await page.getByRole("tab", { name: "Backlog", exact: true }).press("End");
 		await expect(tab).toBeFocused();
-		await expect(page).toHaveURL("/tasks?view=notifications");
+		await expect(page).toHaveURL("/backlog?view=notifications");
 		await expect(page.getByRole("button", { name: "Create ticket", exact: true })).toHaveCount(0);
 		const cards = page.locator(".notification-card");
 		await expect(cards).toHaveCount(2);
@@ -299,7 +297,7 @@ for (const width of [1280, 390]) {
 		expect(await ticket.evaluate((element) => element.matches(":modal"))).toBe(width < 1024);
 		await expect(page).toHaveURL(/view=notifications&ticket=TASK-2&tab=chat/);
 		await page.goBack();
-		await expect(page).toHaveURL("/tasks?view=notifications");
+		await expect(page).toHaveURL("/backlog?view=notifications");
 		await expect(opener).toBeFocused();
 		state.items = [];
 		await expect(page.getByRole("heading", { name: "No pending notifications" })).toBeVisible();
@@ -433,7 +431,7 @@ for (const width of [1280, 390]) {
 	}) => {
 		await page.setViewportSize({ width, height: 900 });
 		await setup(page);
-		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+		await page.getByRole("link", { name: "Backlog", exact: true }).click();
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 		await expect(page).toHaveURL(/tab=details/);
@@ -463,9 +461,9 @@ for (const width of [1280, 390]) {
 		await page.reload();
 		await expect(dialog.getByRole("tab", { name: "Cost", exact: true })).toHaveAttribute("aria-selected", "true");
 		await dialog.getByRole("button", { name: "Close ticket", exact: true }).click();
-		await expect(page).toHaveURL("/tasks?view=backlog");
+		await expect(page).toHaveURL("/backlog");
 		await page.goBack();
-		await expect(page).toHaveURL("/tasks");
+		await expect(page).toHaveURL(boardPath);
 		await expect(dialog).toHaveCount(0);
 	});
 
@@ -545,9 +543,9 @@ for (const width of [1280, 390]) {
 	test(`epic creation and inline drafts protect nested navigation at ${width}px`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 900 });
 		const f = await setup(page);
-		f.epics.push({ id: "EPIC-1", title: "Milestone", description: "Epic scope", createdAt });
+		f.epics.push({ id: "EPIC-1", projectId, title: "Milestone", description: "Epic scope", createdAt });
 		f.tickets()[0]!.epicId = "EPIC-1";
-		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+		await page.getByRole("link", { name: "Backlog", exact: true }).click();
 		await page.getByRole("button", { name: "Create epic", exact: true }).click();
 		const creation = page.getByRole("dialog", { name: "Create epic", exact: true });
 		await creation.getByLabel("Title", { exact: true }).fill("Unsaved epic");
@@ -627,7 +625,7 @@ test("ticket creation omits agent settings and changing assignees retains ticket
 	const fields = [
 		editor.getByLabel("Title", { exact: true }),
 		editor.getByLabel("Description", { exact: true }),
-		editor.getByRole("button", { name: "Repositories", exact: true }),
+		editor.getByRole("combobox", { name: "Project", exact: true }),
 		editor.getByRole("combobox", { name: "Epic", exact: true }),
 	];
 	for (const field of fields) await expect(field).toBeVisible();
@@ -783,7 +781,7 @@ const setup = async (
 	let tickets: {
 		id: string;
 		epicId?: string | null;
-		repositoryIds: string[];
+		projectId: string | null;
 		title: string;
 		description: string;
 		status: string;
@@ -799,13 +797,13 @@ const setup = async (
 		{
 			id: "TASK-1",
 			executionSettings: { providerId: projectId },
-			repositoryIds: [projectId],
+			projectId,
 			title: "First task",
 			description: "Scope",
 			status: "backlog",
 			createdAt,
 		},
-		{ id: "TASK-2", repositoryIds: [], title: "Second task", description: "", status: "backlog", createdAt },
+		{ id: "TASK-2", projectId, title: "Second task", description: "", status: "backlog", createdAt },
 	];
 	let failMove = false;
 	let pickupOnReturn = false;
@@ -825,7 +823,7 @@ const setup = async (
 	if (crowded)
 		tickets = Array.from({ length: 60 }, (_, i) => ({
 			id: `TASK-${i + 1}`,
-			repositoryIds: [projectId],
+			projectId,
 			title: `Task ${i + 1}`,
 			description: "Scope",
 			status: i < 30 ? "backlog" : "todo",
@@ -842,7 +840,7 @@ const setup = async (
 					return route.fulfill({ status: 503, json: { error: "epic-unavailable" } });
 				let epic = epics.find((value) => value.id === path.split("/")[3]);
 				if (method === "POST") {
-					epic = { ...route.request().postDataJSON(), id: `EPIC-${epics.length + 1}`, createdAt };
+					epic = { ...route.request().postDataJSON(), id: `EPIC-${epics.length + 1}`, projectId, createdAt };
 					epics.push(epic!);
 				} else if (method === "PATCH" && epic) Object.assign(epic, route.request().postDataJSON());
 				const summarize = (value: Epic) => {
@@ -1057,7 +1055,7 @@ const setup = async (
 				if (method === "POST") {
 					if (failSave) return route.fulfill({ status: 503, json: { error: "ticket-unavailable" } });
 					const ticket = {
-						repositoryIds: [],
+						projectId: null,
 						...route.request().postDataJSON(),
 						id: `TASK-${tickets.length + 1}`,
 						status: "backlog",
@@ -1124,8 +1122,8 @@ const setup = async (
 			return route.fulfill({ status: 404, json: {} });
 		},
 	);
-	await page.goto("/");
-	await expect(page).toHaveURL("/tasks");
+	await page.goto(boardPath);
+	await expect(page).toHaveURL(boardPath);
 	return {
 		setWorkflow: (value: Partial<TicketWorkflow>) => {
 			workflowOverride = value;
@@ -1196,11 +1194,10 @@ const dragToReady = async (page: Page, id = "TASK-1") => {
 	const dialog = page.getByRole("dialog", { name: id, exact: true });
 	await expect(dialog).toBeVisible();
 	await page.emulateMedia({ reducedMotion: "reduce" });
-	const backlog =
-		(await page.getByRole("tab", { name: "Backlog", exact: true }).getAttribute("aria-selected")) === "true";
+	const backlog = new URL(page.url()).pathname === "/backlog";
 	await dialog.getByRole("button", { name: "Close ticket" }).click();
 	await expect(dialog).toBeHidden();
-	if (backlog) await page.getByRole("tab", { name: "Board", exact: true }).click();
+	if (backlog) await page.goto(boardPath);
 	await page.getByRole("button", { name: `Drag ${id}`, exact: true }).hover();
 	await page.mouse.down();
 	const ready = page.getByRole("region", { name: "Ready for development", exact: true });
@@ -1209,7 +1206,7 @@ const dragToReady = async (page: Page, id = "TASK-1") => {
 	await expect(ready.locator(".ticket-drop-placeholder")).toBeVisible();
 	await page.mouse.up();
 	await expect(ready.locator(`[data-ticket-id="${id}"]`)).toBeAttached();
-	if (backlog) await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	if (backlog) await page.getByRole("link", { name: "Backlog", exact: true }).click();
 	await page.getByRole("button", { name: new RegExp(`^${id} `) }).click();
 };
 
@@ -1237,6 +1234,9 @@ for (const conversationPlan of [false, true]) {
 				.getByRole("article")
 				.filter({ has: page.getByRole("button", { name: "Approve plan", exact: true }) });
 			await expect(article.getByRole("heading", { name: "Search plan" })).toBeVisible();
+			await page
+				.locator("main")
+				.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)));
 			const message = (await article.boundingBox())!;
 			const button = (await approve.boundingBox())!;
 			expect(button.x + button.width).toBeCloseTo(message.x + message.width, 0);
@@ -1255,7 +1255,7 @@ for (const conversationPlan of [false, true]) {
 for (const view of ["Board", "Backlog"]) {
 	test(`return confirmation cancels, retries, and follows eligibility in ${view}`, async ({ page }) => {
 		const f = await setup(page, false, true);
-		await page.getByRole("tab", { name: view, exact: true }).click();
+		if (view === "Backlog") await page.getByRole("link", { name: "Backlog", exact: true }).click();
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const details = page.getByRole("dialog", { name: "TASK-1", exact: true });
 		const trigger = details.getByRole("button", { name: "Ticket actions", exact: true });
@@ -1308,7 +1308,7 @@ for (const width of [1280, 768, 600, 390, 320]) {
 		await page.setViewportSize({ width, height: 850 });
 		await page.emulateMedia({ reducedMotion: "reduce" });
 		const f = await setup(page);
-		f.epics.push({ id: "EPIC-1", title: "Full epic title", description: "", createdAt });
+		f.epics.push({ id: "EPIC-1", projectId, title: "Full epic title", description: "", createdAt });
 		f.tickets()[0]!.epicId = "EPIC-1";
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const details = page.getByRole("dialog", { name: "TASK-1", exact: true });
@@ -1464,7 +1464,7 @@ for (const status of ["backlog", "todo"] as const) {
 for (const view of ["board", "backlog"]) {
 	test(`unclaimed Ready confirms return in ${view} and restores editing`, async ({ page }) => {
 		const f = await setup(page);
-		if (view === "backlog") await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+		if (view === "backlog") await page.getByRole("link", { name: "Backlog", exact: true }).click();
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 		await dragToReady(page);
@@ -1476,19 +1476,12 @@ for (const view of ["board", "backlog"]) {
 		await dialog.getByLabel("Title", { exact: true }).fill("Returned scope");
 		await dialog.getByLabel("Title", { exact: true }).press("Enter");
 		await expect(dialog.getByRole("button", { name: /^Edit title:/ })).toHaveText("Returned scope");
-		const reference = "123e4567-e89b-42d3-a456-426614174001";
-		const repositories = dialog.getByRole("button", { name: "Repositories", exact: true });
-		await repositories.click();
-		await dialog.getByRole("button", { name: "Clear repositories" }).click();
-		await dialog.getByRole("checkbox", { name: "Reference repo" }).check();
-		await dialog.getByRole("checkbox", { name: "Forge", exact: true }).check();
-		await repositories.press("Escape");
-		await expect(repositories).toBeEnabled();
+		await expect(dialog.getByRole("combobox", { name: "Project", exact: true })).toBeEnabled();
 		await dragToReady(page);
 		await expect(dialog.getByLabel("Status", { exact: true })).toHaveText("Ready for development");
 		expect(f.tickets().find((ticket) => ticket.id === "TASK-1")).toMatchObject({
 			title: "Returned scope",
-			repositoryIds: [reference, projectId],
+			projectId,
 			status: "todo",
 		});
 	});
@@ -1520,55 +1513,34 @@ test("Ready drag returns to Backlog and stale return refreshes pickup eligibilit
 	await expect(page.getByRole("button", { name: /^Edit title:/ })).toHaveCount(0);
 });
 
-test("task views persist URL selection, history and ticket deep links with keyboard tabs", async ({ page }) => {
+test("Backlog tabs and ticket deep links preserve browser history", async ({ page }) => {
 	await setup(page);
-	const board = page.getByRole("tab", { name: "Board", exact: true });
+	await page.getByRole("link", { name: "Backlog", exact: true }).click();
 	const backlog = page.getByRole("tab", { name: "Backlog", exact: true });
-	await expect(board).toHaveAttribute("aria-selected", "true");
-	const boardActions = page.getByRole("group", { name: "Board actions" });
-	await expect(boardActions.getByRole("button", { name: "Board settings" })).toBeVisible();
-	expect((await boardActions.boundingBox())!.y).toBeCloseTo((await board.boundingBox())!.y, 0);
-	await board.focus();
-	await board.press("ArrowRight");
+	const notifications = page.getByRole("tab", { name: /^Notifications/ });
+	await expect(backlog).toHaveAttribute("aria-selected", "true");
+	await backlog.press("End");
+	await expect(notifications).toBeFocused();
+	await expect(page).toHaveURL("/backlog?view=notifications");
+	await backlog.click();
 	await expect(backlog).toBeFocused();
-	await expect(page).toHaveURL("/tasks?view=backlog");
-	await expect(boardActions).toHaveCount(0);
-	const backlogActions = page.getByRole("group", { name: "Backlog actions" });
-	await expect(backlogActions.getByRole("button", { name: "Create epic" })).toBeVisible();
-	expect((await backlogActions.boundingBox())!.y).toBeCloseTo((await backlog.boundingBox())!.y, 0);
-	await page.setViewportSize({ width: 390, height: 844 });
-	const mobileTab = (await backlog.boundingBox())!;
-	expect((await backlogActions.boundingBox())!.y).toBeGreaterThan(mobileTab.y + mobileTab.height);
-	await page.setViewportSize({ width: 1280, height: 900 });
-	await expect(page.getByRole("tabpanel", { name: "Backlog", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
-	await expect(page).toHaveURL(/\/tasks\?view=backlog&ticket=TASK-1(?:&tab=details)?$/);
 	await page.reload();
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await expect(dialog).toBeVisible();
 	await dialog.getByRole("button", { name: "Close ticket" }).click();
-	await expect(page).toHaveURL("/tasks?view=backlog");
-	await expect(backlog).toBeFocused();
+	await expect(page).toHaveURL("/backlog");
 	await page.goBack();
-	await expect(dialog).toHaveCount(0);
-	await expect(board).toHaveAttribute("aria-selected", "true");
-	await page.goForward();
-	await expect(dialog).toHaveCount(0);
-	await backlog.focus();
-	await backlog.press("Home");
-	await expect(board).toBeFocused();
-	await expect(page).toHaveURL("/tasks");
-	await page.goBack();
-	await expect(backlog).toHaveAttribute("aria-selected", "true");
+	await expect(notifications).toHaveAttribute("aria-selected", "true");
 	await page.goto("/tasks?view=unknown&ticket=TASK-2");
-	await expect(board).toHaveAttribute("aria-selected", "true");
+	await expect(backlog).toHaveAttribute("aria-selected", "true");
 	await expect(page.getByRole("dialog", { name: "TASK-2", exact: true })).toBeVisible();
 });
 
 test("Backlog actions share the Filters row when the tabs run out of room", async ({ page }) => {
 	await setup(page);
 	await page.emulateMedia({ reducedMotion: "reduce" });
-	await page.goto("/tasks?view=backlog&ticket=TASK-1");
+	await page.goto("/backlog?ticket=TASK-1");
 	const tab = page.getByRole("tab", { name: "Backlog", exact: true });
 	const actions = page.getByRole("group", { name: "Backlog actions" });
 	const filters = page.getByRole("button", { name: "Filters", exact: true });
@@ -1590,19 +1562,19 @@ test("Backlog actions share the Filters row when the tabs run out of room", asyn
 	await expect(page.getByRole("checkbox", { name: "Show done" })).toBeVisible();
 });
 
-test("Board uses a plus to keep Create ticket on the tab row at the docked width", async ({ page }) => {
+test("Board keeps Create ticket beside the project name at the docked width", async ({ page }) => {
 	await setup(page);
 	await page.emulateMedia({ reducedMotion: "reduce" });
-	await page.goto("/tasks?ticket=TASK-1");
-	const tab = page.getByRole("tab", { name: "Board", exact: true });
+	await page.goto(`${boardPath}?ticket=TASK-1`);
+	const heading = page.getByRole("heading", { name: "Forge", exact: true });
 	const create = page.getByRole("button", { name: "Create ticket", exact: true });
 	await expect(create).toHaveAccessibleName("Create ticket");
 	await expect.poll(() => create.innerText()).toBe("Create ticket");
 	await page.setViewportSize({ width: 1165, height: 900 });
 	await expect.poll(() => create.innerText()).toBe("+");
 	const createBox = (await create.boundingBox())!;
-	const tabBox = (await tab.boundingBox())!;
-	expect(createBox.y).toBeLessThan(tabBox.y + tabBox.height);
+	const titleBox = (await heading.boundingBox())!;
+	expect(createBox.y).toBeLessThan(titleBox.y + titleBox.height);
 	await create.click();
 	await expect(page.getByRole("dialog", { name: "Create ticket" })).toBeVisible();
 });
@@ -1614,7 +1586,7 @@ test("backlog sorts visible tickets and polling retains an open completed or arc
 	f.tickets().push({ ...f.tickets()[0]!, id: "TASK-3", status: "done" });
 	f.tickets().push({ ...f.tickets()[0]!, id: "TASK-4", status: "in-progress", needsAttention: true });
 	f.tickets().push({ ...f.tickets()[0]!, id: "TASK-5", status: "backlog", archivedAt: createdAt });
-	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("link", { name: "Backlog", exact: true }).click();
 	const table = page.getByRole("table");
 	await expect(page.getByRole("status").filter({ hasText: "3 visible tickets" })).toBeVisible();
 	await expect(table.getByRole("button")).toHaveText([/TASK-4$/, /TASK-1$/, /TASK-2$/]);
@@ -1635,7 +1607,9 @@ test("backlog sorts visible tickets and polling retains an open completed or arc
 
 test("backlog and epic children sort shuffled sections and reorder on polling with a ticket open", async ({ page }) => {
 	const f = await setup(page);
-	f.epics.push(...[2, 10].map((n) => ({ id: `EPIC-${n}`, title: `Epic ${n}`, description: "", createdAt })));
+	f.epics.push(
+		...[2, 10].map((n) => ({ id: `EPIC-${n}`, projectId, title: `Epic ${n}`, description: "", createdAt })),
+	);
 	const base = f.tickets()[0]!;
 	const rows = [0, 20, 40].flatMap((offset) => {
 		const make = (n: number, fields: Partial<typeof base> = {}) => ({
@@ -1660,7 +1634,7 @@ test("backlog and epic children sort shuffled sections and reorder on polling wi
 		];
 	});
 	f.tickets().splice(0, f.tickets().length, ...rows.reverse());
-	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("link", { name: "Backlog", exact: true }).click();
 	await expect(page.locator(".backlog-section h3")).toHaveText(["No epic", "EPIC-2 · Epic 2", "EPIC-10 · Epic 10"]);
 	const tables = page.locator(".backlog-section table");
 	const keys = (offset: number, numbers: number[]) => numbers.map((n) => `✓TASK-${offset + n}`);
@@ -1702,7 +1676,7 @@ for (const width of [1280, 375]) {
 	test(`backlog filters persist, combine archived Done and group tickets at ${width}px`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 800 });
 		const f = await setup(page);
-		f.epics.push({ id: "EPIC-1", title: "Filtered epic", description: "", createdAt });
+		f.epics.push({ id: "EPIC-1", projectId, title: "Filtered epic", description: "", createdAt });
 		f.tickets().push(
 			{ ...f.tickets()[0]!, id: "TASK-3", status: "done", epicId: "EPIC-1" },
 			{ ...f.tickets()[0]!, id: "TASK-4", status: "done", epicId: "EPIC-1", archivedAt: createdAt },
@@ -1710,7 +1684,7 @@ for (const width of [1280, 375]) {
 			{ ...f.tickets()[0]!, id: "TASK-6", status: "todo", archivedAt: createdAt },
 			{ ...f.tickets()[0]!, id: "TASK-7", status: "in-progress", epicId: "EPIC-1", archivedAt: createdAt },
 		);
-		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+		await page.getByRole("link", { name: "Backlog", exact: true }).click();
 		const count = page.getByRole("status");
 		await expect(count).toHaveText("2 visible tickets");
 		const trigger = page.getByRole("button", { name: "Filters", exact: true });
@@ -1765,9 +1739,9 @@ for (const width of [1280, 375]) {
 		await trigger.click();
 		await page.getByRole("status").click();
 		await expect(popup).toBeHidden();
-		await page.getByRole("tab", { name: "Board", exact: true }).click();
+		await page.goto(boardPath);
 		await expect(page.getByRole("button", { name: /TASK-4|TASK-5/ })).toHaveCount(0);
-		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+		await page.getByRole("link", { name: "Backlog", exact: true }).click();
 		await expect(count).toHaveText("6 visible tickets");
 		await page.reload();
 		await expect(count).toHaveText("6 visible tickets");
@@ -1795,7 +1769,7 @@ for (const storage of ["malformed", "unavailable"] as const) {
 			}
 		}, storage);
 		await setup(page);
-		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+		await page.getByRole("link", { name: "Backlog", exact: true }).click();
 		await page.getByRole("button", { name: "Filters", exact: true }).click();
 		const done = page.getByRole("checkbox", { name: "Show done", exact: true });
 		await expect(done).not.toBeChecked();
@@ -1812,6 +1786,7 @@ test("epic groups include empty and completed sections, preserve collapse throug
 	f.epics.push(
 		...[1, 2, 3].map((number) => ({
 			id: `EPIC-${number}`,
+			projectId,
 			title: `Epic ${number}`,
 			description: "Scope",
 			createdAt,
@@ -1820,7 +1795,7 @@ test("epic groups include empty and completed sections, preserve collapse throug
 	f.tickets()[0]!.epicId = "EPIC-1";
 	f.tickets().push({ ...f.tickets()[0]!, id: "TASK-3", status: "done", epicId: "EPIC-3" });
 	f.tickets().push({ ...f.tickets()[0]!, id: "TASK-4", status: "done", epicId: "EPIC-1" });
-	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("link", { name: "Backlog", exact: true }).click();
 	await expect(page.getByRole("table")).toHaveCount(4);
 	await expect(page.locator(".backlog-section-header")).toHaveText([
 		/No epic.*Create ticket/,
@@ -1843,10 +1818,10 @@ test("epic groups include empty and completed sections, preserve collapse throug
 	f.tickets()[0]!.title = "Polled title";
 	await page.waitForTimeout(1200);
 	await expect(expand).toHaveAttribute("aria-expanded", "false");
-	await page.getByRole("tab", { name: "Board", exact: true }).click();
+	await page.goto(boardPath);
 	await expect(page.getByRole("button", { name: "TASK-1 Polled title", exact: true })).toBeVisible();
 	await expect(page.locator(".kanban-card").filter({ hasText: "EPIC-1" })).toHaveCount(0);
-	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("link", { name: "Backlog", exact: true }).click();
 	await expect(expand).toHaveAttribute("aria-expanded", "false");
 	await page.reload();
 	await expect(expand).toHaveAttribute("aria-expanded", "false");
@@ -1864,11 +1839,12 @@ test("epic details edit with retry, restore history, link Done children and pres
 	page,
 }) => {
 	const f = await setup(page);
-	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("link", { name: "Backlog", exact: true }).click();
 	await page.getByRole("button", { name: "Create epic", exact: true }).click();
 	let dialog = page.getByRole("dialog", { name: "Create epic", exact: true });
 	await dialog.getByLabel("Title", { exact: true }).fill("First milestone");
 	await dialog.getByLabel("Description", { exact: true }).fill("Epic scope");
+	await dialog.getByLabel("Project", { exact: true }).selectOption(projectId);
 	f.failSaves(true);
 	await dialog.getByRole("button", { name: "Create", exact: true }).click();
 	await expect(dialog.getByRole("alert")).toContainText("Epics are unavailable");
@@ -1885,7 +1861,7 @@ test("epic details edit with retry, restore history, link Done children and pres
 	f.failLists(false);
 	await dialog.getByRole("button", { name: "Refresh", exact: true }).click();
 	await expect(dialog.getByRole("alert")).toHaveCount(0);
-	await expect(page).toHaveURL("/tasks?view=backlog&epic=EPIC-1");
+	await expect(page).toHaveURL("/backlog?epic=EPIC-1");
 	await dialog.getByRole("button", { name: "Edit title: First milestone", exact: true }).click();
 	await dialog.getByLabel("Title", { exact: true }).fill("Edited milestone");
 	await page.waitForTimeout(1200);
@@ -1941,13 +1917,14 @@ test("epic breadcrumb assigns, changes and removes a draft parent and links to t
 	f.epics.push(
 		...[1, 2].map((number) => ({
 			id: `EPIC-${number}`,
+			projectId,
 			title: `Milestone ${number}`,
 			description: "Scope",
 			createdAt,
 		})),
 	);
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("link", { name: "Backlog", exact: true }).click();
 	for (const [action, choice, epicId] of [
 		["Add epic", "EPIC-1 · Milestone 1", "EPIC-1"],
 		["Change epic", "EPIC-2 · Milestone 2", "EPIC-2"],
@@ -1982,8 +1959,8 @@ test("epic disclosure works without browser storage and section creation presele
 		});
 	});
 	const f = await setup(page);
-	f.epics.push({ id: "EPIC-1", title: "Milestone", description: "", createdAt });
-	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	f.epics.push({ id: "EPIC-1", projectId, title: "Milestone", description: "", createdAt });
+	await page.getByRole("link", { name: "Backlog", exact: true }).click();
 	const header = page.locator(".backlog-section-header").filter({ hasText: "EPIC-1" });
 	await header.getByRole("button", { name: "Collapse EPIC-1", exact: true }).click();
 	await expect(header.getByRole("button", { name: "Expand EPIC-1", exact: true })).toHaveAttribute(
@@ -2002,7 +1979,7 @@ test("epic disclosure works without browser storage and section creation presele
 		.getByRole("region", { name: "No epic", exact: true })
 		.getByRole("button", { name: "Create ticket", exact: true });
 	await createUnassigned.click();
-	await expectDropdownValue(dialog.getByRole("combobox", { name: "Epic", exact: true }), "");
+	await expect(dialog.getByRole("combobox", { name: "Epic", exact: true })).toBeDisabled();
 	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(createUnassigned).toBeFocused();
 });
@@ -2014,6 +1991,7 @@ for (const width of [1280, 390]) {
 		f.epics.push(
 			...Array.from({ length: 24 }, (_, index) => ({
 				id: `EPIC-${index + 1}`,
+				projectId,
 				title:
 					index === 0
 						? "Alpha"
@@ -2024,11 +2002,12 @@ for (const width of [1280, 390]) {
 				createdAt,
 			})),
 		);
-		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+		await page.getByRole("link", { name: "Backlog", exact: true }).click();
 		await page.getByRole("button", { name: "Create ticket", exact: true }).first().click();
 		const dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
 		const epic = dialog.getByRole("combobox", { name: "Epic", exact: true });
 		const list = dialog.getByRole("listbox", { name: "Epic", exact: true });
+		await dialog.getByLabel("Project", { exact: true }).selectOption(projectId);
 		await expect(epic).toHaveText("No epic");
 		await expect(epic.locator("svg")).toHaveCount(0);
 		await epic.press("Enter");
@@ -2140,7 +2119,7 @@ test("inline ticket title saves independently and supports keyboard save and but
 	await expect(edit).toHaveText("First task");
 	await expect(title).toHaveCount(0);
 	const planner = settings.getByRole("combobox", { name: "Planner", exact: true });
-	const repositories = settings.getByRole("button", { name: "Repositories", exact: true });
+	const repositories = settings.getByRole("combobox", { name: "Project", exact: true });
 	await expect(planner).toBeVisible();
 	await expect(repositories).toBeVisible();
 	expect((await repositories.boundingBox())!.y).toBeGreaterThan((await planner.boundingBox())!.y);
@@ -2182,7 +2161,7 @@ test("inline ticket title saves independently and supports keyboard save and but
 
 test("backlog creation and scope saves retain failed drafts and share changes with Board", async ({ page }) => {
 	const f = await setup(page);
-	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("link", { name: "Backlog", exact: true }).click();
 	const create = page
 		.getByRole("group", { name: "Backlog actions" })
 		.getByRole("button", { name: "Create ticket", exact: true });
@@ -2190,6 +2169,7 @@ test("backlog creation and scope saves retain failed drafts and share changes wi
 	let dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
 	await dialog.getByLabel("Title", { exact: true }).fill("  New task  ");
 	await dialog.getByLabel("Description", { exact: true }).fill("Plain text <script>scope</script>");
+	await dialog.getByLabel("Project", { exact: true }).selectOption(projectId);
 	f.failSaves(true);
 	await dialog.getByRole("button", { name: "Create", exact: true }).click();
 	await expect(dialog.getByRole("alert")).toBeVisible();
@@ -2232,13 +2212,13 @@ test("backlog creation and scope saves retain failed drafts and share changes wi
 	await expect(dialog.getByText("Updated scope", { exact: true })).toBeVisible();
 	await dialog.getByRole("button", { name: "Close ticket" }).click();
 	await expect(page.getByRole("button", { name: "TASK-3 Updated task", exact: true })).toBeFocused();
-	await page.getByRole("tab", { name: "Board", exact: true }).click();
+	await page.goto(boardPath);
 	await expect(page.getByRole("button", { name: "TASK-3 Updated task", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "TASK-3 Updated task", exact: true }).click();
 	await dragToReady(page, "TASK-3");
 	await expect(dialog.getByRole("button", { name: /^Edit title:/ })).toHaveCount(0);
 	await dialog.getByRole("button", { name: "Close ticket" }).click();
-	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("link", { name: "Backlog", exact: true }).click();
 	await expect(page.getByRole("row").filter({ hasText: "Updated task" })).toContainText("Ready for development");
 });
 
@@ -2247,11 +2227,11 @@ test("switching views shares tickets and the single pending list request", async
 	await expect(page.locator(".ticket-card")).toHaveCount(2);
 	f.blockReads();
 	await expect.poll(f.held).toBe(1);
-	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("link", { name: "Backlog", exact: true }).click();
 	await expect(page.getByRole("table").locator("tbody tr:has(td)")).toHaveCount(2);
-	await page.getByRole("tab", { name: "Board", exact: true }).click();
+	await page.goBack();
 	await expect(page.locator(".ticket-card")).toHaveCount(2);
-	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("link", { name: "Backlog", exact: true }).click();
 	expect(f.held()).toBe(1);
 	f.releaseReads();
 	await expect(page.getByRole("status")).toHaveText("2 visible tickets");
@@ -2259,7 +2239,7 @@ test("switching views shares tickets and the single pending list request", async
 
 test("backlog recovers from list errors on the next successful poll", async ({ page }) => {
 	const f = await setup(page);
-	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("link", { name: "Backlog", exact: true }).click();
 	await expect(page.getByRole("table").locator("tbody tr:has(td)")).toHaveCount(2);
 	await expect(page.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
 	f.failLists(true);
@@ -2279,6 +2259,7 @@ for (const width of [320, 390, 600, 601, 1280]) {
 		f.epics.push(
 			...[1, 2, 3].map((n) => ({
 				id: `EPIC-${n}`,
+				projectId,
 				title: "Long epic header ".repeat(7),
 				description: "",
 				createdAt,
@@ -2302,7 +2283,7 @@ for (const width of [320, 390, 600, 601, 1280]) {
 			{ ...base, id: "TASK-5", epicId: "EPIC-2", status: "done" },
 			{ ...base, id: "TASK-6", epicId: "EPIC-3", status: "done" },
 		);
-		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+		await page.getByRole("link", { name: "Backlog", exact: true }).click();
 		await page.emulateMedia({ reducedMotion: "reduce" });
 		const assertRows = async (table: Locator) => {
 			await expect(table.locator(".backlog-title-text")).toHaveCount(4);
@@ -2408,7 +2389,7 @@ for (const width of [1280, 390]) {
 		await page.setViewportSize({ width, height: 844 });
 		const f = await setup(page, true);
 		f.tickets()[0]!.title = "Long ticket title ".repeat(6);
-		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+		await page.getByRole("link", { name: "Backlog", exact: true }).click();
 		await expect(page.getByRole("table").locator("tbody tr:has(td)")).toHaveCount(60);
 		await expect(page.getByRole("alert")).toHaveCount(0);
 		const scroll = page.getByRole("region", { name: "Visible tickets" });
@@ -2424,104 +2405,53 @@ for (const width of [1280, 390]) {
 }
 
 for (const width of [1280, 390]) {
-	test(`global board repository multiselect layout and ordered references at ${width}px`, async ({ page }) => {
+	test(`tickets belong to one project and project boards filter at ${width}px`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 844 });
-		const assertRepositoryLayout = async (dialog: Locator) => {
-			const checkboxes = dialog
-				.getByRole("group", { name: "Select repositories", exact: true })
-				.getByRole("checkbox");
-			await expect(checkboxes).toHaveCount(2);
-			for (const checkbox of await checkboxes.all()) {
-				await expect(checkbox).toBeInViewport();
-				await expect(checkbox).toHaveCSS("width", "14px");
-				await expect(checkbox).toHaveCSS("height", "14px");
-				for (const side of ["top", "right", "bottom", "left"]) {
-					await expect(checkbox).toHaveCSS(`padding-${side}`, "0px");
-				}
-				const box = (await checkbox.boundingBox())!;
-				expect(box.width).toBe(14);
-				expect(box.height).toBe(14);
-				const label = checkbox.locator("..").locator("span");
-				await expect(label).toBeInViewport();
-				const labelBox = (await label.boundingBox())!;
-				expect(labelBox.x).toBeGreaterThanOrEqual(box.x + box.width);
-				expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(width);
-			}
-		};
-		const f = await setup(page);
-		await expect(page).toHaveTitle("Forge");
-		await expect(page.getByRole("link", { name: "Tasks", exact: true })).toHaveAttribute("aria-current", "page");
-		await expect(page.getByRole("tab", { name: "Tasks", exact: true })).toHaveCount(0);
-		await page.getByRole("button", { name: "Create ticket", exact: true }).click();
-		let dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
-		await dialog.getByLabel("Title", { exact: true }).fill("No repositories needed");
+		const fixture = await setup(page);
+		await page.goto("/backlog");
+		await page
+			.getByRole("group", { name: "Backlog actions" })
+			.getByRole("button", { name: "Create ticket" })
+			.click();
+		const dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
+		const project = dialog.getByLabel("Project", { exact: true });
+		await expect(project).toHaveValue("");
+		await dialog.getByLabel("Title", { exact: true }).fill("Other project's task");
+		const otherProject = "123e4567-e89b-42d3-a456-426614174001";
+		fixture.epics.push(
+			{ id: "EPIC-1", projectId, title: "First project epic", description: "", createdAt },
+			{ id: "EPIC-2", projectId: otherProject, title: "Other project epic", description: "", createdAt },
+		);
+		await project.selectOption(otherProject);
+		await chooseDropdown(dialog.getByRole("combobox", { name: "Epic", exact: true }), "EPIC-2");
 		await dialog.getByRole("button", { name: "Create", exact: true }).click();
-		await expect(page.getByRole("button", { name: "TASK-3 No repositories needed", exact: true })).toBeVisible();
-		expect(f.tickets().find((ticket) => ticket.id === "TASK-3")?.repositoryIds).toEqual([]);
+		await expect(page.getByRole("button", { name: "TASK-3 Other project's task", exact: true })).toBeVisible();
+		expect(fixture.tickets().at(-1)).toMatchObject({ projectId: otherProject, epicId: "EPIC-2" });
+		await page.goto(boardPath);
+		await expect(page.getByRole("button", { name: "TASK-1 First task", exact: true })).toBeVisible();
+		await expect(page.getByRole("button", { name: "TASK-3 Other project's task", exact: true })).toHaveCount(0);
+		await page.goto(`/projects/${otherProject}/board`);
+		await expect(page.getByRole("button", { name: "TASK-3 Other project's task", exact: true })).toBeVisible();
+		await expect(page.getByRole("button", { name: "TASK-1 First task", exact: true })).toHaveCount(0);
+		await page.getByRole("button", { name: "TASK-3 Other project's task", exact: true }).click();
+		const ticket = page.getByRole("dialog", { name: "TASK-3", exact: true });
+		await ticket.getByRole("combobox", { name: "Change epic" }).click();
+		await expect(ticket.getByRole("option", { name: "EPIC-2 · Other project epic" })).toBeVisible();
+		await expect(ticket.getByRole("option", { name: "EPIC-1 · First project epic" })).toHaveCount(0);
+		await page.keyboard.press("Escape");
+		await ticket.getByRole("button", { name: "Close ticket" }).click();
 		await page.getByRole("button", { name: "Create ticket", exact: true }).click();
-		dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
-		await dialog.getByLabel("Title", { exact: true }).fill("Several repositories");
-		await dialog.getByRole("button", { name: "Repositories" }).click();
-		const first = "123e4567-e89b-42d3-a456-426614174001";
-		await assertRepositoryLayout(dialog);
-		const forge = dialog.getByRole("checkbox", { name: "Forge", exact: true });
-		const repositories = dialog.getByRole("button", { name: "Repositories", exact: true });
-		await repositories.press("r");
-		await expect(dialog.getByRole("checkbox", { name: "Reference repo" })).toBeFocused();
-		await expect(dialog.getByRole("checkbox", { name: "Reference repo" })).not.toBeChecked();
-		await page.keyboard.press("Home");
-		await expect(forge).toBeFocused();
-		await page.keyboard.press("Escape");
-		await expect(repositories).toBeFocused();
-		await expect(dialog).toBeVisible();
-		await repositories.press("ArrowDown");
-		await expect(forge).toBeFocused();
-		await page.keyboard.press("Space");
-		await expect(forge).toBeChecked();
-		await dialog.getByRole("checkbox", { name: "Reference repo" }).check();
-		await forge.press("Space");
-		await expect(forge).not.toBeChecked();
-		await expect(dialog.getByRole("checkbox", { name: "Reference repo" })).toBeChecked();
-		await dialog.getByRole("button", { name: "Clear repositories" }).click();
-		await expect(dialog.getByRole("checkbox", { name: "Reference repo" })).not.toBeChecked();
-		await expect(forge).not.toBeChecked();
-		await dialog.getByRole("checkbox", { name: "Reference repo" }).check();
-		await forge.check();
-		await page.keyboard.press("Escape");
-		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-		await dialog.getByRole("button", { name: "Create", exact: true }).click();
-		await expect(page.getByRole("button", { name: "TASK-4 Several repositories", exact: true })).toBeVisible();
-		expect(f.tickets().find((ticket) => ticket.id === "TASK-4")?.repositoryIds).toEqual([first, projectId]);
-		await page.reload({ waitUntil: "domcontentloaded" });
-		await page.getByRole("button", { name: "TASK-4 Several repositories", exact: true }).click();
-		const details = page.getByRole("dialog", { name: "TASK-4", exact: true });
-		await details.getByRole("button", { name: "Repositories", exact: true }).click();
-		await assertRepositoryLayout(details);
-		await expect(details.getByRole("checkbox", { name: "Reference repo" })).toBeChecked();
-		await details.getByRole("button", { name: "Clear repositories" }).click();
-		await expect(details.getByRole("checkbox", { name: "Reference repo" })).not.toBeChecked();
-		const editForge = details.getByRole("checkbox", { name: "Forge", exact: true });
-		await expect(editForge).toBeEnabled();
-		await editForge.focus();
-		await editForge.press("Space");
-		await expect(editForge).toBeChecked();
-		await expect(editForge).toBeFocused();
-		await details.getByRole("checkbox", { name: "Reference repo" }).check();
-		await page.keyboard.press("Escape");
-		await expect
-			.poll(() => f.tickets().find((ticket) => ticket.id === "TASK-4")?.repositoryIds)
-			.toEqual([projectId, first]);
-		await details.getByRole("button", { name: "Close ticket" }).click();
-		await expect(page.getByRole("button", { name: "TASK-3 No repositories needed", exact: true })).toBeVisible();
+		await expect(dialog.getByLabel("Project", { exact: true })).toHaveValue(otherProject);
+		await expect(dialog.getByLabel("Project", { exact: true })).toBeDisabled();
 	});
 }
 
 test("Back protects creation drafts and discarded forms restore empty through Forward", async ({ page }) => {
 	await setup(page);
-	await page.getByRole("link", { name: "Repos", exact: true }).click();
-	await expect(page.locator("main")).not.toContainText(/\bProjects?\b/u);
-	await page.getByRole("link", { name: "Tasks", exact: true }).click();
-	await page.getByRole("button", { name: "Create ticket", exact: true }).click();
+	await page.getByRole("link", { name: "Projects", exact: true }).click();
+	await expect(page.getByRole("heading", { name: /^Projects/ })).toBeVisible();
+	await page.getByRole("link", { name: "Backlog", exact: true }).click();
+	await page.getByRole("group", { name: "Backlog actions" }).getByRole("button", { name: "Create ticket" }).click();
 	const dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
 	await dialog.getByLabel("Title", { exact: true }).fill("Keep this board draft");
 	await page.goBack();
@@ -2530,12 +2460,12 @@ test("Back protects creation drafts and discarded forms restore empty through Fo
 	await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue("Keep this board draft");
 	await page.goBack();
 	await guard.getByRole("button", { name: "Discard changes" }).click();
-	await expect(page).toHaveURL("/tasks");
+	await expect(page).toHaveURL("/backlog");
 	await expect(dialog).toHaveCount(0);
 	await page.goForward();
 	await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue("");
 	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-	for (const path of ["/projects", `/projects/${projectId}/code`, `/repos/${projectId}/tasks`]) {
+	for (const path of [`/projects/${projectId}/tasks`]) {
 		await page.goto(path);
 		await expect(page.getByRole("heading", { name: "Page not found", exact: true })).toBeVisible();
 	}
@@ -2953,7 +2883,7 @@ test("ticket sections are keyboard navigable tabs with a labelled active panel",
 
 test("legacy ticket Utils links normalize while preserving other URL components", async ({ page }) => {
 	await setup(page);
-	await page.goto("/tasks?ticket=TASK-1&tab=utils&view=board#context");
+	await page.goto(`${boardPath}?ticket=TASK-1&tab=utils&view=board#context`);
 	const ticket = page.getByRole("dialog", { name: "TASK-1" });
 	await expect(ticket.getByRole("tab", { name: "Details" })).toHaveAttribute("aria-selected", "true");
 	await expect(page).toHaveURL(/ticket=TASK-1&tab=details&view=board#context$/);
@@ -2987,7 +2917,7 @@ test("ticket actions confirm recovery and refresh Done with Chat unavailable", a
 		f.setWorkflow(done);
 		return route.fulfill({ json: { sha, workflow: { ...done, ticketId: ticket.id, mergeAttempts: 0 } } });
 	});
-	await page.goto("/tasks?ticket=TASK-1&tab=utils");
+	await page.goto(`${boardPath}?ticket=TASK-1&tab=utils`);
 	const modal = page.getByRole("dialog", { name: "TASK-1" });
 	await expect(page).toHaveURL(/tab=(details|chat|history|cost)/);
 	const actions = modal.getByRole("button", { name: "Ticket actions" });
@@ -3680,7 +3610,7 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 			json: [
 				{
 					id: "TASK-1",
-					repositoryIds: [projectId],
+					projectId,
 					title: "First task",
 					description: "Scope",
 					status: "done",
@@ -3793,7 +3723,7 @@ test("create and edit tickets; board dragging queues planning and survives reope
 		page.getByRole("region", { name: "Ready for development", exact: true }).getByText("Updated task"),
 	).toBeAttached();
 	await page.reload();
-	await expect(page).toHaveURL(`/tasks`);
+	await expect(page).toHaveURL(boardPath);
 	await expect(
 		page.getByRole("region", { name: "Ready for development", exact: true }).getByText("Updated task"),
 	).toBeAttached();
@@ -3926,7 +3856,7 @@ test("ticket details preview Markdown, edit source and copy the full plan", asyn
 	f.tickets()[0]!.description = description;
 	f.tickets()[0]!.status = "backlog";
 	f.setWorkflow({ plan: { revision: 1, text: plan } });
-	await page.goto("/tasks?ticket=TASK-1&tab=details");
+	await page.goto(`${boardPath}?ticket=TASK-1&tab=details`);
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	const planGroup = dialog.getByRole("group", { name: "Plan", exact: true });
 	await expect(dialog.getByRole("heading", { name: "Scope heading" })).toBeVisible();
@@ -3964,7 +3894,7 @@ test("ticket details preview Markdown, edit source and copy the full plan", asyn
 test("archived ticket plans remain copyable and report clipboard failure", async ({ page }) => {
 	const f = await setup(page, false, true);
 	f.tickets()[0]!.archivedAt = createdAt;
-	await page.goto("/tasks?ticket=TASK-1&tab=details");
+	await page.goto(`${boardPath}?ticket=TASK-1&tab=details`);
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await expect(dialog.getByRole("button", { name: "Edit description" })).toHaveCount(0);
 	await page.evaluate(() =>
@@ -4028,7 +3958,10 @@ for (const width of [390, 690, 820, 1023, 1024, 1280]) {
 					route.fulfill({ json: [notificationFixture("spacing")] }),
 				);
 			}
-			await page.goto(`/tasks?view=${view}&ticket=TASK-1&tab=details`);
+			const destination = view === "board" ? boardPath : view === "agents" ? "/agents" : "/backlog";
+			const query = new URLSearchParams({ ticket: "TASK-1", tab: "details" });
+			if (view === "notifications" || view === "agents") query.set("view", view);
+			await page.goto(`${destination}?${query}`);
 			const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
 			await expect(ticket).toBeVisible();
 			await page
@@ -4038,13 +3971,16 @@ for (const width of [390, 690, 820, 1023, 1024, 1280]) {
 			if (width < 1024) {
 				expect(rect).toMatchObject({ x: 0, y: 0, width, height: 900 });
 				expect(await ticket.evaluate((element) => element.matches(":modal"))).toBe(true);
+			} else if (view === "agents") {
+				expect(rect.width).toBe(580);
+				await expect(ticket).toHaveClass(/ticket-centred/);
 			} else {
 				expect(rect.width).toBe(580);
 				const header = (await page.locator(".shell > header").boundingBox())!;
 				expect(rect.y).toBe(header.y + header.height);
 				expect(rect.x).toBe(width - 580);
 				expect(await ticket.evaluate((element) => element.matches(":modal"))).toBe(false);
-				const tasks = (await page.locator(".tasks-view").boundingBox())!;
+				const tasks = (await page.locator(view === "board" ? ".project-view" : ".tasks-view").boundingBox())!;
 				expect(tasks.x + tasks.width).toBeLessThanOrEqual(rect.x);
 				const contentSelector = {
 					board: undefined,
@@ -4059,8 +3995,6 @@ for (const width of [390, 690, 820, 1023, 1024, 1280]) {
 					expect(bounds.x - tasks.x).toBe(16);
 					expect(rect.x - (bounds.x + bounds.width)).toBe(16);
 				}
-				await page.getByRole("tab", { name: "Backlog", exact: true }).click();
-				await expect(ticket).toBeVisible();
 			}
 			await ticket.getByRole("button", { name: "Close ticket", exact: true }).click();
 			await expect(ticket).toHaveCount(0);
@@ -4069,12 +4003,12 @@ for (const width of [390, 690, 820, 1023, 1024, 1280]) {
 }
 
 for (const pathname of [
-	"/costs",
+	"/agents",
 	"/config",
-	"/repos",
-	`/repos/${projectId}/code`,
-	`/repos/${projectId}/pipelines`,
-	`/repos/${projectId}/terminals`,
+	"/projects",
+	`/projects/${projectId}/code`,
+	`/projects/${projectId}/pipelines`,
+	`/projects/${projectId}/terminals`,
 ]) {
 	test(`site-wide ticket links retain the parent on ${pathname}`, async ({ page }) => {
 		await setup(page);
@@ -4116,7 +4050,7 @@ test("docked ticket switching guards drafts, retains one owner and restores the 
 	await page.goForward();
 	await expect(page.getByRole("dialog", { name: "TASK-2", exact: true })).toBeVisible();
 	await page.keyboard.press("Escape");
-	await expect(page).toHaveURL("/tasks");
+	await expect(page).toHaveURL(boardPath);
 	await expect(first).toBeFocused();
 });
 
@@ -4322,31 +4256,26 @@ test("unavailable and loading tickets use a closable surface on every presentati
 	await expect(page).toHaveURL("/config");
 });
 
-test("an unavailable Agents ticket uses the docked surface", async ({ page }) => {
+test("an unavailable Agents ticket uses the centred surface", async ({ page }) => {
 	await page.setViewportSize({ width: 1024, height: 900 });
 	await setup(page);
 	await page.route("**/api/tickets/TASK-999", (route) => route.fulfill({ status: 404, json: {} }));
-	await page.goto("/tasks?view=agents&ticket=TASK-999&tab=chat");
+	await page.goto("/agents?view=agents&ticket=TASK-999&tab=chat");
 	const ticket = page.getByRole("dialog", { name: "Ticket", exact: true });
 	await expect(ticket.getByRole("status")).toHaveText("Ticket unavailable.");
-	await expect(ticket).toHaveClass(/ticket-docked/);
+	await expect(ticket).toHaveClass(/ticket-centred/);
 	await ticket.getByRole("button", { name: "Close ticket" }).click();
-	await expect(page).toHaveURL("/tasks?view=agents");
+	await expect(page).toHaveURL("/agents?view=agents");
 });
 
 test("Agents deep links preserve section and history beside the ticket", async ({ page }) => {
 	await page.setViewportSize({ width: 1024, height: 900 });
 	await setup(page);
-	await page.goto("/tasks?view=agents&ticket=TASK-1&tab=details");
+	await page.goto("/agents?view=agents&ticket=TASK-1&tab=details");
 	const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await expect(ticket).toBeVisible();
 	await expect(page.locator(".provider-metrics-grid").first()).toBeVisible();
-	expect(
-		await page
-			.locator(".provider-metrics-grid")
-			.first()
-			.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(" ").length),
-	).toBe(1);
+	await expect(ticket).toHaveClass(/ticket-centred/);
 	await ticket.getByRole("tab", { name: "Chat", exact: true }).click();
 	await page.reload();
 	await expect(ticket.getByRole("tab", { name: "Chat", exact: true })).toHaveAttribute("aria-selected", "true");
@@ -4355,7 +4284,7 @@ test("Agents deep links preserve section and history beside the ticket", async (
 	await page.goForward();
 	await expect(ticket.getByRole("tab", { name: "Chat", exact: true })).toHaveAttribute("aria-selected", "true");
 	await page.keyboard.press("Escape");
-	await expect(page).toHaveURL("/tasks?view=agents");
+	await expect(page).toHaveURL("/agents?view=agents");
 });
 
 for (const archived of [false, true]) {
@@ -4363,7 +4292,7 @@ for (const archived of [false, true]) {
 		await setup(page);
 		const ticket = {
 			id: "TASK-9",
-			repositoryIds: [projectId],
+			projectId,
 			title: "Linked ticket",
 			description: "Linked scope",
 			status: "backlog",
@@ -4374,7 +4303,7 @@ for (const archived of [false, true]) {
 		await page.route("**/api/tickets/TASK-9/workflow", (route) =>
 			route.fulfill({ json: { ticketId: ticket.id, phase: "planning", state: "idle", mergeAttempts: 0 } }),
 		);
-		await page.goto(`/tasks?ticket=TASK-9`);
+		await page.goto(`${boardPath}?ticket=TASK-9`);
 		const modal = page.getByRole("dialog", { name: "TASK-9" });
 		await expect(modal).toBeVisible();
 		await expect(modal.getByRole("tab", { name: "Details" })).toHaveAttribute("aria-selected", "true");
@@ -4391,22 +4320,22 @@ for (const archived of [false, true]) {
 		await page.reload();
 		await expect(modal).toBeVisible();
 		await modal.getByRole("button", { name: "Close ticket" }).click();
-		await expect(page).toHaveURL(`/tasks`);
+		await expect(page).toHaveURL(boardPath);
 		await expect(modal).toHaveCount(0);
 		await page.goForward();
 		await expect(modal).toBeVisible();
 		await page.goBack();
 		await expect(modal).toHaveCount(0);
-		await page.goto(`/tasks?ticket=TASK-9`);
+		await page.goto(`${boardPath}?ticket=TASK-9`);
 		await expect(modal).toBeVisible();
 		await modal.getByRole("button", { name: "Close ticket" }).click();
-		await page.route("**/api/tickets/TASK-9", (route) => route.fulfill({ json: { ...ticket, repositoryIds: [] } }));
-		await expect(page).toHaveURL("/tasks");
-		await page.goto(`/tasks?ticket=TASK-9`);
+		await page.route("**/api/tickets/TASK-9", (route) => route.fulfill({ json: { ...ticket, projectId: null } }));
+		await expect(page).toHaveURL(boardPath);
+		await page.goto(`${boardPath}?ticket=TASK-9`);
 		await expect(modal).toBeVisible();
 		await modal.getByRole("button", { name: "Close ticket" }).click();
-		await expect(page).toHaveURL("/tasks");
-		await page.goto(`/tasks?ticket=TASK-999`);
+		await expect(page).toHaveURL(boardPath);
+		await page.goto(`${boardPath}?ticket=TASK-999`);
 		await expect(page.getByRole("alert")).toContainText("Ticket unavailable.");
 	});
 }
@@ -4417,7 +4346,7 @@ test("archived ticket chat retains history and disables input and execution", as
 		route.fulfill({
 			json: {
 				id: "TASK-9",
-				repositoryIds: [projectId],
+				projectId,
 				title: "Archived history",
 				description: "Scope",
 				status: "in-progress",
@@ -4438,7 +4367,7 @@ test("archived ticket chat retains history and disables input and execution", as
 			},
 		}),
 	);
-	await page.goto(`/tasks?ticket=TASK-9`);
+	await page.goto(`${boardPath}?ticket=TASK-9`);
 	const modal = page.getByRole("dialog", { name: "TASK-9" });
 	await expect(modal.getByRole("tab", { name: "Chat", exact: true })).toHaveAttribute("aria-selected", "true");
 	await expect(modal.getByText("Planning message 0: implement search with tests.", { exact: true })).toBeAttached();

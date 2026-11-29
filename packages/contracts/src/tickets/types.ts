@@ -3,7 +3,7 @@ import type { TicketAssignee } from "../task-agents/index.ts";
 export type TicketStatus = "backlog" | "todo" | "in-progress" | "done";
 export interface CreateTicket {
 	epicId?: string | null;
-	repositoryIds?: string[];
+	projectId: string;
 	executionSettings?: import("./index.ts").TicketExecutionSettings;
 	title: string;
 	description: string;
@@ -12,9 +12,9 @@ export interface MoveTicket {
 	status: TicketStatus;
 	beforeId?: string;
 }
-export interface Ticket extends CreateTicket {
+export interface Ticket extends Omit<CreateTicket, "projectId"> {
 	id: string;
-	repositoryIds: string[];
+	projectId: string | null;
 	status: TicketStatus;
 	createdAt: string;
 	completedAt?: string;

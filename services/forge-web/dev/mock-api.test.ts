@@ -200,7 +200,7 @@ test("mock board exposes global tickets across the workflow", async () => {
 	{
 		const tickets = ticketsSchema.parse(await read("/api/tickets"));
 		expect(tickets.length).toBeGreaterThan(0);
-		expect(tickets.some((ticket) => ticket.repositoryIds.length === 0)).toBe(true);
+		expect(tickets.every((ticket) => ticket.projectId !== null)).toBe(true);
 		const ticket = tickets.at(0)!;
 		expect(ticketSchema.parse(await read(`/api/tickets/${ticket.id}`))).toEqual(ticket);
 		for (const value of tickets) {
@@ -232,7 +232,7 @@ test("mock epic and planning chat open from the ticket awaiting review", async (
 	const workflow = ticketWorkflowSchema.parse(await read("/api/tickets/TASK-2/workflow"));
 	expect(workflow.plannerId).toBeDefined();
 	const chat = agentViewSchema.parse(await read(`/api/agents/${workflow.plannerId}`));
-	expect(chat.thread.projectId).toBe(ticket.repositoryIds[0]);
+	expect(chat.thread.projectId).toBe(ticket.projectId);
 	expect(chat.items.map(({ role }) => role)).toEqual(expect.arrayContaining(["user", "activity", "assistant"]));
 	expect(chat.items.at(-1)).toMatchObject({ kind: "plan", text: workflow.plan?.text });
 	const events = await fetch(new URL(`/api/agents/${workflow.plannerId}/events`, origin), { method: "HEAD" });

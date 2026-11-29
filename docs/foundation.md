@@ -2,9 +2,11 @@
 
 ## Navigation
 
-Forge opens the global [Tasks board](tickets.md#agentic-ticket-board) at `/tasks`.
-Global destinations are Tasks, Repos (`/repos`), Costs (`/costs`) and Config
-(`/config`). Repository creation, import, retry and browsing live under Repos.
+Forge opens Projects (`/projects`). The left-aligned global navigation contains
+[Backlog](tickets.md#agentic-ticket-board) (`/backlog`), Projects, Agents (`/agents`)
+and Config (`/config`). Projects handles repository creation, import and retry.
+A project opens at Code and offers Code, Pipelines and Board tabs. Agents offers
+Model providers, Agents and [Costs](agents.md#cost-and-usage) tabs.
 React Router owns navigation and modal history. Deliberate opens and section
 changes add entries; selecting the displayed section does not. Back and Forward
 traverse one entry. X/Cancel and Escape dismiss the top modal to its parent,
@@ -15,9 +17,9 @@ retain their dismissal priority. Hidden retained views have no active dialogs.
 
 Every page accepts `ticket=TASK-n` with `tab=details|chat|history|cost|utils`. Direct
 links establish a dismissible parent preserving the pathname, unrelated query
-parameters and hash. Costs opens tickets over its own `/costs` URL. The shared
+parameters and hash. Costs opens tickets over its own `/agents?view=costs` URL. The shared
 application ticket host stays outside retained page containers and uses one
-collection poller with Tasks. At widths ≥1024px, all Tasks tabs shrink beside a
+collection poller with Backlog and project boards. At widths ≥1024px those views shrink beside a
 580px non-modal right panel below navigation; other pages show a centred 580px
 native modal. Below 1024px the native modal fills the visible viewport and covers
 navigation, adapting to safe areas and keyboard changes. Resizing retains the
@@ -36,14 +38,15 @@ The editor retains its commit/discard exit restriction. See
 [task modal ancestry](tickets.md#task-navigation) and
 [workspace navigation](workspaces.md#navigation-history).
 
-Browser routes under `/projects` are removed without redirects. Internal
-repository management APIs keep their `/api/projects` namespace; tickets use
+Legacy `/repos`, `/tasks` and `/costs` browser URLs redirect to the corresponding
+views and preserve ticket deep links. Old provider links open in Agents.
+Project APIs use the `/api/projects` namespace; tickets use
 owner-authorized `GET/POST /api/tickets` and ticket-ID routes instead. See the
 [workspace navigation contract](workspaces.md#slice-2-integrated-manual-workspace-and-pr-review).
 
 The global header and browser favicon share the Forge hammer mark.
 Forge can be installed from iPhone Safari or Android Chrome through browser controls.
-Its owner-authorized manifest uses credentialed fetching, launches `/tasks` in a
+Its owner-authorized manifest uses credentialed fetching, launches `/projects` in a
 standalone window, and provides hammer icons matching the favicon, including an
 Android maskable icon and an Apple touch icon. The app opts into edge-to-edge
 layout with `viewport-fit=cover` and uses the safe-area insets reported by the
@@ -239,7 +242,7 @@ Providers may specify a compaction threshold in tokens. Codex uses the configure
 
 Fresh installations have no providers before relay discovery. Named cards show the name, type, OpenAI
 account status or Ollama endpoint, the ticket concurrency limit, and Edit/Remove actions. Add and edit use
-routed dialogs at `/config?provider=new|<id>`; removal adds `remove=true` and
+routed dialogs at `/agents?provider=new|<id>`; removal adds `remove=true` and
 requires confirmation. Dialogs use shared history, dismissal, draft guards,
 dropdowns and toasts. Cancelling OpenAI authentication leaves its saved card
 reconnectable. Existing verified credentials can be reused.
@@ -395,7 +398,7 @@ to prevent multiple application instances sharing account homes.
 Slice 1 serves a responsive React interface from the same application as its API.
 Owners can list/create/import/retry repositories and connect ChatGPT/GitHub using
 verification links, one-time codes, cancellation, verification and explicit retry.
-The Repos list updates automatically. Create repo opens the creation and import
+The Projects list updates automatically. Create project opens the creation and import
 form in a dialog.
 Account polling is serialized with actions, aborts on unmount, and never blocks
 project use. Failed creation refreshes durable project intent for explicit retry.

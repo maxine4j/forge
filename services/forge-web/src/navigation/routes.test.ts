@@ -1,33 +1,31 @@
 import { expect, test } from "vitest";
 
-import { resolveRoute } from "./routes.ts";
+import { redirectRoute, resolveRoute } from "./routes.ts";
 
-test("recognizes projects, configuration, project sections", () => {
-	expect(resolveRoute("/")).toEqual({ page: "tasks" });
-	expect(resolveRoute("/tasks")).toEqual({ page: "tasks" });
-	expect(resolveRoute("/repos")).toEqual({ page: "repos" });
-	expect(resolveRoute("/costs")).toEqual({ page: "costs" });
-	expect(resolveRoute("/config")).toEqual({ page: "config" });
-	for (const section of ["code", "pipelines", "terminals"])
-		expect(resolveRoute(`/repos/repository/${section}`)).toEqual({
-			page: "repo",
-			repositoryId: "repository",
+test("recognizes global views and project sections", () => {
+	for (const page of ["projects", "backlog", "agents", "config"]) expect(resolveRoute(`/${page}`)).toEqual({ page });
+	for (const section of ["code", "pipelines", "board", "terminals"])
+		expect(resolveRoute(`/projects/repository/${section}`)).toEqual({
+			page: "project",
+			projectId: "repository",
 			section,
 		});
 });
 
-test("unknown paths and nested non-chat routes do not silently show the project list", () => {
-	for (const path of [
-		"/repos/repository/cost",
-		"/missing",
-		"/projects",
-		"/projects/project/code",
-		"/repos/repository/tasks",
-		"/repos/repository/nope",
-		"/repos/repository/code/chat",
-		"/repos/repository/agents",
-		"/repos/repository/agents/chat",
-		"/config/extra",
-	])
+test("redirects retired URLs and preserves ticket deep links", () => {
+	expect(redirectRoute("/", "", "")).toBe("/projects");
+	expect(redirectRoute("/tasks", "?view=backlog&ticket=TASK-1&tab=chat", "#reading")).toBe(
+		"/backlog?ticket=TASK-1&tab=chat#reading",
+	);
+	expect(redirectRoute("/tasks", "?view=notifications", "")).toBe("/backlog?view=notifications");
+	expect(redirectRoute("/tasks", "?view=agents", "")).toBe("/agents?view=agents");
+	expect(redirectRoute("/config", "?provider=new", "")).toBe("/agents?provider=new");
+	expect(redirectRoute("/costs", "?ticket=TASK-1", "")).toBe("/agents?ticket=TASK-1&view=costs");
+	expect(redirectRoute("/repos/repository/code", "?branch=main", "")).toBe("/projects/repository/code?branch=main");
+	expect(redirectRoute("/projects/repository", "", "")).toBe("/projects/repository/code");
+});
+
+test("unknown paths and nested non-chat routes show not found", () => {
+	for (const path of ["/missing", "/projects/repository/cost", "/projects/repository/code/chat", "/config/extra"])
 		expect(resolveRoute(path), path).toEqual({ page: "not-found" });
 });

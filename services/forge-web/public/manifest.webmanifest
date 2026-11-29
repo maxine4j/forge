@@ -2,7 +2,7 @@
 	"name": "Forge",
 	"short_name": "Forge",
 	"id": "/",
-	"start_url": "/tasks",
+	"start_url": "/projects",
 	"scope": "/",
 	"display": "standalone",
 	"theme_color": "#010409",

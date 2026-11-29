@@ -237,7 +237,7 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 			await workflow.recover(owner);
 		};
 		const ticket = await tickets.create(owner, {
-			repositoryIds: [project.id, other.id],
+			projectId: project.id,
 			title: "Implement search",
 			description: "Find files",
 			executionSettings,
@@ -271,7 +271,7 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 		expect((await workspaces.get(owner, (await jobs.get(ticket.id))!.workspaceId!)).projectId).toBe(project.id);
 		expect((await ticketStore.get(ticket.id))?.status).toBe("in-progress");
 		await restart();
-		expect((await ticketStore.get(ticket.id))?.repositoryIds).toEqual([project.id, other.id]);
+		expect((await ticketStore.get(ticket.id))?.projectId).toBe(project.id);
 		expect((await jobs.get(ticket.id))?.executionRepositoryId).toBe(project.id);
 		await workflow.tick(owner);
 		expect((await ticketStore.get(ticket.id))?.status).toBe("in-progress");
@@ -304,7 +304,7 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 			dependencies: "1",
 		});
 		const next = await tickets.create(owner, {
-			repositoryIds: [project.id],
+			projectId: project.id,
 			title: "Next",
 			description: "Wait for capacity",
 			executionSettings,
@@ -536,7 +536,7 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 		expect((await cost.read(owner)).phases.map(({ phase }) => phase)).toContain("chat");
 
 		const returning = await tickets.create(owner, {
-			repositoryIds: [project.id],
+			projectId: project.id,
 			title: "Restart cleanly",
 			description: "Current scope",
 			executionSettings,
@@ -585,7 +585,7 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 		const prepare = workspaceClient.prepare.bind(workspaceClient);
 		const partialOffset = rpc.mock.calls.length;
 		const partial = await tickets.create(owner, {
-			repositoryIds: [project.id],
+			projectId: project.id,
 			title: "Partial work",
 			description: "TASK84_CONTROLLED",
 			executionSettings: { ...executionSettings, skipPlanning: true },
@@ -657,7 +657,7 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 		await providers.update(owner, provider.id, { compactionThresholdTokens: 8000 });
 		const contextRpcStart = rpc.mock.calls.length;
 		const contextTicket = await tickets.create(owner, {
-			repositoryIds: [project.id],
+			projectId: project.id,
 			title: "Context handoff",
 			description: "TASK67_CONTROLLED",
 			executionSettings: { ...executionSettings, skipPlanning: true },
@@ -721,7 +721,7 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 			workflowPreset: "planner-implementer" | "planner-subtasks" | "one-shot",
 		) => {
 			const item = await tickets.create(owner, {
-				repositoryIds: [project.id],
+				projectId: project.id,
 				title: description,
 				description,
 				executionSettings: { ...executionSettings, workflowPreset },
@@ -995,7 +995,7 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 		}
 		for (const stage of ["before", "after"] as const) {
 			const failedTicket = await tickets.create(owner, {
-				repositoryIds: [project.id],
+				projectId: project.id,
 				title: `Setup failure ${stage}`,
 				description: "",
 				executionSettings,
@@ -1100,7 +1100,7 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 			new EpicStore(db),
 		);
 		const manual = await tickets.create(owner, {
-			repositoryIds: [project.id],
+			projectId: project.id,
 			title: "Recover work",
 			description: "",
 		});
@@ -1191,7 +1191,7 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		expect(await files.readFile(join(checkout, "ignored.txt"))).toBe("keep me\n");
 
 		const interrupted = await tickets.create(owner, {
-			repositoryIds: [project.id],
+			projectId: project.id,
 			title: "Interrupted merge",
 			description: "",
 		});

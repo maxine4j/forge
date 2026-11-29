@@ -179,9 +179,9 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 		},
 	);
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto("/costs");
-	await expect(page.getByRole("link", { name: "Repos", exact: true })).not.toHaveAttribute("aria-current");
-	await expect(page.getByRole("link", { name: "Costs" })).toHaveAttribute("aria-current", "page");
+	await page.goto("/agents?view=costs");
+	await expect(page.getByRole("link", { name: "Projects", exact: true })).not.toHaveAttribute("aria-current");
+	await expect(page.getByRole("tab", { name: "Costs" })).toHaveAttribute("aria-selected", "true");
 	await expect(page.getByRole("alert")).toHaveText("Cost data is unavailable.");
 	unavailable = false;
 	await page.getByRole("button", { name: "Retry" }).click();
@@ -240,7 +240,7 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await expect(localRow).toContainText("0.0%");
 	await expect(page.getByRole("link", { name: "TASK-2 Search" })).toHaveAttribute(
 		"href",
-		"/costs?range=-1hr&ticket=TASK-2",
+		"/agents?view=costs&range=-1hr&ticket=TASK-2",
 	);
 	expect(requestedRange).toBe("-1hr");
 	await chooseDropdown(period, "custom");
@@ -250,7 +250,7 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await expect(page.getByText("Enter a range such as -14d or -12hr.")).toBeVisible();
 	await custom.fill("-35d");
 	await custom.press("Enter");
-	await expect(page).toHaveURL("/costs?range=-35d");
+	await expect(page).toHaveURL("/agents?view=costs&range=-35d");
 	await expect(tokenChart).toBeVisible();
 	expect(requestedRange).toBe("-35d");
 	await chooseDropdown(period, "-7d");
@@ -273,7 +273,7 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await expect(page.getByText("5-hour window")).toBeVisible();
 	await expect(page.getByText("Weekly window")).toBeVisible();
 	const ticket = page.getByRole("row", { name: /TASK-2 Search/ });
-	await expect(ticket.getByRole("link", { name: "EPIC-1" })).toHaveAttribute("href", "/tasks?epic=EPIC-1");
+	await expect(ticket.getByRole("link", { name: "EPIC-1" })).toHaveAttribute("href", "/backlog?epic=EPIC-1");
 	await expect(ticket.getByRole("link", { name: "TASK-2 Search" })).toBeVisible();
 	await expect(ticket.getByRole("cell", { name: "1.22m", exact: true })).toBeVisible();
 	await expect(ticket.getByText("AUD $0.02", { exact: true })).toBeVisible();
@@ -297,7 +297,10 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await chooseDropdown(page.getByRole("combobox", { name: "Sort tickets", exact: true }), "ticket");
 	await expect(page.getByRole("region", { name: "Ticket costs" }).getByRole("row").nth(1)).toContainText("TASK-1");
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-	await expect(ticket.getByRole("link", { name: "TASK-2 Search" })).toHaveAttribute("href", `/costs?ticket=TASK-2`);
+	await expect(ticket.getByRole("link", { name: "TASK-2 Search" })).toHaveAttribute(
+		"href",
+		`/agents?view=costs&ticket=TASK-2`,
+	);
 	const previousReads = costReads;
 	await page.clock.fastForward(300_000);
 	await expect.poll(() => costReads).toBeGreaterThan(previousReads);
@@ -331,7 +334,7 @@ test("ticket costs load in sorted batches", async ({ page }) => {
 			return route.fulfill({ json: [] });
 		},
 	);
-	await page.goto("/costs");
+	await page.goto("/agents?view=costs");
 	const table = page.getByRole("region", { name: "Ticket costs" });
 	const loadMore = page.getByRole("button", { name: "Load more", exact: true });
 	await expect(table.getByRole("link")).toHaveCount(15);
@@ -352,10 +355,10 @@ test("legacy project Cost paths show the unknown-route view", async ({ page }) =
 		(url) => url.pathname.startsWith("/api/"),
 		(route) => route.fulfill({ status: 404, json: {} }),
 	);
-	await page.goto(`/repos/${projectId}/cost`);
+	await page.goto(`/projects/${projectId}/cost`);
 	await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
-	await expect(page.getByRole("link", { name: "Repos", exact: true })).not.toHaveAttribute("aria-current");
-	await expect(page).toHaveURL(`/repos/${projectId}/cost`);
+	await expect(page.getByRole("link", { name: "Projects", exact: true })).not.toHaveAttribute("aria-current");
+	await expect(page).toHaveURL(`/projects/${projectId}/cost`);
 });
 
 test("weekly chart follows each response window and bucket, including refresh and empty history", async ({ page }) => {
@@ -417,7 +420,7 @@ test("weekly chart follows each response window and bucket, including refresh an
 			});
 		},
 	);
-	await page.goto("/costs?range=-28d");
+	await page.goto("/agents?view=costs&range=-28d");
 	const chart = page.getByRole("application", { name: /codex weekly remaining/ });
 	await expect(chart).toBeVisible();
 	await expect(chart.locator(".recharts-reference-line")).toHaveCount(4);
@@ -437,7 +440,7 @@ test("weekly chart follows each response window and bucket, including refresh an
 	await chooseDropdown(range, "custom");
 	await page.getByRole("textbox", { name: "Custom range" }).fill("-2hr");
 	await page.getByRole("button", { name: "Apply" }).click();
-	await expect(page).toHaveURL("/costs?range=-2hr");
+	await expect(page).toHaveURL("/agents?view=costs&range=-2hr");
 	await expect(chart).toBeVisible();
 	await chooseDropdown(page.getByRole("combobox", { name: "Weekly bucket", exact: true }), "other");
 	const other = page.getByRole("application", { name: /other weekly remaining/ });
@@ -474,7 +477,7 @@ test("Costs links open archived tickets outside the active board", async ({ page
 				return route.fulfill({
 					json: {
 						id: "TASK-1",
-						repositoryIds: [],
+						projectId: null,
 						title: "Cleanup",
 						description: "Archived scope",
 						status: "done",
@@ -493,12 +496,12 @@ test("Costs links open archived tickets outside the active board", async ({ page
 			return route.fulfill({ status: 404, json: {} });
 		},
 	);
-	await page.goto("/costs?range=-12hr");
+	await page.goto("/agents?view=costs&range=-12hr");
 	await page
 		.getByRole("row", { name: /TASK-1 Cleanup/ })
 		.getByRole("link")
 		.click();
-	await expect(page).toHaveURL(/\/costs\?range=-12hr&ticket=TASK-1(?:&tab=details)?$/);
+	await expect(page).toHaveURL(/\/agents\?view=costs&range=-12hr&ticket=TASK-1(?:&tab=details)?$/);
 	const panel = page.getByRole("dialog", { name: "TASK-1" });
 	await expect(panel).toBeVisible();
 	await expect(panel.getByText("Archived scope", { exact: true })).toBeVisible();
@@ -507,11 +510,11 @@ test("Costs links open archived tickets outside the active board", async ({ page
 	expect(ticketRange).toBe("-12hr");
 	await panel.getByRole("button", { name: "Close ticket" }).click();
 	await expect(panel).toHaveCount(0);
-	await expect(page).toHaveURL("/costs?range=-12hr");
+	await expect(page).toHaveURL("/agents?view=costs&range=-12hr");
 	await expect(page.getByRole("heading", { name: "Costs", exact: true })).toBeVisible();
 	await page.goForward();
 	await expect(panel).toBeVisible();
 	await page.goBack();
-	await expect(page).toHaveURL("/costs?range=-12hr");
+	await expect(page).toHaveURL("/agents?view=costs&range=-12hr");
 	await expect(panel).toHaveCount(0);
 });

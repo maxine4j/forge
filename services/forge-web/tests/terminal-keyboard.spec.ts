@@ -71,7 +71,7 @@ for (const device of ["phone", "tablet"] as const) {
 				if (frame.type === "resize") rows.push(frame.rows);
 			});
 		});
-		await page.goto(`/repos/${projectId}/terminals`);
+		await page.goto(`/projects/${projectId}/terminals`);
 		await expect(page.getByText("Connected", { exact: true })).toBeVisible();
 		const toolbar = page.locator(".terminal-keyboard-toolbar");
 		const textarea = page.locator(".xterm-helper-textarea");
@@ -183,7 +183,7 @@ for (const device of ["phone", "tablet"] as const) {
 		await ctrl.tap();
 		await page.getByRole("tab", { name: "Code", exact: true }).click();
 		await expect(toolbar).toHaveCount(0);
-		await page.getByRole("tab", { name: "Terminals", exact: true }).click();
+		await page.getByRole("link", { name: "Terminals", exact: true }).click();
 		await expect(page.getByRole("region", { name: "Terminal", exact: true })).toBeVisible();
 		await textarea.focus();
 		await expect(textarea).toBeFocused();
@@ -221,7 +221,7 @@ for (const device of ["phone", "tablet"] as const) {
 			});
 		} else await page.setViewportSize({ width, height: 900 });
 		await expect(toolbar).toHaveCount(0);
-		await page.getByRole("link", { name: "Repos", exact: true }).click();
+		await page.getByRole("link", { name: "Projects", exact: true }).click();
 		await page.evaluate(() => window.dispatchEvent(new Event("resize")));
 		await expect(toolbar).toHaveCount(0);
 	});

@@ -235,23 +235,20 @@ Merged cleanup still requires a clean checkout and a candidate reachable from ma
 
 ## Slice 2 integrated manual workspace and PR review
 
-Forge uses a dark GitHub-style layout throughout. Global navigation is Tasks
-(`/tasks`), Repos (`/repos`), [Costs](agents.md#cost-and-usage) (`/costs`), and Config
-(`/config`). ChatGPT/GitHub account login and settings live on Config. Visiting
-Tasks, Costs or Config keeps the repository workbench mounted, including editor
-and chat drafts, reading position and terminal connections. Navigation that would
-discard uncommitted code is guarded.
+Forge uses a dark GitHub-style layout throughout. Global navigation is
+[Backlog](tickets.md#agentic-ticket-board), Projects, Agents and Config. ChatGPT
+account setup is under Model providers in Agents. GitHub account setup is under Config.
+Visiting Backlog, Agents or Config keeps the current project workbench mounted,
+including editor drafts, reading position and terminal connections. Navigation
+that would discard uncommitted code is guarded.
 
-Repos opens directly to the repository list. Create repo opens the
-[creation and import dialog](foundation.md). Ready repository cards link to
-`/repos/:repositoryId/code`. Repository sections are Code, Pipelines and
-Terminals. The global header's home link opens Tasks, and `/` replaces its
-history entry with `/tasks`. The [global ticket board](tickets.md#agentic-ticket-board)
-is independent of the
-repository workbench. Code is the default repository section. Pipelines provides
+Projects opens the project list, also Forge's home page. Create project opens the
+[creation and import dialog](foundation.md#repositories-and-imports). Ready cards
+link to `/projects/:projectId/code`. Projects offer Code, Pipelines and Board.
+Code is the default section and provides the link to Terminals. Pipelines provides
 [local workflows](git-and-ci.md#manual-local-pipelines).
 Tab navigation stays usable on narrow screens without widening the page.
-Repository tabs share the Tasks tab styling and pair each label with an icon.
+Project tabs share the Backlog tab styling and pair each label with an icon.
 Both bars use shared frontend section/tab primitives with an explicit 42px minimum
 tab height, matching the Tasks toolbar, and retain horizontal scrolling on narrow
 screens. Task tabs retain arrow-key selection and panel associations; repository
@@ -278,15 +275,13 @@ independent content, the chat composer stays visible, and only the conversation
 log scrolls within the chat view. Planning history remains readable after starting
 the fresh implementation conversation.
 
-React Router uses the browser History API for `/repos/:repositoryId/code`,
-`/pipelines` and `/terminals` under the same repository prefix.
-The [Agents catalog](tickets.md#named-agents) is at `/tasks?view=agents`.
-Task selection uses `/tasks?ticket=:id`. Removed `/projects` browser routes and
-repository Tasks, Cost, and Agents sections show not-found without redirects. Code selection
-uses URL query parameters: `branch` is the exact Git branch name, `path` is the
+React Router uses the browser History API for project Code, Pipelines, Board and
+Terminals under `/projects/:projectId`. The [Agents catalog](tickets.md#named-agents)
+is at `/agents?view=agents`. Backlog ticket selection uses `/backlog?ticket=:id`.
+Code selection uses URL query parameters: `branch` is the exact Git branch name, `path` is the
 directory, `file` is the repository-relative active file, and `view=history` opens
 branch commit history. Query values are URL encoded, including slashes in branch
-names. `/` replaces its history entry with `/tasks`. Unknown routes and
+names. `/` replaces its history entry with `/projects`. Unknown routes and
 unavailable projects/branches show explicit states rather than a different view.
 Project cards and section tabs expose real links, supporting new tabs and copied
 URLs. Direct links, reloads and browser Back/Forward restore the URL's view;
@@ -296,7 +291,7 @@ reattaches its retained live shell without creating a duplicate.
 
 Clicking Code opens the directory listing for the last selected branch and
 directory. The Code tab does this even when already selected.
-URL navigation within a repository and to Tasks, Config or Costs retains local editor drafts and
+URL navigation within a repository and to Backlog, Config or Agents retains local editor drafts and
 visited terminals. Project exit, including browser history and global navigation,
 blocks while code drafts remain uncommitted; commit or discard them first.
 Reload/unload retains the native unsaved-code warning. Draft contents are not
@@ -367,7 +362,7 @@ log reads, and the existing 256 KiB text-file bound. Symlinks, submodules, binar
 content and restricted metadata cannot be opened as code. Errors reuse the safe
 workspace/file error contract. Repository HTML is displayed as text, never executed.
 
-History subjects and short SHAs link to `/repos/:id/code?branch=…&view=commit&sha=…`,
+History subjects and short SHAs link to `/projects/:id/code?branch=…&view=commit&sha=…`,
 retaining `path` and `file` for return navigation. Commit pages preserve mounted
 editor drafts. `diff=unified|split` (default unified) and
 `ignoreWhitespace=true|false` (default false) retain rendering preferences in the

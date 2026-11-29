@@ -4,9 +4,8 @@
 
 Forge is an all-in-one agentic development platform: local Git hosting, a Kanban
 board, pull requests, a browser IDE, and Codex agent interaction in one web GUI.
-The global Tasks board owns tickets. Repos manages Git repositories independently;
-tickets reference an ordered list and execute in the first selected repository
-once it is ready. See
+Each project owns one repository, tickets and epics. The global Backlog lists tickets
+across projects, and each project Board shows its own tickets. See
 [ticket persistence and execution](tickets.md#agentic-ticket-board) and
 [navigation](workspaces.md#slice-2-integrated-manual-workspace-and-pr-review).
 
@@ -138,8 +137,7 @@ DTOs and excludes archived tickets and abandoned/superseded attempts. See
   resolved model and thinking level with provider routing before external setup. See [ticket settings](tickets.md#ticket-execution-settings),
   [provider APIs](foundation.md#model-providers), [execution](agents.md#codex-harness-and-lifecycle)
   and [upgrades](development.md#named-provider-upgrades).
-- SQLite holds repositories (internally `projects`), board-owned tickets and ordered
-  repository associations, plan revisions, PRs, reviews, jobs, execution
+- SQLite stores projects, project foreign keys on globally keyed tickets and epics, plan revisions, PRs, reviews, jobs, execution
   state, Codex identifiers, pipeline runs/jobs/steps, and durable application events.
 - Codex owns its conversation history and execution state in its persistent home;
   SQLite stores the identifiers and normalized state needed by Forge. Do not

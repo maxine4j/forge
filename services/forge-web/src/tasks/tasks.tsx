@@ -1,3 +1,4 @@
+import type { Project } from "@forge/contracts";
 import {
 	createTicketSchema,
 	ticketSchema,
@@ -25,8 +26,7 @@ import { ToolbarButton } from "../toolbar-button.tsx";
 import { backlogFiltersKey, readBacklogFilters, type BacklogFilters } from "./backlog-filters.ts";
 import { BoardSettingsDialog, useBoardSettings } from "./board-settings-dialog.tsx";
 import { EpicDetails, EpicSelection } from "./epic-details.tsx";
-import { RepositorySelection } from "./repository-selection.tsx";
-import { TaskAgents } from "./task-agents.tsx";
+import { ProjectSelection } from "./project-selection.tsx";
 import { BacklogFilterControl, TaskBacklog } from "./task-backlog.tsx";
 import { TaskBoard } from "./task-board.tsx";
 import { TaskNotifications } from "./task-notifications.tsx";
@@ -39,6 +39,7 @@ const TicketEditor = ({
 	save,
 	epics,
 	initialEpic,
+	initialProject,
 }: {
 	api: IWorkspaceApi;
 	visible: boolean;
@@ -47,15 +48,19 @@ const TicketEditor = ({
 	save: (input: CreateTicket) => Promise<void>;
 	epics: EpicSummary[];
 	initialEpic: string | null;
+	initialProject: string | null;
 }) => {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const titleInput = useRef<HTMLInputElement>(null);
 	const [title, setTitle] = useState("");
 	const [description, setDescription] = useState("");
-	const [repositoryIds, setRepositoryIds] = useState<string[]>([]);
+	const [projectId, setProjectId] = useState(initialProject);
 	const [epicId, setEpicId] = useState(initialEpic);
 	const [, setError] = useErrorState();
-	const release = useModalDraft(!!(title || description || repositoryIds.length || epicId !== initialEpic), busy);
+	const release = useModalDraft(
+		!!(title || description || projectId !== initialProject || epicId !== initialEpic),
+		busy,
+	);
 	const dismissal = useDialogDismissal(busy);
 	useModalDialog(dialog, visible);
 	useEffect(() => {
@@ -66,11 +71,13 @@ const TicketEditor = ({
 		const input = createTicketSchema.safeParse({
 			title,
 			description,
-			repositoryIds,
+			projectId,
 			epicId,
 		});
 		if (!input.success) {
-			setError("Enter a title up to 120 characters and a description up to 4000 characters.");
+			setError(
+				"Select a project and enter a title up to 120 characters and a description up to 4000 characters.",
+			);
 			return;
 		}
 		setError("");
@@ -113,8 +120,21 @@ const TicketEditor = ({
 						onChange={(event) => setDescription(event.target.value)}
 					/>
 				</label>
-				<RepositorySelection api={api} value={repositoryIds} change={setRepositoryIds} disabled={busy} />
-				<EpicSelection epics={epics} value={epicId} change={setEpicId} disabled={busy} />
+				<ProjectSelection
+					api={api}
+					value={projectId}
+					change={(id) => {
+						setProjectId(id);
+						setEpicId(null);
+					}}
+					disabled={busy || !!initialProject}
+				/>
+				<EpicSelection
+					epics={epics.filter((epic) => epic.projectId === projectId)}
+					value={epicId}
+					change={setEpicId}
+					disabled={busy || !projectId}
+				/>
 
 				<div className='ticket-dialog-actions'>
 					<button type='button' disabled={busy} onClick={close}>
@@ -129,19 +149,20 @@ const TicketEditor = ({
 	);
 };
 
-export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }) => {
+export const Tasks = ({ api, project }: { api: IWorkspaceApi; project?: Project }) => {
+	const projectId = project?.id;
 	const location = useLocation();
 	const [search] = useSearchParams();
 	const navigation = useModalNavigation();
 	const navigate = useNavigate();
 	const initializing = useRef(false);
-	const linkedId = location.pathname === "/tasks" ? search.get("ticket") : null;
-	const epicLink = location.pathname === "/tasks" ? search.get("epic") : null;
-	const creatingEpic = visible && navigation.modal?.owner === "create-epic";
-	const creating = visible && navigation.modal?.owner === "create-ticket";
+	const linkedId = search.get("ticket");
+	const epicLink = search.get("epic");
+	const creatingEpic = navigation.modal?.owner === "create-epic";
+	const creating = navigation.modal?.owner === "create-ticket";
 	const initialEpic = navigation.modal?.selection ?? null;
 	useEffect(() => {
-		if (!visible || linkedId || !epicLink || navigation.modal || initializing.current) return;
+		if (linkedId || !epicLink || navigation.modal || initializing.current) return;
 		initializing.current = true;
 		const base = directModalParent(location);
 		if (!base) {
@@ -155,7 +176,7 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 			});
 			initializing.current = false;
 		})();
-	}, [visible, linkedId, epicLink, navigation.modal, location, navigate, search]);
+	}, [linkedId, epicLink, navigation.modal, location, navigate, search]);
 	const [filters, setFilters] = useState(readBacklogFilters);
 	const changeFilter = (key: keyof BacklogFilters, checked: boolean) => {
 		const next = { ...filters, [key]: checked };
@@ -196,7 +217,7 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 		next.delete("ticket");
 		next.delete("tab");
 		next.set("epic", id);
-		navigation.open("epic", `/tasks?${next}`);
+		navigation.open("epic", `${location.pathname}?${next}`);
 	};
 	const {
 		tickets,
@@ -220,8 +241,8 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 		mutate,
 		move,
 	} = useTickets();
-	const showSettings = visible && navigation.modal?.owner === "board-settings";
-	const board = useBoardSettings(api, visible);
+	const showSettings = navigation.modal?.owner === "board-settings";
+	const board = useBoardSettings(api, !!projectId);
 	const closeTicket = () => navigation.dismiss();
 	useFailureToast(
 		epicLink && !creatingEpic && !loading && !error && !epics.some((epic) => epic.id === epicLink)
@@ -230,8 +251,9 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 		epicLink ?? undefined,
 	);
 
-	const views = ["board", "backlog", "notifications", "agents"] as const;
-	const view = views.find((name) => name === search.get("view")) ?? "board";
+	const views = ["backlog", "notifications"] as const;
+	const view = projectId ? "board" : search.get("view") === "notifications" ? "notifications" : "backlog";
+	const panels = projectId ? (["board"] as const) : views;
 	const backlogTickets =
 		view === "backlog"
 			? tickets.filter((ticket) =>
@@ -239,7 +261,6 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 				)
 			: [];
 	const [dragging, setDragging] = useState(false);
-	const [creatingAgent, setCreatingAgent] = useState(false);
 	const actionsBusy = busy || loading || (view === "board" && dragging);
 	const opener = useRef<HTMLElement | null>(null);
 	const wasOpen = useRef(false);
@@ -252,8 +273,8 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 		wasOpen.current = false;
 		const target = opener.current;
 		if (target?.isConnected && !target.matches(":disabled")) target.focus();
-		else document.getElementById(`tasks-tab-${view}`)?.focus();
-	}, [linkedId, creating, epicLink, creatingEpic, busy, view]);
+		else document.getElementById(projectId ? "tab-Board" : `tasks-tab-${view}`)?.focus();
+	}, [linkedId, creating, epicLink, creatingEpic, busy, view, projectId]);
 	const rememberFocus = () => {
 		opener.current = document.activeElement as HTMLElement;
 	};
@@ -264,7 +285,7 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 		next.delete("epic");
 		next.delete("tab");
 		if (view === "notifications") next.set("tab", "chat");
-		navigation.open("ticket", `/tasks?${next}${location.hash}`);
+		navigation.open("ticket", `${location.pathname}?${next}${location.hash}`);
 	};
 	const create = () => {
 		rememberFocus();
@@ -276,7 +297,7 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 		next.delete("epic");
 		next.delete("ticket");
 		next.delete("tab");
-		navigation.open("create-ticket", `/tasks?${next}`, id);
+		navigation.open("create-ticket", `${location.pathname}?${next}`, id);
 	};
 	const refresh = () => {
 		setLoading(true);
@@ -285,55 +306,54 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 	};
 	const selectView = (name: string, focus = false) => {
 		const next = new URLSearchParams(search);
-		if (name !== "board") next.set("view", name);
+		if (name === "notifications") next.set("view", name);
 		else next.delete("view");
-		if (name !== view) navigation.select(`/tasks${next.size ? `?${next}` : ""}`);
+		if (name !== view) navigation.select(`${location.pathname}${next.size ? `?${next}` : ""}`);
 		if (focus) document.getElementById(`tasks-tab-${name}`)?.focus();
 	};
 	return (
 		<div className='tasks'>
 			<div className={`tasks-toolbar tasks-toolbar-${view}`}>
-				<SectionTabs aria-label='Task views' className='tasks-tabs'>
-					{views.map((name, index) => (
-						<SectionTab
-							key={name}
-							className={
-								name === "notifications"
-									? `notifications-tab ${notifications.length ? "has-notifications" : ""} ${pulse ? `notifications-pulse ${pulse % 2 ? "" : "notifications-pulse-repeat"}` : ""}`
-									: undefined
-							}
-							onAnimationEnd={() => setPulse(0)}
-							id={`tasks-tab-${name}`}
-							panel={`tasks-panel-${name}`}
-							icon={<InterfaceIcon name={name} />}
-							selected={view === name}
-							tabIndex={view === name ? 0 : -1}
-							onClick={() => selectView(name)}
-							onKeyDown={(event) => {
-								const next = {
-									ArrowLeft: (index + views.length - 1) % views.length,
-									ArrowRight: (index + 1) % views.length,
-									Home: 0,
-									End: views.length - 1,
-								}[event.key];
-								if (next === undefined) return;
-								event.preventDefault();
-								selectView(views[next]!, true);
-							}}
-						>
-							{name === "board"
-								? "Board"
-								: name === "backlog"
+				{project && <h1 className='project-board-heading'>{project.name}</h1>}
+				{!projectId && (
+					<SectionTabs aria-label='Backlog views' className='tasks-tabs'>
+						{views.map((name, index) => (
+							<SectionTab
+								key={name}
+								className={
+									name === "notifications"
+										? `notifications-tab ${notifications.length ? "has-notifications" : ""} ${pulse ? `notifications-pulse ${pulse % 2 ? "" : "notifications-pulse-repeat"}` : ""}`
+										: undefined
+								}
+								onAnimationEnd={() => setPulse(0)}
+								id={`tasks-tab-${name}`}
+								panel={`tasks-panel-${name}`}
+								icon={<InterfaceIcon name={name} />}
+								selected={view === name}
+								tabIndex={view === name ? 0 : -1}
+								onClick={() => selectView(name)}
+								onKeyDown={(event) => {
+									const next = {
+										ArrowLeft: (index + views.length - 1) % views.length,
+										ArrowRight: (index + 1) % views.length,
+										Home: 0,
+										End: views.length - 1,
+									}[event.key];
+									if (next === undefined) return;
+									event.preventDefault();
+									selectView(views[next]!, true);
+								}}
+							>
+								{name === "backlog"
 									? "Backlog"
-									: name === "agents"
-										? "Agents"
-										: `Notifications (${notificationsLoaded ? notifications.length : "…"})`}
-						</SectionTab>
-					))}
-				</SectionTabs>
+									: `Notifications (${notificationsLoaded ? notifications.length : "…"})`}
+							</SectionTab>
+						))}
+					</SectionTabs>
+				)}
 				<div
 					className='task-board-actions'
-					hidden={view === "notifications" || view === "agents"}
+					hidden={view === "notifications"}
 					role='group'
 					aria-label={view === "board" ? "Board actions" : "Backlog actions"}
 				>
@@ -360,20 +380,17 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 								<InterfaceIcon name={board.settings?.dispatch === "running" ? "pause" : "play"} />
 							</ToolbarButton>
 						</>
-					) : (
-						<>
-							<ToolbarButton
-								type='button'
-								disabled={actionsBusy}
-								onClick={() => {
-									rememberFocus();
-									navigation.open("create-epic");
-								}}
-							>
-								Create epic
-							</ToolbarButton>
-						</>
-					)}
+					) : null}
+					<ToolbarButton
+						type='button'
+						disabled={actionsBusy}
+						onClick={() => {
+							rememberFocus();
+							navigation.open("create-epic");
+						}}
+					>
+						Create epic
+					</ToolbarButton>
 					<ToolbarButton
 						type='button'
 						className='primary task-create-button'
@@ -398,25 +415,18 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 					</>
 				)}
 			</div>
-			{views.map((name) => (
+			{panels.map((name) => (
 				<div
 					key={name}
 					id={`tasks-panel-${name}`}
-					role='tabpanel'
-					aria-labelledby={`tasks-tab-${name}`}
+					role={projectId ? undefined : "tabpanel"}
+					aria-labelledby={projectId ? undefined : `tasks-tab-${name}`}
 					hidden={view !== name}
 					className='tasks-panel'
 					tabIndex={0}
 				>
 					{view === name
-						&& (name === "agents" ? (
-							<TaskAgents
-								api={api}
-								creating={creatingAgent}
-								openCreate={() => setCreatingAgent(true)}
-								closeCreate={() => setCreatingAgent(false)}
-							/>
-						) : name === "notifications" ? (
+						&& (name === "notifications" ? (
 							<TaskNotifications
 								items={notifications}
 								api={api}
@@ -430,7 +440,9 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 						) : name === "board" ? (
 							<TaskBoard
 								selectedId={linkedId}
-								tickets={tickets.filter((ticket) => !ticket.archivedAt)}
+								tickets={tickets.filter(
+									(ticket) => ticket.projectId === projectId && !ticket.archivedAt,
+								)}
 								busy={busy}
 								loading={loading}
 								error={error || board.error}
@@ -462,9 +474,10 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 				<TicketEditor
 					epics={epics}
 					initialEpic={initialEpic}
+					initialProject={projectId ?? epics.find((epic) => epic.id === initialEpic)?.projectId ?? null}
 					key='new'
 					api={api}
-					visible={visible}
+					visible
 					busy={busy}
 					close={closeTicket}
 					save={(input) =>
@@ -476,8 +489,7 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 					}
 				/>
 			)}
-			{visible
-				&& (creatingEpic || epicLink)
+			{(creatingEpic || epicLink)
 				&& navigation.modal
 				&& !creating
 				&& !linkedId
@@ -494,6 +506,8 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 					return (
 						<EpicDetails
 							key={epic?.id ?? "new-epic"}
+							api={api}
+							initialProject={projectId ?? null}
 							epic={epic}
 							tickets={tickets.filter((ticket) => ticket.epicId === epic?.id && !ticket.archivedAt)}
 							busy={busy}
@@ -518,7 +532,7 @@ export const Tasks = ({ api, visible }: { api: IWorkspaceApi; visible: boolean }
 									if (!epic) {
 										const next = new URLSearchParams(search);
 										next.set("epic", saved.id);
-										navigation.replace("epic", `/tasks?${next}`);
+										navigation.replace("epic", `${location.pathname}?${next}`);
 									}
 								})
 							}

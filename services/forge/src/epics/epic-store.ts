@@ -1,15 +1,22 @@
-import { epicSchema, editEpicSchema, type Epic, type EditEpic } from "@forge/contracts/tickets";
+import {
+	epicSchema,
+	createEpicSchema,
+	editEpicSchema,
+	type Epic,
+	type EditEpic,
+	type CreateEpic,
+} from "@forge/contracts/tickets";
 
 import type { IDatabase } from "../database/sqlite-database.ts";
 import { EpicError } from "./errors.ts";
 
 export const epicTable = {
-	sql: "CREATE TABLE IF NOT EXISTS epics (number INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT GENERATED ALWAYS AS ('EPIC-' || number) STORED UNIQUE, title TEXT NOT NULL, description TEXT NOT NULL, createdAt TEXT NOT NULL)",
+	sql: "CREATE TABLE IF NOT EXISTS epics (number INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT GENERATED ALWAYS AS ('EPIC-' || number) STORED UNIQUE, title TEXT NOT NULL, description TEXT NOT NULL, createdAt TEXT NOT NULL, projectId TEXT REFERENCES projects(id))",
 };
 export interface IEpicStore {
 	list(): Promise<Epic[]>;
 	get(id: string): Promise<Epic | undefined>;
-	insert(input: EditEpic, createdAt: string): Promise<Epic>;
+	insert(input: CreateEpic, createdAt: string): Promise<Epic>;
 	update(id: string, input: EditEpic): Promise<void>;
 }
 export class EpicStore implements IEpicStore {
@@ -23,7 +30,7 @@ export class EpicStore implements IEpicStore {
 			const values: Epic[] = [];
 			for (let offset = 0; ; offset += 500) {
 				const rows = await this.database.all(
-					"SELECT id,title,description,createdAt FROM epics ORDER BY number LIMIT 500 OFFSET ?",
+					"SELECT id,title,description,createdAt,projectId FROM epics ORDER BY number LIMIT 500 OFFSET ?",
 					[offset],
 				);
 				values.push(...rows.map((row) => epicSchema.parse(row)));
@@ -33,19 +40,22 @@ export class EpicStore implements IEpicStore {
 	}
 	async get(id: string): Promise<Epic | undefined> {
 		return this.guard(async () => {
-			const rows = await this.database.all("SELECT id,title,description,createdAt FROM epics WHERE id=?", [id]);
+			const rows = await this.database.all(
+				"SELECT id,title,description,createdAt,projectId FROM epics WHERE id=?",
+				[id],
+			);
 			return rows.length ? epicSchema.parse(rows[0]) : undefined;
 		});
 	}
-	async insert(input: EditEpic, createdAt: string): Promise<Epic> {
+	async insert(input: CreateEpic, createdAt: string): Promise<Epic> {
 		const next = this.tail.then(() =>
 			this.guard(async () => {
-				const fields = editEpicSchema.parse(input);
+				const fields = createEpicSchema.parse(input);
 				epicSchema.shape.createdAt.parse(createdAt);
 				// RETURNING keeps allocation and the returned identity in the same statement.
 				const rows = await this.database.all(
-					"INSERT INTO epics(title,description,createdAt) VALUES(?,?,?) RETURNING id,title,description,createdAt",
-					[fields.title, fields.description, createdAt],
+					"INSERT INTO epics(title,description,createdAt,projectId) VALUES(?,?,?,?) RETURNING id,title,description,createdAt,projectId",
+					[fields.title, fields.description, createdAt, fields.projectId],
 				);
 				return epicSchema.parse(rows[0]);
 			}),

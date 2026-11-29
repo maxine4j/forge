@@ -11,7 +11,7 @@ const id = "123e4567-e89b-42d3-a456-426614174002";
 const unused = "123e4567-e89b-42d3-a456-426614174003";
 const clientCommit = "0123456789abcdef0123456789abcdef01234567";
 
-test("Tasks Agents manages models and avatar colours and shows the assignee on tickets", async ({ page }) => {
+test("Agents manages models and avatar colours and shows the assignee on tickets", async ({ page }) => {
 	let agent: TaskAgent | undefined;
 	const writes: TaskAgentInput[] = [];
 	const modelReads: string[] = [];
@@ -71,6 +71,10 @@ test("Tasks Agents manages models and avatar colours and shows the assignee on t
 							},
 						});
 			}
+			if (path === "/api/projects")
+				return route.fulfill({
+					json: [{ id: openai, name: "Forge", status: "ready", createdAt: "2026-11-03T00:00:00.000Z" }],
+				});
 			if (path === "/api/board/settings") return route.fulfill({ json: defaultBoardSettings });
 			if (path === "/api/accounts") return route.fulfill({ status: 503, json: { error: "internal-error" } });
 			if (path === "/api/tickets" && agent) {
@@ -79,7 +83,7 @@ test("Tasks Agents manages models and avatar colours and shows the assignee on t
 					avatarColour: agent.avatarColour,
 					avatarSymbol: agent.avatarSymbol,
 				};
-				const ticket = { repositoryIds: [], description: "", createdAt: "2026-11-03T00:00:00.000Z" };
+				const ticket = { projectId: openai, description: "", createdAt: "2026-11-03T00:00:00.000Z" };
 				return route.fulfill({
 					json: [
 						{ ...ticket, id: "TASK-1", title: "Assigned", status: "backlog", assignee },
@@ -171,11 +175,11 @@ test("Tasks Agents manages models and avatar colours and shows the assignee on t
 		},
 	);
 	await page.clock.install();
-	await page.goto("/tasks");
-	const tabs = page.getByRole("tablist", { name: "Task views" }).getByRole("tab");
-	await expect(tabs).toHaveText(["Board", "Backlog", /Notifications/, "Agents"]);
-	await tabs.first().press("End");
-	await expect(page).toHaveURL("/tasks?view=agents");
+	await page.goto("/agents");
+	const tabs = page.getByRole("tablist", { name: "Agent views" }).getByRole("tab");
+	await expect(tabs).toHaveText(["Model providers", "Agents", "Costs"]);
+	await tabs.getByText("Agents", { exact: true }).click();
+	await expect(page).toHaveURL("/agents?view=agents");
 	const health = page.getByRole("region", { name: "Model providers" });
 	const agents = page.getByRole("region", { name: "Agents", exact: true });
 	await expect(health.getByRole("heading", { name: "Model providers", level: 2 })).toBeVisible();
@@ -289,7 +293,7 @@ test("Tasks Agents manages models and avatar colours and shows the assignee on t
 	await page.reload();
 	await expect(cloudCard.getByText("Healthy", { exact: true })).toBeVisible();
 	await expect(cloudCard.getByText("Input: 1.3m (80% cached)", { exact: true })).toBeVisible();
-	await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
+	await expect(page.getByRole("tab", { name: "Agents", exact: true })).toHaveAttribute("aria-selected", "true");
 	await createAgent.click();
 	await page.getByLabel("Name", { exact: true }).fill("Reviewer");
 	await page.getByRole("combobox", { name: "Model provider", exact: true }).selectOption(openai);
@@ -431,6 +435,8 @@ test("Tasks Agents manages models and avatar colours and shows the assignee on t
 	});
 	expect([...new Set(modelReads)]).toEqual([`/api/model-providers/${openai}/model-options`]);
 
+	await page.getByRole("link", { name: "Projects", exact: true }).click();
+	await page.getByRole("link", { name: "Open Forge", exact: true }).click();
 	await page.getByRole("tab", { name: "Board", exact: true }).click();
 	await expect(page.locator(".provider-metrics-grid")).toHaveCount(0);
 	await page.waitForTimeout(100);
@@ -452,10 +458,11 @@ test("Tasks Agents manages models and avatar colours and shows the assignee on t
 	const key = (await active.locator(".ticket-key").boundingBox())!;
 	expect(key.x + key.width).toBeLessThan(indicators.x);
 	await expect(page.getByRole("button", { name: "TASK-3 Unassigned" }).locator(".agent-avatar")).toHaveCount(0);
-	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("link", { name: "Backlog", exact: true }).click();
 	await expect(
 		page.getByRole("row").filter({ hasText: "TASK-1" }).getByRole("img", { name: "Reviewer updated" }),
 	).toHaveAttribute("data-colour", "Mint");
+	await page.getByRole("link", { name: "Agents", exact: true }).click();
 	await page.getByRole("tab", { name: "Agents", exact: true }).click();
 
 	await page.getByRole("button", { name: "Archive Reviewer updated" }).click();
@@ -463,6 +470,6 @@ test("Tasks Agents manages models and avatar colours and shows the assignee on t
 	await expect(page.getByText("No agents configured.")).toBeVisible();
 	await expect(page.getByRole("heading", { name: /Reviewer/ })).toHaveCount(0);
 	await expect(page.getByRole("button", { name: "Edit Reviewer" })).toHaveCount(0);
-	await page.goto(`/repos/${openai}/agents`);
+	await page.goto(`/projects/${openai}/agents`);
 	await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
 });

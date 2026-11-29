@@ -1,7 +1,9 @@
 import {
+	createEpicSchema,
 	editEpicSchema,
 	epicIdSchema,
 	type EditEpic,
+	type CreateEpic,
 	type EpicSummary,
 	type EpicDetail,
 	type Epic,
@@ -10,6 +12,7 @@ import {
 
 import type { IAccessService } from "../auth/access-service.ts";
 import type { Actor } from "../auth/types.ts";
+import type { IProjectStore } from "../projects/project-store.ts";
 import type { ITicketStore } from "../tickets/ticket-store.ts";
 import type { IEpicStore } from "./epic-store.ts";
 import { EpicError } from "./errors.ts";
@@ -17,7 +20,7 @@ import { EpicError } from "./errors.ts";
 export interface IEpicService {
 	list(actor: Actor): Promise<EpicSummary[]>;
 	get(actor: Actor, id: string): Promise<EpicDetail>;
-	create(actor: Actor, input: EditEpic): Promise<EpicDetail>;
+	create(actor: Actor, input: CreateEpic): Promise<EpicDetail>;
 	update(actor: Actor, id: string, input: EditEpic): Promise<EpicDetail>;
 }
 const summarize = (epic: Epic, children: Ticket[]): EpicSummary => {
@@ -37,6 +40,7 @@ export class EpicService implements IEpicService {
 		private readonly tickets: ITicketStore,
 		private readonly access: IAccessService,
 		private readonly now: () => Date,
+		private readonly projects: IProjectStore,
 	) {}
 	async list(actor: Actor): Promise<EpicSummary[]> {
 		this.access.assertOwner(actor);
@@ -56,10 +60,11 @@ export class EpicService implements IEpicService {
 		const children = (await this.tickets.list()).filter((ticket) => !ticket.archivedAt && ticket.epicId === id);
 		return { ...summarize(epic, children), children };
 	}
-	async create(actor: Actor, input: EditEpic): Promise<EpicDetail> {
+	async create(actor: Actor, input: CreateEpic): Promise<EpicDetail> {
 		this.access.assertOwner(actor);
-		const parsed = editEpicSchema.safeParse(input);
-		if (!parsed.success) throw new EpicError("invalid-request");
+		const parsed = createEpicSchema.safeParse(input);
+		if (!parsed.success || !(await this.projects.get(parsed.data.projectId)))
+			throw new EpicError("invalid-request");
 		const epic = await this.store.insert(parsed.data, this.now().toISOString());
 		return this.get(actor, epic.id);
 	}

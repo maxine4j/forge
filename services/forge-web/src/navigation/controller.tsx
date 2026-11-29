@@ -53,7 +53,7 @@ export const dismissalDepth = (state: NavigationState, owner: string | undefined
 export const directModalParent = (location: Location): Location | undefined => {
 	const query = new URLSearchParams(location.search);
 	if (
-		location.pathname === "/config"
+		location.pathname === "/agents"
 		&& query.has("provider")
 		&& !query.has("ticket")
 		&& !navigationState(location).modal
@@ -62,13 +62,9 @@ export const directModalParent = (location: Location): Location | undefined => {
 		query.delete("remove");
 		return { ...location, search: query.size ? `?${query}` : "", state: null };
 	}
-	if (
-		navigationState(location).modal
-		|| (!query.has("ticket") && !(location.pathname === "/tasks" && query.has("epic")))
-	)
-		return;
+	if (navigationState(location).modal || (!query.has("ticket") && !query.has("epic"))) return;
 	query.delete("ticket");
-	if (location.pathname === "/tasks") query.delete("epic");
+	query.delete("epic");
 	query.delete("tab");
 	return { ...location, search: query.size ? `?${query}` : "", state: null };
 };

@@ -16,8 +16,11 @@ import {
 	useModalNavigation,
 } from "./navigation/controller.tsx";
 import { InterfaceIcon } from "./navigation/interface-icon.tsx";
-import { resolveRoute } from "./navigation/routes.ts";
+import { redirectRoute, resolveRoute } from "./navigation/routes.ts";
+import { SectionTab, SectionTabs } from "./section-tabs.tsx";
+import { ModelProviders } from "./settings/model-providers.tsx";
 import { ForgeSettingsForm } from "./settings/settings-form.tsx";
+import { TaskAgents } from "./tasks/task-agents.tsx";
 import { Tasks } from "./tasks/tasks.tsx";
 import { TicketProvider, TicketHost } from "./tasks/ticket-controller.tsx";
 import { useTicketPresentation } from "./tasks/ticket-presentation.tsx";
@@ -135,7 +138,8 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 	const route = resolveRoute(location.pathname);
 	const presentation = useTicketPresentation();
 	const docked = new URLSearchParams(location.search).has("ticket") && presentation === "docked";
-	const constrained = route.page === "tasks";
+	const redirect = redirectRoute(location.pathname, location.search, location.hash);
+	const constrained = route.page === "backlog" || (route.page === "project" && route.section === "board");
 	const [viewport, setViewport] = useState({ height: window.visualViewport?.height ?? window.innerHeight, top: 0 });
 	useEffect(() => {
 		const update = () =>
@@ -154,13 +158,13 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 		};
 	}, []);
 	const config = route.page === "config";
-	const global = config || route.page === "costs" || route.page === "tasks";
+	const global = config || route.page === "agents" || route.page === "backlog";
 	const [retained, setRetained] = useState<Project>();
 	const [projects, setProjects] = useState<Project[]>();
 	const selected = global
 		? retained
-		: route.page === "repo"
-			? projects?.find((project) => project.id === route.repositoryId && project.status === "ready")
+		: route.page === "project"
+			? projects?.find((project) => project.id === route.projectId && project.status === "ready")
 			: undefined;
 	if (!global && retained !== selected) setRetained(selected);
 	const [dirty, setDirty] = useState(false);
@@ -173,9 +177,9 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 			const blocked =
 				dirty
 				&& next.page !== "config"
-				&& next.page !== "costs"
-				&& next.page !== "tasks"
-				&& !(next.page === "repo" && next.repositoryId === selected?.id);
+				&& next.page !== "agents"
+				&& next.page !== "backlog"
+				&& !(next.page === "project" && next.projectId === selected?.id);
 			if (blocked) setNavigationError("Uncommitted drafts remain. Commit or discard them before leaving.");
 			return blocked;
 		},
@@ -187,7 +191,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 	const [source, setSource] = useState("");
 	const [, setCreateError] = useErrorState();
 	const [projectBusy, setProjectBusy] = useState(false);
-	const creatingRepo = route.page === "repos" && navigation.modal?.owner === "create-repo";
+	const creatingRepo = route.page === "projects" && navigation.modal?.owner === "create-repo";
 	const repoDismissal = useDialogDismissal(projectBusy);
 	const releaseRepo = useModalDraft(creatingRepo && !!(name || source), creatingRepo && projectBusy, () => {
 		setName("");
@@ -195,6 +199,10 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 	});
 	const [accountBusy, setAccountBusy] = useState(false);
 	const [agentOptionsRevision, setAgentOptionsRevision] = useState(0);
+	const defaultsSaved = () => setAgentOptionsRevision((revision) => revision + 1);
+	const [creatingAgent, setCreatingAgent] = useState(false);
+	const agentView = new URLSearchParams(location.search).get("view");
+	const agentsTab = agentView === "agents" || agentView === "costs" ? agentView : "providers";
 	const projectPoller = useRef<ResourcePoller<Project[]> | undefined>(undefined);
 	const createDialog = useRef<HTMLDialogElement>(null);
 	const projectName = useRef<HTMLInputElement>(null);
@@ -287,27 +295,27 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 	return (
 		<div className={`shell${constrained ? " shell-constrained" : ""}`}>
 			<style>{`.shell { --forge-viewport-height: ${viewport.height}px; --forge-viewport-top: ${viewport.top}px; } .shell-constrained { height: ${viewport.height}px; top: ${viewport.top}px; }`}</style>
-			{location.pathname === "/" && <Navigate to='/tasks' replace />}
+			{redirect && <Navigate to={redirect} state={location.state} replace />}
 			<header>
-				<Link className='brand' to='/tasks' aria-label='Forge home'>
+				<Link className='brand' to='/projects' aria-label='Forge home'>
 					<img src='/assets/anvil.svg' alt='' width={32} height={32} />
 					forge
 				</Link>
 				<nav className='global-nav' aria-label='Forge'>
-					<Link to='/tasks' aria-current={route.page === "tasks" ? "page" : undefined}>
-						<InterfaceIcon name='tasks' />
-						Tasks
+					<Link to='/backlog' aria-current={route.page === "backlog" ? "page" : undefined}>
+						<InterfaceIcon name='backlog' />
+						Backlog
 					</Link>
 					<Link
-						to='/repos'
-						aria-current={route.page === "repos" || route.page === "repo" ? "page" : undefined}
+						to='/projects'
+						aria-current={route.page === "projects" || route.page === "project" ? "page" : undefined}
 					>
 						<InterfaceIcon name='repos' />
-						Repos
+						Projects
 					</Link>
-					<Link to='/costs' aria-current={route.page === "costs" ? "page" : undefined}>
-						<InterfaceIcon name='costs' />
-						Costs
+					<Link to='/agents' aria-current={route.page === "agents" ? "page" : undefined}>
+						<InterfaceIcon name='agents' />
+						Agents
 					</Link>
 					<Link to='/config' aria-current={config ? "page" : undefined}>
 						<InterfaceIcon name='settings' />
@@ -316,30 +324,87 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 				</nav>
 			</header>
 			<main className={docked ? "ticket-docked-layout" : undefined}>
-				<div className='tasks-view' hidden={route.page !== "tasks"}>
-					<AgentOptionsRevision.Provider value={agentOptionsRevision}>
-						<ToastVisibility value={route.page === "tasks"}>
-							<Tasks api={workspaceApi} visible={route.page === "tasks"} />
-						</ToastVisibility>
-					</AgentOptionsRevision.Provider>
-				</div>
-				{route.page === "costs" && (
-					<Suspense fallback={<p role='status'>Loading Costs…</p>}>
-						<CostDashboard api={workspaceApi} />
-					</Suspense>
+				{route.page === "backlog" && (
+					<div className='tasks-view'>
+						<AgentOptionsRevision.Provider value={agentOptionsRevision}>
+							<Tasks api={workspaceApi} />
+						</AgentOptionsRevision.Provider>
+					</div>
 				)}
-
-				{route.page === "not-found" && (
-					<section>
-						<h1>Page not found</h1>
-						<Link to='/repos'>View repos</Link>
+				{route.page === "agents" && (
+					<section className='tasks'>
+						<SectionTabs aria-label='Agent views' className='tasks-tabs'>
+							{(
+								[
+									["providers", "Model providers"],
+									["agents", "Agents"],
+									["costs", "Costs"],
+								] as const
+							).map(([id, name]) => (
+								<SectionTab
+									key={id}
+									id={`agents-${id}`}
+									panel='agents-panel'
+									selected={agentsTab === id}
+									to={id === "providers" ? "/agents" : `/agents?view=${id}`}
+								>
+									{name}
+								</SectionTab>
+							))}
+						</SectionTabs>
+						<div id='agents-panel' role='tabpanel' aria-labelledby={`agents-${agentsTab}`}>
+							{agentsTab === "providers" && (
+								<ModelProviders
+									api={workspaceApi}
+									changed={defaultsSaved}
+									connectOpenAI={() => {
+										if (!accounts?.codex.account && accounts?.codex.login.state !== "pending")
+											void accountAction(
+												"codex",
+												["failed", "uncertain", "cancelled"].includes(
+													accounts?.codex.login.state ?? "",
+												)
+													? "retry"
+													: "login",
+											);
+									}}
+									account={
+										<AccountCard
+											provider='codex'
+											status={accounts?.codex}
+											busy={accountBusy}
+											action={(action) => void accountAction("codex", action)}
+										/>
+									}
+								/>
+							)}
+							{agentsTab === "agents" && (
+								<TaskAgents
+									api={workspaceApi}
+									creating={creatingAgent}
+									openCreate={() => setCreatingAgent(true)}
+									closeCreate={() => setCreatingAgent(false)}
+								/>
+							)}
+							{agentsTab === "costs" && (
+								<Suspense fallback={<p role='status'>Loading Costs…</p>}>
+									<CostDashboard api={workspaceApi} />
+								</Suspense>
+							)}
+						</div>
 					</section>
 				)}
-				{route.page === "repo" && !selected && (
+				{route.page === "not-found" && !redirect && (
 					<section>
-						<h1>{!projects && !projectError ? "Loading repository…" : "Repository unavailable"}</h1>
+						<h1>Page not found</h1>
+						<Link to='/projects'>View projects</Link>
+					</section>
+				)}
+				{route.page === "project" && !selected && (
+					<section>
+						<h1>{!projects && !projectError ? "Loading project…" : "Project unavailable"}</h1>
 
-						<Link to='/repos'>View repos</Link>
+						<Link to='/projects'>View projects</Link>
 					</section>
 				)}
 				{selected && (
@@ -356,28 +421,24 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 						</AgentOptionsRevision.Provider>
 					</div>
 				)}
-				{route.page === "repos" && (
+				{route.page === "projects" && (
 					<section aria-labelledby='projects-heading' className='projects-section'>
 						<div className='section-heading'>
 							<h2 id='projects-heading'>
-								Repos <span className='count'>{projects?.length ?? "—"}</span>
+								Projects <span className='count'>{projects?.length ?? "—"}</span>
 							</h2>
 							<button className='primary' type='button' onClick={openCreateDialog}>
-								Create repo
+								Create project
 							</button>
 						</div>
 
 						{!projects ? (
-							<div className='empty'>Loading repositories…</div>
+							<div className='empty'>Loading projects…</div>
 						) : projects.length === 0 ? (
 							<div className='empty'>
 								<span aria-hidden='true'>＋</span>
-								<h3>No repos yet</h3>
-								<p>
-									Your repositories will live here.
-									<br />
-									Create your first repository to get started.
-								</p>
+								<h3>No projects yet</h3>
+								<p>Create a project to host its repository and tickets.</p>
 							</div>
 						) : (
 							<div className='project-list'>
@@ -420,7 +481,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 										<Link
 											key={project.id}
 											className='project-link'
-											to={`/repos/${project.id}/code`}
+											to={`/projects/${project.id}/code`}
 											aria-label={`Open ${project.name}`}
 										>
 											{card}
@@ -438,10 +499,10 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 							{...repoDismissal}
 						>
 							<div className='ticket-dialog-heading'>
-								<h2 id='create-heading'>New repository</h2>
+								<h2 id='create-heading'>New project</h2>
 								<button
 									type='button'
-									aria-label='Close repository form'
+									aria-label='Close project form'
 									disabled={projectBusy}
 									onClick={navigation.dismiss}
 								>
@@ -450,7 +511,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 							</div>
 							<form onSubmit={(event) => void create(event)}>
 								<label>
-									Repository name
+									Project name
 									<input
 										ref={projectName}
 										value={name}
@@ -482,7 +543,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 
 								<div className='ticket-dialog-actions'>
 									<button className='primary' disabled={projectBusy} type='submit'>
-										{projectBusy ? "Creating repository…" : "Create repository"}
+										{projectBusy ? "Creating project…" : "Create project"}
 									</button>
 								</div>
 							</form>
@@ -506,15 +567,6 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 				{config && (
 					<ForgeSettingsForm
 						api={workspaceApi}
-						connectOpenAI={() => {
-							if (!accounts?.codex.account && accounts?.codex.login.state !== "pending")
-								void accountAction(
-									"codex",
-									["failed", "uncertain", "cancelled"].includes(accounts?.codex.login.state ?? "")
-										? "retry"
-										: "login",
-								);
-						}}
 						githubAccount={
 							<AccountCard
 								provider='github'
@@ -523,19 +575,11 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 								action={(action) => void accountAction("github", action)}
 							/>
 						}
-						chatgptAccount={
-							<AccountCard
-								provider='codex'
-								status={accounts?.codex}
-								busy={accountBusy}
-								action={(action) => void accountAction("codex", action)}
-							/>
-						}
-						defaultsSaved={() => setAgentOptionsRevision((revision) => revision + 1)}
+						defaultsSaved={defaultsSaved}
 					/>
 				)}
 				<AgentOptionsRevision.Provider value={agentOptionsRevision}>
-					<TicketHost />
+					{!redirect && <TicketHost />}
 				</AgentOptionsRevision.Provider>
 			</main>
 		</div>

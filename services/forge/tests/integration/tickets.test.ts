@@ -75,7 +75,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 	);
 	const epics = new EpicStore(db);
 	await epics.initialize();
-	const epicService = new EpicService(epics, store, access, () => new Date("2026-11-03T00:00:00.000Z"));
+	const epicService = new EpicService(epics, store, access, () => new Date("2026-11-03T00:00:00.000Z"), projects);
 	const service = new TicketService(
 		store,
 		projects,
@@ -186,17 +186,21 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 			).status,
 		).toBe(404);
 	}
-	for (const repositoryIds of [[projectId, projectId], ["123e4567-e89b-42d3-a456-426614174099"]]) {
-		expect((await request(listPath, "POST", { title: "Rejected", repositoryIds })).status).toBe(400);
+	for (const scope of [
+		{},
+		{ projectId: "123e4567-e89b-42d3-a456-426614174099" },
+		{ projectId, repositoryIds: [projectId] },
+	]) {
+		expect((await request(listPath, "POST", { title: "Rejected", ...scope })).status).toBe(400);
 	}
 	const unassignedResponse = await request(listPath, "POST", {
-		title: "Unassigned",
+		title: "Assigned",
+		projectId,
 		description: "\u0000".repeat(4000),
 	});
 	expect(unassignedResponse.status).toBe(201);
 	const unassigned = await unassignedResponse.json();
-	expect(unassigned).toMatchObject({ repositoryIds: [] });
-	expect((await request(`tickets/${unassigned.id}/move`, "POST", { status: "todo" })).status).toBe(409);
+	expect(unassigned).toMatchObject({ projectId });
 	expect((await request(`tickets/${unassigned.id}/model-options`)).status).toBe(200);
 	for (const phase of ["planning", "implementation"])
 		expect((await request(`tickets/${unassigned.id}/model-options?phase=${phase}`)).status).toBe(200);
@@ -221,7 +225,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 	const created = await request(listPath, "POST", {
 		title: "First",
 		description: "Scope",
-		repositoryIds: [projectId],
+		projectId,
 		executionSettings: { skipPlanning: false, acceptRecommendations: false },
 	});
 	expect(created.status).toBe(201);
@@ -250,7 +254,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 			await request(`tickets/${ticket.id}`, "PATCH", {
 				title: "Edited",
 				description: "New scope",
-				repositoryIds: [projectId],
+				projectId,
 			})
 		).status,
 	).toBe(200);
@@ -277,7 +281,10 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 		{ ...(await store.get(ticket.id)), agentStatus: "queued", canReturnToBacklog: true },
 	]);
 	expect((await (await request(`tickets/${ticket.id}`)).json()).canReturnToBacklog).toBe(true);
-	const destination = await store.insert({ title: "Backlog target", description: "" }, "2026-11-03T00:00:00.000Z");
+	const destination = await store.insert(
+		{ projectId, title: "Backlog target", description: "" },
+		"2026-11-03T00:00:00.000Z",
+	);
 	for (const beforeId of [ticket.id, "TASK-999", unassigned.id]) {
 		expect((await request(`tickets/${ticket.id}/move`, "POST", { status: "backlog", beforeId })).status).toBe(409);
 	}
@@ -299,7 +306,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 	expect(await (await request(`tickets/${ticket.id}`)).json()).toMatchObject({
 		title: "Edited",
 		description: "New scope",
-		repositoryIds: [projectId],
+		projectId,
 		executionSettings,
 	});
 	await request(`tickets/${ticket.id}/move`, "POST", { status: "todo" });
@@ -341,7 +348,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 	expect(await (await request(listPath)).json()).toEqual([]);
 	expect(await workflowStore.list()).toEqual([]);
 	expect(await (await request(`tickets/${ticket.id}/workflow`)).json()).toMatchObject({ state: "queued" });
-	const next = await request(listPath, "POST", { title: "Next ticket" });
+	const next = await request(listPath, "POST", { projectId, title: "Next ticket" });
 	expect(await next.json()).toMatchObject({ id: "TASK-4" });
 	const implementerId = "123e4567-e89b-42d3-a456-426614174010";
 	await workflowStore.save(
@@ -423,7 +430,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 		).toBe(403);
 
 	// Independent epic identities and strict CRUD transport contracts.
-	const epic = await (await request("epics", "POST", { title: "  First epic  " })).json();
+	const epic = await (await request("epics", "POST", { projectId, title: "  First epic  " })).json();
 	expect(epic).toMatchObject({
 		id: "EPIC-1",
 		title: "First epic",
@@ -433,8 +440,20 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 		complete: false,
 		children: [],
 	});
-	const other = await (await request("epics", "POST", { title: "Other epic", description: "Scope" })).json();
+	const other = await (
+		await request("epics", "POST", { projectId, title: "Other epic", description: "Scope" })
+	).json();
 	expect(other.id).toBe("EPIC-2");
+	const secondProject = "123e4567-e89b-42d3-a456-426614174086";
+	await projects.insert({
+		id: secondProject,
+		name: "Second project",
+		status: "ready",
+		createdAt: "2026-11-03T00:00:00.000Z",
+	});
+	expect(
+		(await request("tickets", "POST", { projectId: secondProject, title: "Mismatched", epicId: epic.id })).status,
+	).toBe(400);
 	for (const body of [
 		{ title: " " },
 		{ title: "x".repeat(121) },
@@ -442,29 +461,31 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 		{ title: "Epic", epicId: epic.id },
 		{ title: "Epic", complete: true },
 	]) {
-		expect((await request("epics", "POST", body)).status).toBe(400);
+		expect((await request("epics", "POST", { ...body, projectId })).status).toBe(400);
 		expect((await request(`epics/${epic.id}`, "PATCH", body)).status).toBe(400);
 	}
 	expect((await request("epics/EPIC-999")).status).toBe(404);
 	expect((await request("epics/TASK-1")).status).toBe(400);
-	const draft = await (
-		await request("tickets", "POST", { title: "Child", epicId: epic.id, repositoryIds: [projectId] })
-	).json();
+	const draft = await (await request("tickets", "POST", { title: "Child", epicId: epic.id, projectId })).json();
 	const patch = (epicId?: string | null) =>
 		request(`tickets/${draft.id}`, "PATCH", {
 			title: "Edited child",
 			description: "Scope",
-			repositoryIds: [projectId],
+			projectId,
 			...(epicId === undefined ? {} : { epicId }),
 		});
 	expect(await (await patch()).json()).toMatchObject({ epicId: epic.id });
 	expect(await (await patch(other.id)).json()).toMatchObject({ epicId: other.id });
 	expect(await (await patch(null)).json()).toMatchObject({ epicId: null });
 	expect((await patch("EPIC-999")).status).toBe(400);
-	expect((await request("tickets", "POST", { title: "Unknown", epicId: "EPIC-999" })).status).toBe(400);
+	expect((await request("tickets", "POST", { projectId, title: "Unknown", epicId: "EPIC-999" })).status).toBe(400);
 	await patch(epic.id);
-	const child2 = await (await request("tickets", "POST", { title: "Second child", epicId: epic.id })).json();
-	const child3 = await (await request("tickets", "POST", { title: "Third child", epicId: epic.id })).json();
+	const child2 = await (
+		await request("tickets", "POST", { projectId, title: "Second child", epicId: epic.id })
+	).json();
+	const child3 = await (
+		await request("tickets", "POST", { projectId, title: "Third child", epicId: epic.id })
+	).json();
 	await store.move(child2.id, { status: "in-progress" });
 	await store.move(child3.id, { status: "done" });
 	let detail = await (await request(`epics/${epic.id}`)).json();
@@ -500,7 +521,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 			.update({ username: "owner" }, draft.id, {
 				title: "Raced edit",
 				description: "Race",
-				repositoryIds: [projectId],
+				projectId,
 				epicId: epic.id,
 			})
 			.then(
@@ -514,7 +535,9 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 	expect((await patch(null)).status).toBe(409);
 	await store.archive(draft.id, "2026-11-03T00:00:00.000Z");
 	expect((await patch(epic.id)).status).toBe(409);
-	expect((await request(`tickets/${child3.id}`, "PATCH", { title: "Done", epicId: null })).status).toBe(409);
+	expect((await request(`tickets/${child3.id}`, "PATCH", { projectId, title: "Done", epicId: null })).status).toBe(
+		409,
+	);
 	const summaries = await (await request("epics")).json();
 	expect(summaries.map((value: { id: string }) => value.id)).toEqual([epic.id, other.id]);
 	expect(summaries[1]).toMatchObject({ total: 0, complete: false });
@@ -523,14 +546,14 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 	const raced = await service.create(owner, {
 		title: "Workflow race",
 		description: "Before",
-		repositoryIds: [projectId],
+		projectId,
 		epicId: epic.id,
 	});
 	await Promise.all([
 		workflow.update(owner, raced.id, {
 			title: "Whole edit",
 			description: "After",
-			repositoryIds: [projectId],
+			projectId,
 			epicId: other.id,
 		}),
 		workflow.move(owner, raced, { status: "todo" }),
@@ -542,7 +565,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 		status: "todo",
 	});
 	await expect(
-		workflow.update(owner, raced.id, { title: "Late edit", description: "", epicId: null }),
+		workflow.update(owner, raced.id, { projectId, title: "Late edit", description: "", epicId: null }),
 	).rejects.toMatchObject({ code: "ticket-conflict" });
 	for (const path of ["epics", `epics/${epic.id}`]) {
 		for (const method of ["GET", path === "epics" ? "POST" : "PATCH"]) {

@@ -50,7 +50,7 @@ estimates are not displayed. Worktree cleanup preserves measurements. See
 ## Pending notifications
 
 Tasks has Board, Backlog, **🔔 Notifications (N)** and [Agents](#named-agents) tabs. The notification view
-is `/tasks?view=notifications`; ticket and epic modal links preserve that parent
+is `/backlog?view=notifications`; ticket and epic modal links preserve that parent
 through reload and Back/Forward. Arrow keys wrap across all three tabs; Home and
 End select the first and last. The count stays visible at zero and uses orange
 emphasis when positive. New identities pulse for two seconds after the initial
@@ -72,7 +72,7 @@ attention use the existing action APIs. Plan feedback can carry `revision` and
 rejects stale revisions under workflow serialization. Cleanup reconciliation can
 retry a failed merged-workspace cleanup without repeating the merge.
 
-All Tasks tabs share one-second feed polling. Background ticket collection and
+Backlog and project boards share one-second feed polling. Background ticket collection and
 workflow reads toast once at the third consecutive failure. A successful read
 resets the count. [Chat reconnects and snapshot failures](agents.md#interactive-agents)
 follow the same threshold. Notification feed failures retain the last
@@ -120,14 +120,14 @@ all ticket selections and sections to return to the original parent. Unsaved
 scope/title edits and busy actions also guard ticket switching.
 See [browser and gesture verification](development.md#android-back-verification).
 
-At viewport widths of at least 1024px, all Tasks tabs allocate a fixed 580px
+At viewport widths of at least 1024px, Backlog and project boards allocate a fixed 580px
 right column below the usable global header. The board shrinks in place as the panel first slides in from the right
 (without animation under reduced motion). Selecting another ticket keeps the open panel in place.
 Its non-modal dialog has no backdrop
 or focus trap; outside clicks leave it open. Toolbars wrap, board columns retain
 horizontal scrolling, and backlog overflow stays inside the reduced task area.
 As the board narrows, it scrolls horizontally only as needed to reveal the selected ticket's entire column, with a 12px gap beside the panel.
-Backlog, Notifications and Agents content has a 16px inset beside the docked panel.
+Backlog and Notifications content has a 16px inset beside the docked panel.
 Notifications and Agents remain scrollable in the reduced task area, with provider
 metrics adapting to the available width. On other pages, a native 580px modal is centred in both
 axes with a maximum height of the visible viewport minus 32px. Below 1024px,
@@ -178,11 +178,11 @@ Retry and reconciliation controls remain available after expiry; saved failure
 snapshots announce once on display or change. Historical ticket events remain in
 History. Native confirmation dialogs host the same notification viewport.
 
-Tasks has nested Board, Backlog, [Notifications](#pending-notifications) and [Agents](#named-agents) tabs.
-`/tasks` opens Board by default; `/tasks?view=backlog` selects Backlog and
-`/tasks?view=notifications` selects Notifications and `/tasks?view=agents` selects Agents. Missing or unknown `view` values
-select Board. All preserve `?ticket=:id` for details, reload and browser history,
-including existing archived-ticket links from [Costs](#ticket-cost).
+Backlog at `/backlog` shows tickets and epics across projects and includes
+[Notifications](#pending-notifications). Each project has a Board at
+`/projects/:projectId/board` that displays only that project's tickets.
+Both views preserve `?ticket=:id` for selection, reload and history. The reusable
+[Agents](#named-agents) catalog lives under the global Agents page.
 Board and Backlog actions sit beside the tabs when space allows. At narrower widths,
 Board shows a `+` for Create ticket and Backlog groups Filters, Create epic and
 Create ticket at the right end of the same row, in that order.
@@ -219,7 +219,7 @@ titles and hover text, and status hover text exposes the full label. Indicators
 align to the right edge of the title column before the status pill, stay vertically
 centered and do not shrink. Arrow keys, Home and End
 select views; ticket-open buttons and dialog tabs support keyboard navigation.
-The creation form contains Title, Description, Repositories and Epic, in that order.
+The creation form contains Title, Description, Project and Epic, in that order.
 Creation starts in Backlog with unset execution settings; configure agents in ticket
 details before execution. Scope and repository selection remain editable only
 in Backlog status, regardless of selected view; Ready and In progress retain
@@ -249,7 +249,7 @@ if polling removes eligibility. Failures toast and retain modal retry controls; 
 keeps details open with cleanup progress. Archive retains its separate confirmation.
 Dragging shares eligibility: Ready can move to Backlog, and In progress can move
 to Backlog or Ready. These moves abandon execution through the existing move API.
-Identity, scope, ordered repositories, epic, settings and the latest saved plan
+Identity, project, scope, epic, settings and the latest saved plan
 survive; approval, feedback, candidate, retries and active execution references clear.
 Without `beforeId`, moves append to the destination. Existing ordering and destination
 validation apply. Done and archived tickets cannot return.
@@ -289,32 +289,30 @@ after clearing uses the current scope, starting implementation for One shot and
 planning otherwise. Abandoned threads and
 worktrees are never reused. See [ticket cancellation](agents.md#ticket-cancellation).
 
-Tickets belong to the global board, independently of repositories. SQLite allocates
-immutable global increasing keys (`TASK-1`, ...) across restarts and concurrent
-creation. New tickets start in Backlog, where the owner can edit a trimmed title
-(1–120 characters), plain-text description (0–4000 characters, default empty), and
-ordered `repositoryIds`. Duplicate and unknown references are rejected. Backlog
-allows no references. The first selection is the execution repository; additional
-selections are references only. The repository dropdown keeps selections in the
-order they were added. Clear the field and select repositories again to change
-their order. References never filter visibility or determine board position.
-There can be at most 1000 active tickets across the board.
+Each ticket belongs to one project through `projectId`, a foreign key to
+`projects.id`. SQLite allocates immutable, increasing `TASK-n` keys globally
+across projects, restarts and concurrent creation. New tickets require an existing
+project and start in Backlog. The owner can edit project scope, the trimmed title
+(1–120 characters) and plain-text description (0–4000 characters, default empty)
+while the ticket is in Backlog. Creating from a project board selects that project.
+The global capacity is 1000 active tickets.
 
-Moving to Ready requires a ready first repository. Dispatch revalidates readiness
-and records `executionRepositoryId` and `workspaceId` in workflow state. Recovery,
-planning, implementation, rebasing and merge reuse that recorded context. Forge
-creates one worktree only; reference repositories do not create extra worktrees.
-There is one persistent order per column, used by creation, moves, transitions,
-completion and queued dispatch. A `beforeId` must name an active ticket in the
-destination column. Scope edits and workflow transitions are serialized together.
+Moving to Ready requires the project's repository to be ready. Dispatch revalidates
+readiness and records `executionRepositoryId` and `workspaceId`. Recovery,
+planning, implementation, rebasing and merge reuse that recorded context. A board
+move can only target a ticket in the same project and destination column. Global
+ticket ordering remains available to the scheduler. Scope edits and workflow
+transitions are serialized together.
 
-Tickets have no repository-owner column.
-`ticket_repositories` stores ordered references with foreign keys and unique
-repository/position constraints; the board index is global. See
+The upgrade keeps each legacy ticket's first repository as its project. Unassigned
+tickets and epics without a single child project use the earliest created project,
+breaking ties by ID. If there are no projects yet, the first one created claims those
+records. Existing epic memberships and execution snapshots survive the upgrade.
+New or changed epic assignments require the epic and ticket to share a project. See
 [development database care](development.md#development-databases).
 The owner can archive a ticket from **Ticket actions** in its header after confirming. Archived
 tickets leave the board and remain in [Costs](agents.md#cost-and-usage).
-Forge retains the key, scope, references, status, workflow history and related data. The
+Forge retains the key, scope, status, workflow history and related data. The
 ticket and workflow remain readable by ID.
 Queued work can be archived before it starts. A running turn, unresolved dispatch
 or pending merge must settle before archiving.
@@ -387,7 +385,7 @@ ticket-open button. The attention dot is 8px, centered in that same slot. Status
 icons have labels and tooltips “Agent queued” and “Agent working”. The working icon
 remains static when reduced motion is requested.
 
-Board dispatch settings apply across the global board and persist in SQLite.
+Board dispatch settings apply across all projects and persist in SQLite.
 Pause new tickets keeps Ready
 tickets queued while in-progress tickets continue. The Board toolbar and Board
 settings dialog share the pause and resume control state. Stop all agents requests
@@ -432,7 +430,7 @@ Browser contracts are exported from `@forge/contracts/tickets`:
 
 | Route                                                               | Contract                                                                                                                                                   |
 | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET/POST /api/tickets`                                             | Ordered active tickets with attention flags and optional derived `agentStatus` / create scope and ordered repository references.                           |
+| `GET/POST /api/tickets`                                             | Ordered active tickets with attention flags and optional derived `agentStatus` / create scope and required project ownership.                              |
 | `GET/PATCH /api/tickets/:id`                                        | Read by ticket ID / edit scope and references in Backlog.                                                                                                  |
 | `POST /api/tickets/:id/archive`                                     | Archive an eligible ticket and return it with `archivedAt`. Safe to retry.                                                                                 |
 | `POST /api/tickets/:id/move`                                        | Reorder, start Backlog, return Ready/In progress to Backlog, or abandon In progress to Ready, with optional beforeId.                                      |
@@ -449,14 +447,14 @@ Browser contracts are exported from `@forge/contracts/tickets`:
 Ticket conversations reuse the private agent read, resume, interrupt, reply and
 SSE APIs. Idle and failed ticket messages dispatch through the scheduler. Mutations require owner access and exact-origin
 checks. Transition conflicts return 409. Board and ticket details refresh while
-execution continues. The global board opens at `/tasks`; selection uses `/tasks?ticket=:id`. Details,
+execution continues. Project boards and Backlog select a ticket with `?ticket=:id`. Details,
 workflow, model options and cost load by ticket ID even outside active board
 membership. Removed repository ticket APIs return not-found. The ticket modal has keyboard-accessible Details, Chat, History and Cost
 tabs. The header's **Ticket actions** menu offers available checkpoint, merge, return and archive actions in that order. Unavailable actions are omitted and the ellipsis is disabled when none are available. Recovery results remain on the ticket. Details shows the complete latest saved plan below Description, including
 after approval. The tabs share a row with the live execution label on the right.
 The header epic link shows its icon and key, with the full title in its tooltip
 and membership picker. The larger ticket title aligns with the Details tab content.
-Agent Settings places the repository picker below the model
+Agent Settings places the Project picker below the model
 controls. While a plan awaits approval, Details offers Approve plan and
 Request changes, which opens Chat. Chat opens by default once execution starts.
 One scroll container shows the planner conversation and native Markdown plan
@@ -516,14 +514,14 @@ capacity; the response schema does not cap the combined collection. Tasks polls 
 filtering without requests on checkbox changes. Epic-detail child lists retain
 only non-archived children.
 
-Epics have independent increasing `EPIC-n` keys, a trimmed 1–120 character title,
+Epics belong to a single project and have globally increasing `EPIC-n` keys, a trimmed 1–120 character title,
 a plain-text description up to 4000 characters (default empty) and creation time.
 They remain editable after completion. They never enter Kanban or scheduling.
 No deletion, archiving, nesting or custom epic ordering is supported.
 
 Owner-only `GET/POST /api/epics` list or create epics; `GET/PATCH /api/epics/:id`
 read or edit an epic. Mutations require the configured origin. Create and edit
-accept `{title, description?}`. Lists return `counts` by ticket status, `total`,
+accept `{title, description?}` and creation also requires `projectId`. Lists return `counts` by ticket status, `total`,
 `done` and derived `complete`; detail responses add non-archived `children` in
 ticket order, including Done children. Empty epics are incomplete; an epic is
 complete only when all its non-archived children are Done. Archived children
@@ -561,7 +559,7 @@ sorting contract as Backlog regardless of its filters. The status
 shows Done when complete, In progress when any child is In progress or Done
 and work remains, Ready for development when any remaining child is Ready
 and work has yet to start, and Backlog otherwise. The URL
-`/tasks?view=backlog&epic=EPIC-n` restores it on reload and Back/Forward. Ticket
+`/backlog?epic=EPIC-n` restores it on reload and Back/Forward. Ticket
 creation offers an optional Epic selector. In ticket details, the header shows a
 linked breadcrumb for an assigned epic. Backlog drafts can add, change or remove
 their parent there and save it immediately. Create ticket in an epic header or its details
@@ -671,7 +669,7 @@ The scheduler uses the same checks and tries the next model in priority order
 when a worker cannot accept a new reservation.
 See the [health API](foundation.md#model-providers) and [relay upgrade](development.md#ollama-relay).
 
-The fourth Tasks tab at `/tasks?view=agents` lists reusable configurations.
+The Agents tab at `/agents?view=agents` lists reusable configurations.
 Each Agent has a stable UUID, name, `maxConcurrentTickets` and a nonempty, ordered `models` list. Each
 entry selects a [provider](foundation.md#model-providers), model and optional
 thinking level. Each Agent card shows its ordered model priority list; Edit opens
@@ -730,8 +728,8 @@ to `-7d`. The Cost tab uses the range from the page URL. Archived tickets, ticke
 without repositories, and zero-usage tickets remain queryable. Invalid IDs return
 400 and missing tickets return 404.
 
-Costs links to `/costs?ticket=:ticketId`, opening over Costs; existing
-`/tasks?ticket=:ticketId` links remain valid. The details surface loads the
+Costs links to `/agents?view=costs&ticket=:ticketId`, opening over Costs. Backlog
+links use `/backlog?ticket=:ticketId`. The details surface loads the
 ticket by ID independently of the active board, including archived tickets.
 Closing returns to the original page URL; reload and Back/Forward restore selection.
 Missing tickets show errors. Archived panels retain

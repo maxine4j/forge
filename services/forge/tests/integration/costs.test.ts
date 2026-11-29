@@ -21,9 +21,9 @@ test("ticket summaries stay independent of repository references and retain ever
 		const tickets = new TicketStore(db);
 		await tickets.initialize();
 		await new TicketWorkflowStore(db).initialize();
-		const ticket = await tickets.insert({ title: "Working", description: "", repositoryIds: [] }, date);
+		const ticket = await tickets.insert({ title: "Working", description: "", projectId: repositoryIds[0]! }, date);
 		const empty = await tickets.insert(
-			{ title: "Archived, no repositories", description: "", repositoryIds: [] },
+			{ title: "Archived ticket", description: "", projectId: repositoryIds[0]! },
 			date,
 		);
 		await tickets.move(empty.id, { status: "done" });
@@ -71,7 +71,11 @@ test("ticket summaries stay independent of repository references and retain ever
 		);
 		const owner = { username: "owner" };
 		const before = await service.read(owner);
-		await tickets.update(ticket.id, { title: ticket.title, description: ticket.description, repositoryIds });
+		await tickets.update(ticket.id, {
+			title: ticket.title,
+			description: ticket.description,
+			projectId: repositoryIds[1]!,
+		});
 		const after = await service.read(owner);
 		expect(after).toEqual(before);
 		expect(after.tickets[0]).toMatchObject({

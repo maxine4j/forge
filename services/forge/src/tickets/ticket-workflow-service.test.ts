@@ -1303,7 +1303,7 @@ const fixture = (
 	const create = (id = "TASK-1") => {
 		const ticket: Ticket = {
 			id,
-			repositoryIds: [projectId],
+			projectId,
 			title: "Add search",
 			description: "Find files",
 			status: "backlog",
@@ -1438,10 +1438,10 @@ test.each([false, true])("restart reconciles a manual merge intent with landed=%
 test("Ready requires a first ready repository and dispatch revalidates it", async () => {
 	const f = fixture();
 	const ticket = f.create();
-	ticket.repositoryIds = [];
+	ticket.projectId = null;
 	await expect(f.service.move(actor, ticket, { status: "todo" })).rejects.toThrow("ticket-conflict");
 	expect(f.jobs.size).toBe(0);
-	ticket.repositoryIds = [projectId];
+	ticket.projectId = projectId;
 	f.agents.assertRepositoryReady.mockRejectedValueOnce(new Error("Repository unavailable"));
 	await expect(f.service.move(actor, ticket, { status: "todo" })).rejects.toThrow("ticket-conflict");
 	await f.service.move(actor, ticket, { status: "todo" });
@@ -1464,11 +1464,11 @@ test("unclaimed Ready returns while paused and revalidates edited scope", async 
 	await f.service.move(actor, ticket, { status: "backlog" });
 	expect(f.jobs.get(ticket.id)).toMatchObject({ phase: "planning", state: "idle" });
 	expect(ticket).toMatchObject({ epicId: "EPIC-1", executionSettings: { permissions: "full-access" } });
-	const repositoryIds = ["123e4567-e89b-42d3-a456-426614174099", projectId];
+	const firstProject = "123e4567-e89b-42d3-a456-426614174099";
 	await f.service.update(actor, ticket.id, {
 		title: "Updated scope",
 		description: "New description",
-		repositoryIds,
+		projectId: firstProject,
 		epicId: null,
 	});
 	f.agents.assertRepositoryReady.mockRejectedValueOnce(new Error("Unavailable"));
@@ -1476,10 +1476,10 @@ test("unclaimed Ready returns while paused and revalidates edited scope", async 
 	await f.service.move(actor, ticket, { status: "todo" });
 	paused = false;
 	await f.service.tick(actor);
-	expect(f.jobs.get(ticket.id)?.executionRepositoryId).toBe(repositoryIds[0]);
+	expect(f.jobs.get(ticket.id)?.executionRepositoryId).toBe(firstProject);
 	expect(f.agents.createTicketThread).toHaveBeenCalledWith(
 		actor,
-		repositoryIds[0],
+		firstProject,
 		`${ticket.id} planning`,
 		undefined,
 		expect.any(Function),
@@ -1663,7 +1663,7 @@ test("clear plan is idempotent and restarts planning with current scope", async 
 	await f.service.update(actor, ticket.id, {
 		title: "New scope",
 		description: "Current description",
-		repositoryIds: [projectId],
+		projectId,
 	});
 	await f.service.move(actor, ticket, { status: "todo" });
 	await f.service.tick(actor);
@@ -1775,7 +1775,7 @@ test("execution records the first reference and reuses it and its workspace for 
 	const f = fixture();
 	const ticket = f.create();
 	const first = "123e4567-e89b-42d3-a456-426614174099";
-	ticket.repositoryIds = [first, projectId];
+	ticket.projectId = first;
 	await f.service.move(actor, ticket, { status: "todo" });
 	await f.service.tick(actor);
 	const job = f.jobs.get(ticket.id)!;
@@ -1793,7 +1793,7 @@ test("execution records the first reference and reuses it and its workspace for 
 	await f.service.tick(actor);
 	await f.service.approve(actor, f.tickets.get(ticket.id)!, 1);
 	// Recovery and later phases use the recorded context even if references change underneath them.
-	f.tickets.get(ticket.id)!.repositoryIds = [projectId];
+	f.tickets.get(ticket.id)!.projectId = projectId;
 	await f.service.recover(actor, ticket.id);
 	await f.service.tick(actor);
 	expect(f.agents.createTicketThread).toHaveBeenLastCalledWith(
@@ -1806,9 +1806,9 @@ test("execution records the first reference and reuses it and its workspace for 
 		"implementation",
 	);
 	expect(f.jobs.get(ticket.id)?.workspaceId).toBe(job.workspaceId);
-	await expect(
-		f.service.update(actor, ticket.id, { title: "Locked", description: "", repositoryIds: [] }),
-	).rejects.toThrow("ticket-conflict");
+	await expect(f.service.update(actor, ticket.id, { title: "Locked", description: "", projectId })).rejects.toThrow(
+		"ticket-conflict",
+	);
 });
 
 test("ticket settings validate before saving and each phase snapshots the current selection", async () => {

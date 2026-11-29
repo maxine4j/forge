@@ -15,22 +15,22 @@ test("create/import and retry projects while account infrastructure is unavailab
 			await route.fulfill({ status: 201, json: project });
 		} else await route.fulfill({ json: projects });
 	});
-	await page.goto("/repos");
-	await expect(page.getByText("No repos yet")).toBeVisible();
+	await page.goto("/projects");
+	await expect(page.getByText("No projects yet")).toBeVisible();
 	await expect(page.getByRole("alert")).toContainText("Request failed");
-	const open = page.getByRole("button", { name: "Create repo", exact: true });
-	const dialog = page.getByRole("dialog", { name: "New repository" });
+	const open = page.getByRole("button", { name: "Create project", exact: true });
+	const dialog = page.getByRole("dialog", { name: "New project" });
 	await expect(dialog).toBeHidden();
 	await expect(page.getByRole("button", { name: "Refresh repos" })).toHaveCount(0);
 	await open.click();
-	await expect(dialog.getByLabel("Repository name")).toBeFocused();
+	await expect(dialog.getByLabel("Project name")).toBeFocused();
 	await page.keyboard.press("Escape");
 	await expect(dialog).toBeHidden();
 	await expect(open).toBeFocused();
 	await open.click();
-	await dialog.getByLabel("Repository name").fill("Documentation");
+	await dialog.getByLabel("Project name").fill("Documentation");
 	await dialog.getByLabel("Import repository (optional)").fill("https://github.com/example/docs.git");
-	await dialog.getByRole("button", { name: "Create repository", exact: true }).click();
+	await dialog.getByRole("button", { name: "Create project", exact: true }).click();
 	await expect(dialog).toBeHidden();
 	await expect(open).toBeFocused();
 	await expect(page.getByRole("heading", { name: "Documentation" })).toBeVisible();
@@ -77,8 +77,8 @@ test("account verification code/link, completion, cancellation, uncertainty and 
 					};
 		return route.fulfill({ json: codex });
 	});
-	await page.goto("/repos");
-	await page.getByRole("link", { name: "Config", exact: true }).click();
+	await page.goto("/projects");
+	await page.getByRole("link", { name: "Agents", exact: true }).click();
 	const card = page.getByRole("region", { name: "ChatGPT" });
 	await card.getByRole("button", { name: "Sign in" }).click();
 	await expect(card.getByText("ABCD-EFGH")).toBeVisible();
@@ -93,12 +93,10 @@ test("account verification code/link, completion, cancellation, uncertainty and 
 	await card.getByRole("button", { name: "Cancel sign-in" }).click();
 	await expect(card.getByText("Sign-in cancelled.")).toBeVisible();
 	codex = { connection: "available", login: { state: "uncertain", failure: "connection-lost" } };
-	await page.getByRole("button", { name: "Refresh accounts" }).click();
 	await expect(page.getByRole("alert")).toContainText("Previous sign-in outcome is unknown");
 	await card.getByRole("button", { name: "Retry sign-in" }).click();
 	await expect(card.getByText("ABCD-EFGH")).toBeVisible();
 	codex = { connection: "available", account: { name: "owner@example.com" }, login: { state: "completed" } };
-	await page.getByRole("button", { name: "Refresh accounts" }).click();
 	await expect(card.getByText("owner@example.com")).toBeVisible();
 	await expect(card.getByText("ABCD-EFGH")).toHaveCount(0);
 });
@@ -113,14 +111,14 @@ test("a failed create refreshes durable failed intent for explicit retry", async
 		}
 		return route.fulfill({ json: failed ? [{ ...project, status: "failed" }] : [] });
 	});
-	await page.goto("/repos");
-	await page.getByRole("button", { name: "Create repo", exact: true }).click();
-	const dialog = page.getByRole("dialog", { name: "New repository" });
-	await dialog.getByLabel("Repository name").fill("Documentation");
-	await dialog.getByRole("button", { name: "Create repository", exact: true }).click();
+	await page.goto("/projects");
+	await page.getByRole("button", { name: "Create project", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "New project" });
+	await dialog.getByLabel("Project name").fill("Documentation");
+	await dialog.getByRole("button", { name: "Create project", exact: true }).click();
 	await expect(dialog.getByRole("alert")).toContainText("Repository operation failed");
-	await expect(dialog.getByLabel("Repository name")).toHaveValue("Documentation");
-	await dialog.getByRole("button", { name: "Close repository form" }).click();
+	await expect(dialog.getByLabel("Project name")).toHaveValue("Documentation");
+	await dialog.getByRole("button", { name: "Close project form" }).click();
 	await page
 		.getByRole("dialog", { name: "Unsaved changes" })
 		.getByRole("button", { name: "Discard changes" })
@@ -133,20 +131,20 @@ for (const width of [1280, 390]) {
 		await page.setViewportSize({ width, height: 900 });
 		await page.route("**/api/projects", (route) => route.fulfill({ json: [] }));
 		await page.route("**/api/accounts", (route) => route.fulfill({ json: { codex: idle, github: idle } }));
-		await page.goto("/repos");
-		const open = page.getByRole("button", { name: "Create repo", exact: true });
+		await page.goto("/projects");
+		const open = page.getByRole("button", { name: "Create project", exact: true });
 		await open.click();
-		const dialog = page.getByRole("dialog", { name: "New repository" });
-		await dialog.getByLabel("Repository name").fill("Draft repo");
+		const dialog = page.getByRole("dialog", { name: "New project" });
+		await dialog.getByLabel("Project name").fill("Draft repo");
 		await page.goBack();
 		const guard = page.getByRole("dialog", { name: "Unsaved changes" });
 		await guard.getByRole("button", { name: "Keep editing" }).click();
-		await expect(dialog.getByLabel("Repository name")).toHaveValue("Draft repo");
+		await expect(dialog.getByLabel("Project name")).toHaveValue("Draft repo");
 		await page.keyboard.press("Escape");
 		await guard.getByRole("button", { name: "Discard changes" }).click();
 		await expect(dialog).toBeHidden();
 		await expect(open).toBeFocused();
 		await page.goForward();
-		await expect(dialog.getByLabel("Repository name")).toHaveValue("");
+		await expect(dialog.getByLabel("Project name")).toHaveValue("");
 	});
 }

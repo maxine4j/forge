@@ -28,7 +28,7 @@ import { useErrorState, useFailureToast, useToast } from "../toasts/toasts.tsx";
 import { AgentAvatar } from "./agent-avatar.tsx";
 import { EpicIcon } from "./epic-icon.tsx";
 import { InlineTicketDescription, InlineTicketTitle } from "./inline-ticket-fields.tsx";
-import { RepositorySelection } from "./repository-selection.tsx";
+import { ProjectSelection } from "./project-selection.tsx";
 import { TicketAgentSettings } from "./ticket-agent-settings.tsx";
 import { TicketCost } from "./ticket-cost.tsx";
 import { TicketHistoryTimeline } from "./ticket-history.tsx";
@@ -147,7 +147,7 @@ export const TicketDetails = ({
 		if (navigation.modal?.owner === "return") returnDialog.current?.showModal();
 		else returnDialog.current?.close();
 	}, [navigation.modal?.owner]);
-	const [pendingRepositories, setPendingRepositories] = useState<string[]>();
+	const [pendingProject, setPendingProject] = useState<string>();
 	const [, setScopeError] = useErrorState();
 	const editDescription = useRef<HTMLButtonElement>(null);
 	const descriptionInput = useRef<HTMLTextAreaElement>(null);
@@ -164,7 +164,7 @@ export const TicketDetails = ({
 				updateTicketSchema.parse({
 					title: ticket.title,
 					description: ticket.description,
-					repositoryIds: ticket.repositoryIds,
+					projectId: ticket.projectId,
 					...changes,
 				}),
 			);
@@ -177,10 +177,10 @@ export const TicketDetails = ({
 	const chooseEpic = (id: string | null) => {
 		if (id !== parentId) void saveScope({ epicId: id });
 	};
-	const changeRepositories = async (ids: string[]) => {
-		setPendingRepositories(ids);
-		await saveScope({ repositoryIds: ids });
-		setPendingRepositories(undefined);
+	const changeProject = async (id: string) => {
+		setPendingProject(id);
+		await saveScope({ projectId: id, ...(epic && epic.projectId !== id ? { epicId: null } : {}) });
+		setPendingProject(undefined);
 	};
 	const editingDescription = editable && descriptionDraft !== undefined;
 	useEffect(() => {
@@ -222,7 +222,7 @@ export const TicketDetails = ({
 		const input = updateTicketSchema.safeParse({
 			title: titleDraft,
 			description: ticket.description,
-			repositoryIds: ticket.repositoryIds,
+			projectId: ticket.projectId,
 		});
 		if (!input.success) {
 			setTitleError("Enter a title up to 120 characters.");
@@ -508,12 +508,14 @@ export const TicketDetails = ({
 								onChange={(id) => chooseEpic(id || null)}
 								trigger={parentId ? <span aria-hidden='true' /> : "+ Add"}
 								options={[
-									...epics.map(({ id, title }) => ({
-										value: id,
-										label: `${id} · ${title}`,
-										matchingLabel: `${id}\n${title}`,
-										icon: <EpicIcon />,
-									})),
+									...epics
+										.filter((epic) => epic.projectId === ticket.projectId || epic.id === parentId)
+										.map(({ id, title }) => ({
+											value: id,
+											label: `${id} · ${title}`,
+											matchingLabel: `${id}\n${title}`,
+											icon: <EpicIcon />,
+										})),
 									...(parentId
 										? [{ value: "", label: "Remove epic", matchingLabel: "Remove epic" }]
 										: []),
@@ -862,11 +864,11 @@ export const TicketDetails = ({
 						change={changeSettings}
 						disabled={settingsDisabled}
 					/>
-					<RepositorySelection
+					<ProjectSelection
 						api={api}
-						value={pendingRepositories ?? ticket.repositoryIds}
-						change={(ids) => void changeRepositories(ids)}
-						disabled={!editable || busy}
+						value={pendingProject ?? ticket.projectId}
+						change={(id) => void changeProject(id)}
+						disabled={!editable || busy || !!pendingProject}
 					/>
 					<label>
 						Agent input

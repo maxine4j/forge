@@ -122,22 +122,31 @@ test("request retries count once each and toasts survive application route chang
 			},
 		}),
 	);
-	await page.goto("/repos");
-	await page.getByRole("button", { name: "Create repo", exact: true }).click();
-	await page.getByRole("button", { name: "Create repository", exact: true }).click();
+	await page.goto("/projects");
+	await page.getByRole("button", { name: "Create project", exact: true }).click();
+	await page
+		.getByRole("dialog", { name: "New project" })
+		.getByRole("button", { name: "Create project", exact: true })
+		.click();
 	await expect(page.getByRole("alert")).toContainText("Please fill out this field");
 	await page.getByRole("button", { name: "Dismiss notification" }).click();
-	await page.getByLabel("Repository name", { exact: true }).fill("Example");
-	await page.getByRole("button", { name: "Create repository", exact: true }).click();
+	await page.getByLabel("Project name", { exact: true }).fill("Example");
+	await page
+		.getByRole("dialog", { name: "New project" })
+		.getByRole("button", { name: "Create project", exact: true })
+		.click();
 	await expect(page.getByRole("alert")).toBeVisible();
 	const message = await page.getByRole("alert").textContent();
-	await page.getByRole("button", { name: "Create repository", exact: true }).click();
+	await page
+		.getByRole("dialog", { name: "New project" })
+		.getByRole("button", { name: "Create project", exact: true })
+		.click();
 	await expect(page.getByRole("alert")).toHaveText(`2x ${message}`);
-	await page.getByRole("button", { name: "Close repository form" }).click();
+	await page.getByRole("button", { name: "Close project form" }).click();
 	await page
 		.getByRole("dialog", { name: "Unsaved changes" })
 		.getByRole("button", { name: "Discard changes" })
 		.click();
-	await page.getByRole("link", { name: "Tasks", exact: true }).click();
+	await page.getByRole("link", { name: "Backlog", exact: true }).click();
 	await expect(page.getByRole("alert")).toHaveText(`2x ${message}`);
 });

@@ -89,9 +89,9 @@ test("terminal automatically creates, fits, reconnects, replaces lost shells and
 			);
 		}
 	});
-	await page.goto("/repos");
+	await page.goto("/projects");
 	await page.getByRole("link", { name: "Open Project" }).click();
-	await page.getByRole("tab", { name: "Terminals", exact: true }).click();
+	await page.getByRole("link", { name: "Terminals", exact: true }).click();
 	await expect.poll(() => creates).toBe(1);
 	await expect(page.getByRole("region", { name: "Terminal", exact: true }).getByRole("button")).toHaveCount(0);
 	await expect(page.locator(".xterm")).toBeVisible();
@@ -119,14 +119,14 @@ test("terminal automatically creates, fits, reconnects, replaces lost shells and
 	await expect(page.getByText("Output gap through 10. Some terminal output is unavailable.")).toHaveCount(0);
 	const beforeLeaving = disconnected;
 	const retainedAttachments = attaches;
-	for (const destination of ["Tasks", "Costs", "Config"]) {
+	for (const destination of ["Backlog", "Agents", "Config"]) {
 		await page.getByRole("link", { name: destination, exact: true }).click();
 		await page.goBack();
 		await expect(page.getByText("Connected", { exact: true })).toBeVisible();
 		expect(disconnected).toBe(beforeLeaving);
 		expect(attaches).toBe(retainedAttachments);
 	}
-	await page.getByRole("link", { name: "Repos", exact: true }).click();
+	await page.getByRole("link", { name: "Projects", exact: true }).click();
 	await expect.poll(() => disconnected).toBeGreaterThan(beforeLeaving);
 	const detached = attaches;
 	await page.waitForTimeout(1500);
@@ -134,7 +134,7 @@ test("terminal automatically creates, fits, reconnects, replaces lost shells and
 	status = "lost";
 	session = current();
 	await page.getByRole("link", { name: "Open Project" }).click();
-	await page.getByRole("tab", { name: "Terminals", exact: true }).click();
+	await page.getByRole("link", { name: "Terminals", exact: true }).click();
 	await expect.poll(() => creates).toBe(3);
 	await expect.poll(() => attaches).toBe(4);
 	await expect(page.getByText("Connected", { exact: true })).toBeVisible();
