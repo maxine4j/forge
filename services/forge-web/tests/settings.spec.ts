@@ -179,7 +179,7 @@ test("a replacement OpenAI provider reuses a verified account without starting a
 		expect(f.loginRequests()).toBe(0);
 		if (name === "Original") {
 			await page.getByRole("button", { name: "Edit Original", exact: true }).click();
-			await dialog.getByRole("button", { name: "Remove provider", exact: true }).click();
+			await dialog.getByRole("button", { name: "Archive provider", exact: true }).click();
 			await page
 				.getByRole("dialog", { name: "Remove provider", exact: true })
 				.getByRole("button", { name: "Remove provider", exact: true })
@@ -266,7 +266,10 @@ for (const width of [1280, 390]) {
 		await expect.poll(() => f.providers.at(1)?.maxConcurrentAgents).toBe(3);
 		expect(f.writes.at(-1)).toMatchObject({ compactionThresholdTokens: null });
 		await page.getByRole("button", { name: "Edit Renamed", exact: true }).click();
-		await dialog.getByRole("button", { name: "Remove provider", exact: true }).click();
+		const archive = dialog.getByRole("button", { name: "Archive provider", exact: true });
+		const close = dialog.getByRole("button", { name: "Close", exact: true });
+		expect((await archive.boundingBox())!.x).toBeLessThan((await close.boundingBox())!.x);
+		await archive.click();
 		await page
 			.getByRole("dialog", { name: "Remove provider", exact: true })
 			.getByRole("button", { name: "Remove provider", exact: true })

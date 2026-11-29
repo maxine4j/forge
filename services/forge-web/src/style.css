@@ -2569,6 +2569,9 @@ small {
 	width: auto;
 	margin: 0 0 0 auto;
 }
+.task-agent-catalog .model-provider-dialog .task-agent-archive {
+	position: static;
+}
 .forge-settings legend {
 	padding: 0 4px;
 	font-weight: 600;

@@ -209,7 +209,46 @@ function ProviderEditor({
 			aria-label={remove ? "Remove provider" : "Model provider"}
 			{...dismissal}
 		>
-			<h2>{remove ? `Remove ${name}?` : persisted ? "Edit provider" : "Add provider"}</h2>
+			<div className='ticket-dialog-heading'>
+				<h2>{remove ? `Remove ${name}?` : persisted ? "Edit provider" : "Add provider"}</h2>
+				{!remove && (
+					<div className='ticket-details-actions'>
+						{persisted && (
+							<button
+								type='button'
+								className='task-agent-archive'
+								disabled={busy || dirty}
+								aria-label='Archive provider'
+								title='Archive provider'
+								onClick={() =>
+									navigation.replace(
+										"remove-provider",
+										`/agents?provider=${persisted.id}&remove=true`,
+									)
+								}
+							>
+								<svg
+									width='16'
+									height='16'
+									viewBox='0 0 24 24'
+									fill='none'
+									stroke='currentColor'
+									strokeWidth='2'
+									strokeLinecap='round'
+									strokeLinejoin='round'
+									aria-hidden='true'
+								>
+									<rect x='3' y='3' width='18' height='5' rx='1' />
+									<path d='M5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8m-9 4h4' />
+								</svg>
+							</button>
+						)}
+						<button type='button' aria-label='Close' disabled={busy} onClick={() => navigation.dismiss()}>
+							✕
+						</button>
+					</div>
+				)}
+			</div>
 			{remove ? (
 				<p>The provider will be retired. Existing executions and credentials are preserved.</p>
 			) : (
@@ -307,25 +346,16 @@ function ProviderEditor({
 				</form>
 			)}
 			<div className='ticket-dialog-actions model-provider-actions'>
-				{!remove && persisted && (
-					<button
-						type='button'
-						disabled={busy || dirty}
-						onClick={() =>
-							navigation.replace("remove-provider", `/agents?provider=${persisted.id}&remove=true`)
-						}
-					>
-						Remove provider
-					</button>
-				)}
 				{remove && (
 					<button type='button' disabled={busy} onClick={() => void save()}>
 						Remove provider
 					</button>
 				)}
-				<button type='button' disabled={busy} onClick={() => navigation.dismiss()}>
-					Close
-				</button>
+				{remove && (
+					<button type='button' disabled={busy} onClick={() => navigation.dismiss()}>
+						Close
+					</button>
+				)}
 				{!remove && (
 					<button className='primary' type='submit' form='model-provider-form' disabled={busy}>
 						{busy ? "Saving…" : kind === "openai" && !persisted ? "Continue" : "Save provider"}
