@@ -181,7 +181,8 @@ Tasks has nested Board, Backlog, [Notifications](#pending-notifications) and [Ag
 select Board. All preserve `?ticket=:id` for details, reload and browser history,
 including existing archived-ticket links from [Costs](#ticket-cost).
 Board and Backlog actions sit beside the tabs when space allows. At narrower widths,
-Board shows a `+` for Create ticket and Backlog places its create buttons beside Filters.
+Board shows a `+` for Create ticket and Backlog groups Filters, Create epic and
+Create ticket at the right end of the same row, in that order.
 
 Backlog shows compact Key, Title and Status tables. The right-aligned Filters
 dropdown sits below the tabs divider, alongside the visible ticket count when it fits,
