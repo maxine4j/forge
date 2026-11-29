@@ -665,6 +665,7 @@ function ModelSelection({
 						{options?.models.map((entry) => (
 							<option key={entry.id} value={entry.id}>
 								{entry.name}
+								{entry.apiPricingUnavailable ? " (API pricing unavailable)" : ""}
 							</option>
 						))}
 					</select>

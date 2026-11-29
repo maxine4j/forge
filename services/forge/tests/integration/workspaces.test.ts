@@ -7,9 +7,11 @@ import { join } from "node:path";
 import * as files from "@forge/backend-infrastructure/file";
 import { afterEach, expect, test } from "vitest";
 
+import { AgentThreadStore } from "../../src/agents/agent-thread-store.ts";
 import { AccessService } from "../../src/auth/access-service.ts";
 import { SqliteDatabase } from "../../src/database/sqlite-database.ts";
 import { HttpApplication } from "../../src/http/http-application.ts";
+import { PipelineStore } from "../../src/pipelines/pipeline-store.ts";
 import { ProjectRouter } from "../../src/projects/project-router.ts";
 import { ProjectService } from "../../src/projects/project-service.ts";
 import { ProjectStore } from "../../src/projects/project-store.ts";
@@ -19,6 +21,12 @@ import { RepositoryBrowserClient } from "../../src/repositories/repository-brows
 import { RepositoryBrowserRouter } from "../../src/repositories/repository-browser-router.ts";
 import { RepositoryBrowserService } from "../../src/repositories/repository-browser-service.ts";
 import { RepositoryClient } from "../../src/repositories/repository-client.ts";
+import { DiskCatalog } from "../../src/settings/disk-catalog.ts";
+import { DiskFiles } from "../../src/settings/disk-files.ts";
+import { DiskUsageRouter } from "../../src/settings/disk-usage-router.ts";
+import { DiskUsageService } from "../../src/settings/disk-usage-service.ts";
+import { TicketStore } from "../../src/tickets/ticket-store.ts";
+import { TicketWorkflowStore } from "../../src/tickets/ticket-workflow-store.ts";
 import { WorkspaceClient } from "../../src/workspaces/workspace-client.ts";
 import { WorkspaceDiffClient } from "../../src/workspaces/workspace-diff-client.ts";
 import { WorkspaceRouter } from "../../src/workspaces/workspace-router.ts";
@@ -77,6 +85,71 @@ test("cleanup awaits runtime release and retains the checkout if closure fails",
 	await service.cleanupAbandoned(owner, workspace.id);
 	expect((await store.get(workspace.id))?.status).toBe("archived");
 	await expect(files.stat(path)).rejects.toThrow();
+});
+
+test("Config checkout cleanup is origin-protected and removes the linked checkout while keeping its branch", async () => {
+	const { access, client, root, db, service, project, projects, store, git } = await setup();
+	await new TicketStore(db).initialize();
+	await new TicketWorkflowStore(db).initialize();
+	await new AgentThreadStore(db).initialize();
+	await new PipelineStore(db).initialize();
+	const workspace = await service.create(owner, project.id, { name: "Archived checkout" });
+	const { path } = await service.resolve(owner, workspace.id);
+	await files.writeFile(join(path, "local.txt"), "discard");
+	await service.archive(owner, workspace.id);
+	const disk = new DiskUsageService(
+		access,
+		new DiskFiles(root, files),
+		new DiskCatalog(db),
+		{
+			list: () => store.list(),
+			get: (id) => store.get(id),
+			exclusive: (work) => service.withStorageMaintenance(work),
+			purge: (record) => client.purgeCheckout(record),
+		},
+		{ storageBusy: () => false, withStorageMaintenance: (work) => work() },
+		{ liveWorkspaceIds: () => new Set(), withStorageMaintenance: (work) => work(new Set()) },
+		async () => [],
+		() => false,
+		async () => [],
+	);
+	const unavailable = () => {
+		throw new Error("Docker unavailable");
+	};
+	const router = new DiskUsageRouter(disk, { cleanup: unavailable, operation: unavailable, overview: unavailable });
+	const app = new HttpApplication(new ProjectRouter(projects), access).create([router]);
+	const server = createServer(app.callback());
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	cleanup.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("No listener");
+	const url = `http://127.0.0.1:${address.port}/api/settings/disk-usage`;
+	const headers = { "x-webauth-user": owner.username, "content-type": "application/json" };
+	const inventory = await fetch(url, { headers });
+	expect(inventory.status).toBe(200);
+	expect((await inventory.json()).entries).toContainEqual(
+		expect.objectContaining({
+			id: workspace.id,
+			status: "archived",
+			canDelete: true,
+		}),
+	);
+	const remove = (origin: string) =>
+		fetch(`${url}/cleanup`, {
+			method: "POST",
+			headers: { ...headers, origin },
+			body: JSON.stringify({ mode: "item", target: { kind: "worktree", id: workspace.id } }),
+		});
+	expect((await remove("https://elsewhere.example")).status).toBe(403);
+	expect(await files.readFile(join(path, "local.txt"))).toBe("discard");
+	const result = await remove("https://forge.example");
+	expect(result.status).toBe(200);
+	expect(await result.json()).toEqual({ removed: 1, skipped: 0, failures: [] });
+	await expect(files.stat(path)).rejects.toMatchObject({ code: "ENOENT" });
+	expect((await store.get(workspace.id))?.status).toBe("archived");
+	const repo = join(root, "repositories", `${project.id}.git`);
+	expect((await git.run(["-C", repo, "rev-parse", `refs/heads/${workspace.branch}`])).trim()).toBe(workspace.head);
 });
 
 test("abandonment clears an empty claim from an allocation that never created a checkout", async () => {

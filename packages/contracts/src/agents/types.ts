@@ -27,6 +27,7 @@ export interface AgentOptions {
 		id: string;
 		name: string;
 		isDefault: boolean;
+		apiPricingUnavailable?: true;
 		supportedReasoningEfforts?: { reasoningEffort: string; description: string }[];
 		defaultReasoningEffort?: string;
 	}[];

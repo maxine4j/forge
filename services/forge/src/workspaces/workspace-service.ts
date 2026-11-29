@@ -270,6 +270,9 @@ export class WorkspaceService implements IWorkspaceService, IMergedWorkspaceClea
 			}
 		});
 	}
+	withStorageMaintenance<T>(operation: () => Promise<T>): Promise<T> {
+		return this.serialize(operation);
+	}
 	private async changeIndex(actor: Actor, id: string, input: WorkspacePaths, unstage: boolean): Promise<Workspace> {
 		this.access.assertOwner(actor);
 		const data = workspacePathsSchema.safeParse(input);

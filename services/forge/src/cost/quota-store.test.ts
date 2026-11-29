@@ -11,6 +11,116 @@ import { TicketWorkflowStore } from "../tickets/ticket-workflow-store.ts";
 import { CostStore } from "./cost-store.ts";
 import { QuotaStore } from "./quota-store.ts";
 
+test("repairs historical jitter in place without consuming the old cycle twice", async () => {
+	const db = new SqliteDatabase(":memory:");
+	await db.initialize();
+	try {
+		const store = new QuotaStore(db);
+		await store.initialize();
+		const observation = (minute: number, reset: string, usedPercent: number) => ({
+			bucketId: "codex",
+			bucket: "Codex",
+			minutes: 10080 as const,
+			observedAt: `2026-11-12T00:0${minute}:00.000Z`,
+			resetsAt: reset,
+			usedPercent,
+		});
+		const before = observation(0, "2026-11-15T00:00:00.000Z", 80);
+		const jitter = observation(1, "2026-11-15T00:00:01.000Z", 81);
+		const reset = observation(2, "2026-11-22T00:00:00.000Z", 2);
+		for (const [index, item] of [before, jitter, reset].entries()) {
+			const previous = [before, jitter].at(index - 1);
+			const allocation = index
+				? [
+						{
+							start: previous!.observedAt,
+							end: item.observedAt,
+							bucketId: item.bucketId,
+							resetsAt: item.resetsAt,
+							consumption: item.usedPercent,
+							unallocated: item.usedPercent,
+							allocations: [],
+						},
+					]
+				: [];
+			await db.run("INSERT INTO quota_samples VALUES (?,?,?)", [
+				item.observedAt,
+				JSON.stringify({ observedAt: item.observedAt, observations: [item], weekly: item, turns: [] }),
+				JSON.stringify(allocation),
+			]);
+		}
+		await store.repairResetJitter();
+		const repaired = await store.intervals();
+		expect(repaired).toMatchObject([
+			{ consumption: 1, unallocated: 1 },
+			{ consumption: 2, unallocated: 2 },
+		]);
+		await store.repairResetJitter();
+		expect(await store.intervals()).toEqual(repaired);
+	} finally {
+		await db.close();
+	}
+});
+
+test("replays an unallocated interval from fully contained usage and leaves overlapping usage unknown", async () => {
+	const db = new SqliteDatabase(":memory:");
+	await db.initialize();
+	try {
+		const costs = new CostStore(db);
+		const store = new QuotaStore(db, costs);
+		const stamp = (minute: string) => `2026-11-12T00:${minute}:00.000Z`;
+		await costs.initialize(stamp("00"));
+		await store.initialize();
+		for (const [minute, usedPercent] of [
+			["00", 70],
+			["05", 72],
+			["10", 73],
+		] as const) {
+			const observedAt = stamp(minute);
+			await store.capture(
+				[
+					{
+						bucketId: "codex",
+						bucket: "Codex",
+						observedAt,
+						usedPercent,
+						minutes: 10080,
+						resetsAt: "2026-11-15T00:00:00.000Z",
+					},
+				],
+				observedAt,
+			);
+		}
+		const turn = {
+			projectId: "repo",
+			threadId: "thread",
+			turnId: "eligible",
+			phase: "chat" as const,
+			startedAt: stamp("01"),
+			completedAt: stamp("04"),
+			outcome: "completed" as const,
+			input: 10,
+			cached: 0,
+			output: 5,
+			billing: {
+				localCurrency: "AUD",
+				monthlyPlanLocal: 30,
+				usdToLocal: 1.5,
+				rates: { input: 2, cached: 0.1, output: 10 },
+			},
+		};
+		await costs.save(turn);
+		await costs.save({ ...turn, turnId: "overlapping", startedAt: stamp("08"), completedAt: stamp("11") });
+		await store.repairResetJitter();
+		expect(await store.intervals()).toMatchObject([
+			{ consumption: 2, unallocated: 0, allocations: [{ turnId: "eligible", percent: 2, backfilled: true }] },
+			{ consumption: 1, unallocated: 1, allocations: [] },
+		]);
+	} finally {
+		await db.close();
+	}
+});
+
 test("quota and first completions survive restart and initialization, including archives", async () => {
 	const root = await mkdtemp(join(tmpdir(), "forge-quota-"));
 	const path = join(root, "db.sqlite");

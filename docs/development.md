@@ -253,7 +253,12 @@ expires after four hours and coalesces concurrent refreshes. USD uses rate 1.
 Expired rates are never used on failures: usage and API USD costs remain available,
 while conversion and effective costs are explicitly unavailable. Each dispatch
 persists its billing/FX/model-rate snapshot. The
-[model table](../src/cost/api-pricing.ts) supplies USD rates per million tokens.
+[model table](../services/forge/src/cost/api-pricing.ts) supplies USD rates per million tokens.
+Before collection starts, Forge fills missing prices from this table and fills
+missing Ollama benchmarks from the provider setting or the default model. The
+migration preserves existing rate and FX snapshots. Startup also recovers
+available duration and counters from matching rollouts and repairs inflated quota
+intervals from stored observations. Each repair can be repeated safely.
 
 Controlled HTTP, SQLite, unit, integration and browser tests require no live
 credentials or FX service. They cover cache hits/expiry/persistence, provider

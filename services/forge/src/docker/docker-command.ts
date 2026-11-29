@@ -2,7 +2,8 @@ import { execFile, type ChildProcess } from "node:child_process";
 
 import type { ISleep } from "@forge/backend-infrastructure/sleep";
 
-export const DOCKER_HOST = "unix:///run/forge/docker.sock";
+export const DOCKER_SOCKET = "/run/forge/docker.sock";
+export const DOCKER_HOST = `unix://${DOCKER_SOCKET}`;
 export class DockerError extends Error {
 	constructor(
 		readonly code:

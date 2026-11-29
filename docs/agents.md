@@ -488,27 +488,29 @@ per named provider. Retired providers appear only when they have usage in range.
 Legacy records without an ID count toward the sole known OpenAI provider, or appear
 as OpenAI history when attribution is ambiguous. See [model providers](foundation.md#model-providers).
 
-The Ollama equivalent prices uncached input, cached input and output using the
-Ollama provider’s optional comparison model and the AUD exchange rate saved at dispatch.
-The estimate is partial or unavailable when usage, benchmark pricing or FX is
-missing. Ollama turns before tracking began have no backfill. Usage charts and
-ticket token counts include both provider types. The [ticket cost estimates](tickets.md#ticket-cost)
-use OpenAI turns for monetary and quota metrics.
+The Ollama equivalent applies the configured OpenAI comparison model’s Standard
+text rates to Ollama’s recorded input and output. The default benchmark is
+`gpt-6.1-terra`. Costs shows estimates in USD and AUD with the recorded cache
+split and with all input priced as uncached. Coverage identifies missing usage,
+pricing and FX, backfilled estimates, and incomplete long-context pricing.
+Differences in tokenization and cache behavior make these scenario estimates.
+Usage charts and [ticket cost summaries](tickets.md#ticket-cost) include both
+provider types.
 The page retains manual refresh, retry, and five-minute refresh. Legacy project
 Cost URLs and API routes are unknown routes with no redirects.
 Cached input is included in input totals, and reasoning is included in output.
 
-Forge records `thread/tokenUsage/updated` counters and reported turn duration in
-SQLite. Usage updates replace the previous snapshot for the same turn, with the
-first update establishing the baseline from the runtime's last and total counts.
-An indexed ticket ID supports direct queries without repository joins. Dispatch
-saves local currency, monthly plan price, FX publication date and fetch time, and
-USD model rates. Later settings or pricing changes never reprice saved turns.
-API cost prices uncached input, cached input and output separately in USD.
-The page shows the date tracking began. Older turns lack reliable per-turn token
-and phase data for backfill. Disconnects can leave partial usage and missing
-duration. The endpoint returns normalized counts without conversation content,
-Codex identifiers, or account credentials.
+Forge records the dispatch before starting inference and binds it to the Codex
+turn ID at acknowledgement or the first matching event. SQLite stores cumulative
+turn counters, duration, outcome, and the dispatch billing snapshot. Recoverable
+usage and terminal metadata are replayed from retained Codex rollouts at startup.
+API costs apply long-context rates when identifiable per-request counts cross the
+model’s threshold. Incomplete request breakdowns use the base rates for unknown
+requests. Existing FX and pricing snapshots are preserved and missing estimates
+can be backfilled at the current catalog rates. The dashboard displays normalized
+request counters from Codex telemetry when the turn has no aggregate counts.
+Interrupted inference can leave usage unknown. The API omits conversation content,
+Codex identifiers and account credentials.
 
 Ticket Chat uses the latest context sample and model context window from the
 same notification. The gauge requires a sample, caps its ring at 100%, and shows actual usage in its tooltip, even above 100%. Context can shrink after compaction. Completed ticket chats
@@ -529,7 +531,12 @@ makes attribution unavailable. Consecutive observations in the same bucket and
 reset cycle allocate the nonnegative increase in proportion to each turn's saved
 API-cost increment, including historical repository chat usage in the denominator. SQLite saves
 samples and interval allocations atomically and idempotently; repeated notifications,
-restarts and dashboard reads cannot add duplicate turns or allocations.
+restarts and dashboard reads cannot add duplicate turns or allocations. Reset
+timestamps within five seconds are treated as the same cycle. The startup
+migration corrects jitter-inflated legacy intervals from the original observations.
+For a previously unallocated interval, Forge estimates per-turn weights only
+when every overlapping OpenAI turn has verified terminal timing, usable pricing
+and no existing allocation. The UI identifies these backfilled estimates.
 
 Missing pricing, absent activity, counter decreases, reset boundaries, unavailable
 selection and gaps over fifteen minutes leave observed consumption unallocated.

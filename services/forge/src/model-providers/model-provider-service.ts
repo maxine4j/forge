@@ -9,7 +9,7 @@ import type { InferenceProvider } from "@forge/contracts/settings";
 
 import type { IAccessService } from "../auth/access-service.ts";
 import type { Actor } from "../auth/types.ts";
-import { modelRates } from "../cost/api-pricing.ts";
+import { defaultOllamaBenchmark, modelRates } from "../cost/api-pricing.ts";
 import { ModelProviderError } from "./errors.ts";
 import type { IModelProviderStore } from "./model-provider-store.ts";
 import type { RelayMetrics } from "./ollama-relay-metrics.ts";
@@ -147,6 +147,7 @@ export class ModelProviderService implements IModelProviderService {
 							endpoint,
 							retired: false,
 							maxConcurrentAgents: 1,
+							comparisonModel: defaultOllamaBenchmark,
 						};
 				if (worker.contextWindow !== null) value.contextWindow = worker.contextWindow;
 				if (worker.concurrency !== null) value.supportedConcurrency = worker.concurrency;

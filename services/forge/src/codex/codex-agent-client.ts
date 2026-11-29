@@ -14,6 +14,7 @@ import { z } from "zod";
 import type { ICodexAgentConnection } from "../accounts/codex-connection.ts";
 import { CodexRpcError } from "../accounts/codex-connection.ts";
 import { AgentError } from "../agents/errors.ts";
+import { modelRates } from "../cost/api-pricing.ts";
 import type { UsageScope } from "../cost/types.ts";
 import type { ICodexUsageTracker } from "./codex-usage-client.ts";
 import type { AgentRuntimeView, ExecutionReconciliation, TurnContextSample } from "./types.ts";
@@ -273,6 +274,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 						id: model.model,
 						name: model.displayName,
 						isDefault: model.isDefault,
+						...(modelRates(model.model) ? {} : { apiPricingUnavailable: true as const }),
 						supportedReasoningEfforts: model.supportedReasoningEfforts,
 						defaultReasoningEffort: model.defaultReasoningEffort,
 					})),
@@ -371,6 +373,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 						],
 					}),
 				);
+				if (usage) await this.usageTracker?.bind?.(id, result.turn.id);
 				// Completion notifications can precede the RPC response. Do not resurrect a finished turn.
 				if (!view.turnId) {
 					view.turnId = result.turn.id;
@@ -523,6 +526,19 @@ export class CodexAgentClient implements ICodexAgentClient {
 		this.releasedWorktrees.add(path);
 		await Promise.allSettled([...(this.runtimeRequests.get(path) ?? [])]);
 		await release();
+	}
+	async withWorktreeReleased(
+		path: string,
+		release: () => Promise<void>,
+		operation: () => Promise<void>,
+	): Promise<void> {
+		const alreadyReleased = this.releasedWorktrees.has(path);
+		try {
+			await this.releaseWorktree(path, release);
+			await operation();
+		} finally {
+			if (!alreadyReleased) this.releasedWorktrees.delete(path);
+		}
 	}
 	private async runtimeRequest(path: string, method: string, params: unknown): Promise<unknown> {
 		if (this.releasedWorktrees.has(path)) throw new AgentError("agent-unavailable");

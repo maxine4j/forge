@@ -176,11 +176,52 @@ Backend foundation configuration:
 
 ### Forge settings
 
-Config contains **Model providers**, **Cost tracking**, **Ticket agents**, and
-**Version control upstream**. Billing, ticket instructions and Git identity use
+Config contains **Model providers**, **Cost tracking**, **Ticket agents**,
+**Version control upstream**, and **Disk usage**. Billing, ticket instructions and Git identity use
 owner-only `GET/PUT /api/settings`. Instructions accept 4,000 characters each.
 Set both Git identity fields or clear both. The public settings contract no longer
 contains inference routing, singleton Ollama configuration or OpenAI defaults.
+
+### Disk usage
+
+Config shows free and total space on Forge's data filesystem, estimated allocated
+bytes for pipeline directories, worktrees, known development caches and protected
+application data, and Docker's active and reclaimable storage counts. Shared
+files can count toward multiple entries. An unavailable measurement is explicit.
+The browser measures on entry, while visible at one-minute intervals, and after
+cleanup. Host Docker images and logs are managed by the deployment platform.
+
+Each destructive action requires confirmation. **Delete all unused** covers
+eligible pipeline directories and worktrees. **Delete orphaned** restricts that
+action to directories with no associated record. Both recheck eligibility before
+removal. Pipeline file removal includes diagnostics and retains run history.
+Pending/running pipelines are protected. Ready worktrees require archiving first.
+Active agents, terminals and unfinished tickets protect their checkouts.
+Running Docker bind mounts protect affected paths. File cleanup pauses when
+Forge's internal daemon is configured and its mounts cannot be verified.
+Failed, archived and orphaned checkout removal requires verifiable ownership,
+an idle Git checkout and released runtime state. It discards all checkout files
+and keeps Git branches and workspace records. Unverifiable orphan worktrees remain
+listed. Known shared caches are individually clearable when Forge has no active
+agent, terminal or pipeline. Repositories, credentials, database files and
+Codex state stay protected.
+
+Docker actions use only [Forge's internal daemon](development.md#docker-workloads).
+`docker system prune -a --force` removes stopped containers, unused images and
+networks, and build cache. `docker volume prune -a --force` separately removes
+unused named and anonymous volumes. Both share the [Board Docker operation
+lock and progress API](tickets.md#docker-containers) and are gated on pipeline
+idleness.
+
+| Owner route                                  | Contract                                                                                                                                               |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/settings/disk-usage`               | Inventory, sizes, statuses, removal eligibility and Docker usage.                                                                                      |
+| `POST /api/settings/disk-usage/cleanup`      | Single item `{mode:"item",target:{kind,id}}` or bulk `{mode:"unused"}` / `{mode:"orphaned"}`. Returns removal and skip counts plus failed item labels. |
+| `POST /api/settings/disk-usage/docker-prune` | `{target:"prune"}` or `{target:"prune-volumes"}`. Returns a Docker operation with HTTP 202.                                                            |
+
+Mutations require the configured origin. Requests use fixed identifiers and never
+accept filesystem paths. See [workspace storage](workspaces.md#slice-2-manual-workspace-foundation)
+and [pipeline storage](git-and-ci.md#manual-local-pipelines).
 
 ### Model providers
 
@@ -231,7 +272,8 @@ their pinned provider.
 OpenAI cards reuse the [account APIs](#account-login-and-application-access) and device-code flow.
 Model and thinking selections live in [Tasks → Agents](tickets.md#named-agents).
 Ollama providers can optionally select a comparison model from the pricing table.
-Clearing it removes the comparison for future turns. Historical snapshots keep their saved prices.
+An empty selection uses `gpt-6.1-terra`. Historical snapshots keep their saved prices.
+See [Ollama cost estimates](agents.md#cost-and-usage).
 Provider responses never contain credentials or internal login identifiers.
 Invalid input returns `invalid-provider` (400); duplicate names or OpenAI creation
 return `provider-conflict` (409); unknown and retired selections return

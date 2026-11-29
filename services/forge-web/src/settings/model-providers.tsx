@@ -312,6 +312,7 @@ function ProviderEditor({
 								<label>
 									Comparison model (optional)
 									<input
+										placeholder='gpt-6.1-terra (default)'
 										value={comparisonModel}
 										onChange={(e) => setComparisonModel(e.target.value)}
 									/>

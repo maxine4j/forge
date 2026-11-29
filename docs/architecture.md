@@ -149,7 +149,9 @@ DTOs and excludes archived tickets and abandoned/superseded attempts. See
   provider identity, billing, model token pricing and historical FX context,
   including the AUD rate when the billing currency differs. OpenAI USD costs
   persist with usage. Ollama turns retain an independent OpenAI pricing benchmark
-  and stay outside account quota allocations.
+  and stay outside account quota allocations. Pending dispatches recover by
+  matching retained rollout metadata. Normalized per-request counters can
+  supply partial coverage when the aggregate counters are missing.
   SQLite also owns the four-hour exchange-rate cache, raw quota observations and
   idempotent interval allocations. Inject exchange client/cache interfaces and
   serialize quota collection independently of dashboard reads. See

@@ -10,6 +10,7 @@ import { EpicError } from "../epics/errors.ts";
 import { ModelProviderError } from "../model-providers/errors.ts";
 import { InvalidProjectError, ProjectNotFoundError, ProjectUnavailableError } from "../projects/errors.ts";
 import type { IProjectRouter } from "../projects/project-router.ts";
+import { DiskUsageError } from "../settings/disk-usage-service.ts";
 import { SettingsError } from "../settings/settings-service.ts";
 import { TaskAgentError } from "../task-agents/task-agent-service.ts";
 import { TicketError } from "../tickets/errors.ts";
@@ -63,6 +64,9 @@ export class HttpApplication implements IHttpApplication {
 							: err.code === "provider-conflict" || err.code === "provider-retired"
 								? 409
 								: 400;
+					ctx.body = { error: err.code };
+				} else if (err instanceof DiskUsageError) {
+					ctx.status = err.code === "invalid-request" ? 400 : err.code === "disk-usage-busy" ? 409 : 503;
 					ctx.body = { error: err.code };
 				} else if (err instanceof SettingsError) {
 					ctx.status = err.code === "invalid-request" || err.code === "unsupported-settings" ? 400 : 503;

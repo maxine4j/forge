@@ -10,8 +10,9 @@ import { WebSocketServer } from "ws";
 import { z } from "zod";
 
 import { PerformanceStore } from "../../src/codex/performance-store.ts";
-import { PerformanceTelemetry } from "../../src/codex/performance-telemetry.ts";
+import { parsePerformanceTelemetry, PerformanceTelemetry } from "../../src/codex/performance-telemetry.ts";
 import { telemetryArguments } from "../../src/codex/telemetry-receiver.ts";
+import { CostStore } from "../../src/cost/cost-store.ts";
 import { SqliteDatabase } from "../../src/database/sqlite-database.ts";
 
 test.each([false, true])(
@@ -132,6 +133,13 @@ test.each([false, true])(
 			expect(code, stderr).toBe(0);
 			expect(stdout).toContain("Hello");
 			expect(batches.length).toBeGreaterThan(0);
+			expect(batches.flatMap(parsePerformanceTelemetry)).toContainEqual(
+				expect.objectContaining({
+					kind: "completion",
+					input: 10,
+					output: 100,
+				}),
+			);
 			expect(websocket ? websocketRequests : httpRequests).toBe(1);
 			expect(websocket ? httpRequests : websocketRequests).toBe(0);
 			const threadId = JSON.parse(stdout.split("\n").find((line) => line.includes('"thread.started"'))!)
@@ -141,7 +149,15 @@ test.each([false, true])(
 			try {
 				const store = new PerformanceStore(database);
 				await store.initialize();
-				const telemetry = new PerformanceTelemetry(database, store, async (id) => id === threadId);
+				const costs = new CostStore(database);
+				const startedAt = "2026-11-01T00:00:00.000Z";
+				await costs.initialize(startedAt);
+				const telemetry = new PerformanceTelemetry(
+					database,
+					store,
+					async (id) => id === threadId,
+					(sample) => costs.saveRequestUsage(sample),
+				);
 				await telemetry.initialize();
 				// Completion data can arrive before transport/sampling spans and be delivered twice.
 				for (const batch of [...batches].reverse()) {
@@ -151,6 +167,16 @@ test.each([false, true])(
 				const turns = await database.all("SELECT DISTINCT turn_id FROM agent_request_performance");
 				expect(turns).toHaveLength(1);
 				const turnId = (turns[0] as { turn_id: string }).turn_id;
+				await costs.save({
+					threadId,
+					turnId,
+					projectId: "repo",
+					phase: "chat",
+					startedAt,
+					providerKind: "ollama",
+					billing: { localCurrency: "AUD", monthlyPlanLocal: 30 },
+				});
+				expect((await costs.read()).turns[0]?.requestUsage).toEqual({ requests: 1, input: 10, output: 100 });
 				const performance = await store.read(threadId, turnId);
 				expect(performance).toMatchObject({ turnId, outputTokens: 100, requestCount: 1, state: "complete" });
 				expect(performance!.requestDurationMs).toBeGreaterThan(140);

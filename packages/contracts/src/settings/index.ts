@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export * from "./disk-usage.ts";
+
 const instructions = z
 	.string()
 	.max(4000)

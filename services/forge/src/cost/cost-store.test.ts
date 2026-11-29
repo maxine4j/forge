@@ -4,8 +4,118 @@ import { join } from "node:path";
 import { mkdtemp, rm } from "@forge/backend-infrastructure/file";
 import { expect, test } from "vitest";
 
+import { UsageRecovery } from "../codex/usage-rollouts.ts";
 import { SqliteDatabase } from "../database/sqlite-database.ts";
 import { CostStore } from "./cost-store.ts";
+
+test("recovers omitted durations and request tiers and fills only missing prices on restart", async () => {
+	const db = new SqliteDatabase(":memory:");
+	await db.initialize();
+	try {
+		const store = new CostStore(db);
+		const at = "2026-11-28T00:00:00.000Z";
+		await store.initialize(at);
+		const turn = {
+			projectId: "repo",
+			threadId: "thread",
+			turnId: "turn",
+			phase: "planning" as const,
+			ticketId: "TASK-1",
+			startedAt: at,
+			model: "gpt-6.2-sol",
+			billing: { localCurrency: "AUD", monthlyPlanLocal: 30, usdToLocal: 1.5 },
+			input: 500_000,
+			cached: 0,
+			output: 400,
+		};
+		await store.save(turn);
+		await store.save({ ...turn, input: undefined, cached: undefined, output: undefined, durationMs: 1000 });
+		expect((await store.read()).turns[0]).toMatchObject({ input: 500_000, durationMs: 1000 });
+		await store.save({ ...turn, threadId: "ollama", providerKind: "ollama", providerId: "local", model: "qwen" });
+		await store.save({ ...turn, turnId: "unknown", pricingUnavailable: true });
+		await store.save({ ...turn, turnId: "aggregate" });
+		await store.saveDispatch({
+			...turn,
+			threadId: "pending",
+			input: undefined,
+			cached: undefined,
+			output: undefined,
+		});
+		const startAt = "2026-11-28T00:00:00.010Z";
+		const endAt = "2026-11-28T00:00:01.010Z";
+		const usage = (input: number, output: number) => ({
+			input_tokens: input,
+			cached_input_tokens: 0,
+			output_tokens: output,
+		});
+		const lines = (id: string) => [
+			JSON.stringify({ type: "event_msg", timestamp: startAt, payload: { type: "task_started", turn_id: id } }),
+			JSON.stringify({ type: "turn_context", payload: { turn_id: id, model: "gpt-6.2-sol" } }),
+			...[
+				[300_000, 300_000, 300, 300],
+				[500_000, 200_000, 400, 100],
+			].map(([total, last, output, delta]) =>
+				JSON.stringify({
+					type: "event_msg",
+					timestamp: startAt,
+					payload: {
+						type: "token_count",
+						info: { total_token_usage: usage(total!, output!), last_token_usage: usage(last!, delta!) },
+					},
+				}),
+			),
+			JSON.stringify({
+				type: "event_msg",
+				timestamp: endAt,
+				payload: { type: "task_complete", turn_id: id, duration_ms: 1000 },
+			}),
+		];
+		const recovery = new UsageRecovery(
+			{
+				list: async () => [
+					{ threadId: "thread", path: "turn" },
+					{ threadId: "pending", path: "found" },
+				],
+				lines: async function* (id) {
+					yield* lines(id);
+				},
+			},
+			store,
+		);
+		const prices = new Map([["local", "gpt-6.1-terra"]]);
+		await recovery.recover();
+		await store.backfillPrices(prices);
+		const before = await store.read();
+		expect(before.turns.find(({ turnId }) => turnId === "turn")).toMatchObject({
+			durationMs: 1000,
+			completedAt: endAt,
+			outcome: "completed",
+			longContext: { input: 300_000, output: 300 },
+			apiUsd: 1.6055,
+			billing: { usdToLocal: 1.5, ratesBackfilled: true },
+		});
+		expect(before.turns.find(({ threadId }) => threadId === "ollama")?.billing.benchmark).toMatchObject({
+			model: "gpt-6.1-terra",
+			backfilled: true,
+		});
+		expect(before.turns.find(({ turnId }) => turnId === "aggregate")).toMatchObject({
+			apiUsd: 1.004,
+			requestPricingIncomplete: true,
+		});
+		expect(before.turns.find(({ turnId }) => turnId === "unknown")?.apiUsd).toBeUndefined();
+		expect(before.turns.find(({ threadId }) => threadId === "pending")).toMatchObject({
+			turnId: "found",
+			durationMs: 1000,
+			apiUsd: 1.6055,
+		});
+		expect(await store.readDispatches()).toEqual([]);
+		await recovery.recover();
+		await store.backfillPrices(prices);
+		expect(await store.read()).toEqual(before);
+	} finally {
+		await db.close();
+	}
+});
 
 test("persists one usage snapshot per turn across restarts and reads all projects and isolates tickets", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "forge-cost-"));

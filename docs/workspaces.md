@@ -165,7 +165,8 @@ worktree metadata and branch identity before use. Interrupted creation may
 complete; failed state needs explicit retry. Recovery never resets branches,
 overwrites files, adopts unrelated paths, or deletes partial work. Manual
 archives retain SQLite metadata, worktree, branch and files. File/Git operations
-reject archived workspaces. [Done ticket cleanup](tickets.md#agentic-ticket-board) removes
+reject archived workspaces. [Config disk cleanup](foundation.md#disk-usage) can
+discard an eligible checkout while preserving its Git branch. [Done ticket cleanup](tickets.md#agentic-ticket-board) removes
 the clean worktree and exact merged local branch, then archives its metadata.
 The initial limit is 1000 retained workspaces across projects.
 

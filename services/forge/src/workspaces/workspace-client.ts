@@ -48,6 +48,7 @@ export class WorkspaceClient implements IWorkspaceClient {
 		private readonly git: IGitTransport,
 		private readonly repositories: IRepositoryClient,
 		private readonly releaseWorktree?: (path: string) => Promise<void>,
+		private readonly withWorktreeReleased?: (path: string, operation: () => Promise<void>) => Promise<void>,
 	) {}
 	async prepare(record: WorkspaceRecord): Promise<string> {
 		return this.boundary(async () => {
@@ -222,6 +223,19 @@ export class WorkspaceClient implements IWorkspaceClient {
 	}
 	async removeAbandoned(record: WorkspaceRecord): Promise<void> {
 		return this.removeOwned(record);
+	}
+	/** Explicit storage cleanup discards the checkout while preserving its branch and recovery markers. */
+	async purgeCheckout(record: WorkspaceRecord): Promise<void> {
+		await this.boundary(async () => {
+			await this.verify(record, true);
+			const path = await this.files.realpath(this.path(record));
+			const remove = async () => {
+				await this.verify(record, true);
+				await this.git.run(["-C", this.repository(record), "worktree", "remove", "--force", "--force", path]);
+			};
+			if (this.withWorktreeReleased) await this.withWorktreeReleased(path, remove);
+			else await remove();
+		});
 	}
 	private async removeOwned(record: WorkspaceRecord, candidate?: string, preserveLocalFiles = false): Promise<void> {
 		await this.boundary(async () => {

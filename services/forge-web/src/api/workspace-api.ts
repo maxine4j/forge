@@ -47,6 +47,8 @@ export class WorkspaceApi implements IWorkspaceApi {
 				"pipeline-not-found": "Pipeline run no longer exists. Refresh recent runs.",
 				"pipeline-unavailable": "Pipelines are unavailable. Retry after Forge restarts.",
 				"docker-busy": "Docker cleanup is already running. Refresh to follow its progress.",
+				"disk-usage-busy": "Disk cleanup is already running.",
+				"disk-usage-unavailable": "Forge could not access disk usage or cleanup state.",
 				"docker-unavailable": "Docker is unavailable. Refresh and retry.",
 				"unsupported-settings":
 					"The selected model or thinking level is unavailable, or the provider does not support the permission mode. Use Default for the model or thinking level, or choose an available permission mode. Your draft is preserved.",
