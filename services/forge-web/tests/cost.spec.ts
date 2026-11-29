@@ -5,6 +5,7 @@ import { chooseDropdown } from "./dropdown-helpers.ts";
 
 const projectId = "123e4567-e89b-42d3-a456-426614174000";
 const since = "2026-11-03T00:00:00.000Z";
+const quotaObservedAt = "2026-11-04T00:00:00.000Z";
 const tokens = costFixture(
 	{ input: 1_200_000, cached: 299_800, output: 24_680, turns: 2 },
 	0.0625,
@@ -72,7 +73,7 @@ const cost = {
 			bucketId,
 			bucket: bucketId,
 			remainingPercent: 40,
-			lastObservedAt: since,
+			lastObservedAt: quotaObservedAt,
 			resetsAt: "2026-11-10T00:00:00.000Z",
 			fresh: true,
 			additionalTickets: 8 as number | undefined,
@@ -83,7 +84,7 @@ const cost = {
 				{
 					bucketId,
 					bucket: bucketId,
-					observedAt: "2026-11-03T00:05:00.000Z",
+					observedAt: quotaObservedAt,
 					minutes: 10080,
 					usedPercent: 60,
 					resetsAt: "2026-11-10T00:00:00.000Z",
@@ -256,7 +257,7 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await chooseDropdown(period, "-7d");
 	const codexChart = page.getByRole("application", { name: "codex weekly remaining allowance from 100% to 0%" });
 	await expect(codexChart).toBeVisible();
-	await codexChart.press("ArrowRight");
+	await codexChart.locator(".recharts-line-dots .recharts-dot").last().hover();
 	await expect(page.getByText("Remaining allowance : 40%")).toBeVisible();
 	await expect(page.getByText(/Estimated additional tickets:.*≈ 8/)).toBeVisible();
 	await chooseDropdown(page.getByRole("combobox", { name: "Weekly bucket", exact: true }), "other");

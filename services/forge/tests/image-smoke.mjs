@@ -278,11 +278,12 @@ try {
 	const createdEpic = request("/api/epics", {
 		method: "POST",
 		headers,
-		body: JSON.stringify({ title: "Persistent epic" }),
+		body: JSON.stringify({ title: "Persistent epic", projectId: project.id }),
 	});
 	assert.equal(createdEpic.status, 201);
 	const epic = JSON.parse(createdEpic.body);
 	assert.equal(epic.id, "EPIC-1");
+	assert.equal(epic.projectId, project.id);
 	assert.equal(epic.complete, false);
 	const createdTicket = request("/api/tickets", {
 		method: "POST",
@@ -300,6 +301,7 @@ try {
 	assert.equal(request(`/api/task-agents/${agent.id}`, { method: "DELETE", headers }).status, 204);
 	const ticket = JSON.parse(createdTicket.body);
 	assert.equal(ticket.id, "TASK-1");
+	assert.equal(ticket.projectId, project.id);
 	assert.equal(ticket.status, "backlog");
 	assert.equal(ticket.epicId, epic.id);
 	assert.equal(JSON.parse(request(`/api/epics/${epic.id}`, { headers }).body).children[0].id, ticket.id);
@@ -443,13 +445,17 @@ try {
 	assert.equal(JSON.parse(request("/api/projects", { headers }).body)[0].id, project.id);
 	assert.deepEqual(JSON.parse(request("/api/task-agents", { headers }).body), [{ ...agent, retired: true }]);
 	assert.deepEqual(JSON.parse(request("/api/model-providers", { headers }).body), []);
-	assert.equal(JSON.parse(request(`/api/tickets/${ticket.id}`, { headers }).body).status, "backlog");
-	assert.equal(JSON.parse(request(`/api/tickets/${ticket.id}`, { headers }).body).epicId, epic.id);
-	assert.deepEqual(JSON.parse(request(`/api/tickets/${ticket.id}`, { headers }).body).executionSettings, {
+	const persistedTicket = JSON.parse(request(`/api/tickets/${ticket.id}`, { headers }).body);
+	assert.equal(persistedTicket.status, "backlog");
+	assert.equal(persistedTicket.epicId, epic.id);
+	assert.equal(persistedTicket.projectId, project.id);
+	assert.deepEqual(persistedTicket.executionSettings, {
 		plannerAgentId: agent.id,
 		implementerAgentId: agent.id,
 	});
-	assert.equal(JSON.parse(request(`/api/epics/${epic.id}`, { headers }).body).total, 1);
+	const persistedEpic = JSON.parse(request(`/api/epics/${epic.id}`, { headers }).body);
+	assert.equal(persistedEpic.total, 1);
+	assert.equal(persistedEpic.projectId, project.id);
 	const persistedPr = request(`/api/pull-requests/${pr.id}`, { headers });
 	assert.equal(persistedPr.status, 200);
 	assert.equal(JSON.parse(persistedPr.body).approval, "approved");
