@@ -2968,6 +2968,7 @@ small {
 	min-width: 0;
 }
 .repository-sync-actions .primary {
+	display: inline-block;
 	width: auto;
 	margin-top: 0;
 }
