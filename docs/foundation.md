@@ -44,10 +44,13 @@ owner-authorized `GET/POST /api/tickets` and ticket-ID routes instead. See the
 The global header and browser favicon share the Forge hammer mark.
 Forge can be installed from iPhone Safari or Android Chrome through browser controls.
 Its owner-authorized manifest uses credentialed fetching, launches `/tasks` in a
-standalone window, and provides anvil icons including a maskable icon and Apple
-touch icon. Installation requires authenticated HTTPS ingress and network access;
-an installed app may need a separate ingress login. No offline cache or service
-worker is provided. See [installation and device verification](development.md#phone-installation).
+standalone window, and provides hammer icons matching the favicon, including an
+Android maskable icon and an Apple touch icon. The app opts into edge-to-edge
+layout with `viewport-fit=cover` and uses the safe-area insets reported by the
+browser to keep controls clear of system bars and cutouts. Installation requires
+authenticated HTTPS ingress and network access. An installed app may need a
+separate ingress login. No offline cache or service worker is provided. See
+[installation and device verification](development.md#phone-installation).
 Config's Cost tracking section uses the owner-only settings API to persist local
 currency and monthly plan price (AUD and A$30 by default). Validate a supported
 currency and a finite, nonnegative amount. Changes affect future turns. Cost APIs are owner-only and

@@ -21,7 +21,9 @@ See the [installation contract](foundation.md#navigation).
 Physical device acceptance remains pending until tested on both devices. Record
 device, OS and browser versions, then confirm the Forge name and icon, standalone
 launch and authentication if prompted. Verify Tasks opens, navigation and reload
-work, and ordinary browser access still works. Chromium automation does not prove
+work, and ordinary browser access still works. In the installed Android app,
+check the header and ticket composer against the status bar and gesture area,
+including opening and closing the keyboard. Chromium automation does not prove
 device installation or ingress authentication. Forge requires network access.
 
 ### TypeScript MCP verification

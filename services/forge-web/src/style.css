@@ -1404,10 +1404,17 @@
 	margin-top: 20px;
 }
 .ticket-dialog {
+	--dialog-top: max(var(--forge-viewport-top, 0px), env(safe-area-inset-top));
+	--dialog-bottom: max(
+		calc(100dvh - var(--forge-viewport-top, 0px) - var(--forge-viewport-height, 100dvh)),
+		env(safe-area-inset-bottom)
+	);
+	--dialog-max-width: calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right) - 24px);
+	--dialog-max-height: calc(100dvh - var(--dialog-top) - var(--dialog-bottom) - 32px);
 	width: min(600px, calc(100vw - 24px));
-	max-height: calc(var(--forge-viewport-height, 100dvh) - 32px);
-	top: var(--forge-viewport-top, 0px);
-	bottom: calc(100dvh - var(--forge-viewport-top, 0px) - var(--forge-viewport-height, 100dvh));
+	max-width: var(--dialog-max-width);
+	max-height: var(--dialog-max-height);
+	inset: var(--dialog-top) env(safe-area-inset-right) var(--dialog-bottom) env(safe-area-inset-left);
 	margin: auto;
 	padding: 24px;
 	color: #e6edf3;
@@ -1470,12 +1477,10 @@
 	gap: 8px;
 }
 .ticket-dialog.ticket-centred {
-	top: var(--forge-viewport-top, 0px);
-	bottom: calc(100dvh - var(--forge-viewport-top, 0px) - var(--forge-viewport-height, 100dvh));
-	left: 0;
-	right: 0;
+	inset: var(--dialog-top) env(safe-area-inset-right) var(--dialog-bottom) env(safe-area-inset-left);
 	margin: auto;
-	max-height: calc(var(--forge-viewport-height, 100dvh) - 32px);
+	max-width: var(--dialog-max-width);
+	max-height: var(--dialog-max-height);
 	border-radius: 10px;
 }
 @media (min-width: 1024px) {
@@ -2149,6 +2154,13 @@ button.ticket-description-text:hover {
 }
 body {
 	margin: 0;
+}
+.shell {
+	padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+	padding-bottom: env(safe-area-inset-bottom);
+}
+.shell > header {
+	padding-top: calc(12px + env(safe-area-inset-top));
 }
 body:has(.shell-constrained) {
 	overflow: hidden;

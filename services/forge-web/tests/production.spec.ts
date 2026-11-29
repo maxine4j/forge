@@ -139,6 +139,10 @@ test("integrated production bundle styles editor/terminal on desktop/mobile and 
 		);
 		expect(response?.headers()["cache-control"]).toBe("no-store");
 		expect(response?.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
+		await expect(page.locator('meta[name="viewport"]')).toHaveAttribute(
+			"content",
+			"width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content",
+		);
 		const icon = await page.locator('link[rel="icon"]').getAttribute("href");
 		const favicon = await page.request.get(new URL(icon!, page.url()).href, {
 			headers: { "x-webauth-user": "owner" },
@@ -160,7 +164,7 @@ test("integrated production bundle styles editor/terminal on desktop/mobile and 
 			start_url: "/tasks",
 			scope: "/",
 			display: "standalone",
-			theme_color: "#102823",
+			theme_color: "#010409",
 			background_color: "#0d1117",
 			icons: [
 				{ src: "/assets/icon-192.png", sizes: "192x192", type: "image/png" },
@@ -275,6 +279,13 @@ test("integrated production bundle styles editor/terminal on desktop/mobile and 
 			.locator(".cm-content span")
 			.evaluateAll((spans) => spans.map((span) => getComputedStyle(span).color));
 		expect(new Set(colors).size).toBeGreaterThan(1);
+
+		const mobile = await page.context().newCDPSession(page);
+		await mobile.send("Emulation.setSafeAreaInsetsOverride", { insets: { top: 30, bottom: 24 } });
+		await page.getByRole("link", { name: "Tasks", exact: true }).click();
+		expect((await page.getByRole("link", { name: "Forge home" }).boundingBox())!.y).toBeGreaterThanOrEqual(30);
+		const tasks = (await page.getByRole("main").boundingBox())!;
+		expect(tasks.y + tasks.height).toBeLessThanOrEqual(844 - 24);
 	} finally {
 		server.closeAllConnections();
 		await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
