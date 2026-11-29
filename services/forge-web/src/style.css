@@ -2233,6 +2233,40 @@ header {
 	text-decoration: none;
 	flex-shrink: 0;
 }
+.project-switcher {
+	max-width: 240px;
+}
+.project-switcher + .dropdown-surface {
+	width: min(360px, calc(100vw - 20px));
+	max-height: min(480px, 70dvh);
+}
+.project-switcher-content {
+	display: grid;
+	gap: 10px;
+	padding: 10px;
+}
+.project-switcher-content input {
+	width: 100%;
+}
+.project-switcher-list {
+	display: grid;
+}
+.project-switcher-list a {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 10px;
+	border-radius: 4px;
+	color: #e6edf3;
+	text-decoration: none;
+}
+.project-switcher-list a:hover,
+.project-switcher-list a:focus-visible {
+	background: #30363d;
+}
+.project-switcher-list a span {
+	margin-left: auto;
+}
 .global-nav {
 	display: flex;
 	gap: 8px;

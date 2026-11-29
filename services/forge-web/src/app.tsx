@@ -8,6 +8,7 @@ import { AgentOptionsRevision } from "./agents/execution-settings.tsx";
 import type { IApiClient } from "./api/api-client.ts";
 import { ResourcePoller } from "./api/resource-poller.ts";
 import type { IWorkspaceApi } from "./api/workspace-api.ts";
+import { DropdownSurface } from "./dropdown.tsx";
 import {
 	NavigationProvider,
 	useDialogDismissal,
@@ -209,6 +210,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 		config || route.page === "agents" || route.page === "notifications" || route.page === "legacy-backlog";
 	const [retained, setRetained] = useState<Project>();
 	const [projects, setProjects] = useState<Project[]>();
+	const [projectSearch, setProjectSearch] = useState("");
 	const projectRoutes = useMemo(() => indexProjectRoutes(projects ?? []), [projects]);
 	const projectRoute = route.page === "project" ? projectRoutes.get(route.projectKey) : undefined;
 	const redirect =
@@ -356,6 +358,60 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 					<img src='/assets/anvil.svg' alt='' width={32} height={32} />
 					forge
 				</Link>
+				{route.page === "project" && selected && (
+					<DropdownSurface
+						label='Switch project'
+						className='project-switcher'
+						trigger={selected.name}
+						onOpen={() => setProjectSearch("")}
+					>
+						{(close, open) => (
+							<div
+								className='project-switcher-content'
+								onKeyDown={(event) => {
+									if (event.key !== "Escape") event.stopPropagation();
+								}}
+							>
+								<strong>Switch project</strong>
+								{open && (
+									<input
+										autoFocus
+										type='search'
+										aria-label='Search projects'
+										placeholder='Search projects'
+										value={projectSearch}
+										onChange={(event) => setProjectSearch(event.target.value)}
+									/>
+								)}
+								<div className='project-switcher-list'>
+									{projects
+										?.filter(
+											(project) =>
+												project.status === "ready"
+												&& project.name
+													.toLowerCase()
+													.includes(projectSearch.trim().toLowerCase()),
+										)
+										.map((project) => (
+											<Link
+												key={project.id}
+												to={projectPath(
+													projectRoutes.get(project.id)?.slug ?? project.id,
+													"code",
+												)}
+												aria-current={project.id === selected.id ? "page" : undefined}
+												onClick={() => close()}
+											>
+												<InterfaceIcon name='repos' />
+												{project.name}
+												{project.id === selected.id && <span aria-hidden='true'>✓</span>}
+											</Link>
+										))}
+								</div>
+							</div>
+						)}
+					</DropdownSurface>
+				)}
 				<nav className='global-nav' aria-label='Forge'>
 					<Link
 						to='/projects'

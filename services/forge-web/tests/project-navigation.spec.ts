@@ -15,6 +15,12 @@ test("repository slugs are shareable and legacy paths preserve the section, quer
 	await page.goto(`/repos/${projectId}/code?branch=main#reading`);
 	await expect(page).toHaveURL("/projects/homelab-dashboard/code?branch=main#reading");
 	await expect(page.getByRole("tab", { name: "Code", exact: true })).toHaveAttribute("aria-selected", "true");
+	await page.getByRole("button", { name: "Switch project" }).click();
+	await page.getByRole("searchbox", { name: "Search projects" }).fill("forge");
+	await expect(page.getByRole("link", { name: "Forge", exact: true })).toBeVisible();
+	await expect(page.getByRole("link", { name: "Homelab dashboard", exact: true })).toHaveCount(0);
+	await page.getByRole("link", { name: "Forge", exact: true }).click();
+	await expect(page).toHaveURL("/projects/forge/code");
 	await page.goto(`/projects/${projectId}/pipelines?branch=main#runs`);
 	await expect(page).toHaveURL("/projects/homelab-dashboard/pipelines?branch=main#runs");
 	await page.goto("/projects/homelab-dashboard");
