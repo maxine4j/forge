@@ -444,7 +444,7 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	});
 	expect([...new Set(modelReads)]).toEqual([`/api/model-providers/${openai}/model-options`]);
 
-	await page.getByRole("link", { name: "Projects", exact: true }).click();
+	await page.getByRole("link", { name: "Forge home", exact: true }).click();
 	await page.getByRole("link", { name: "Open Forge", exact: true }).click();
 	await page.getByRole("tab", { name: "Board", exact: true }).click();
 	await expect(page.locator(".provider-metrics-grid")).toHaveCount(0);

@@ -14,22 +14,40 @@ test("repository slugs are shareable and legacy paths preserve the section, quer
 	);
 	await page.goto(`/repos/${projectId}/code?branch=main#reading`);
 	await expect(page).toHaveURL("/projects/homelab-dashboard/code?branch=main#reading");
+	const nav = page.getByRole("navigation", { name: "Forge" });
+	await expect(nav.getByRole("link", { name: "Homelab dashboard", exact: true })).toHaveAttribute(
+		"href",
+		"/projects/homelab-dashboard/code",
+	);
 	await expect(page.getByRole("tab", { name: "Code", exact: true })).toHaveAttribute("aria-selected", "true");
 	await page.getByRole("button", { name: "Switch project" }).click();
 	await page.getByRole("searchbox", { name: "Search projects" }).fill("forge");
 	await expect(page.getByRole("link", { name: "Forge", exact: true })).toBeVisible();
-	await expect(page.getByRole("link", { name: "Homelab dashboard", exact: true })).toHaveCount(0);
+	await expect(
+		page
+			.getByRole("group", { name: "Switch project" })
+			.getByRole("link", { name: "Homelab dashboard", exact: true }),
+	).toHaveCount(0);
 	await page.getByRole("link", { name: "Forge", exact: true }).click();
 	await expect(page).toHaveURL("/projects/forge/code");
 	await page.goto(`/projects/${projectId}/pipelines?branch=main#runs`);
 	await expect(page).toHaveURL("/projects/homelab-dashboard/pipelines?branch=main#runs");
 	await page.goto("/projects/homelab-dashboard");
 	await expect(page).toHaveURL("/projects/homelab-dashboard/code");
-	await page.getByRole("link", { name: "Projects", exact: true }).click();
+	await page.getByRole("button", { name: "Switch project" }).click();
+	await page.getByRole("link", { name: "View all projects" }).click();
 	await expect(page.getByRole("link", { name: "Open Homelab dashboard" })).toHaveAttribute(
 		"href",
 		"/projects/homelab-dashboard/code",
 	);
+});
+
+test("project navigation falls back to the list when there are no projects", async ({ page }) => {
+	await page.route("**/api/projects", (route) => route.fulfill({ json: [] }));
+	await page.goto("/projects");
+	const nav = page.getByRole("navigation", { name: "Forge" });
+	await expect(nav.getByRole("link", { name: "Projects", exact: true })).toHaveAttribute("href", "/projects");
+	await expect(nav.getByRole("button", { name: "Switch project" })).toHaveCount(0);
 });
 
 test("dark project tabs hide infrastructure and keep model account setup in Agents", async ({ page }) => {
@@ -181,7 +199,8 @@ test("dark project tabs hide infrastructure and keep model account setup in Agen
 	await page.goBack();
 	await page.getByRole("tab", { name: "Code", exact: true }).click();
 	await expect(page.getByRole("button", { name: "readme.md", exact: true })).toBeVisible();
-	await page.getByRole("link", { name: "Projects", exact: true }).click();
+	await page.getByRole("button", { name: "Switch project" }).click();
+	await page.getByRole("link", { name: "View all projects" }).click();
 	await page.getByRole("link", { name: "Open Forge" }).click();
 	await expect(page.getByRole("button", { name: "readme.md", exact: true })).toBeVisible();
 	expect(preparations).toBe(1);

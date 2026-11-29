@@ -137,7 +137,7 @@ test("terminal automatically creates, fits, reconnects, replaces lost shells and
 		expect(disconnected).toBe(beforeLeaving);
 		expect(attaches).toBe(retainedAttachments);
 	}
-	await page.getByRole("link", { name: "Projects", exact: true }).click();
+	await page.getByRole("link", { name: "Forge home", exact: true }).click();
 	await expect.poll(() => disconnected).toBeGreaterThan(beforeLeaving);
 	const detached = attaches;
 	await page.waitForTimeout(1500);

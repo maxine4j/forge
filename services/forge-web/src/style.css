@@ -785,31 +785,8 @@
 	border-bottom: 0;
 	padding-bottom: 0;
 }
-.tasks-toolbar-backlog .task-board-actions {
-	margin-block-end: 0;
-}
-.backlog-count {
-	flex-basis: 100%;
-	align-self: center;
-	min-width: 0;
-	margin: 0;
-}
 .task-create-plus {
 	display: none;
-}
-@container tasks (width < 42.5rem) {
-	.tasks-toolbar-backlog {
-		reading-flow: flex-visual;
-	}
-}
-@container tasks (width < 28rem) {
-	.tasks-toolbar-backlog {
-		column-gap: 8px;
-	}
-	.backlog-count {
-		flex-basis: 100%;
-		margin-bottom: 8px;
-	}
 }
 @container tasks (width < 42rem) {
 	.tasks-toolbar-board {
@@ -2205,8 +2182,12 @@ header {
 	text-decoration: none;
 	flex-shrink: 0;
 }
-.project-switcher {
-	max-width: 240px;
+.global-nav .project-switcher {
+	border: 0;
+	background: transparent;
+	padding: 10px 10px 10px 7px;
+	margin-right: 4px;
+	color: inherit;
 }
 .project-switcher + .dropdown-surface {
 	width: min(360px, calc(100vw - 20px));
@@ -2239,13 +2220,38 @@ header {
 .project-switcher-list a span {
 	margin-left: auto;
 }
+.project-switcher-all {
+	border-top: 1px solid #30363d;
+	padding: 10px;
+}
+.project-navigation {
+	display: flex;
+	align-items: center;
+	min-width: 0;
+	border-radius: 6px;
+	color: #8b949e;
+}
+.project-navigation.active {
+	color: #f0f6fc;
+	background: #21262d;
+}
+.project-navigation > a {
+	max-width: 200px;
+	min-width: 0;
+}
+.project-navigation-name {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
 .global-nav {
 	display: flex;
 	gap: 8px;
-	flex-shrink: 0;
+	min-width: 0;
 	margin-inline-start: auto;
 }
-.global-nav a {
+.global-nav > a,
+.global-nav .project-navigation > a {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
@@ -2255,22 +2261,35 @@ header {
 	text-decoration: none;
 	font-size: 14px;
 }
-.global-nav a[aria-current] {
+.global-nav > a[aria-current] {
 	color: #f0f6fc;
 	background: #21262d;
 }
-@media (max-width: 520px) {
+@media (max-width: 600px) {
+	.brand-name {
+		display: none;
+	}
 	header:has(.global-nav) {
-		flex-wrap: wrap;
 		gap: 8px;
 		padding-inline: 16px;
 	}
 	.global-nav {
 		gap: 4px;
 	}
-	.global-nav a {
+	.global-nav > a,
+	.global-nav .project-navigation > a {
 		gap: 4px;
 		padding-inline: 6px;
+	}
+}
+@media (max-width: 440px) {
+	.agents-label {
+		display: none;
+	}
+}
+@media (max-width: 320px) {
+	header:has(.global-nav) .brand {
+		display: none;
 	}
 }
 main {
@@ -2951,6 +2970,10 @@ small {
 }
 .workbench {
 	min-width: 0;
+}
+.repository-sync-actions .primary {
+	width: auto;
+	margin-top: 0;
 }
 .feature-empty {
 	margin: 32px 0;
@@ -4272,9 +4295,28 @@ summary {
 	text-align: left;
 }
 /* Pending Tasks attention uses identity changes, independently of selection. */
+.global-nav .global-notifications {
+	position: relative;
+}
 .global-nav .global-notifications.has-notifications {
 	color: #ef9a42;
 	background: #ef9a4218;
+}
+.notification-badge {
+	position: absolute;
+	top: 0;
+	right: 0;
+	display: inline-grid;
+	place-items: center;
+	min-width: 18px;
+	height: 18px;
+	padding: 0 4px;
+	border-radius: 999px;
+	background: #ef9a42;
+	color: #0d1117;
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 1;
 }
 .global-nav .global-notifications.has-notifications[aria-current] {
 	box-shadow: inset 0 -2px currentColor;

@@ -153,7 +153,11 @@ const NotificationLink = ({ selected }: { selected: boolean }) => {
 			onAnimationEnd={() => setPulse(0)}
 		>
 			<InterfaceIcon name='notifications' />
-			{notifications.length > 0 && <span aria-hidden='true'>{notifications.length}</span>}
+			{notifications.length > 0 && (
+				<span className='notification-badge' aria-hidden='true'>
+					{notifications.length}
+				</span>
+			)}
 		</Link>
 	);
 };
@@ -218,6 +222,9 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 			? projectPath(projectRoute.slug, route.section) + location.search + location.hash
 			: legacyRedirect;
 	const selected = global ? retained : projectRoute?.project.status === "ready" ? projectRoute.project : undefined;
+	const navigationProject =
+		projects?.find((project) => project.id === selected?.id && project.status === "ready")
+		?? projects?.find((project) => project.status === "ready");
 	if (!global && retained !== selected) setRetained(selected);
 	const [dirty, setDirty] = useState(false);
 	const dirtyChange = useCallback((value: boolean) => setDirty(value), []);
@@ -356,79 +363,105 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 			<header>
 				<Link className='brand' to='/projects' aria-label='Forge home'>
 					<img src='/assets/anvil.svg' alt='' width={32} height={32} />
-					forge
+					<span className='brand-name'>forge</span>
 				</Link>
-				{route.page === "project" && selected && (
-					<DropdownSurface
-						label='Switch project'
-						className='project-switcher'
-						trigger={selected.name}
-						onOpen={() => setProjectSearch("")}
-					>
-						{(close, open) => (
-							<div
-								className='project-switcher-content'
-								onKeyDown={(event) => {
-									if (event.key !== "Escape") event.stopPropagation();
-								}}
-							>
-								<strong>Switch project</strong>
-								{open && (
-									<input
-										autoFocus
-										type='search'
-										aria-label='Search projects'
-										placeholder='Search projects'
-										value={projectSearch}
-										onChange={(event) => setProjectSearch(event.target.value)}
-									/>
-								)}
-								<div className='project-switcher-list'>
-									{projects
-										?.filter(
-											(project) =>
-												project.status === "ready"
-												&& project.name
-													.toLowerCase()
-													.includes(projectSearch.trim().toLowerCase()),
-										)
-										.map((project) => (
-											<Link
-												key={project.id}
-												to={projectPath(
-													projectRoutes.get(project.id)?.slug ?? project.id,
-													"code",
-												)}
-												aria-current={project.id === selected.id ? "page" : undefined}
-												onClick={() => close()}
-											>
-												<InterfaceIcon name='repos' />
-												{project.name}
-												{project.id === selected.id && <span aria-hidden='true'>✓</span>}
-											</Link>
-										))}
-								</div>
-							</div>
-						)}
-					</DropdownSurface>
-				)}
 				<nav className='global-nav' aria-label='Forge'>
-					<Link
-						to='/projects'
-						aria-current={route.page === "projects" || route.page === "project" ? "page" : undefined}
+					<div
+						className={`project-navigation${route.page === "projects" || route.page === "project" ? " active" : ""}`}
 					>
-						<InterfaceIcon name='repos' />
-						Projects
-					</Link>
-					<Link to='/agents' aria-current={route.page === "agents" ? "page" : undefined}>
+						<Link
+							to={
+								navigationProject
+									? projectPath(
+											projectRoutes.get(navigationProject.id)?.slug ?? navigationProject.id,
+											"code",
+										)
+									: "/projects"
+							}
+							aria-current={
+								route.page === "project" || (route.page === "projects" && !navigationProject)
+									? "page"
+									: undefined
+							}
+						>
+							<InterfaceIcon name='repos' />
+							<span className='project-navigation-name'>{navigationProject?.name ?? "Projects"}</span>
+						</Link>
+						{navigationProject && (
+							<DropdownSurface
+								label='Switch project'
+								className='project-switcher'
+								trigger={null}
+								onOpen={() => setProjectSearch("")}
+							>
+								{(close, open) => (
+									<div
+										className='project-switcher-content'
+										onKeyDown={(event) => {
+											if (event.key !== "Escape") event.stopPropagation();
+										}}
+									>
+										<strong>Switch project</strong>
+										{open && (
+											<input
+												autoFocus
+												type='search'
+												aria-label='Search projects'
+												placeholder='Search projects'
+												value={projectSearch}
+												onChange={(event) => setProjectSearch(event.target.value)}
+											/>
+										)}
+										<div className='project-switcher-list'>
+											{projects
+												?.filter(
+													(project) =>
+														project.status === "ready"
+														&& project.name
+															.toLowerCase()
+															.includes(projectSearch.trim().toLowerCase()),
+												)
+												.map((project) => (
+													<Link
+														key={project.id}
+														to={projectPath(
+															projectRoutes.get(project.id)?.slug ?? project.id,
+															"code",
+														)}
+														aria-current={
+															project.id === navigationProject.id ? "page" : undefined
+														}
+														onClick={() => close()}
+													>
+														<InterfaceIcon name='repos' />
+														{project.name}
+														{project.id === navigationProject.id && (
+															<span aria-hidden='true'>✓</span>
+														)}
+													</Link>
+												))}
+										</div>
+										<Link className='project-switcher-all' to='/projects' onClick={() => close()}>
+											View all projects
+										</Link>
+									</div>
+								)}
+							</DropdownSurface>
+						)}
+					</div>
+					<Link
+						to='/agents'
+						aria-current={route.page === "agents" ? "page" : undefined}
+						aria-label='Agents'
+						title='Agents'
+					>
 						<InterfaceIcon name='agents' />
-						Agents
-					</Link>
-					<Link to='/config' aria-current={config ? "page" : undefined}>
-						<InterfaceIcon name='settings' />
-						Config
+						<span className='agents-label'>Agents</span>
 					</Link>
 					<NotificationLink selected={route.page === "notifications"} />
+					<Link to='/config' aria-current={config ? "page" : undefined} aria-label='Config' title='Config'>
+						<InterfaceIcon name='settings' />
+					</Link>
 				</nav>
 			</header>
 			<main className={docked ? "ticket-docked-layout" : undefined}>

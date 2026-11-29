@@ -221,7 +221,7 @@ for (const device of ["phone", "tablet"] as const) {
 			});
 		} else await page.setViewportSize({ width, height: 900 });
 		await expect(toolbar).toHaveCount(0);
-		await page.getByRole("link", { name: "Projects", exact: true }).click();
+		await page.getByRole("link", { name: "Forge home", exact: true }).click();
 		await page.evaluate(() => window.dispatchEvent(new Event("resize")));
 		await expect(toolbar).toHaveCount(0);
 	});

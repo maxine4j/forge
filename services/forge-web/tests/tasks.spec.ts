@@ -1595,8 +1595,8 @@ test("backlog sorts visible tickets and polling retains an open completed or arc
 	f.tickets().push({ ...f.tickets()[0]!, id: "TASK-5", status: "backlog", archivedAt: createdAt });
 	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	const table = page.getByRole("table");
-	await expect(page.getByRole("status").filter({ hasText: "3 visible tickets" })).toBeVisible();
 	await expect(table.getByRole("button")).toHaveText([/TASK-4$/, /TASK-1$/, /TASK-2$/]);
+	await expect(page.getByText("3 visible tickets")).toHaveCount(0);
 	await expect(table.getByRole("img", { name: "Agent queued" })).toHaveCount(1);
 	await expect(table.getByRole("img", { name: "Action required" })).toHaveCount(1);
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
@@ -1660,7 +1660,7 @@ test("backlog and epic children sort shuffled sections and reorder on polling wi
 	await expect(tables.nth(0).locator(".backlog-open")).toHaveText(keys(0, [6, 5, 3, 4, 2, 10, 7, 8, 11, 12]));
 	await archived.uncheck();
 	await archived.press("Escape");
-	await expect(page.getByRole("status")).toHaveText("24 visible tickets");
+	await expect(page.getByText("24 visible tickets")).toHaveCount(0);
 	await expect(page.getByRole("button", { name: "Expand EPIC-10", exact: true })).toHaveAttribute(
 		"aria-expanded",
 		"false",
@@ -1692,8 +1692,8 @@ for (const width of [1280, 375]) {
 			{ ...f.tickets()[0]!, id: "TASK-7", status: "in-progress", epicId: "EPIC-1", archivedAt: createdAt },
 		);
 		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
-		const count = page.getByRole("status");
-		await expect(count).toHaveText("2 visible tickets");
+		const count = page.locator(".backlog-open");
+		await expect(count).toHaveCount(2);
 		const trigger = page.getByRole("button", { name: "Filters", exact: true });
 		await trigger.focus();
 		await trigger.press("ArrowDown");
@@ -1703,17 +1703,17 @@ for (const width of [1280, 375]) {
 		await expect(done).not.toBeChecked();
 		await expect(archived).not.toBeChecked();
 		await done.press("Space");
-		await expect(count).toHaveText("3 visible tickets");
+		await expect(count).toHaveCount(3);
 		await done.press("End");
 		await expect(archived).toBeFocused();
 		await archived.press("Space");
-		await expect(count).toHaveText("7 visible tickets");
+		await expect(count).toHaveCount(7);
 		const popup = page.getByRole("group", { name: "Filters", exact: true });
 		const bounds = await popup.boundingBox();
 		expect(bounds!.x).toBeGreaterThanOrEqual(0);
 		expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
 		await done.uncheck();
-		await expect(count).toHaveText("6 visible tickets");
+		await expect(count).toHaveCount(6);
 		const epic = page.getByRole("table", { name: "EPIC-1 · Filtered epic", exact: true });
 		await expect(epic.getByRole("button")).toHaveText([/TASK-7$/, /TASK-4$/]);
 		for (const id of ["TASK-4", "TASK-5", "TASK-6", "TASK-7"]) {
@@ -1744,19 +1744,19 @@ for (const width of [1280, 375]) {
 		await archived.press("Escape");
 		await expect(trigger).toBeFocused();
 		await trigger.click();
-		await page.getByRole("status").click();
+		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		await expect(popup).toBeHidden();
 		await page.goto(boardPath);
 		await expect(page.getByRole("button", { name: /TASK-4|TASK-5/ })).toHaveCount(0);
 		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
-		await expect(count).toHaveText("6 visible tickets");
+		await expect(count).toHaveCount(6);
 		await page.reload();
-		await expect(count).toHaveText("6 visible tickets");
+		await expect(count).toHaveCount(6);
 		await trigger.click();
 		await expect(done).not.toBeChecked();
 		await expect(archived).toBeChecked();
 		await archived.uncheck();
-		await expect(count).toHaveText("2 visible tickets");
+		await expect(count).toHaveCount(2);
 		await expect(page.locator(".ticket-status-archived")).toHaveCount(0);
 	});
 }
@@ -2243,7 +2243,7 @@ test("switching views shares tickets and the single pending list request", async
 	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	expect(f.held()).toBe(1);
 	f.releaseReads();
-	await expect(page.getByRole("status")).toHaveText("2 visible tickets");
+	await expect(page.locator(".backlog-open")).toHaveCount(2);
 });
 
 test("backlog recovers from list errors on the next successful poll", async ({ page }) => {
@@ -2255,7 +2255,7 @@ test("backlog recovers from list errors on the next successful poll", async ({ p
 	await expect(page.getByRole("alert")).toContainText("Tickets are unavailable");
 	f.tickets().splice(0);
 	f.failLists(false);
-	await expect(page.getByRole("status")).toHaveText("0 visible tickets");
+	await expect(page.locator(".backlog-open")).toHaveCount(0);
 	await expect(page.getByText("No visible tickets. Change filters or create a ticket to get started.")).toBeVisible();
 	await expect(page.getByRole("alert")).toHaveCount(0);
 });
@@ -2425,7 +2425,7 @@ for (const width of [1280, 390]) {
 		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		await expect(page.getByRole("heading", { name: "EPIC-1 · First project epic" })).toBeVisible();
 		await expect(page.getByRole("heading", { name: "EPIC-2 · Other project epic" })).toHaveCount(0);
-		await page.getByRole("link", { name: "Projects", exact: true }).click();
+		await page.getByRole("link", { name: "Forge home", exact: true }).click();
 		await page.getByRole("link", { name: "Open Reference repo", exact: true }).click();
 		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		await expect(page.getByRole("heading", { name: "EPIC-2 · Other project epic" })).toBeVisible();
@@ -2444,12 +2444,12 @@ for (const width of [1280, 390]) {
 		await expect(dialog).toBeHidden();
 		await expect(page.getByRole("button", { name: "TASK-3 Other project's task", exact: true })).toBeVisible();
 		expect(fixture.tickets().at(-1)).toMatchObject({ projectId: otherProject, epicId: "EPIC-2" });
-		await page.getByRole("link", { name: "Projects", exact: true }).click();
+		await page.getByRole("link", { name: "Forge home", exact: true }).click();
 		await page.getByRole("link", { name: "Open Forge", exact: true }).click();
 		await page.getByRole("tab", { name: "Board", exact: true }).click();
 		await expect(page.getByRole("button", { name: "TASK-1 First task", exact: true })).toBeVisible();
 		await expect(page.getByRole("button", { name: "TASK-3 Other project's task", exact: true })).toHaveCount(0);
-		await page.getByRole("link", { name: "Projects", exact: true }).click();
+		await page.getByRole("link", { name: "Forge home", exact: true }).click();
 		await page.getByRole("link", { name: "Open Reference repo", exact: true }).click();
 		await page.getByRole("tab", { name: "Board", exact: true }).click();
 		await expect(page.getByRole("button", { name: "TASK-3 Other project's task", exact: true })).toBeVisible();
@@ -2469,7 +2469,7 @@ for (const width of [1280, 390]) {
 
 test("Back protects creation drafts and discarded forms restore empty through Forward", async ({ page }) => {
 	await setup(page);
-	await page.getByRole("link", { name: "Projects", exact: true }).click();
+	await page.getByRole("link", { name: "Forge home", exact: true }).click();
 	await expect(page.getByRole("heading", { name: /^Projects/ })).toBeVisible();
 	await page.getByRole("link", { name: "Open Forge", exact: true }).click();
 	await page.getByRole("tab", { name: "Backlog", exact: true }).click();

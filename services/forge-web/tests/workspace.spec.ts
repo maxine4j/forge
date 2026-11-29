@@ -78,11 +78,11 @@ test("existing file edits remain local, navigation guards drafts, and typing dur
 	await page.getByRole("link", { name: "Agents", exact: true }).click();
 	await expect(page).toHaveURL("/agents");
 	await expect(page.getByRole("link", { name: "Agents", exact: true })).toHaveAttribute("aria-current", "page");
-	await expect(page.getByRole("link", { name: "Projects", exact: true })).not.toHaveAttribute("aria-current");
+	await expect(page.getByRole("link", { name: "Project", exact: true })).not.toHaveAttribute("aria-current");
 	await page.goBack();
 	await expect(editor).toContainText("first snapshot");
 	await page.getByRole("link", { name: "Config", exact: true }).click();
-	await page.getByRole("link", { name: "Projects", exact: true }).click();
+	await page.getByRole("link", { name: "Forge home", exact: true }).click();
 	await expect(page).toHaveURL("/config");
 	await expect(page.getByRole("alert").filter({ hasText: "Uncommitted drafts remain" })).toBeVisible();
 	await page.goBack();

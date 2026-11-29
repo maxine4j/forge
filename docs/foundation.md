@@ -8,7 +8,7 @@ Projects, Agents (`/agents`), Config (`/config`) and a
 Projects handles repository creation, import and retry. A project opens at Code and
 offers Code, Board, [Backlog](tickets.md#agentic-ticket-board), Pipelines and Terminals tabs. Agents offers
 Model providers, Agents and [Costs](agents.md#cost-and-usage) tabs.
-Project pages provide a searchable switcher for ready projects, opening the selected project at Code.
+The Projects navigation control displays the current ready project, or the first ready project when none is selected. Its name opens that project at Code; its chevron opens a searchable switcher and a separate View all projects link. With no ready projects, Projects opens the project list.
 
 Project browser URLs use the local repository name, for example
 `/projects/homelab-dashboard/code`. Slugs use lowercase ASCII letters, digits,

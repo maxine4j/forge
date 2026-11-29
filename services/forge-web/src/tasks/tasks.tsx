@@ -370,16 +370,9 @@ export const Tasks = ({
 							</span>
 						</ToolbarButton>
 					</div>
-					{view === "backlog" && (
-						<>
-							<p className='backlog-count' role='status'>
-								{loading ? "Loading tickets…" : `${backlogTickets.length} visible tickets`}
-								{notice && ` · ${notice}`}
-							</p>
-						</>
-					)}
 				</div>
 			)}
+			{view === "backlog" && notice && <p role='status'>{notice}</p>}
 			<div id={`tasks-panel-${view}`} className='tasks-panel' tabIndex={0}>
 				{view === "notifications" ? (
 					<TaskNotifications
