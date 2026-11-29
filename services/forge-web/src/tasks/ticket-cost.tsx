@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
-import { CostMetrics, PhaseCosts } from "../cost/cost-metrics.tsx";
+import { CostMetrics, InputTokens, PhaseCosts, formatTokens } from "../cost/cost-metrics.tsx";
 import { useToast } from "../toasts/toasts.tsx";
 
 const number = new Intl.NumberFormat("en-AU");
@@ -64,15 +64,14 @@ export const TicketCost = ({ api, ticketId }: { api: IWorkspaceApi; ticketId: st
 			)}
 			<dl className='cost-metrics'>
 				{Object.entries({
-					"Total tokens": ticket.input + ticket.output,
-					"Input tokens": ticket.input,
-					"Cached input tokens": ticket.cached,
-					"Output tokens": ticket.output,
-					Turns: ticket.turns,
+					"Total tokens": formatTokens(ticket.input + ticket.output),
+					"Input tokens": <InputTokens input={ticket.input} cached={ticket.cached} />,
+					"Output tokens": formatTokens(ticket.output),
+					Turns: number.format(ticket.turns),
 				}).map(([label, value]) => (
 					<div className='cost-card' key={label}>
 						<dt>{label}</dt>
-						<dd>{number.format(value)}</dd>
+						<dd>{value}</dd>
 					</div>
 				))}
 			</dl>

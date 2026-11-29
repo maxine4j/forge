@@ -7,14 +7,12 @@ import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
 import { nextModal } from "../navigation/controller.tsx";
 import { useToast } from "../toasts/toasts.tsx";
-import { Money, PhaseCosts, WeeklyUsage, formatPercent } from "./cost-metrics.tsx";
+import { InputTokens, Money, PhaseCosts, WeeklyUsage, formatPercent, formatTokens, money } from "./cost-metrics.tsx";
 import { WeeklyBudgetChart } from "./weekly-budget.tsx";
 
 const number = new Intl.NumberFormat("en-AU");
-const aud = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" });
 const workShare = new Intl.NumberFormat("en-AU", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const providerLabels = { openai: "OpenAI", ollama: "Ollama" } as const;
-const shortNumber = new Intl.NumberFormat("en-AU", { notation: "compact" });
 const day = new Intl.DateTimeFormat("en-AU", { month: "short", day: "numeric", timeZone: "UTC" });
 const hour = new Intl.DateTimeFormat("en-AU", {
 	month: "short",
@@ -58,16 +56,19 @@ const UsageCharts = ({ cost }: { cost: Costs }) => {
 						>
 							<CartesianGrid vertical={false} stroke='var(--cost-border)' />
 							<XAxis dataKey='date' tickFormatter={format} minTickGap={20} interval='preserveStartEnd' />
-							<YAxis width={36} tickCount={4} allowDecimals={false} tickFormatter={shortNumber.format} />
+							<YAxis width={36} tickCount={4} allowDecimals={false} tickFormatter={formatTokens} />
 							<Tooltip
 								labelFormatter={(value) => format(String(value))}
-								formatter={(value) => (typeof value === "number" ? number.format(value) : value)}
+								formatter={(value) => (typeof value === "number" ? formatTokens(value) : value)}
 								contentStyle={{ background: "var(--cost-tooltip)", borderColor: "var(--cost-border)" }}
 								cursor={{ fill: "var(--cost-muted)", fillOpacity: 0.12 }}
 							/>
 							<Bar
 								dataKey='uncached'
 								name='Input'
+								formatter={(_value, _name, { payload }: { payload?: Costs["days"][number] }) =>
+									payload && <InputTokens input={payload.input} cached={payload.cached} />
+								}
 								stackId='tokens'
 								fill='var(--cost-input)'
 								isAnimationActive={false}
@@ -75,6 +76,7 @@ const UsageCharts = ({ cost }: { cost: Costs }) => {
 							<Bar
 								dataKey='cached'
 								name='Cached input'
+								tooltipType='none'
 								stackId='tokens'
 								fill='var(--cost-cached)'
 								isAnimationActive={false}
@@ -90,7 +92,7 @@ const UsageCharts = ({ cost }: { cost: Costs }) => {
 						<ul className='cost-legend' aria-label='Token types'>
 							<li>
 								<span className='cost-uncached' />
-								Input
+								Uncached input
 							</li>
 							<li>
 								<span className='cost-cached' />
@@ -107,7 +109,7 @@ const UsageCharts = ({ cost }: { cost: Costs }) => {
 								{series.map((entry) => (
 									<li key={entry.date}>
 										<time dateTime={entry.date}>{format(entry.date)}</time>{" "}
-										<span>{number.format(tokens(entry))} tokens</span>
+										<span>{formatTokens(tokens(entry))} tokens</span>
 									</li>
 								))}
 							</ul>
@@ -125,14 +127,14 @@ const UsageCharts = ({ cost }: { cost: Costs }) => {
 						role='img'
 						aria-label='Ticket tokens by phase'
 						aria-description={ticketPhases
-							.map((entry) => `${phaseLabels[entry.phase]} ${number.format(tokens(entry))}`)
+							.map((entry) => `${phaseLabels[entry.phase]} ${formatTokens(tokens(entry))}`)
 							.join(", ")}
 					>
 						{ticketPhases.map((entry) => (
 							<div className='cost-phase' key={entry.phase}>
 								<div>
 									<span>{phaseLabels[entry.phase]}</span>
-									<strong>{number.format(tokens(entry))}</strong>
+									<strong>{formatTokens(tokens(entry))}</strong>
 								</div>
 								<span className='cost-bar' aria-hidden='true'>
 									<span style={{ width: `${(100 * tokens(entry)) / phaseScale}%` }} />
@@ -198,7 +200,7 @@ const ProviderEstimate = ({
 }) => (
 	<>
 		<span>
-			{value === undefined ? "Unavailable" : currency ? `AUD ${aud.format(value)}` : formatPercent(value)}
+			{value === undefined ? "Unavailable" : currency ? `AUD ${money(value, "AUD")}` : formatPercent(value)}
 		</span>
 		{incomplete > 0 && (
 			<small>
@@ -227,15 +229,13 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 							<dl className='cost-metrics'>
 								<div>
 									<dt>Input tokens</dt>
-									<dd>{number.format(usage.input)}</dd>
-								</div>
-								<div>
-									<dt>Cached input</dt>
-									<dd>{number.format(usage.cached)}</dd>
+									<dd>
+										<InputTokens input={usage.input} cached={usage.cached} />
+									</dd>
 								</div>
 								<div>
 									<dt>Output tokens</dt>
-									<dd>{number.format(usage.output)}</dd>
+									<dd>{formatTokens(usage.output)}</dd>
 								</div>
 								<div>
 									<dt>
@@ -292,7 +292,6 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 									<tr>
 										<th>Provider</th>
 										<th>Input</th>
-										<th>Cached input</th>
 										<th>Output</th>
 										<th>Work share</th>
 										<th>Estimated API cost</th>
@@ -305,7 +304,7 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 									return (
 										<tbody key={kind}>
 											<tr>
-												<th scope='rowgroup' colSpan={7}>
+												<th scope='rowgroup' colSpan={6}>
 													{providerLabels[kind]}
 												</th>
 											</tr>
@@ -317,9 +316,10 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 															<small>Incomplete token counts</small>
 														)}
 													</th>
-													<td>{number.format(provider.input)}</td>
-													<td>{number.format(provider.cached)}</td>
-													<td>{number.format(provider.output)}</td>
+													<td>
+														<InputTokens input={provider.input} cached={provider.cached} />
+													</td>
+													<td>{formatTokens(provider.output)}</td>
 													<td>{workShare.format(provider.workSharePercent)}%</td>
 													<td>
 														<ProviderEstimate
@@ -423,7 +423,7 @@ const TicketCosts = ({ cost }: { cost: Costs }) => {
 											<PhaseCosts phases={ticket.phases} />
 										</details>
 									</th>
-									<td>{number.format(tokens(ticket))}</td>
+									<td>{formatTokens(tokens(ticket))}</td>
 									<td>
 										<Money summary={ticket} metric='api' />
 									</td>

@@ -3210,7 +3210,12 @@ for (const implementation of [false, true]) {
 
 test("ticket Cost shows this ticket's estimates and token counts", async ({ page }) => {
 	await setup(page, false, true);
-	const totals = costFixture({ input: 1800, cached: 600, output: 200, turns: 2 }, 0.0625, 0.123456, 0.015 / 1.44);
+	const totals = costFixture(
+		{ input: 1_200_000, cached: 299_800, output: 24_680, turns: 2 },
+		0.0625,
+		0.123456,
+		0.015 / 1.44,
+	);
 	totals.incomplete.api = 1;
 	await page.route("**/api/tickets/TASK-1/cost", (route) =>
 		route.fulfill({
@@ -3231,16 +3236,22 @@ test("ticket Cost shows this ticket's estimates and token counts", async ({ page
 	await expect(modal.getByRole("tab", { name: "Cost" })).toBeVisible();
 	await modal.getByRole("tab", { name: "Cost" }).click();
 	const cost = modal.getByRole("tabpanel", { name: "Cost" });
+	await expect(cost.getByRole("definition").filter({ hasText: "1.2m" })).toHaveText("1.2m (25% cached)");
+	await expect(cost.getByText("Cached input tokens", { exact: true })).toHaveCount(0);
+	await expect(
+		cost.getByRole("definition").filter({ hasText: "AUD $0.02" }).getByText("USD $0.01", { exact: true }),
+	).toBeVisible();
 	for (const value of [
-		"1,800",
-		"600",
-		"200",
-		"AUD $0.015",
+		"1.22m",
+		"24.7k",
+		"2",
+		"AUD $0.02",
 		"AUD $0.09",
 		"Partial / unavailable: 1 turn missing pricing or usage",
 		"0.123%",
 	])
 		await expect(cost.getByText(value, { exact: true })).toBeVisible();
+	await expect(cost.getByRole("row", { name: /^planning/ }).getByRole("cell", { name: "612k / 1" })).toBeVisible();
 	await expect(cost.getByText("A$1.99")).toHaveCount(0);
 });
 

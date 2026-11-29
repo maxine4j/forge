@@ -462,6 +462,10 @@ omitted. Use a positive whole number with `d` or `hr`; duplicate and malformed
 values return 400. Days are rolling 24-hour periods. The page offers `-28d`,
 `-7d`, `-1d`, `-12hr`, `-1hr`, and custom input in the top-right selector.
 The selection is preserved in the URL and carried into the ticket Cost tab.
+Both views display token counts with up to three significant figures and lowercase
+unit suffixes such as `300k` and `1.22m`. Total input includes cached tokens and
+shows the cached percentage in parentheses. Displayed currency amounts are rounded
+to two decimal places.
 Usage and estimated API costs include whole turns by timestamp of turn start.
 The stacked token chart groups those same turns into UTC days, or UTC hours for hour ranges
 of at most 24 hours. The page also shows a ticket phase breakdown and

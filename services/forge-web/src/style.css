@@ -3025,6 +3025,16 @@ small {
 	font-weight: 650;
 	overflow-wrap: anywhere;
 }
+.cost-metrics dd .cost-input-tokens {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 2px 6px;
+	line-height: 1.25;
+}
+.cost-cache-share {
+	white-space: nowrap;
+}
 .cost-metrics dd small {
 	display: block;
 	font-weight: 400;
