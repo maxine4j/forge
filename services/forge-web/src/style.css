@@ -778,11 +778,9 @@
 	gap: 8px 16px;
 	margin-bottom: 12px;
 	padding-bottom: 12px;
-	border-bottom: 1px solid #30363d;
 }
 .tasks-toolbar-backlog {
 	row-gap: 12px;
-	border-bottom: 0;
 	padding-bottom: 0;
 }
 .task-create-plus {
