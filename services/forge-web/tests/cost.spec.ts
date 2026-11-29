@@ -162,6 +162,7 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await expect(ollamaCard).toContainText("AUD $0.25");
 	await expect(ollamaCard).toContainText("1.23%");
 	const providerTable = page.getByRole("region", { name: "Provider costs" });
+	await expect(providerTable.getByRole("rowheader")).toHaveText(["OpenAI Primary", "Local Ollama"]);
 	await expect(providerTable.getByRole("row", { name: /OpenAI Primary/ }).getByRole("cell")).toHaveText([
 		"1.2m (25% cached)",
 		"24.6k",

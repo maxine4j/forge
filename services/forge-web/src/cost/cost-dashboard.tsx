@@ -303,11 +303,6 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 									if (!providers.length) return null;
 									return (
 										<tbody key={kind}>
-											<tr>
-												<th scope='rowgroup' colSpan={6}>
-													{providerLabels[kind]}
-												</th>
-											</tr>
 											{providers.map((provider) => (
 												<tr key={provider.id}>
 													<th scope='row'>
