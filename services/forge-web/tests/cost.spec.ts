@@ -273,6 +273,46 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
+test("ticket costs load in sorted batches", async ({ page }) => {
+	const tickets = Array.from({ length: 32 }, (_, index) => ({
+		...cost.tickets[0]!,
+		id: `TASK-${index + 1}`,
+		title: `Ticket ${index + 1}`,
+		input: index + 1,
+		cached: 0,
+		output: 0,
+	}));
+	await page.route(
+		(url) => url.pathname.startsWith("/api/"),
+		(route) => {
+			const path = new URL(route.request().url()).pathname;
+			if (path === "/api/costs") return route.fulfill({ json: { ...cost, tickets } });
+			if (path === "/api/accounts")
+				return route.fulfill({
+					json: {
+						codex: { connection: "available", login: { state: "idle" } },
+						github: { connection: "available", login: { state: "idle" } },
+					},
+				});
+			return route.fulfill({ json: [] });
+		},
+	);
+	await page.goto("/costs");
+	const table = page.getByRole("region", { name: "Ticket costs" });
+	const loadMore = page.getByRole("button", { name: "Load more", exact: true });
+	await expect(table.getByRole("link")).toHaveCount(15);
+	await expect(table.getByRole("link").first()).toContainText("TASK-32");
+	await loadMore.click();
+	await expect(table.getByRole("link")).toHaveCount(30);
+	await loadMore.click();
+	await expect(table.getByRole("link")).toHaveCount(32);
+	await expect(loadMore).toHaveCount(0);
+	await chooseDropdown(page.getByRole("combobox", { name: "Sort tickets" }), "ticket");
+	await expect(table.getByRole("link")).toHaveCount(15);
+	await expect(table.getByRole("link").first()).toContainText("TASK-1");
+	await expect(loadMore).toBeVisible();
+});
+
 test("legacy project Cost paths show the unknown-route view", async ({ page }) => {
 	await page.route(
 		(url) => url.pathname.startsWith("/api/"),

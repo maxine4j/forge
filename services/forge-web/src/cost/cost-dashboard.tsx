@@ -323,6 +323,7 @@ const TicketCosts = ({ cost }: { cost: Costs }) => {
 		return `${location.pathname}?${query}${location.hash}`;
 	};
 	const [sort, setSort] = useState("tokens");
+	const [visibleCount, setVisibleCount] = useState(15);
 	const tickets = [...cost.tickets].sort((a, b) =>
 		sort === "ticket"
 			? a.id.localeCompare(b.id, undefined, { numeric: true })
@@ -347,7 +348,14 @@ const TicketCosts = ({ cost }: { cost: Costs }) => {
 				<h3>Usage and cost by ticket</h3>
 				<label className='cost-ticket-sort'>
 					Sort tickets
-					<Dropdown aria-label='Sort tickets' value={sort} onChange={(value) => setSort(value)}>
+					<Dropdown
+						aria-label='Sort tickets'
+						value={sort}
+						onChange={(value) => {
+							setSort(value);
+							setVisibleCount(15);
+						}}
+					>
 						<DropdownOption value='ticket'>Ticket</DropdownOption>
 						<DropdownOption value='tokens'>Tokens</DropdownOption>
 						<DropdownOption value='api'>Estimated API cost</DropdownOption>
@@ -359,49 +367,60 @@ const TicketCosts = ({ cost }: { cost: Costs }) => {
 			{!tickets.length ? (
 				<p>No tickets yet.</p>
 			) : (
-				<div className='cost-table-scroll' role='region' aria-label='Ticket costs' tabIndex={0}>
-					<table className='cost-table'>
-						<thead>
-							<tr>
-								<th>Ticket</th>
-								<th>Tokens</th>
-								<th>Estimated OpenAI API cost</th>
-								<th>Weekly limit spent (estimate)</th>
-								<th>Effective cost (estimate)</th>
-							</tr>
-						</thead>
-						{tickets.map((ticket) => (
-							<tbody key={ticket.id}>
-								<tr className='cost-ticket-main'>
-									<th>
-										<Link to={ticketUrl(ticket.id)} state={nextModal(location, "ticket")}>
-											{ticket.id} {ticket.title}
-										</Link>
-										{ticket.archivedAt && <small>Archived</small>}
-									</th>
-									<td>{formatTokens(tokens(ticket))}</td>
-									<td>
-										<Money summary={ticket} metric='api' />
-									</td>
-									<td>
-										<WeeklyUsage summary={ticket} />
-									</td>
-									<td>
-										<Money summary={ticket} metric='effective' />
-									</td>
+				<>
+					<div className='cost-table-scroll' role='region' aria-label='Ticket costs' tabIndex={0}>
+						<table className='cost-table'>
+							<thead>
+								<tr>
+									<th>Ticket</th>
+									<th>Tokens</th>
+									<th>Estimated OpenAI API cost</th>
+									<th>Weekly limit spent (estimate)</th>
+									<th>Effective cost (estimate)</th>
 								</tr>
-								<tr className='cost-ticket-details'>
-									<td colSpan={5}>
-										<details>
-											<summary>Phase breakdown</summary>
-											<PhaseCosts phases={ticket.phases} />
-										</details>
-									</td>
-								</tr>
-							</tbody>
-						))}
-					</table>
-				</div>
+							</thead>
+							{tickets.slice(0, visibleCount).map((ticket) => (
+								<tbody key={ticket.id}>
+									<tr className='cost-ticket-main'>
+										<th>
+											<Link to={ticketUrl(ticket.id)} state={nextModal(location, "ticket")}>
+												{ticket.id} {ticket.title}
+											</Link>
+											{ticket.archivedAt && <small>Archived</small>}
+										</th>
+										<td>{formatTokens(tokens(ticket))}</td>
+										<td>
+											<Money summary={ticket} metric='api' />
+										</td>
+										<td>
+											<WeeklyUsage summary={ticket} />
+										</td>
+										<td>
+											<Money summary={ticket} metric='effective' />
+										</td>
+									</tr>
+									<tr className='cost-ticket-details'>
+										<td colSpan={5}>
+											<details>
+												<summary>Phase breakdown</summary>
+												<PhaseCosts phases={ticket.phases} />
+											</details>
+										</td>
+									</tr>
+								</tbody>
+							))}
+						</table>
+					</div>
+					{visibleCount < tickets.length && (
+						<button
+							className='cost-load-more'
+							type='button'
+							onClick={() => setVisibleCount((count) => count + 15)}
+						>
+							Load more
+						</button>
+					)}
+				</>
 			)}
 		</section>
 	);
