@@ -6,12 +6,52 @@ import type { BacklogFilters } from "./backlog-filters.ts";
 import { EpicIcon } from "./epic-icon.tsx";
 import type { TaskViewProps } from "./task-board.tsx";
 import { EpicProgress, TicketTable } from "./ticket-table.tsx";
+export const BacklogFilterControl = ({
+	filters,
+	changeFilter,
+}: {
+	filters: BacklogFilters;
+	changeFilter: (key: keyof BacklogFilters, checked: boolean) => void;
+}) => (
+	<DropdownSurface
+		label='Filters'
+		size='toolbar'
+		className='backlog-filters'
+		trigger={
+			<>
+				<InterfaceIcon name='filters' />
+				Filters
+			</>
+		}
+	>
+		{() => (
+			<>
+				<label className='dropdown-option'>
+					<input
+						type='checkbox'
+						checked={filters.showDone}
+						onChange={(event) => changeFilter("showDone", event.target.checked)}
+					/>
+					Show done
+				</label>
+				<label className='dropdown-option'>
+					<input
+						type='checkbox'
+						checked={filters.showArchived}
+						onChange={(event) => changeFilter("showArchived", event.target.checked)}
+					/>
+					Show archived
+				</label>
+			</>
+		)}
+	</DropdownSurface>
+);
+
 export const TaskBacklog = ({
 	tickets,
 	busy,
 	loading,
 	error,
-	notice,
 	open,
 	epics,
 	collapsed,
@@ -19,11 +59,7 @@ export const TaskBacklog = ({
 	openEpic,
 	createInEpic,
 	createUnassigned,
-	filters,
-	changeFilter,
-}: TaskViewProps & {
-	filters: BacklogFilters;
-	changeFilter: (key: keyof BacklogFilters, checked: boolean) => void;
+}: Omit<TaskViewProps, "notice"> & {
 	epics: EpicSummary[];
 	collapsed: string[];
 	toggleEpic: (id: string) => void;
@@ -31,49 +67,8 @@ export const TaskBacklog = ({
 	createInEpic: (id: string) => void;
 	createUnassigned: () => void;
 }) => {
-	const visible = tickets.filter((ticket) =>
-		ticket.archivedAt ? filters.showArchived : filters.showDone || ticket.status !== "done",
-	);
 	return (
 		<div className='task-backlog'>
-			<div className='backlog-toolbar'>
-				<p role='status'>
-					{loading ? "Loading tickets…" : `${visible.length} visible tickets`}
-					{notice && ` · ${notice}`}
-				</p>
-				<DropdownSurface
-					label='Filters'
-					size='toolbar'
-					className='backlog-filters'
-					trigger={
-						<>
-							<InterfaceIcon name='filters' />
-							Filters
-						</>
-					}
-				>
-					{() => (
-						<>
-							<label className='dropdown-option'>
-								<input
-									type='checkbox'
-									checked={filters.showDone}
-									onChange={(event) => changeFilter("showDone", event.target.checked)}
-								/>
-								Show done
-							</label>
-							<label className='dropdown-option'>
-								<input
-									type='checkbox'
-									checked={filters.showArchived}
-									onChange={(event) => changeFilter("showArchived", event.target.checked)}
-								/>
-								Show archived
-							</label>
-						</>
-					)}
-				</DropdownSurface>
-			</div>
 			<div
 				className='backlog-scroll'
 				role='region'
@@ -82,7 +77,7 @@ export const TaskBacklog = ({
 				aria-busy={busy || loading}
 			>
 				{[undefined, ...epics].map((epic) => {
-					const rows = visible.filter((ticket) => (ticket.epicId ?? undefined) === epic?.id);
+					const rows = tickets.filter((ticket) => (ticket.epicId ?? undefined) === epic?.id);
 					const expanded = !epic || !collapsed.includes(epic.id);
 					const titleId = `backlog-title-${epic?.id ?? "no-epic"}`;
 					const childrenId = `children-${epic?.id ?? "no-epic"}`;
@@ -139,7 +134,7 @@ export const TaskBacklog = ({
 						</section>
 					);
 				})}
-				{!loading && !error && !visible.length && (
+				{!loading && !error && !tickets.length && (
 					<p className='kanban-empty'>
 						No visible tickets. Change filters or create a ticket to get started.
 					</p>
