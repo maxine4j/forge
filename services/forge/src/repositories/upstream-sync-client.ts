@@ -9,8 +9,8 @@ import type { UpstreamSyncDrift, UpstreamSyncResult } from "./types.ts";
 export interface IUpstreamSyncClient {
 	/** Compares upstream's default branch. Throws if either ref or the remote is unavailable. */
 	status(id: string): Promise<UpstreamSyncDrift>;
-	/** Updates the captured branch by expected head, then pushes normally to the captured URL. */
-	sync(id: string): Promise<UpstreamSyncResult>;
+	/** Updates the captured branch by expected head. Force mode resets Forge's default branch and never pushes. */
+	sync(id: string, force?: boolean): Promise<UpstreamSyncResult>;
 }
 
 export class UpstreamSyncClient implements IUpstreamSyncClient {
@@ -21,11 +21,17 @@ export class UpstreamSyncClient implements IUpstreamSyncClient {
 		private readonly remote: IGitTransport,
 	) {}
 	async status(id: string): Promise<UpstreamSyncDrift> {
-		const { branch, ahead, behind } = await this.compare(id);
-		return { branch, ahead, behind };
+		const { directory, branch, localHead, remoteHead } = await this.capture(id, false);
+		return { branch, ...(await this.countDrift(directory, localHead, remoteHead)) };
 	}
-	async sync(id: string): Promise<UpstreamSyncResult> {
-		const { directory, url, branch, ref, localHead, remoteHead, ahead, behind } = await this.compare(id);
+	async sync(id: string, force = false): Promise<UpstreamSyncResult> {
+		const { directory, url, branch, ref, localHead, remoteHead } = await this.capture(id, force);
+		if (force) {
+			return (await this.updateBranch(directory, ref, localHead, remoteHead))
+				? { outcome: "synced", head: remoteHead, branch }
+				: { outcome: "changed" };
+		}
+		const { ahead, behind } = await this.countDrift(directory, localHead, remoteHead);
 		let head = localHead;
 		if (behind > 0) {
 			if (ahead === 0) head = remoteHead;
@@ -36,13 +42,7 @@ export class UpstreamSyncClient implements IUpstreamSyncClient {
 			}
 		}
 		const localUpdated = head !== localHead;
-		try {
-			if (localUpdated) await this.git.run(["-C", directory, "update-ref", ref, head, localHead]);
-		} catch (error) {
-			if ((await this.branchHead(directory, ref)) !== localHead) return { outcome: "changed" };
-			throw error;
-		}
-		if ((await this.branchHead(directory, ref)) !== head) return { outcome: "changed" };
+		if (!(await this.updateBranch(directory, ref, localHead, head))) return { outcome: "changed" };
 		if (ahead > 0) {
 			try {
 				await this.remote.run([
@@ -60,16 +60,21 @@ export class UpstreamSyncClient implements IUpstreamSyncClient {
 		}
 		return { outcome: "synced", head, branch };
 	}
-	private async compare(id: string) {
+	private async capture(id: string, force: boolean) {
 		await this.repositories.verify(id);
 		const directory = join(this.dataDirectory, "repositories", `${id}.git`);
 		const url = await this.repositories.upstreamUrl(id);
+		const localDefault = force ? await this.defaultBranch(directory) : undefined;
+		const localDefaultHead =
+			localDefault === undefined ? undefined : await this.branchHead(directory, `refs/heads/${localDefault}`);
 		const remoteRef = await this.remote.run(["ls-remote", "--symref", url, "HEAD"]);
-		const branch = branchNameSchema.parse(/^ref: refs\/heads\/([^\s]+)\tHEAD$/mu.exec(remoteRef)?.at(1));
+		const upstreamBranch = branchNameSchema.parse(/^ref: refs\/heads\/([^\s]+)\tHEAD$/mu.exec(remoteRef)?.at(1));
+		const branch = localDefault ?? upstreamBranch;
 		const ref = `refs/heads/${branch}`;
 		await this.git.run(["check-ref-format", ref]);
+		if (branch !== upstreamBranch) await this.git.run(["check-ref-format", `refs/heads/${upstreamBranch}`]);
 		const remoteHead = gitShaSchema.parse(/^([0-9a-f]+)\tHEAD$/mu.exec(remoteRef)?.at(1));
-		const localHead = await this.branchHead(directory, ref);
+		const localHead = localDefaultHead ?? (await this.branchHead(directory, ref));
 		try {
 			await this.git.run(["-C", directory, "cat-file", "-e", `${remoteHead}^{commit}`]);
 		} catch (error) {
@@ -86,6 +91,9 @@ export class UpstreamSyncClient implements IUpstreamSyncClient {
 				remoteHead,
 			]);
 		}
+		return { directory, url, branch, ref, localHead, remoteHead };
+	}
+	private async countDrift(directory: string, localHead: string, remoteHead: string) {
 		const counts = await this.git.run([
 			"-C",
 			directory,
@@ -98,7 +106,20 @@ export class UpstreamSyncClient implements IUpstreamSyncClient {
 		const ahead = Number(match?.at(1));
 		const behind = Number(match?.at(2));
 		if (!Number.isSafeInteger(ahead) || !Number.isSafeInteger(behind)) throw new GitError();
-		return { directory, url, branch, ref, localHead, remoteHead, ahead, behind };
+		return { ahead, behind };
+	}
+	private async updateBranch(directory: string, ref: string, expected: string, head: string): Promise<boolean> {
+		try {
+			if (head !== expected) await this.git.run(["-C", directory, "update-ref", ref, head, expected]);
+		} catch (error) {
+			if ((await this.branchHead(directory, ref)) !== expected) return false;
+			throw error;
+		}
+		return (await this.branchHead(directory, ref)) === head;
+	}
+	private async defaultBranch(directory: string): Promise<string> {
+		const target = (await this.git.run(["-C", directory, "symbolic-ref", "HEAD"])).trim();
+		return branchNameSchema.parse(/^refs\/heads\/([^\s]+)$/u.exec(target)?.at(1));
 	}
 	private async branchHead(directory: string, ref: string): Promise<string> {
 		return gitShaSchema.parse(

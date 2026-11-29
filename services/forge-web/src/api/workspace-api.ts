@@ -84,11 +84,10 @@ export class WorkspaceApi implements IWorkspaceApi {
 				"workspace-unavailable": "Repository files unavailable. Retry opening files.",
 				"upstream-sync-unconfigured": "Upstream sync is unavailable for this repository.",
 				"upstream-sync-unavailable":
-					"Could not sync with upstream. Check that its default branch exists locally and the remote is readable and try again.",
+					"Could not sync with upstream. Check that the target branches exist and the remote is readable, then try again.",
 				"upstream-sync-busy": "Upstream sync is already running. Try again when it finishes.",
 				"upstream-sync-conflict": "Forge and upstream cannot be merged automatically.",
-				"upstream-sync-changed":
-					"The local branch changed during sync. Check the updated counts and try again.",
+				"upstream-sync-changed": "The local branch changed during sync. Review the branch and try again.",
 				"upstream-sync-push-failed":
 					"Could not push to upstream. Check the repository access and authentication.",
 				"upstream-sync-push-failed-local-updated":

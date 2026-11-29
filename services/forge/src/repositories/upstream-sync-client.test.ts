@@ -131,6 +131,40 @@ test("preserves a local ref changed during sync", async () => {
 	expect(await readRef(remote)).toBe(remoteHead);
 });
 
+test("force-syncs Forge's default branch to a differently named upstream default without pushing", async () => {
+	const { client, first, run, commit, push, local, remote, readRef, git, remoteCommands } = await setup();
+	const localHead = await commit("base", "Forge edit");
+	await push(local);
+	await run(["reset", "--hard", first]);
+	const upstreamHead = await commit("base", "upstream edit");
+	await run(["-c", "protocol.file.allow=always", "push", remote, "HEAD:refs/heads/trunk"]);
+	await git.run(["-C", remote, "symbolic-ref", "HEAD", "refs/heads/trunk"]);
+	await git.run(["-C", local, "update-ref", "refs/heads/trunk", localHead]);
+
+	expect(await client.sync(id, true)).toEqual({ outcome: "synced", branch: "main", head: upstreamHead });
+	expect(await readRef(local)).toBe(upstreamHead);
+	expect(await readRef(remote)).toBe(first);
+	expect((await git.run(["-C", local, "rev-parse", "refs/heads/trunk"])).trim()).toBe(localHead);
+	expect((await git.run(["-C", remote, "rev-parse", "refs/heads/trunk"])).trim()).toBe(upstreamHead);
+	expect((await git.run(["-C", local, "symbolic-ref", "HEAD"])).trim()).toBe("refs/heads/main");
+	expect(remoteCommands.some((args) => args.includes("push"))).toBe(false);
+});
+
+test("force sync preserves local commits added before the ref update", async () => {
+	const { client, first, commit, push, local, remote, readRef, hooks, git } = await setup();
+	const upstreamHead = await commit("upstream", "upstream");
+	await push(remote);
+	const newer = await commit("local", "newer local commit");
+	await push(local);
+	await git.run(["-C", local, "update-ref", "refs/heads/main", first, newer]);
+	hooks.afterDiscovery = async () => {
+		await git.run(["-C", local, "update-ref", "refs/heads/main", newer, first]);
+	};
+	expect(await client.sync(id, true)).toEqual({ outcome: "changed" });
+	expect(await readRef(local)).toBe(newer);
+	expect(await readRef(remote)).toBe(upstreamHead);
+});
+
 test("preserves a newer GitHub commit and retains the clean local merge if push is rejected", async () => {
 	const { client, first, run, commit, push, local, remote, readRef, hooks } = await setup();
 	const localHead = await commit("local", "local");

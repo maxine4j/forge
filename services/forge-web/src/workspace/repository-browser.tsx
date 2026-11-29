@@ -16,7 +16,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { Link, useLocation, useNavigate } from "react-router";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
-import { Dropdown, DropdownOption } from "../dropdown.tsx";
+import { Dropdown, DropdownOption, DropdownSurface } from "../dropdown.tsx";
 import { resolveRoute } from "../navigation/routes.ts";
 import { useErrorState, useToast, useFailureToast } from "../toasts/toasts.tsx";
 import { ToolbarButton } from "../toolbar-button.tsx";
@@ -123,6 +123,8 @@ const BranchBrowser = ({
 	const { notify } = useToast();
 	const [syncStatus, setSyncStatus] = useState<UpstreamSyncStatus>();
 	const [syncing, setSyncing] = useState(false);
+	const forceSyncDialog = useRef<HTMLDialogElement>(null);
+	const forceSyncDialogId = useId();
 	const driftUnavailable = useRef(false);
 	const [seenRefresh, setSeenRefresh] = useState(refreshVersion);
 	if (seenRefresh !== refreshVersion) {
@@ -141,6 +143,7 @@ const BranchBrowser = ({
 	const changed = Object.entries(drafts).filter(([, draft]) => draft.original !== draft.content);
 	const dirty = changed.length > 0;
 	const disabled = busy || loading || syncing || syncInProgress;
+	const syncDisabled = disabled || dirty || syncBlocked;
 	const draft = drafts[active];
 	const breadcrumbPath = active && !showingHistory ? active.split("/").slice(0, -1).join("/") : path;
 	const entries = [...(tree?.entries ?? [])].sort((a, b) =>
@@ -314,14 +317,19 @@ const BranchBrowser = ({
 			throw new Error("Branch changed. Reopen commit history to refresh.");
 		setHistory(more && history ? { ...value, commits: [...history.commits, ...value.commits] } : value);
 	};
-	const syncUpstream = async () => {
+	const syncUpstream = async (force = false) => {
 		setSyncing(true);
 		onSyncingChange(true);
-		let targetBranch = readyDrift?.branch;
+		let targetBranch = force ? undefined : readyDrift?.branch;
 		try {
-			const result = await api.read(`${root}/upstream-sync`, upstreamSyncResultSchema, "POST");
+			const result = await api.read(
+				`${root}/upstream-sync`,
+				upstreamSyncResultSchema,
+				"POST",
+				force ? { force: true } : undefined,
+			);
 			targetBranch = result.branch;
-			notify(`${result.branch} synced with upstream.`, "success");
+			notify(force ? `${result.branch} reset to upstream.` : `${result.branch} synced with upstream.`, "success");
 		} catch (failure) {
 			notify(failure instanceof Error ? failure.message : "Could not sync with upstream.");
 		} finally {
@@ -378,28 +386,78 @@ const BranchBrowser = ({
 					{active && <span> / {active.split("/").at(-1)}</span>}
 				</nav>
 				{syncVisible && syncStatus?.state !== "unconfigured" && (
-					<ToolbarButton
-						className='repository-sync-button'
-						type='button'
-						disabled={disabled || dirty || syncBlocked}
-						aria-busy={syncing}
-						title={dirty || syncBlocked ? "Commit or discard drafts before syncing." : undefined}
-						onClick={() => void syncUpstream()}
-					>
-						{!!readyDrift?.ahead && (
-							<>
-								<span aria-label={`${readyDrift.ahead} ahead`}>↑{readyDrift.ahead}</span>{" "}
-							</>
-						)}
-						{!!readyDrift?.behind && (
-							<>
-								<span aria-label={`${readyDrift.behind} behind`}>↓{readyDrift.behind}</span>{" "}
-							</>
-						)}
-						{syncing && <span className='repository-sync-spinner' aria-hidden='true' />}
-						{syncing ? "Syncing…" : "Sync"}
-						{readyDrift && <span aria-label='Target branch'> {readyDrift.branch}</span>}
-					</ToolbarButton>
+					<div className='repository-sync-actions'>
+						<DropdownSurface
+							label='Upstream sync options'
+							trigger='⋯'
+							showChevron={false}
+							size='toolbar'
+							disabled={syncDisabled}
+						>
+							{(close) => (
+								<button
+									className='dropdown-option'
+									type='button'
+									onClick={() => {
+										close(true);
+										forceSyncDialog.current?.showModal();
+									}}
+								>
+									Force sync
+								</button>
+							)}
+						</DropdownSurface>
+						<ToolbarButton
+							className='repository-sync-button'
+							type='button'
+							disabled={syncDisabled}
+							aria-busy={syncing}
+							title={dirty || syncBlocked ? "Commit or discard drafts before syncing." : undefined}
+							onClick={() => void syncUpstream()}
+						>
+							{!!readyDrift?.ahead && (
+								<>
+									<span aria-label={`${readyDrift.ahead} ahead`}>↑{readyDrift.ahead}</span>{" "}
+								</>
+							)}
+							{!!readyDrift?.behind && (
+								<>
+									<span aria-label={`${readyDrift.behind} behind`}>↓{readyDrift.behind}</span>{" "}
+								</>
+							)}
+							{syncing && <span className='repository-sync-spinner' aria-hidden='true' />}
+							{syncing ? "Syncing…" : "Sync"}
+							{readyDrift && <span aria-label='Target branch'> {readyDrift.branch}</span>}
+						</ToolbarButton>
+						<dialog
+							ref={forceSyncDialog}
+							className='ticket-dialog ticket-archive-dialog'
+							aria-labelledby={forceSyncDialogId}
+							aria-describedby={`${forceSyncDialogId}-warning`}
+						>
+							<h3 id={forceSyncDialogId}>Force sync</h3>
+							<p id={`${forceSyncDialogId}-warning`}>
+								This resets Forge’s default branch to the upstream default branch. This can cause data
+								loss. Commits that exist only on Forge’s default branch may be lost.
+							</p>
+							<div className='ticket-dialog-actions'>
+								<button type='button' autoFocus onClick={() => forceSyncDialog.current?.close()}>
+									Cancel
+								</button>
+								<button
+									type='button'
+									className='danger'
+									disabled={syncDisabled}
+									onClick={() => {
+										forceSyncDialog.current?.close();
+										void syncUpstream(true);
+									}}
+								>
+									Force sync
+								</button>
+							</div>
+						</dialog>
+					</div>
 				)}
 			</div>
 

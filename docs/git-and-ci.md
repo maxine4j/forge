@@ -123,8 +123,8 @@ fetches missing objects without updating branch refs. Counts compare the two
 commit graphs for the same-named local branch. Missing/invalid symbolic HEAD,
 missing remote or local branches, and unreadable remotes are unavailable; no
 branch is guessed or created. `POST` to the same route requires the configured
-browser origin and an empty body or object, then compares fresh refs and returns
-`{head, branch}` on success. One sync can run at a time globally.
+browser origin and returns `{head, branch}` on success. Normal sync accepts an
+empty body or object and compares fresh refs. One sync can run at a time globally.
 
 Each operation captures the URL, branch and observed heads, using that target
 consistently even if configuration changes during the operation. Sync fast-forwards
@@ -135,6 +135,13 @@ own symbolic HEAD remains unchanged. Conflicts and
 unrelated histories leave both branch refs untouched. If a push fails after
 the local update, Forge reports the partial result and retains the local head.
 A retry compares the current refs again. Restart never replays a push.
+
+The same POST accepts `{"force":true}` for **Force sync**. Forge resolves its
+own default branch from its symbolic HEAD and replaces that branch's commit with
+the upstream default branch's observed commit, even when the branch names differ.
+Force sync can remove Forge-only commits from the default branch's history. It
+uses the expected-head check, requires both default branches to exist, and
+shares the normal sync lock. It performs no merge or upstream push.
 
 The API reports fixed errors for conflicts, concurrent changes or sync
 (409), unavailable refs or comparison (503), a failed push (502), and

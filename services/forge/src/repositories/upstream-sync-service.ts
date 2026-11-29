@@ -14,7 +14,11 @@ interface ISyncProjects {
 
 export interface IUpstreamSyncService {
 	status(actor: Actor, id: string): Promise<UpstreamSyncStatus>;
-	sync(actor: Actor, id: string): Promise<UpstreamSyncResult | { outcome: "unconfigured" | "unavailable" | "busy" }>;
+	sync(
+		actor: Actor,
+		id: string,
+		force?: boolean,
+	): Promise<UpstreamSyncResult | { outcome: "unconfigured" | "unavailable" | "busy" }>;
 }
 
 export class UpstreamSyncService implements IUpstreamSyncService {
@@ -39,12 +43,12 @@ export class UpstreamSyncService implements IUpstreamSyncService {
 		this.reads.set(id, read);
 		return read;
 	}
-	async sync(actor: Actor, id: string): ReturnType<IUpstreamSyncService["sync"]> {
+	async sync(actor: Actor, id: string, force = false): ReturnType<IUpstreamSyncService["sync"]> {
 		if (!(await this.eligible(actor, id))) return { outcome: "unconfigured" };
 		if (this.syncing) return { outcome: "busy" };
 		this.syncing = true;
 		try {
-			return await this.client.sync(id);
+			return await this.client.sync(id, force);
 		} catch {
 			return { outcome: "unavailable" };
 		} finally {

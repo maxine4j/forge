@@ -17,7 +17,7 @@ test("upstream sync HTTP enforces the owner and origin and reports safe outcomes
 	const access = new AccessService({ owner: "owner", origin });
 	const client = {
 		status: vi.fn().mockResolvedValue({ branch: "main", ahead: 1, behind: 2 }),
-		sync: vi.fn<(projectId: string) => Promise<UpstreamSyncResult>>(),
+		sync: vi.fn<(projectId: string, force?: boolean) => Promise<UpstreamSyncResult>>(),
 	};
 	const service = new UpstreamSyncService(
 		client,
@@ -48,6 +48,16 @@ test("upstream sync HTTP enforces the owner and origin and reports safe outcomes
 			(await fetch(url, { method: "POST", headers: { ...headers, origin: "https://other.example" } })).status,
 		).toBe(403);
 		expect((await post('{"branch":"other"}')).status).toBe(400);
+		expect((await post('{"force":"true"}')).status).toBe(400);
+		expect(
+			(
+				await fetch(url, {
+					method: "POST",
+					headers: { ...headers, "x-webauth-user": "other" },
+					body: '{"force":true}',
+				})
+			).status,
+		).toBe(403);
 		expect(client.sync).not.toHaveBeenCalled();
 		const status = await fetch(url, { headers });
 		expect(status.status).toBe(200);
@@ -68,6 +78,13 @@ test("upstream sync HTTP enforces the owner and origin and reports safe outcomes
 		const synced = await fetch(url, { method: "POST", headers: { "x-webauth-user": "owner", origin } });
 		expect(synced.status).toBe(200);
 		expect(await synced.json()).toEqual({ head, branch: "main" });
+		expect(client.sync).toHaveBeenLastCalledWith(id, false);
+
+		client.sync.mockResolvedValueOnce({ outcome: "synced", branch: "main", head });
+		const forced = await post('{"force":true}');
+		expect(forced.status).toBe(200);
+		expect(await forced.json()).toEqual({ head, branch: "main" });
+		expect(client.sync).toHaveBeenLastCalledWith(id, true);
 		for (const [outcome, status, error] of [
 			["unavailable", 503, "upstream-sync-unavailable"],
 			["unconfigured", 404, "upstream-sync-unconfigured"],

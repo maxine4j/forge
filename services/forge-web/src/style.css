@@ -3423,6 +3423,12 @@ summary {
 	color: #58a6ff;
 	padding: 2px;
 }
+.repository-sync-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	max-inline-size: 100%;
+}
 .repository-sync-button {
 	max-inline-size: 100%;
 	text-align: start;

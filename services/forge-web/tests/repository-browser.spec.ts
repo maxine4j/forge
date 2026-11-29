@@ -237,6 +237,50 @@ test("an eligible empty repository shows unavailable sync without fabricating a 
 	await expect(page.getByRole("combobox", { name: "Branch" })).toHaveCount(0);
 });
 
+test("Force sync requires confirmation and refreshes the reset branch", async ({ page }) => {
+	let posts = 0;
+	await page.route("**/repository/upstream-sync", async (route) => {
+		if (route.request().method() === "GET") {
+			return route.fulfill({ json: { state: "ready", branch: "main", ahead: posts ? 0 : 1, behind: 0 } });
+		}
+		expect(route.request().method()).toBe("POST");
+		expect(route.request().postDataJSON()).toEqual({ force: true });
+		posts++;
+		return route.fulfill({ json: { head: "b".repeat(40), branch: "main" } });
+	});
+	await page.route(/\/repository\/file\?/, (route) => {
+		const path = new URL(route.request().url()).searchParams.get("path");
+		if (path !== "file-0.ts") return route.fallback();
+		return route.fulfill({ json: { path, content: posts ? "upstream file" : "Forge file" } });
+	});
+	await page.reload();
+	await page.getByRole("button", { name: "file-0.ts", exact: true }).click();
+	await expect(page.getByRole("textbox", { name: "File editor" })).toHaveText("Forge file");
+
+	const actions = page.getByRole("button", { name: "Upstream sync options" });
+	const forceSync = page.getByRole("button", { name: "Force sync", exact: true });
+	const dialog = page.getByRole("dialog", { name: "Force sync" });
+	await expect(forceSync).toBeHidden();
+	await actions.click();
+	await forceSync.click();
+	await expect(dialog).toHaveAccessibleDescription(/data loss/i);
+	const cancel = dialog.getByRole("button", { name: "Cancel" });
+	await expect(cancel).toBeFocused();
+	await cancel.click();
+	await expect(dialog).toBeHidden();
+	await expect(actions).toBeFocused();
+	expect(posts).toBe(0);
+
+	await actions.click();
+	await forceSync.click();
+	await dialog.getByRole("button", { name: "Force sync" }).click();
+	await expect(dialog).toBeHidden();
+	await expect(page.getByText("main reset to upstream.")).toBeVisible();
+	await expect(page.getByRole("textbox", { name: "File editor" })).toHaveText("upstream file");
+	await expect(page.getByRole("button", { name: /Sync/ })).toHaveText("Sync main");
+	expect(posts).toBe(1);
+});
+
 test("Code shows main drift, refreshes after sync, and reports merge conflicts", async ({ page }) => {
 	let counts = { branch: "main", ahead: 2, behind: 1 };
 	let posts = 0;

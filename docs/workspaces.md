@@ -330,6 +330,9 @@ removes the spinner and restores **Sync**. Background drift checks do not show
 this loading state, and the spinner respects reduced-motion preferences.
 An eligible empty repository shows a disabled **Sync** button until the upstream
 default branch exists locally.
+The **⋯** menu immediately to the left of **Sync** contains **Force sync**.
+It opens a confirmation dialog warning of data loss before resetting Forge's
+default branch to the upstream default branch.
 Commit or discard editor drafts before syncing; drafts on any branch disable the
 action with branch-neutral guidance. Code refreshes the affected branch's content
 after success, including when browsing another branch, and refreshes counts after

@@ -7,7 +7,7 @@ import type { IHttpRouter } from "../http/http-application.ts";
 import { InvalidProjectError } from "../projects/errors.ts";
 import type { IUpstreamSyncService } from "./upstream-sync-service.ts";
 
-const emptyBody = z.union([z.undefined(), z.strictObject({})]);
+const syncBody = z.strictObject({ force: z.literal(true).optional() }).optional();
 const errors = {
 	unconfigured: { status: 404, error: "upstream-sync-unconfigured" },
 	unavailable: { status: 503, error: "upstream-sync-unavailable" },
@@ -25,8 +25,9 @@ export class UpstreamSyncRouter implements IHttpRouter {
 			ctx.body = upstreamSyncStatusSchema.parse(await this.sync.status(ctx.state.actor, ctx.params["id"]!));
 		});
 		router.post("/", async (ctx) => {
-			if (!emptyBody.safeParse(ctx.request.body).success) throw new InvalidProjectError();
-			const result = await this.sync.sync(ctx.state.actor, ctx.params["id"]!);
+			const body = syncBody.safeParse(ctx.request.body);
+			if (!body.success) throw new InvalidProjectError();
+			const result = await this.sync.sync(ctx.state.actor, ctx.params["id"]!, body.data?.force);
 			if (result.outcome === "synced") {
 				ctx.body = upstreamSyncResultSchema.parse({ head: result.head, branch: result.branch });
 				return;

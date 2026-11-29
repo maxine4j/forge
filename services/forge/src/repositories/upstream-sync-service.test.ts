@@ -81,6 +81,7 @@ test("deduplicates drift reads and rejects concurrent syncs for the Forge remote
 	await started.promise;
 	try {
 		expect(await service.sync(owner, project.id)).toEqual({ outcome: "busy" });
+		expect(await service.sync(owner, project.id, true)).toEqual({ outcome: "busy" });
 	} finally {
 		operation.resolve({ outcome: "synced", branch: "main", head: "a".repeat(40) });
 		await first;
