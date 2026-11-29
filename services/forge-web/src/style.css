@@ -3210,6 +3210,15 @@ small {
 .cost-table .cost-ticket-details > td {
 	padding: 0 0 9px;
 }
+.cost-ticket-details summary {
+	margin-left: 20px;
+	color: var(--cost-muted);
+	font-size: 12px;
+	font-weight: 400;
+}
+.cost-ticket-details summary:hover {
+	color: inherit;
+}
 .cost-table th button {
 	padding: 3px 0;
 	background: transparent;
