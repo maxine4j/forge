@@ -80,7 +80,7 @@ console.log(git(['rev-parse','HEAD']));`);
 		),
 	);
 	// Short injected deadline, with actual service/storage/Git/act/process-group cleanup.
-	execute(`
+	const deadlineLogs = execute(`
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {Worker} from 'node:worker_threads';
@@ -101,7 +101,7 @@ let result;do{await sleep(100);result=await store.get(run.id);}while(['pending',
 await service.shutdown();await git.close();await docker.close();await db.close();
 assert.equal(result.state,'failed',JSON.stringify(result));
 assert.match(result.failure,/deadline/u);`);
-	assert.equal(nested("ps", "-aq"), "");
+	assert.equal(nested("ps", "-a", "--format", "{{.Names}}"), "", deadlineLogs || undefined);
 	const interrupted = await submit();
 	await waitRun(interrupted.id, (run) => run.jobs.some((job) => job.steps.some((step) => step.state === "running")));
 	docker(
