@@ -4141,8 +4141,26 @@ summary {
 	gap: 10px;
 }
 .pipeline-back-link {
-	display: inline-block;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
 	margin-bottom: 12px;
+	padding: 5px 10px;
+	border: 1px solid #30363d;
+	border-radius: 6px;
+	background: #161b22;
+	color: #b1bac4;
+	font-size: 0.85rem;
+	text-decoration: none;
+}
+.pipeline-back-link:hover {
+	border-color: #484f58;
+	background: #21262d;
+	color: #e6edf3;
+}
+.pipeline-back-link:focus-visible {
+	outline: 2px solid #58a6ff;
+	outline-offset: 2px;
 }
 @media (max-width: 600px) {
 	.pipeline-history-row {
