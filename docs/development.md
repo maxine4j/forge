@@ -403,8 +403,8 @@ Their inference paths remain `/v1/responses` and `/v1/models`.
 Worker IDs contain 1–63 lowercase ASCII letters, digits, or hyphens and begin
 and end with a letter or digit. A duplicate live ID receives HTTP 409 and
 a new ID at capacity receives HTTP 503.
-The [Agents health check](tickets.md#named-agents) uses the model list at the
-configured provider URL.
+The [Agents health check](tickets.md#named-agents) requires a ready worker on
+the configured relay and then checks the model list at the provider URL.
 Treat that network as trusted for inference requests.
 
 Private `GET /{workerId}/health` returns `workerId`, `status`, and the relay's

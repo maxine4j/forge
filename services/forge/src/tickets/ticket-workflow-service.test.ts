@@ -1,5 +1,6 @@
+import { sleep } from "@forge/backend-infrastructure/sleep";
 import type { AgentView } from "@forge/contracts/agents";
-import type { ModelProvider } from "@forge/contracts/model-providers";
+import type { ModelProvider, ModelProviderHealth } from "@forge/contracts/model-providers";
 import type { TaskAgent, TaskAgentModel } from "@forge/contracts/task-agents";
 import type { Ticket } from "@forge/contracts/tickets";
 import { expect, test, vi } from "vitest";
@@ -8,6 +9,7 @@ import { AgentExecutionTracker } from "../agents/agent-execution-tracker.ts";
 import type { ITicketAgents } from "../agents/agent-service.ts";
 import { AgentError } from "../agents/errors.ts";
 import { AccessService } from "../auth/access-service.ts";
+import { modelProviderHealth } from "../model-providers/model-provider-health.ts";
 import { ModelProviderService, type IModelProviderService } from "../model-providers/model-provider-service.ts";
 import { TaskAgentService, type ITaskAgents } from "../task-agents/task-agent-service.ts";
 import { TicketPrompts, ticketCompletionInstructions } from "./ticket-prompts.ts";
@@ -143,7 +145,7 @@ function namedFixture(dispatchMode?: Parameters<typeof fixture>[0], quotaExhaust
 		maxConcurrentAgents: 1,
 	};
 	const records = new Map([planner, implementer].map((p) => [p.id, p]));
-	const checkHealth = vi.fn(async (_provider: ModelProvider): Promise<"healthy" | "unhealthy"> => "healthy");
+	const checkHealth = vi.fn(async (_provider: ModelProvider): Promise<ModelProviderHealth["status"]> => "healthy");
 	const providers = new ModelProviderService(
 		{
 			list: async () => [...records.values()],
@@ -153,7 +155,7 @@ function namedFixture(dispatchMode?: Parameters<typeof fixture>[0], quotaExhaust
 			},
 		},
 		new AccessService({ owner: "owner", origin: "https://forge.example" }),
-		() => planner.id,
+		() => "123e4567-e89b-42d3-a456-426614174003",
 		async (p) => ({
 			models:
 				p.kind === "ollama"
@@ -2354,6 +2356,52 @@ test("unhealthy Ollama providers are skipped and queued tickets start after reco
 	f.checkHealth.mockResolvedValue("healthy");
 	await f.service.tick(actor);
 	expect(f.jobs.get(waiting.id)).toMatchObject({ state: "running", reservation: f.implementer.id });
+});
+
+test("dispatch reserves the next ready relay worker when the preferred worker is unhealthy", async () => {
+	const f = namedFixture();
+	const origin = "http://ollama-relay:8081";
+	const preferred = await f.providers.update(actor, f.implementer.id, {
+		endpoint: `${origin}/preferred/openai/v1`,
+	});
+	const fallback = await f.providers.create(actor, {
+		name: "Fallback worker",
+		kind: "ollama",
+		endpoint: `${origin}/fallback/openai/v1`,
+	});
+	const agent = await f.addAgent(
+		"Local Mid",
+		[preferred, fallback].map(({ id }) => ({ providerId: id, model: "local" })),
+	);
+	const ticket = f.create();
+	await f.ready(ticket, agent, agent, true);
+	const request = vi
+		.fn<typeof fetch>()
+		.mockResolvedValueOnce(Response.json({ workerId: "preferred", status: "unhealthy" }, { status: 503 }))
+		.mockResolvedValueOnce(Response.json({ workerId: "fallback", status: "ready" }))
+		.mockResolvedValueOnce(Response.json({ data: [{ id: "local" }] }));
+	f.checkHealth.mockImplementation(
+		modelProviderHealth(
+			request,
+			async () => {},
+			async () => false,
+			sleep,
+			origin,
+		),
+	);
+
+	await f.service.tick(actor);
+
+	expect(request.mock.calls.map(([url]) => String(url))).toEqual([
+		`${origin}/preferred/health`,
+		`${origin}/fallback/health`,
+		`${origin}/fallback/openai/v1/models`,
+	]);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "running", reservation: fallback.id });
+	const [, , , , , snapshot] = f.agents.createTicketThread.mock.lastCall!;
+	expect(snapshot?.configuration).toMatchObject({
+		endpoint: fallback.endpoint,
+	});
 });
 
 test("exhausted OpenAI quota routes new work to the next provider and queues cloud-only work", async () => {

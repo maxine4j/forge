@@ -364,6 +364,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 			() => agentClient.options(undefined, { kind: "openai" }),
 			() => usage.quotaExhausted(),
 			sleep,
+			config.ollamaRelayOrigin,
 		),
 		(rows) => readRelayMetrics(config.ollamaRelayOrigin, rows, fetch),
 	);

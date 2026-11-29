@@ -660,9 +660,11 @@ See [migration and recovery](development.md#named-provider-upgrades) and
 ### Named agents
 
 Model provider health shows every active provider, including unused providers. Opening
-the tab or selecting Refresh health checks the model list and shows Healthy, Unhealthy,
-or Usage limits reached. The scheduler uses the same Ollama health check when
-choosing a provider for a new reservation.
+the tab checks provider health and shows Healthy, Unhealthy, or Usage limits reached.
+A named Ollama worker on the configured relay must report fresh readiness before
+Forge checks its model list. Direct Ollama endpoints use the model list check.
+The scheduler uses the same checks and tries the next model in priority order
+when a worker cannot accept a new reservation.
 See the [health API](foundation.md#model-providers) and [relay upgrade](development.md#ollama-relay).
 
 The fourth Tasks tab at `/tasks?view=agents` lists reusable configurations.

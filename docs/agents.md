@@ -288,7 +288,8 @@ share the ticket board’s existing scheduler and execution tracker.
 Forge can reach local workers through the [Ollama relay](development.md#ollama-relay).
 Each worker pairs over TLS and has a private provider URL ending in
 `/{workerId}/openai/v1`. The relay forwards Ollama's stateless Responses and
-SSE stream. Provider health checks the worker's `/models` endpoint.
+SSE stream. [Provider health](tickets.md#named-agents) checks relay readiness
+before requesting a named worker's model list on the configured relay.
 
 Ollama accepts **Ask** and **Full access**. Codex 0.164.0 requests a separate
 `codex-auto-review` model for **Approve for me**, outside Forge's single-model
