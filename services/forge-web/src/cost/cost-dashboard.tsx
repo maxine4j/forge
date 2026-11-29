@@ -222,9 +222,7 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 									<dt>
 										{kind === "ollama" ? "OpenAI API equivalent (estimate)" : "Estimated API cost"}
 									</dt>
-									<dd>
-										<ProviderEstimate value={usage.apiAud} currency />
-									</dd>
+									<dd>{usage.apiAud === undefined ? "Unavailable" : money(usage.apiAud, "AUD")}</dd>
 								</div>
 								{kind === "ollama" ? (
 									<div>
