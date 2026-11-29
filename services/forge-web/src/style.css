@@ -3377,6 +3377,12 @@ summary {
 .code-editor .cm-scroller {
 	overflow: auto;
 }
+.terminal-status {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
 .terminal-view {
 	height: 400px;
 	min-width: 0;

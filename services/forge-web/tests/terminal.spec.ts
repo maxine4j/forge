@@ -22,6 +22,7 @@ test("terminal automatically creates, fits, reconnects, replaces lost shells and
 	let status = "running";
 	const current = () => ({ id: terminalId, workspaceId: id, status, cols: 80, rows: 24, createdAt });
 	let creates = 0;
+	let closes = 0;
 	let attaches = 0;
 	let reads = 0;
 	let disconnected = 0;
@@ -64,6 +65,12 @@ test("terminal automatically creates, fits, reconnects, replaces lost shells and
 		if (++reads === 1) return route.fulfill({ status: 503, json: { error: "terminal-unavailable" } });
 		return route.fulfill({ json: session ? { session } : {} });
 	});
+	await page.route("**/api/terminals/*", (route) => {
+		closes++;
+		status = "closed";
+		session = current();
+		return route.fulfill({ json: session });
+	});
 	await page.routeWebSocket("**/api/terminals/*/socket?after=*", (socket) => {
 		attaches++;
 		if (attaches === 1) expect(socket.url()).toContain("after=0");
@@ -93,7 +100,7 @@ test("terminal automatically creates, fits, reconnects, replaces lost shells and
 	await page.getByRole("link", { name: "Open Project" }).click();
 	await page.getByRole("tab", { name: "Terminals", exact: true }).click();
 	await expect.poll(() => creates).toBe(1);
-	await expect(page.getByRole("region", { name: "Terminal", exact: true }).getByRole("button")).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Reset terminal" })).toBeVisible();
 	await expect(page.locator(".xterm")).toBeVisible();
 	await expect
 		.poll(() =>
@@ -116,6 +123,10 @@ test("terminal automatically creates, fits, reconnects, replaces lost shells and
 	endShell();
 	await expect.poll(() => creates).toBe(2);
 	await expect.poll(() => attaches).toBe(3);
+	await page.getByRole("button", { name: "Reset terminal" }).click();
+	await expect.poll(() => closes).toBe(1);
+	await expect.poll(() => creates).toBe(3);
+	await expect.poll(() => attaches).toBe(4);
 	await expect(page.getByText("Output gap through 10. Some terminal output is unavailable.")).toHaveCount(0);
 	const beforeLeaving = disconnected;
 	const retainedAttachments = attaches;
@@ -135,8 +146,8 @@ test("terminal automatically creates, fits, reconnects, replaces lost shells and
 	session = current();
 	await page.getByRole("link", { name: "Open Project" }).click();
 	await page.getByRole("tab", { name: "Terminals", exact: true }).click();
-	await expect.poll(() => creates).toBe(3);
-	await expect.poll(() => attaches).toBe(4);
+	await expect.poll(() => creates).toBe(4);
+	await expect.poll(() => attaches).toBe(5);
 	await expect(page.getByText("Connected", { exact: true })).toBeVisible();
 	await page.screenshot({ path: "../../artifacts/forge/terminal-automatic.png", fullPage: true });
 });

@@ -66,6 +66,7 @@ interrupted active records `lost`. Disconnect only detaches the browser. Opening
 the Terminals tab automatically inspects the latest session, attaches a live
 session, or creates one when absent or ended/lost. While mounted, the browser
 automatically replaces ended/lost shells and reconnects disconnected sockets.
+Reset terminal closes the current live shell and waits for cleanup before creating and attaching a replacement.
 
 On touch devices, focusing the terminal and reducing the keyboard-closed viewport
 height by at least 120 CSS pixels and 20% opens a single horizontally scrollable

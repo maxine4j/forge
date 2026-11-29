@@ -6,7 +6,7 @@ Forge opens Projects (`/projects`). The right-aligned global navigation contains
 Projects, Agents (`/agents`), Config (`/config`) and a
 [notification bell](tickets.md#pending-notifications) (`/notifications`).
 Projects handles repository creation, import and retry. A project opens at Code and
-offers Code, Terminals, Pipelines, Board and [Backlog](tickets.md#agentic-ticket-board) tabs. Agents offers
+offers Code, Board, [Backlog](tickets.md#agentic-ticket-board), Pipelines and Terminals tabs. Agents offers
 Model providers, Agents and [Costs](agents.md#cost-and-usage) tabs.
 Project pages provide a searchable switcher for ready projects, opening the selected project at Code.
 

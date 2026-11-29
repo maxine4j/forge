@@ -17,6 +17,8 @@ export const WorkspaceTerminal = ({ id, api }: { id: string; api: IWorkspaceApi 
 	const [connection, setConnection] = useState("Connecting…");
 	const [, setError] = useErrorState();
 	const [gap, setGap] = useState<number>();
+	const [resetting, setResetting] = useState(false);
+	const reset = useRef<() => void>(() => {});
 	const element = useRef<HTMLDivElement>(null);
 	const root = useRef<HTMLElement>(null);
 	const terminal = useRef<Terminal | undefined>(undefined);
@@ -56,6 +58,8 @@ export const WorkspaceTerminal = ({ id, api }: { id: string; api: IWorkspaceApi 
 		let socket: WebSocket | undefined;
 		let retry: ReturnType<typeof setTimeout> | undefined;
 		let disposed = false;
+		let resettingShell = false;
+		let connecting: Promise<void> | undefined;
 		let delay = 500;
 		let retainedSession: string | undefined;
 		const dimensions = () => ({
@@ -66,11 +70,11 @@ export const WorkspaceTerminal = ({ id, api }: { id: string; api: IWorkspaceApi 
 			if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value));
 		};
 		const schedule = () => {
-			if (disposed || retry !== undefined) return;
+			if (disposed || resettingShell || retry !== undefined) return;
 			setConnection("Reconnecting…");
 			retry = setTimeout(() => {
 				retry = undefined;
-				void connect();
+				startConnect();
 			}, delay);
 			delay = Math.min(delay * 2, 8000);
 		};
@@ -133,6 +137,42 @@ export const WorkspaceTerminal = ({ id, api }: { id: string; api: IWorkspaceApi 
 				schedule();
 			}
 		};
+		const startConnect = () => {
+			connecting = connect().finally(() => {
+				connecting = undefined;
+			});
+		};
+		reset.current = () => {
+			if (resettingShell) return;
+			resettingShell = true;
+			setResetting(true);
+			setConnection("Resetting…");
+			clearTimeout(retry);
+			retry = undefined;
+			void (async () => {
+				try {
+					await connecting;
+					if (disposed) return;
+					socket?.close();
+					socket = undefined;
+					const status = await api.read(`workspaces/${id}/terminal`, terminalStatusSchema);
+					if (
+						status.session
+						&& (status.session.status === "running" || status.session.status === "starting")
+					) {
+						await api.read(`terminals/${status.session.id}`, terminalSessionSchema, "DELETE");
+					}
+				} catch (failure) {
+					if (!disposed) setError(failure instanceof Error ? failure.message : "Terminal reset failed");
+				} finally {
+					resettingShell = false;
+					if (!disposed) {
+						setResetting(false);
+						startConnect();
+					}
+				}
+			})();
+		};
 		view.onData((data) => {
 			if (control.current) {
 				data = controlInput(data);
@@ -147,9 +187,10 @@ export const WorkspaceTerminal = ({ id, api }: { id: string; api: IWorkspaceApi 
 		setConnection("Connecting…");
 		setError("");
 		setGap(undefined);
-		void connect();
+		startConnect();
 		return () => {
 			disposed = true;
+			reset.current = () => {};
 			clearTimeout(retry);
 			observer.disconnect();
 			socket?.close();
@@ -159,7 +200,12 @@ export const WorkspaceTerminal = ({ id, api }: { id: string; api: IWorkspaceApi 
 	}, [id, api, setError]);
 	return (
 		<section aria-label='Terminal' ref={root}>
-			<p role='status'>{connection}</p>
+			<div className='terminal-status'>
+				<p role='status'>{connection}</p>
+				<button type='button' disabled={resetting} onClick={() => reset.current()}>
+					Reset terminal
+				</button>
+			</div>
 
 			{gap !== undefined && (
 				<p className='notice'>Output gap through {gap}. Some terminal output is unavailable.</p>
