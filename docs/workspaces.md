@@ -5,10 +5,15 @@
 Merged and abandoned workspace cleanup preserves the existing execution-settlement,
 ownership and Git checks. Immediately before removing a registered worktree, an
 internal release operation lists loaded Codex threads, selects the exact canonical
-cwd, requires idle execution, unsubscribes each associated thread and awaits
-`thread/closed`. The pinned app-server uses `thread_unload_delay_secs=0` so idle,
-unsubscribed threads unload immediately, closing their MCP bridge and language
-servers. Persistent Codex rollout history remains available for later reads.
+cwd and releases its threads through Codex. Idle, errored and unloaded thread
+statuses are eligible for release. An active status can be stale after an
+interruption, so release also checks recent turn statuses when there are no
+active flags. It proceeds only if the recent turn page is nonempty and every
+turn on it is terminal. Forge waits for `thread/closed` or an unsubscribe
+response confirming the thread is already unloaded. Codex guards unloading
+against live execution. The pinned app-server uses `thread_unload_delay_secs=0`
+to close eligible unsubscribed threads immediately, including their MCP bridge
+and language servers. Persistent Codex rollout history remains available.
 The client blocks new runtime operations for a releasing checkout and drains
 in-flight starts/resumes before listing threads, preventing removal races.
 Unrelated worktrees are not unsubscribed or interrupted. Closure errors/timeouts

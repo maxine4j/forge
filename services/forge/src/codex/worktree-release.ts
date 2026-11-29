@@ -51,12 +51,39 @@ export async function releaseWorktree(connection: ICodexAgentConnection, path: s
 				if (!complete) throw new Error("Too many loaded Codex threads to release safely");
 				for (const threadId of ids) {
 					assertOpen();
+					if (closed.has(threadId)) continue;
 					const { thread } = z
-						.object({ thread: z.object({ cwd: z.string(), status: z.object({ type: z.string() }) }) })
+						.object({
+							thread: z.object({
+								cwd: z.string(),
+								status: z.object({ type: z.string(), activeFlags: z.array(z.string()).optional() }),
+							}),
+						})
 						.parse(await connection.request("thread/read", { threadId, includeTurns: false }));
-					if (thread.cwd !== path) continue;
-					if (thread.status.type !== "idle") throw new Error("Worktree still has an unsettled Codex thread");
 					assertOpen();
+					if (thread.cwd !== path || closed.has(threadId)) continue;
+					const { type, activeFlags } = thread.status;
+					let mayUnload = ["idle", "systemError", "notLoaded"].includes(type);
+					if (type === "active" && activeFlags?.length === 0) {
+						// An interrupted turn can leave the thread status stale. Codex
+						// still guards unloading against actual runtime activity.
+						const { data: turns } = z
+							.object({ data: z.array(z.object({ status: z.string() })).max(20) })
+							.parse(
+								await connection.request("thread/turns/list", {
+									threadId,
+									limit: 20,
+									sortDirection: "desc",
+									itemsView: "notLoaded",
+								}),
+							);
+						mayUnload =
+							turns.length > 0
+							&& turns.every(({ status }) => ["completed", "failed", "interrupted"].includes(status));
+					}
+					assertOpen();
+					if (closed.has(threadId)) continue;
+					if (!mayUnload) throw new Error("Worktree still has an unsettled Codex thread");
 					const result = z
 						.object({ status: z.enum(["notLoaded", "notSubscribed", "unsubscribed"]) })
 						.parse(await connection.request("thread/unsubscribe", { threadId }));
@@ -73,6 +100,7 @@ export async function releaseWorktree(connection: ICodexAgentConnection, path: s
 						});
 					assertOpen();
 				}
+				assertOpen();
 			})(),
 			sleep(30000, timer.signal).then(() => {
 				failure = new Error("Timed out closing worktree Codex threads; retain worktree for retry");
