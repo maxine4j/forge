@@ -3746,18 +3746,63 @@ summary {
 	border-radius: 6px;
 }
 .commit-history {
-	padding: 16px;
+	padding: 16px 0;
 }
-.commit-history article {
+.commit-history-list {
 	border: 1px solid #30363d;
 	border-radius: 6px;
 	margin: 12px 0;
+	overflow: hidden;
+}
+.commit-history article {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
 	padding: 16px;
 	font-size: 14px;
 }
+.commit-history article + article {
+	border-top: 1px solid #30363d;
+}
+.commit-history-details {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.commit-history-details strong a {
+	color: #e6edf3;
+}
+.commit-history-list a {
+	text-decoration: none;
+}
+.commit-history-list a:hover {
+	text-decoration: underline;
+}
+.commit-history-details p {
+	margin: 4px 0 0;
+	color: #8b949e;
+}
+.commit-history-actions {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex-shrink: 0;
+}
 .commit-history code {
-	color: #58a6ff;
+	color: #e6edf3;
 	font-size: 12px;
+}
+.commit-history-actions button {
+	display: grid;
+	place-items: center;
+	padding: 4px;
+	border: 0;
+	background: transparent;
+	color: #8b949e;
+	cursor: pointer;
+}
+.commit-history-actions button:hover {
+	color: #e6edf3;
 }
 @media (max-width: 800px) {
 	.account-grid {

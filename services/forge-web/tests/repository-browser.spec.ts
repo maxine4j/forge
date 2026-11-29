@@ -528,6 +528,20 @@ test("sync feedback floats at bottom left and can expire or be dismissed", async
 	await expect(page.getByRole("alert")).toBeHidden();
 });
 
+test("history copies the full commit SHA and reports clipboard failure", async ({ page }) => {
+	await page.getByRole("button", { name: "Commit history", exact: true }).click();
+	const history = page.getByRole("region", { name: "Commit history" });
+	await expect(history.getByRole("link", { name: "aaaaaaa" })).toBeVisible();
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	await history.getByRole("button", { name: "Copy SHA" }).click();
+	await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(head);
+	await page.evaluate(() => {
+		Object.defineProperty(navigator.clipboard, "writeText", { value: () => Promise.reject(new Error("denied")) });
+	});
+	await history.getByRole("button", { name: "Copy SHA" }).click();
+	await expect(page.getByRole("alert")).toContainText("Could not copy SHA");
+});
+
 test("history stays to the right of the date and Code always returns to files", async ({ page }) => {
 	const history = page.getByRole("button", { name: "Commit history", exact: true });
 	const tab = page.getByRole("tab", { name: "Code", exact: true });

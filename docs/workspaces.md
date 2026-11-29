@@ -283,7 +283,8 @@ uses `/projects/:projectId/backlog?ticket=:id`.
 Code selection uses URL query parameters: `branch` is the exact Git branch name, `path` is the
 directory, `file` is the repository-relative active file, and `view=history` opens
 branch commit history. Query values are URL encoded, including slashes in branch
-names. `/` replaces its history entry with `/projects`. Unknown routes and
+names. History rows link the subject and short SHA to commit details and provide a
+button to copy the full SHA; clipboard failures show a notification. `/` replaces its history entry with `/projects`. Unknown routes and
 unavailable projects/branches show explicit states rather than a different view.
 Project cards and section tabs expose real links, supporting new tabs and copied
 URLs. Direct links, reloads and browser Back/Forward restore the URL's view;
