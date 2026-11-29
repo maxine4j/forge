@@ -21,8 +21,8 @@ test("argument arrays pin workflows and internal socket and disable automatic in
 	expect(args.join(" ")).toContain("--container-daemon-socket unix:///run/forge/docker.sock");
 	expect(args.filter((v) => v.includes("=catthehacker/ubuntu@sha256:"))).toHaveLength(4);
 });
-test("consumes status after oversized output and retains only 10 MiB with curated environment", async () => {
-	const root = await files.mkdtemp(join(tmpdir(), "forge-act-stream-"));
+test("retains complete records after oversized output with a curated environment", async () => {
+	const root = await files.realpath(await files.mkdtemp(join(tmpdir(), "forge-act-stream-")));
 	try {
 		const retained: Buffer[] = [];
 		const adapter = new ActProcess(
@@ -49,9 +49,9 @@ test("consumes status after oversized output and retains only 10 MiB with curate
 			(record) => records.push(record),
 		);
 		expect(code).toBe(0);
-		expect(retained[0]?.length).toBe(10 * 1024 * 1024);
 		expect(records).toHaveLength(1);
 		expect(JSON.parse(records[0]!).stepResult).toBe("success");
+		expect(retained[0]?.toString()).toBe(records[0] + "\n");
 	} finally {
 		await files.rm(root, { recursive: true, force: true });
 	}

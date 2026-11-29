@@ -3,6 +3,30 @@ import { expect, test } from "vitest";
 import { parseWorkflow } from "./workflow.ts";
 
 const path = ".github/workflows/ci.yaml";
+test("retains single and multiple job dependencies for the run graph", () => {
+	const workflow = parseWorkflow(
+		`on: push
+jobs:
+  package:
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    steps: [{run: package}]
+  test:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps: [{run: test}]
+  lint:
+    runs-on: ubuntu-latest
+    steps: [{run: lint}]
+`,
+		path,
+	);
+	expect(workflow.jobs).toMatchObject([
+		{ id: "package", needs: ["lint", "test"] },
+		{ id: "test", needs: ["lint"] },
+		{ id: "lint", needs: [] },
+	]);
+});
 test.each(["on: push", "on: [push, workflow_dispatch]", "on:\n  push:\n  workflow_dispatch:"])(
 	"discovers event forms: %s",
 	(on) => {

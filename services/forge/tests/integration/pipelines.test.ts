@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import * as files from "@forge/backend-infrastructure/file";
 import { sleep } from "@forge/backend-infrastructure/sleep";
+import { pipelineBuildLogsSchema } from "@forge/contracts/pipelines";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { AccessService } from "../../src/auth/access-service.ts";
@@ -15,6 +16,7 @@ import { GitSnapshotClient } from "../../src/pipelines/git-snapshot-client.ts";
 import { PipelineRouter } from "../../src/pipelines/pipeline-router.ts";
 import { PipelineService } from "../../src/pipelines/pipeline-service.ts";
 import { PipelineStore } from "../../src/pipelines/pipeline-store.ts";
+import type { ActExecution } from "../../src/pipelines/types.ts";
 import { ProjectRouter } from "../../src/projects/project-router.ts";
 import { ProjectService } from "../../src/projects/project-service.ts";
 import { ProjectStore } from "../../src/projects/project-store.ts";
@@ -102,7 +104,13 @@ test("owner HTTP, origin, project scoping, durable execution and restart recover
 	});
 	const process = {
 		available: async () => {},
-		run: vi.fn(async () => pending),
+		run: vi.fn(async (execution: ActExecution) => {
+			await files.writeFile(
+				join(execution.root, "diagnostics.jsonl"),
+				JSON.stringify({ jobID: "test", stepID: ["0"], msg: "source output" }) + "\n",
+			);
+			return pending;
+		}),
 		cleanup: vi.fn().mockResolvedValue(undefined),
 	};
 	const service = new PipelineService(projects, store, snapshots, process, randomUUID, () => new Date(), sleep);
@@ -148,6 +156,14 @@ test("owner HTTP, origin, project scoping, durable execution and restart recover
 	const result = await fetch(`${base}/pipeline-runs/${run.id}`, { headers });
 	expect(result.status).toBe(200);
 	expect(((await result.json()) as { failure: string }).failure).toContain("code 1");
+	const logs = `/pipeline-runs/${run.id}/builds/0/logs`;
+	expect((await fetch(base + logs)).status).toBe(403);
+	expect((await fetch(base.replace(project.id, other.id) + logs, { headers })).status).toBe(404);
+	const response = await fetch(base + logs, { headers });
+	expect(response.status).toBe(200);
+	expect(pipelineBuildLogsSchema.parse(await response.json()).lines).toEqual([
+		{ stepId: "0", phase: "Main", text: "source output" },
+	]);
 	const record = (await store.get(run.id))!;
 	record.state = "running";
 	await store.save(record);

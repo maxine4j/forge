@@ -4040,6 +4040,108 @@ summary {
 .pipeline-state {
 	font-weight: 600;
 }
+.pipeline-graph {
+	max-height: 420px;
+	overflow: auto;
+	border: 1px solid #30363d;
+	border-radius: 8px;
+	background: #0d1117;
+}
+.pipeline-graph-canvas {
+	position: relative;
+}
+.pipeline-graph-canvas svg {
+	position: absolute;
+	inset: 0;
+	fill: none;
+	stroke: #8b949e;
+	stroke-width: 2;
+}
+.pipeline-graph-build,
+.pipeline-build-list button {
+	display: grid;
+	align-content: center;
+	gap: 2px;
+	min-width: 0;
+	text-align: left;
+	background: #161b22;
+}
+.pipeline-graph-build {
+	position: absolute;
+}
+.pipeline-graph-build > *,
+.pipeline-build-list button > * {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.pipeline-graph-build small,
+.pipeline-build-list small {
+	color: #8b949e;
+}
+.pipeline-build-layout {
+	display: grid;
+	grid-template-columns: minmax(10rem, 15rem) minmax(0, 1fr);
+	gap: 16px;
+	margin-top: 12px;
+}
+.pipeline-build-list {
+	display: grid;
+	align-content: start;
+	gap: 6px;
+	max-height: 70vh;
+	overflow: auto;
+}
+.pipeline-build-list button[aria-current="true"] {
+	border-color: #58a6ff;
+	background: #1b2b40;
+}
+.pipeline-build-details {
+	padding: 12px 16px;
+	border: 1px solid #30363d;
+	border-radius: 8px;
+}
+.pipeline-build-details h4,
+.pipeline-build-details p {
+	margin: 0 0 8px;
+}
+.pipeline-build-details ol {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.pipeline-build-details details {
+	border-top: 1px solid #30363d;
+	padding: 8px 0;
+}
+.pipeline-build-details summary {
+	cursor: pointer;
+}
+.pipeline-build-details pre {
+	max-height: 360px;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	padding: 12px;
+	margin-bottom: 0;
+	background: #0d1117;
+}
+.pipeline-state.state-running {
+	color: #79c0ff;
+}
+.pipeline-state.state-pending,
+.pipeline-state.state-skipped,
+.pipeline-state.state-cancelled {
+	color: #8b949e;
+}
+@media (max-width: 600px) {
+	.pipeline-build-layout {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.pipeline-build-list {
+		max-height: 12rem;
+	}
+}
 .state-failed,
 .state-interrupted {
 	color: #ff7b72;

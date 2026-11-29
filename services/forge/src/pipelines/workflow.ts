@@ -60,6 +60,8 @@ export function parseWorkflow(source: string, path: string): Workflow {
 		}
 		for (const [id, raw] of Object.entries(object.parse(doc["jobs"]))) {
 			const job = object.parse(raw);
+			const needs = job["needs"];
+			const dependencies = typeof needs === "string" ? [needs] : z.array(z.string()).parse(needs ?? []);
 			const labels =
 				typeof job["runs-on"] === "string" ? [job["runs-on"]] : z.array(z.string()).parse(job["runs-on"]);
 			if (labels.length !== 1 || !Object.hasOwn(runnerImages, labels[0]!))
@@ -116,6 +118,7 @@ export function parseWorkflow(source: string, path: string): Workflow {
 				result.jobs.push({
 					id,
 					name: typeof job["name"] === "string" ? job["name"] : id,
+					needs: dependencies,
 					matrix: variant,
 					...state,
 					steps: steps.map((step, order) => ({

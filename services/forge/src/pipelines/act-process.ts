@@ -94,7 +94,15 @@ export class ActProcess implements IPipelineProcess {
 		});
 		const diagnostics: Buffer[] = [];
 		let retained = 0;
-		const streams = [new ActLines(record), new ActLines(record)];
+		const receive = (line: string) => {
+			if (retained < 10 * 1024 * 1024) {
+				const bytes = Buffer.from(line + "\n");
+				retained += bytes.length;
+				if (retained <= 10 * 1024 * 1024) diagnostics.push(bytes);
+			}
+			record(line);
+		};
+		const streams = [new ActLines(receive), new ActLines(receive)];
 		let failure: unknown;
 		const kill = (signal: NodeJS.Signals) => {
 			if (child.pid) {
@@ -121,15 +129,7 @@ export class ActProcess implements IPipelineProcess {
 					failure = error;
 				});
 				[child.stdout, child.stderr].forEach((stream, index) =>
-					stream.on("data", (chunk: Buffer) => {
-						const remaining = 10 * 1024 * 1024 - retained;
-						if (remaining > 0) {
-							const copy = Buffer.from(chunk.subarray(0, remaining));
-							diagnostics.push(copy);
-							retained += copy.length;
-						}
-						streams[index]!.push(chunk);
-					}),
+					stream.on("data", (chunk: Buffer) => streams[index]!.push(chunk)),
 				);
 				child.on("exit", () => kill("SIGKILL"));
 				child.on("close", (code) => resolve(code ?? -1));

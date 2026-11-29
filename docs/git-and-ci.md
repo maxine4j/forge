@@ -41,7 +41,7 @@ local branch (default `main`), displaying names with filenames. Events come from
 Dispatch inputs use defaults; required inputs without defaults prevent dispatch.
 Payloads contain the ref, immutable commit and synthetic `forge/<project UUID>`
 repository identity. Events requiring more context may fail. Custom payloads,
-secrets, automatic triggers, merge gating, logs and artifact browsing are out of scope.
+secrets, automatic triggers, merge gating and artifact browsing are out of scope.
 
 One pipeline runs globally; overlaps return 409. Submission resolves and
 revalidates branch/workflow/event before launch. The deadline is 60 minutes.
@@ -68,7 +68,7 @@ uses the snapshot unless the workflow explicitly requests another repository/ref
 Act bind-mounts only the disposable source clone so workflows without a checkout
 step also see the selected commit. Workflow changes to this clone are disposable.
 
-SQLite persists run metadata, ordered job/step states, timestamps, matrix identity
+SQLite persists run metadata, job dependencies, ordered job/step states, timestamps, matrix identity
 and failure summaries. Step IDs/phases distinguish duplicate names and action
 pre/post execution. Continued failures retain failed outcomes even if act succeeds.
 Act's exit result determines overall success; missing status records never imply
@@ -88,12 +88,18 @@ settles that run. See [storage](architecture.md#persistence-and-recovery),
 
 Owner-authorized browser-safe contracts live in `@forge/contracts/pipelines`:
 
-| Route                                          | Behavior                                                                     |
-| ---------------------------------------------- | ---------------------------------------------------------------------------- |
-| `GET /api/projects/:id/pipelines?branch=main`  | Commit, workflow files/names/events and validation messages                  |
-| `POST /api/projects/:id/pipeline-runs`         | `{branch, workflowPath, event}`; 202 persisted run; matching origin required |
-| `GET /api/projects/:id/pipeline-runs?offset=0` | 20 recent runs and `hasMore`, offset pagination                              |
-| `GET /api/projects/:id/pipeline-runs/:runId`   | Project-scoped metadata and job/step states                                  |
+| Route                                                           | Behavior                                                                     |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `GET /api/projects/:id/pipelines?branch=main`                   | Commit, workflow files/names/events and validation messages                  |
+| `POST /api/projects/:id/pipeline-runs`                          | `{branch, workflowPath, event}`; 202 persisted run; matching origin required |
+| `GET /api/projects/:id/pipeline-runs?offset=0`                  | 20 recent runs and `hasMore`, offset pagination                              |
+| `GET /api/projects/:id/pipeline-runs/:runId`                    | Project-scoped metadata and job/step states                                  |
+| `GET /api/projects/:id/pipeline-runs/:runId/builds/:build/logs` | Retained messages for the zero-based build index, scoped to job and matrix   |
+
+Build logs are read after completion from retained diagnostics. Records are
+associated with their parent step where possible. Replies contain at most
+2,000 lines and 128 Ki UTF-16 code units of message text. Missing or cleaned
+diagnostics are reported as unavailable. Older runs may lack dependency metadata.
 
 Invalid/stale selections return 400, overlaps 409, missing runs 404 and unavailable
 Docker 503. The UI polls selected active runs every two seconds, stopping on

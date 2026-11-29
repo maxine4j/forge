@@ -13,6 +13,7 @@ import { ResourcePoller } from "../api/resource-poller.ts";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
 import { useErrorState, useFailureToast } from "../toasts/toasts.tsx";
+import { PipelineBuilds } from "./pipeline-builds.tsx";
 
 const active = (run: PipelineRun) => ["pending", "running"].includes(run.state);
 const eventDefault = (events: string[]) =>
@@ -248,28 +249,7 @@ export function Pipelines({ projectId, api }: { projectId: string; api: IWorkspa
 						<span className={`pipeline-state state-${selected.state}`}>{selected.state}</span>
 					</p>
 
-					{selected.jobs.map((job) => (
-						<section key={`${job.id}:${JSON.stringify(job.matrix)}`}>
-							<h4>
-								{job.name} ({job.id}) {Object.keys(job.matrix).length > 0 && JSON.stringify(job.matrix)}{" "}
-								· {job.state}
-							</h4>
-							<ol>
-								{[...job.steps]
-									.sort(
-										(a, b) =>
-											({ Pre: 0, Main: 1, Post: 2 }[a.phase] ?? 1)
-												- ({ Pre: 0, Main: 1, Post: 2 }[b.phase] ?? 1) || a.order - b.order,
-									)
-									.map((step) => (
-										<li key={`${step.phase}:${step.id}`}>
-											<span className={`pipeline-state state-${step.state}`}>{step.state}</span> ·{" "}
-											{step.name} ({step.id}){step.phase !== "Main" && ` · ${step.phase}`}
-										</li>
-									))}
-							</ol>
-						</section>
-					))}
+					<PipelineBuilds key={selected.id} run={selected} api={api} base={base} />
 				</section>
 			)}
 		</section>

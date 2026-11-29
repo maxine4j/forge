@@ -2,6 +2,7 @@ import { costRangeSchema, defaultCostRange, type Costs } from "@forge/contracts"
 import type { AgentView } from "@forge/contracts/agents";
 import type { DockerOverview } from "@forge/contracts/docker";
 import type { ModelProvider, ModelProviderHealth } from "@forge/contracts/model-providers";
+import type { PipelineRun } from "@forge/contracts/pipelines";
 import { defaultForgeSettings } from "@forge/contracts/settings";
 import { defaultBoardSettings, type EpicDetail, type Ticket } from "@forge/contracts/tickets";
 import type { Plugin } from "vite";
@@ -376,6 +377,73 @@ export class MockApi implements IMockApi {
 				createdAt: date,
 			};
 			const projectRoot = `/api/projects/${project.id}`;
+			const workflowPath = ".github/workflows/ci.yml";
+			const completed = { startedAt: date, finishedAt: date };
+			const builds: Omit<PipelineRun["jobs"][number], keyof typeof completed | "steps">[] = [
+				{ id: "lint", name: "Lint", needs: [], matrix: {}, state: "succeeded" },
+				{ id: "test", name: "Tests", needs: ["lint"], matrix: { node: 22 }, state: "succeeded" },
+				{ id: "test", name: "Tests", needs: ["lint"], matrix: { node: 24 }, state: "failed" },
+				{ id: "package", name: "Package", needs: ["test"], matrix: {}, state: "skipped" },
+			];
+			const pipeline: PipelineRun = {
+				...completed,
+				id: project.id.replace(/0$/u, "8"),
+				projectId: project.id,
+				branch: "main",
+				workflowPath,
+				workflowName: "Continuous integration",
+				event: "push",
+				commit: head,
+				state: "failed",
+				createdAt: date,
+				failure: null,
+				jobs: builds.map((job) => ({
+					...job,
+					...completed,
+					steps: ["Check out source", "Run " + job.name.toLowerCase()].map((name, order) => ({
+						...completed,
+						id: String(order),
+						name,
+						order,
+						phase: "Main",
+						state: job.state === "skipped" || order !== 0 ? job.state : "succeeded",
+					})),
+				})),
+			};
+			const { jobs, ...summary } = pipeline;
+			const runRoute = `${projectRoot}/pipeline-runs/${pipeline.id}`;
+			this.routes.set(`${projectRoot}/pipelines`, (url) => {
+				if (!this.validBranch(url)) return undefined;
+				return {
+					commit: url.searchParams.get("branch") === "main" ? head : baseSha,
+					workflows: [{ path: workflowPath, name: pipeline.workflowName, events: ["push"], messages: [] }],
+				};
+			});
+			this.routes.set(`${projectRoot}/pipeline-runs`, (url) => ({
+				runs: Number(url.searchParams.get("offset")) > 0 ? [] : [summary],
+				hasMore: false,
+			}));
+			this.routes.set(runRoute, () => pipeline);
+			jobs.forEach((job, index) => {
+				this.routes.set(`${runRoute}/builds/${index}/logs`, () => ({
+					available: true,
+					truncated: false,
+					lines:
+						job.state === "skipped"
+							? []
+							: [
+									{ stepId: "0", phase: "Main", text: "Checked out source at " + head.slice(0, 7) },
+									{
+										stepId: "1",
+										phase: "Main",
+										text:
+											job.state === "failed"
+												? "FAIL repository navigation\nExpected 3 entries, received 2."
+												: `${job.name} completed successfully.`,
+									},
+								],
+				}));
+			});
 			const agent = {
 				id: project.id.replace(/0$/, "5"),
 				projectId: project.id,

@@ -99,6 +99,14 @@ async function setup(page: Page) {
 				const summary = run ? (({ jobs: _jobs, ...summary }) => summary)(run) : undefined;
 				return route.fulfill({ json: { runs: summary ? [summary] : [], hasMore: false } });
 			}
+			if (path.endsWith("/logs"))
+				return route.fulfill({
+					json: {
+						available: true,
+						truncated: false,
+						lines: [{ stepId: "first", phase: "Main", text: "Checks complete" }],
+					},
+				});
 			if (path.includes("/pipeline-runs/")) {
 				reads++;
 				return route.fulfill({ json: run });
@@ -111,15 +119,41 @@ async function setup(page: Page) {
 		fail: () => {
 			failure = true;
 		},
-		complete: () => {
+		complete: (includePackage = false) => {
 			if (!run) throw new Error();
 			run.state = "succeeded";
 			run.finishedAt = createdAt;
 			run.jobs[0]!.state = "succeeded";
 			run.jobs[0]!.steps[0]!.state = "failed";
+			if (includePackage)
+				run.jobs.unshift({
+					...run.jobs[0]!,
+					id: "package",
+					name: "Package",
+					needs: ["test"],
+					state: "skipped",
+					steps: [],
+				});
 		},
 	};
 }
+test("opens a build from the dependency graph and switches builds from the flat list", async ({ page }) => {
+	const state = await setup(page);
+	await page.goto(`/projects/${projectId}/pipelines`);
+	await page.getByRole("button", { name: "Run", exact: true }).click();
+	state.complete(true);
+	const graph = page.getByRole("region", { name: "Pipeline graph" });
+	await expect(graph.getByRole("button", { name: /Package.*skipped/u })).toBeVisible();
+	await expect(graph.getByText("Needs: Tests")).toBeVisible();
+	await graph.getByRole("button", { name: /Package/u }).click();
+	const builds = page.getByRole("navigation", { name: "Builds" });
+	await expect(builds.getByRole("button")).toHaveText([/Tests/u, /Package/u]);
+	const details = page.getByRole("region", { name: "Build details" });
+	await expect(details.getByRole("heading", { name: "Package" })).toBeVisible();
+	await builds.getByRole("button", { name: /Tests/u }).click();
+	await details.getByText("Check source", { exact: false }).click();
+	await expect(details.getByText("Checks complete")).toBeVisible();
+});
 test("branch-dependent workflows, default events, submission, live states, history and polling cleanup", async ({
 	page,
 }) => {
@@ -134,6 +168,10 @@ test("branch-dependent workflows, default events, submission, live states, histo
 	await expectDropdownValue(page.getByRole("combobox", { name: "Event", exact: true }), "push");
 	await chooseDropdown(page.getByRole("combobox", { name: "Event", exact: true }), "pull_request");
 	await page.getByRole("button", { name: "Run", exact: true }).click();
+	await page
+		.getByRole("region", { name: "Pipeline graph" })
+		.getByRole("button", { name: /Tests.*running/u })
+		.click();
 	await expect(page.getByRole("region", { name: "Selected pipeline run" })).toContainText("Check source");
 	state.complete();
 	await expect(page.getByRole("region", { name: "Selected pipeline run" })).toContainText("succeeded", {

@@ -39,6 +39,7 @@ function setup(deadlineMs = 1000) {
 	);
 	const snapshots = {
 		discover: vi.fn().mockResolvedValue({ commit: run.commit, workflows: [workflow] }),
+		readDiagnostics: vi.fn().mockResolvedValue(undefined),
 		create: vi.fn().mockResolvedValue({
 			root: "/tmp/run",
 			source: "/tmp/run/source",
@@ -73,6 +74,32 @@ function setup(deadlineMs = 1000) {
 	return { service, saved, store, snapshots, process, finish, run };
 }
 const input = { branch: "main", workflowPath: ".github/workflows/ci.yml", event: "push" };
+test("exposes only the requested matrix build logs after project authorization", async () => {
+	const { service, saved, snapshots, run } = setup();
+	const actor = { username: "owner" };
+	const job = parseWorkflow("on: push\njobs: {test: {runs-on: ubuntu-latest, steps: [{run: ok}]}}", run.workflowPath)
+		.jobs[0]!;
+	run.jobs = [{ ...job, matrix: { runtime: 24 } }];
+	saved.set(run.id, run);
+	snapshots.readDiagnostics.mockResolvedValue(
+		[
+			{ msg: "unscoped diagnostics" },
+			{ jobID: "test", matrix: { runtime: 22 }, msg: "other build" },
+			{ jobID: "test", matrix: { runtime: 24 }, stepID: ["0", "child"], stage: "Main", msg: "test output" },
+		]
+			.map((record) => JSON.stringify(record))
+			.join("\n"),
+	);
+	await expect(service.logs(actor, "another-project", run.id, 0)).rejects.toMatchObject({
+		code: "pipeline-not-found",
+	});
+	expect(snapshots.readDiagnostics).not.toHaveBeenCalled();
+	await expect(service.logs(actor, run.projectId, run.id, 0)).resolves.toEqual({
+		available: true,
+		truncated: false,
+		lines: [{ stepId: "0", phase: "Main", text: "test output" }],
+	});
+});
 test("global conflict and timeout terminate even with no status output", async () => {
 	const { service, run, saved, process } = setup(15);
 	await service.submit({ username: "owner" }, run.projectId, input);

@@ -2,6 +2,7 @@ import { createLogger } from "@forge/backend-infrastructure/logger";
 import type { ISleep } from "@forge/backend-infrastructure/sleep";
 import {
 	pipelineInputSchema,
+	type PipelineBuildLogs,
 	type PipelineInput,
 	type PipelineRun,
 	type PipelineDiscovery,
@@ -15,7 +16,7 @@ import type { IPipelineProcess } from "./act-process.ts";
 import { PipelineError } from "./errors.ts";
 import type { IPipelineSnapshots } from "./git-snapshot-client.ts";
 import type { IPipelineStore } from "./pipeline-store.ts";
-import { applyStatus, settleSteps } from "./status-parser.ts";
+import { applyStatus, buildLogs, settleSteps } from "./status-parser.ts";
 import type { Workflow } from "./types.ts";
 
 export interface IPipelineService {
@@ -23,6 +24,7 @@ export interface IPipelineService {
 	submit(actor: Actor, projectId: string, input: PipelineInput): Promise<PipelineRun>;
 	history(actor: Actor, projectId: string, offset: number): Promise<{ runs: PipelineRunSummary[]; hasMore: boolean }>;
 	get(actor: Actor, projectId: string, runId: string): Promise<PipelineRun>;
+	logs(actor: Actor, projectId: string, runId: string, build: number): Promise<PipelineBuildLogs>;
 }
 export class PipelineService implements IPipelineService {
 	private active: { abort: AbortController; done: Promise<void> } | undefined;
@@ -134,6 +136,17 @@ export class PipelineService implements IPipelineService {
 		const run = await this.store.get(id);
 		if (!run || run.projectId !== projectId) throw new PipelineError("pipeline-not-found");
 		return run;
+	}
+	async logs(actor: Actor, projectId: string, id: string, build: number): Promise<PipelineBuildLogs> {
+		const run = await this.get(actor, projectId, id);
+		const job = run.jobs[build];
+		if (!job) throw new PipelineError("pipeline-not-found");
+		try {
+			return buildLogs(await this.snapshots.readDiagnostics(run.id), job);
+		} catch (err) {
+			this.log.error({ err, runId: run.id }, "Pipeline diagnostics unavailable");
+			throw new PipelineError("pipeline-unavailable", "Build logs are unavailable.");
+		}
 	}
 	storageBusy(): boolean {
 		return this.submitting || this.active !== undefined || this.maintainingStorage;

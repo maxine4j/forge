@@ -29,11 +29,17 @@ export const pipelineStepSchema = z.object({
 export const pipelineJobSchema = z.object({
 	id: z.string(),
 	name: z.string(),
+	needs: z.array(z.string()).optional(),
 	matrix: z.record(z.string(), z.unknown()),
 	state: pipelineStateSchema,
 	startedAt: z.string().nullable(),
 	finishedAt: z.string().nullable(),
 	steps: z.array(pipelineStepSchema),
+});
+export const pipelineBuildLogsSchema = z.object({
+	available: z.boolean(),
+	truncated: z.boolean(),
+	lines: z.array(z.object({ stepId: z.string().nullable(), phase: z.string(), text: z.string() })),
 });
 export const pipelineRunSchema = pipelineInputSchema.extend({
 	id: z.uuid(),
@@ -63,5 +69,6 @@ export const pipelineHistorySchema = z.object({ runs: z.array(pipelineRunSummary
 export type PipelineRun = z.infer<typeof pipelineRunSchema>;
 export type PipelineRunSummary = z.infer<typeof pipelineRunSummarySchema>;
 export type PipelineJob = z.infer<typeof pipelineJobSchema>;
+export type PipelineBuildLogs = z.infer<typeof pipelineBuildLogsSchema>;
 export type PipelineInput = z.infer<typeof pipelineInputSchema>;
 export type PipelineDiscovery = z.infer<typeof pipelineDiscoverySchema>;
