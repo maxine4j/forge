@@ -17,6 +17,7 @@ import {
 	useModalDraft,
 	useModalNavigation,
 } from "../navigation/controller.tsx";
+import { settingsPath } from "../navigation/routes.ts";
 import { ProviderMetrics, useProviderMetrics } from "../tasks/provider-metrics.tsx";
 import { useToast } from "../toasts/toasts.tsx";
 
@@ -88,7 +89,7 @@ export function ModelProviders({
 					type='button'
 					className='primary'
 					disabled={!loaded}
-					onClick={() => navigation.open("model-provider", "/agents?provider=new")}
+					onClick={() => navigation.open("model-provider", `${settingsPath}?provider=new`)}
 				>
 					Add provider
 				</button>
@@ -103,7 +104,7 @@ export function ModelProviders({
 			<ProviderMetrics
 				providers={providers}
 				metrics={metrics}
-				edit={(provider) => navigation.open("model-provider", `/agents?provider=${provider.id}`)}
+				edit={(provider) => navigation.open("model-provider", `${settingsPath}?provider=${provider.id}`)}
 			/>
 			{selected && (selected === "new" || current) && (
 				<ProviderEditor
@@ -221,7 +222,7 @@ function ProviderEditor({
 			release();
 			if (kind === "ollama" || persisted) navigation.dismiss();
 			else {
-				navigation.replace("model-provider", `/agents?provider=${value.id}`);
+				navigation.replace("model-provider", `${settingsPath}?provider=${value.id}`);
 				connectOpenAI();
 				notify("Provider saved. Connect your OpenAI account below, or reuse the verified account.", "success");
 			}
@@ -252,7 +253,7 @@ function ProviderEditor({
 								onClick={() =>
 									navigation.replace(
 										"remove-provider",
-										`/agents?provider=${persisted.id}&remove=true`,
+										`${settingsPath}?provider=${persisted.id}&remove=true`,
 									)
 								}
 							>

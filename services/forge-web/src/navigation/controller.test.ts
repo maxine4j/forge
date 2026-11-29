@@ -20,22 +20,26 @@ const location = (search = "", state: unknown = null): Location => ({
 });
 
 describe("modal history", () => {
-	it("keeps unrelated Config selection parameters beneath a direct ticket", () => {
+	it("keeps unrelated Settings selection parameters beneath a direct ticket", () => {
 		const linked = {
 			...location("?provider=example&remove=1&ticket=TASK-1&tab=cost"),
-			pathname: "/config",
+			pathname: "/settings",
 			hash: "#settings",
 		};
 		expect(directModalParent(linked)).toMatchObject({
-			pathname: "/config",
+			pathname: "/settings",
 			search: "?provider=example&remove=1",
 			hash: "#settings",
 		});
 	});
+	it("dismisses a direct provider dialog to Model providers", () => {
+		const linked = { ...location("?provider=example&remove=true&filter=kept"), pathname: "/settings" };
+		expect(directModalParent(linked)).toMatchObject({ pathname: "/settings", search: "?filter=kept" });
+	});
 	it.each([
 		"/tasks",
 		"/costs",
-		"/config",
+		"/settings",
 		"/repos",
 		"/repos/example/code",
 		"/repos/example/agents/chat",

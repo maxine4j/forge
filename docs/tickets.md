@@ -182,7 +182,7 @@ History. Native confirmation dialogs host the same notification viewport.
 Each project has a Backlog at `/projects/:projectId/backlog` for its tickets and epics,
 and a Board at `/projects/:projectId/board` for its tickets. Creation from either
 view uses the current project. Both views preserve `?ticket=:id` for selection, reload and history. The reusable
-[Agents](#named-agents) catalog lives under the global Agents page.
+[Agents](#named-agents) catalog lives in Settings.
 Board and Backlog actions sit beside the tabs when space allows. At narrower widths,
 Board shows a `+` for Create ticket and Backlog groups Filters, Create epic and
 Create ticket at the right end of the same row, in that order.
@@ -402,7 +402,7 @@ description when One shot starts implementation without a plan, with an
 instruction to implement and commit on the worktree branch. No plan or approved
 revision is fabricated for direct implementation.
 The owner can add separate planning and implementation instructions in
-[Config](foundation.md#forge-settings). Forge includes them in the respective
+the [Agents tab in Settings](foundation.md#forge-settings). Forge includes them in the respective
 initial prompts when starting a ticket-agent conversation.
 Planner and implementer histories are separate and Codex owns both. Forge records
 turn identity and accepts a plan only from the current planning turn.
@@ -669,7 +669,7 @@ The scheduler uses the same checks and tries the next model in priority order
 when a worker cannot accept a new reservation.
 See the [health API](foundation.md#model-providers) and [relay upgrade](development.md#ollama-relay).
 
-The Agents tab at `/agents?view=agents` lists reusable configurations.
+The Settings Agents tab at `/settings?view=agents` lists reusable configurations.
 Each Agent has a stable UUID, name, `maxConcurrentTickets` and a nonempty, ordered `models` list. Each
 entry selects a [provider](foundation.md#model-providers), model and optional
 thinking level. Each Agent card shows its ordered model priority list; Edit opens
@@ -728,7 +728,7 @@ to `-7d`. The Cost tab uses the range from the page URL. Archived tickets, ticke
 without repositories, and zero-usage tickets remain queryable. Invalid IDs return
 400 and missing tickets return 404.
 
-Costs links to `/agents?view=costs&ticket=:ticketId`, opening over Costs. Backlog
+Costs links to `/settings?view=costs&ticket=:ticketId`, opening over Costs. Backlog
 links use `/projects/:projectId/backlog?ticket=:ticketId`. The details surface loads the
 ticket by ID independently of the active board, including archived tickets.
 Closing returns to the original page URL; reload and Back/Forward restore selection.

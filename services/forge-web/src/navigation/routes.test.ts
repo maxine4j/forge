@@ -21,8 +21,7 @@ test("repository slugs resolve to the same projects as legacy UUIDs", () => {
 });
 
 test("recognizes global views and project sections", () => {
-	for (const page of ["projects", "notifications", "agents", "config"])
-		expect(resolveRoute(`/${page}`)).toEqual({ page });
+	for (const page of ["projects", "notifications", "settings"]) expect(resolveRoute(`/${page}`)).toEqual({ page });
 	for (const section of ["code", "pipelines", "board", "backlog", "terminals"])
 		expect(resolveRoute(`/projects/repository/${section}`)).toEqual({
 			page: "project",
@@ -41,9 +40,13 @@ test("redirects retired URLs and preserves ticket deep links", () => {
 		"/notifications?ticket=TASK-1&tab=chat#reading",
 	);
 	expect(redirectRoute("/backlog", "", "")).toBe("/projects");
-	expect(redirectRoute("/tasks", "?view=agents", "")).toBe("/agents?view=agents");
-	expect(redirectRoute("/config", "?provider=new", "")).toBe("/agents?provider=new");
-	expect(redirectRoute("/costs", "?ticket=TASK-1", "")).toBe("/agents?ticket=TASK-1&view=costs");
+	expect(redirectRoute("/tasks", "?view=agents", "")).toBe("/settings?view=agents");
+	expect(redirectRoute("/config", "?ticket=TASK-1", "#reading")).toBe("/settings?ticket=TASK-1&view=git#reading");
+	expect(redirectRoute("/config", "?provider=new", "")).toBe("/settings?provider=new");
+	expect(redirectRoute("/agents", "?view=costs&range=-1hr&ticket=TASK-1", "#reading")).toBe(
+		"/settings?view=costs&range=-1hr&ticket=TASK-1#reading",
+	);
+	expect(redirectRoute("/costs", "?ticket=TASK-1", "")).toBe("/settings?ticket=TASK-1&view=costs");
 	expect(redirectRoute("/repos/repository/code", "?file=docs%2fmy%20file", "#reading")).toBe(
 		"/projects/repository/code?file=docs%2fmy%20file#reading",
 	);
@@ -51,6 +54,6 @@ test("redirects retired URLs and preserves ticket deep links", () => {
 });
 
 test("unknown paths and nested non-chat routes show not found", () => {
-	for (const path of ["/missing", "/projects/repository/cost", "/projects/repository/code/chat", "/config/extra"])
+	for (const path of ["/missing", "/projects/repository/cost", "/projects/repository/code/chat", "/settings/extra"])
 		expect(resolveRoute(path), path).toEqual({ page: "not-found" });
 });

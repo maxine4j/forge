@@ -1,4 +1,5 @@
 import { costsSchema } from "@forge/contracts";
+import { defaultForgeSettings } from "@forge/contracts/settings";
 import type { TaskAgent, TaskAgentInput } from "@forge/contracts/task-agents";
 import { defaultBoardSettings } from "@forge/contracts/tickets";
 import { expect, test } from "@playwright/test";
@@ -32,6 +33,7 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 		async (route) => {
 			const path = new URL(route.request().url()).pathname;
 			const method = route.request().method();
+			if (path === "/api/settings") return route.fulfill({ json: defaultForgeSettings });
 			if (path === "/api/model-providers/relay-metrics")
 				return route.fulfill({
 					json: [
@@ -175,9 +177,9 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 		},
 	);
 	await page.clock.install();
-	await page.goto("/agents");
-	const tabs = page.getByRole("tablist", { name: "Agent views" }).getByRole("tab");
-	await expect(tabs).toHaveText(["Model providers", "Agents", "Costs"]);
+	await page.goto("/settings");
+	const tabs = page.getByRole("tablist", { name: "Settings sections" }).getByRole("tab");
+	await expect(tabs).toHaveText(["Model providers", "Agents", "Costs", "Git", "Disk usage"]);
 	const providerCard = page.locator(".provider-metrics-card").filter({ hasText: "Local" });
 	await providerCard.getByRole("button", { name: "Edit Local", exact: true }).click();
 	const editor = page.getByRole("dialog", { name: "Model provider" });
@@ -185,7 +187,7 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await editor.getByRole("button", { name: "Close", exact: true }).click();
 	await tabs.getByText("Agents", { exact: true }).click();
 	await expect(page.getByRole("region", { name: "Model providers" })).toHaveCount(0);
-	await expect(page).toHaveURL("/agents?view=agents");
+	await expect(page).toHaveURL("/settings?view=agents");
 	const agents = page.getByRole("region", { name: "Agents", exact: true });
 	const agentsHeading = agents.getByRole("heading", { name: "Agents", level: 2, exact: true });
 	const createAgent = agents.getByRole("button", { name: "Create agent", exact: true });
@@ -471,7 +473,7 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await expect(
 		page.getByRole("row").filter({ hasText: "TASK-1" }).getByRole("img", { name: "Reviewer updated" }),
 	).toHaveAttribute("data-colour", "Mint");
-	await page.getByRole("link", { name: "Agents", exact: true }).click();
+	await page.getByRole("link", { name: "Settings", exact: true }).click();
 	await page.getByRole("tab", { name: "Agents", exact: true }).click();
 
 	await page.getByRole("button", { name: "Archive Reviewer updated" }).click();

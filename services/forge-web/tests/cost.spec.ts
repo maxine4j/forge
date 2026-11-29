@@ -1,3 +1,4 @@
+import { defaultForgeSettings } from "@forge/contracts/settings";
 import { expect, test } from "@playwright/test";
 
 import { costFixture, phaseFixtures } from "../dev/cost-fixture.ts";
@@ -6,6 +7,10 @@ import { chooseDropdown } from "./dropdown-helpers.ts";
 const projectId = "123e4567-e89b-42d3-a456-426614174000";
 const since = "2026-11-03T00:00:00.000Z";
 const quotaObservedAt = "2026-11-04T00:00:00.000Z";
+
+test.beforeEach(async ({ page }) => {
+	await page.route("**/api/settings", (route) => route.fulfill({ json: defaultForgeSettings }));
+});
 const tokens = costFixture(
 	{ input: 1_200_000, cached: 299_800, output: 24_680, turns: 2 },
 	0.0625,
@@ -137,7 +142,7 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	let requestedRange: string | null = null;
 	await page.clock.install();
 	await page.route(
-		(url) => url.pathname.startsWith("/api/"),
+		(url) => url.pathname.startsWith("/api/") && url.pathname !== "/api/settings",
 		(route) => {
 			const path = new URL(route.request().url()).pathname;
 			if (path === "/api/projects") return route.fulfill({ json: [] });
@@ -180,7 +185,7 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 		},
 	);
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto("/agents?view=costs");
+	await page.goto("/settings?view=costs");
 	await expect(page.getByRole("link", { name: "Projects", exact: true })).not.toHaveAttribute("aria-current");
 	await expect(page.getByRole("tab", { name: "Costs" })).toHaveAttribute("aria-selected", "true");
 	await expect(page.getByRole("alert")).toHaveText("Cost data is unavailable.");
@@ -241,7 +246,7 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await expect(localRow).toContainText("0.0%");
 	await expect(page.getByRole("link", { name: "TASK-2 Search" })).toHaveAttribute(
 		"href",
-		"/agents?view=costs&range=-1hr&ticket=TASK-2",
+		"/settings?view=costs&range=-1hr&ticket=TASK-2",
 	);
 	expect(requestedRange).toBe("-1hr");
 	await chooseDropdown(period, "custom");
@@ -251,7 +256,7 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await expect(page.getByText("Enter a range such as -14d or -12hr.")).toBeVisible();
 	await custom.fill("-35d");
 	await custom.press("Enter");
-	await expect(page).toHaveURL("/agents?view=costs&range=-35d");
+	await expect(page).toHaveURL("/settings?view=costs&range=-35d");
 	await expect(tokenChart).toBeVisible();
 	expect(requestedRange).toBe("-35d");
 	await chooseDropdown(period, "-7d");
@@ -300,7 +305,7 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 	await expect(ticket.getByRole("link", { name: "TASK-2 Search" })).toHaveAttribute(
 		"href",
-		`/agents?view=costs&ticket=TASK-2`,
+		`/settings?view=costs&ticket=TASK-2`,
 	);
 	const previousReads = costReads;
 	await page.clock.fastForward(300_000);
@@ -321,7 +326,7 @@ test("ticket costs load in sorted batches", async ({ page }) => {
 		output: 0,
 	}));
 	await page.route(
-		(url) => url.pathname.startsWith("/api/"),
+		(url) => url.pathname.startsWith("/api/") && url.pathname !== "/api/settings",
 		(route) => {
 			const path = new URL(route.request().url()).pathname;
 			if (path === "/api/costs") return route.fulfill({ json: { ...cost, tickets } });
@@ -335,7 +340,7 @@ test("ticket costs load in sorted batches", async ({ page }) => {
 			return route.fulfill({ json: [] });
 		},
 	);
-	await page.goto("/agents?view=costs");
+	await page.goto("/settings?view=costs");
 	const table = page.getByRole("region", { name: "Ticket costs" });
 	const loadMore = page.getByRole("button", { name: "Load more", exact: true });
 	await expect(table.getByRole("link")).toHaveCount(15);
@@ -353,7 +358,7 @@ test("ticket costs load in sorted batches", async ({ page }) => {
 
 test("legacy project Cost paths show the unknown-route view", async ({ page }) => {
 	await page.route(
-		(url) => url.pathname.startsWith("/api/"),
+		(url) => url.pathname.startsWith("/api/") && url.pathname !== "/api/settings",
 		(route) => route.fulfill({ status: 404, json: {} }),
 	);
 	await page.goto(`/projects/${projectId}/cost`);
@@ -369,7 +374,7 @@ test("weekly chart follows each response window and bucket, including refresh an
 	let advance = 0;
 	let empty = false;
 	await page.route(
-		(url) => url.pathname.startsWith("/api/"),
+		(url) => url.pathname.startsWith("/api/") && url.pathname !== "/api/settings",
 		(route) => {
 			const url = new URL(route.request().url());
 			if (url.pathname === "/api/accounts")
@@ -421,7 +426,7 @@ test("weekly chart follows each response window and bucket, including refresh an
 			});
 		},
 	);
-	await page.goto("/agents?view=costs&range=-28d");
+	await page.goto("/settings?view=costs&range=-28d");
 	const chart = page.getByRole("application", { name: /codex weekly remaining/ });
 	await expect(chart).toBeVisible();
 	await expect(chart.locator(".recharts-reference-line")).toHaveCount(4);
@@ -441,7 +446,7 @@ test("weekly chart follows each response window and bucket, including refresh an
 	await chooseDropdown(range, "custom");
 	await page.getByRole("textbox", { name: "Custom range" }).fill("-2hr");
 	await page.getByRole("button", { name: "Apply" }).click();
-	await expect(page).toHaveURL("/agents?view=costs&range=-2hr");
+	await expect(page).toHaveURL("/settings?view=costs&range=-2hr");
 	await expect(chart).toBeVisible();
 	await chooseDropdown(page.getByRole("combobox", { name: "Weekly bucket", exact: true }), "other");
 	const other = page.getByRole("application", { name: /other weekly remaining/ });
@@ -459,7 +464,7 @@ test("weekly chart follows each response window and bucket, including refresh an
 test("Costs links open archived tickets outside the active board", async ({ page }) => {
 	let ticketRange: string | null = null;
 	await page.route(
-		(url) => url.pathname.startsWith("/api/"),
+		(url) => url.pathname.startsWith("/api/") && url.pathname !== "/api/settings",
 		(route) => {
 			const path = new URL(route.request().url()).pathname;
 			if (path === "/api/costs") return route.fulfill({ json: cost });
@@ -497,12 +502,12 @@ test("Costs links open archived tickets outside the active board", async ({ page
 			return route.fulfill({ status: 404, json: {} });
 		},
 	);
-	await page.goto("/agents?view=costs&range=-12hr");
+	await page.goto("/settings?view=costs&range=-12hr");
 	await page
 		.getByRole("row", { name: /TASK-1 Cleanup/ })
 		.getByRole("link")
 		.click();
-	await expect(page).toHaveURL(/\/agents\?view=costs&range=-12hr&ticket=TASK-1(?:&tab=details)?$/);
+	await expect(page).toHaveURL(/\/settings\?view=costs&range=-12hr&ticket=TASK-1(?:&tab=details)?$/);
 	const panel = page.getByRole("dialog", { name: "TASK-1" });
 	await expect(panel).toBeVisible();
 	await expect(panel.getByText("Archived scope", { exact: true })).toBeVisible();
@@ -511,11 +516,11 @@ test("Costs links open archived tickets outside the active board", async ({ page
 	expect(ticketRange).toBe("-12hr");
 	await panel.getByRole("button", { name: "Close ticket" }).click();
 	await expect(panel).toHaveCount(0);
-	await expect(page).toHaveURL("/agents?view=costs&range=-12hr");
+	await expect(page).toHaveURL("/settings?view=costs&range=-12hr");
 	await expect(page.getByRole("heading", { name: "Costs", exact: true })).toBeVisible();
 	await page.goForward();
 	await expect(panel).toBeVisible();
 	await page.goBack();
-	await expect(page).toHaveURL("/agents?view=costs&range=-12hr");
+	await expect(page).toHaveURL("/settings?view=costs&range=-12hr");
 	await expect(panel).toHaveCount(0);
 });

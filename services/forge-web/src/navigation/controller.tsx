@@ -12,6 +12,7 @@ import {
 } from "react";
 import { useBlocker, useLocation, useNavigate, type Location, type NavigateFunction } from "react-router";
 
+import { settingsPath } from "./routes.ts";
 import type { NavigationState, ModalOwner } from "./types.ts";
 
 // Imperative actions can arrive between a router transition and React's commit.
@@ -53,7 +54,7 @@ export const dismissalDepth = (state: NavigationState, owner: string | undefined
 export const directModalParent = (location: Location): Location | undefined => {
 	const query = new URLSearchParams(location.search);
 	if (
-		location.pathname === "/agents"
+		location.pathname === settingsPath
 		&& query.has("provider")
 		&& !query.has("ticket")
 		&& !navigationState(location).modal

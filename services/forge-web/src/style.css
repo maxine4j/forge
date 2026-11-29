@@ -2082,7 +2082,7 @@ body:has(.shell-constrained) {
 .shell-constrained > header {
 	flex-shrink: 0;
 }
-main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden]), > .agents-view) {
+main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden]), > .settings-view) {
 	width: 100%;
 	margin: 0 auto;
 	padding: 16px 32px;
@@ -2103,7 +2103,7 @@ main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden]), > .agents-v
 	margin-inline: auto;
 }
 @media (max-width: 700px) {
-	main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden]), > .agents-view) {
+	main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden]), > .settings-view) {
 		padding: 8px;
 	}
 	.section-tabs-toolbar {
@@ -2276,11 +2276,6 @@ header {
 	.global-nav .project-navigation > a {
 		gap: 4px;
 		padding-inline: 6px;
-	}
-}
-@media (max-width: 440px) {
-	.agents-label {
-		display: none;
 	}
 }
 @media (max-width: 320px) {
@@ -2513,16 +2508,11 @@ small {
 .creating {
 	color: #d29922;
 }
-.accounts-section {
-	max-width: 960px;
-	margin-inline: auto;
-}
 .forge-settings {
 	max-width: 960px;
-	margin-inline: auto;
-	margin-top: 32px;
+	margin-block: 16px;
 }
-.agents-view .forge-settings {
+.forge-settings.task-agent-catalog {
 	max-width: none;
 	width: 100%;
 }
@@ -2948,11 +2938,6 @@ small {
 	.forge-settings-actions .primary {
 		width: auto;
 	}
-}
-.account-grid {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 24px;
 }
 .card-top {
 	display: flex;
@@ -3878,11 +3863,6 @@ summary {
 .commit-history > p,
 .commit-history > .toolbar-button {
 	margin: 16px;
-}
-@media (max-width: 800px) {
-	.account-grid {
-		grid-template-columns: minmax(0, 1fr);
-	}
 }
 @media (max-width: 600px) {
 	.repository-layout.has-file {

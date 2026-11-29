@@ -4,7 +4,7 @@ export type ProjectSection = "code" | "pipelines" | "board" | "backlog" | "termi
 export type ProjectRouteIndex = ReadonlyMap<string, { project: Project; slug: string }>;
 
 export type ForgeRoute =
-	| { page: "projects" | "legacy-backlog" | "notifications" | "config" | "agents" | "not-found" }
+	| { page: "projects" | "legacy-backlog" | "notifications" | "settings" | "not-found" }
 	| { page: "project"; projectKey: string; section: ProjectSection; pipelineRunId?: string };
 
 export type ModalOwner =

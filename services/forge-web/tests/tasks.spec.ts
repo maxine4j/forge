@@ -1,4 +1,5 @@
 import type { DockerOverview, DockerOperation } from "@forge/contracts/docker";
+import { defaultForgeSettings } from "@forge/contracts/settings";
 import type { Epic, TicketWorkflow, TicketNotification } from "@forge/contracts/tickets";
 import { expect, test } from "@playwright/test";
 import type { Locator, Page, Route } from "@playwright/test";
@@ -835,6 +836,7 @@ const setup = async (
 		async (route) => {
 			const path = new URL(route.request().url()).pathname;
 			const method = route.request().method();
+			if (path === "/api/settings") return route.fulfill({ json: defaultForgeSettings });
 			if (path === "/api/tickets/notifications") return route.fulfill({ json: [] });
 			if (path === "/api/epics" || path.startsWith("/api/epics/")) {
 				if (method !== "GET" && failSave)
@@ -3980,7 +3982,14 @@ for (const width of [390, 690, 820, 1023, 1024, 1280]) {
 					route.fulfill({ json: [notificationFixture("spacing")] }),
 				);
 			}
-			const destination = view === "board" ? boardPath : view === "backlog" ? backlogPath : `/${view}`;
+			const destination =
+				view === "board"
+					? boardPath
+					: view === "backlog"
+						? backlogPath
+						: view === "agents"
+							? "/settings"
+							: "/notifications";
 			const query = new URLSearchParams({ ticket: "TASK-1", tab: "details" });
 			if (view === "agents") query.set("view", view);
 			await page.goto(`${destination}?${query}`);
@@ -4027,8 +4036,7 @@ for (const width of [390, 690, 820, 1023, 1024, 1280]) {
 }
 
 for (const pathname of [
-	"/agents",
-	"/config",
+	"/settings",
 	"/projects",
 	"/projects/forge/code",
 	"/projects/forge/pipelines",
@@ -4282,7 +4290,7 @@ test("unavailable and loading tickets use a closable surface on every presentati
 		await held;
 		await route.fulfill({ status: 404, json: {} });
 	});
-	await page.goto("/config?ticket=TASK-999");
+	await page.goto("/settings?ticket=TASK-999");
 	const ticket = page.getByRole("dialog", { name: "Ticket", exact: true });
 	await expect(ticket.getByRole("status")).toHaveText("Loading ticket…");
 	release();
@@ -4290,25 +4298,25 @@ test("unavailable and loading tickets use a closable surface on every presentati
 	await page.setViewportSize({ width: 690, height: 900 });
 	await expect(ticket).toHaveClass(/ticket-full-screen/);
 	await ticket.getByRole("button", { name: "Close ticket" }).click();
-	await expect(page).toHaveURL("/config");
+	await expect(page).toHaveURL("/settings");
 });
 
 test("an unavailable Agents ticket uses the centred surface", async ({ page }) => {
 	await page.setViewportSize({ width: 1024, height: 900 });
 	await setup(page);
 	await page.route("**/api/tickets/TASK-999", (route) => route.fulfill({ status: 404, json: {} }));
-	await page.goto("/agents?view=agents&ticket=TASK-999&tab=chat");
+	await page.goto("/settings?view=agents&ticket=TASK-999&tab=chat");
 	const ticket = page.getByRole("dialog", { name: "Ticket", exact: true });
 	await expect(ticket.getByRole("status")).toHaveText("Ticket unavailable.");
 	await expect(ticket).toHaveClass(/ticket-centred/);
 	await ticket.getByRole("button", { name: "Close ticket" }).click();
-	await expect(page).toHaveURL("/agents?view=agents");
+	await expect(page).toHaveURL("/settings?view=agents");
 });
 
 test("Agents deep links preserve section and history beside the ticket", async ({ page }) => {
 	await page.setViewportSize({ width: 1024, height: 900 });
 	await setup(page);
-	await page.goto("/agents?view=agents&ticket=TASK-1&tab=details");
+	await page.goto("/settings?view=agents&ticket=TASK-1&tab=details");
 	const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await expect(ticket).toBeVisible();
 	await expect(page.locator(".task-agent-catalog")).toBeVisible();
@@ -4322,7 +4330,7 @@ test("Agents deep links preserve section and history beside the ticket", async (
 	await page.goForward();
 	await expect(ticket.getByRole("tab", { name: "Chat", exact: true })).toHaveAttribute("aria-selected", "true");
 	await page.keyboard.press("Escape");
-	await expect(page).toHaveURL("/agents?view=agents");
+	await expect(page).toHaveURL("/settings?view=agents");
 });
 
 for (const archived of [false, true]) {

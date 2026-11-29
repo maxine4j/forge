@@ -171,7 +171,7 @@ worktree metadata and branch identity before use. Interrupted creation may
 complete; failed state needs explicit retry. Recovery never resets branches,
 overwrites files, adopts unrelated paths, or deletes partial work. Manual
 archives retain SQLite metadata, worktree, branch and files. File/Git operations
-reject archived workspaces. [Config disk cleanup](foundation.md#disk-usage) can
+reject archived workspaces. [Settings disk cleanup](foundation.md#disk-usage) can
 discard an eligible checkout while preserving its Git branch. [Done ticket cleanup](tickets.md#agentic-ticket-board) removes
 the clean worktree and exact merged local branch, then archives its metadata.
 The initial limit is 1000 retained workspaces across projects.
@@ -236,10 +236,10 @@ Merged cleanup still requires a clean checkout and a candidate reachable from ma
 
 ## Slice 2 integrated manual workspace and PR review
 
-Forge uses a dark GitHub-style layout throughout. Global navigation is
-[Backlog](tickets.md#agentic-ticket-board), Projects, Agents and Config. ChatGPT
-account setup is under Model providers in Agents. GitHub account setup is under Config.
-Visiting Backlog, Agents or Config keeps the current project workbench mounted,
+Forge uses a dark GitHub-style layout throughout. Global navigation includes
+Projects, Notifications and [Settings](foundation.md#forge-settings). ChatGPT
+account setup is under Model providers. GitHub account setup is under Git.
+Visiting Backlog, Notifications or Settings keeps the current project workbench mounted,
 including editor drafts, reading position and terminal connections. Navigation
 that would discard uncommitted code is guarded.
 
@@ -278,7 +278,7 @@ the fresh implementation conversation.
 
 React Router uses the browser History API for project Code, Pipelines, Board, Backlog and
 Terminals under `/projects/:projectId`. The [Agents catalog](tickets.md#named-agents)
-is at `/agents?view=agents`. [Backlog ticket selection](tickets.md#task-navigation)
+is at `/settings?view=agents`. [Backlog ticket selection](tickets.md#task-navigation)
 uses `/projects/:projectId/backlog?ticket=:id`.
 Code selection uses URL query parameters: `branch` is the exact Git branch name, `path` is the
 directory, `file` is the repository-relative active file, and `view=history` opens
@@ -294,7 +294,7 @@ reattaches its retained live shell without creating a duplicate.
 
 Clicking Code opens the directory listing for the last selected branch and
 directory. The Code tab does this even when already selected.
-URL navigation within a repository and to Backlog, Config or Agents retains local editor drafts and
+URL navigation within a repository and to Backlog or Settings retains local editor drafts and
 visited terminals. Project exit, including browser history and global navigation,
 blocks while code drafts remain uncommitted; commit or discard them first.
 Reload/unload retains the native unsaved-code warning. Draft contents are not
@@ -408,7 +408,7 @@ The Code editor reads committed branch content. New-file creation in the browser
 is deferred; the Code UI only opens existing files. Edits remain in
 browser memory, scoped by branch and path, until Commit submits all changed drafts
 for that branch in one request. Switching branches, files, project sections or
-Config retains drafts. Project exit and page unload guard uncommitted drafts.
+Settings retains drafts. Project exit and page unload guard uncommitted drafts.
 Editor tabs show an asterisk for unsaved changes and close with their close button
 or middle click. Closing a changed tab requires confirmation and discards only that
 file's draft; the active tab selects the next open file, then the previous one,

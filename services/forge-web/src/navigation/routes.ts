@@ -27,8 +27,7 @@ export const resolveRoute = (pathname: string): ForgeRoute => {
 	if (matchPath("/backlog", pathname) || matchPath("/tasks", pathname)) return { page: "legacy-backlog" };
 	if (matchPath("/notifications", pathname)) return { page: "notifications" };
 	if (matchPath("/projects", pathname)) return { page: "projects" };
-	if (matchPath("/config", pathname)) return { page: "config" };
-	if (matchPath("/agents", pathname)) return { page: "agents" };
+	if (matchPath("/settings", pathname)) return { page: "settings" };
 	const pipeline = matchPath("/projects/:projectKey/pipelines/runs/:runId", pathname)?.params;
 	if (pipeline?.projectKey && pipeline.runId && projectIdSchema.safeParse(pipeline.runId).success) {
 		return {
@@ -58,6 +57,8 @@ export const projectPath = (projectKey: string, section: ProjectSection): string
 export const pipelineRunPath = (projectKey: string, runId: string): string =>
 	`${projectPath(projectKey, "pipelines")}/runs/${runId}`;
 
+export const settingsPath = "/settings";
+
 export const isTicketWorkspace = (route: ForgeRoute) =>
 	route.page === "notifications"
 	|| (route.page === "project" && (route.section === "board" || route.section === "backlog"));
@@ -71,15 +72,18 @@ export const redirectRoute = (
 	const query = new URLSearchParams(search);
 	let path: string;
 	if (matchPath("/", pathname) || matchPath("/repos", pathname)) path = "/projects";
-	else if (matchPath("/config", pathname) && query.has("provider") && !query.has("ticket")) path = "/agents";
-	else if (matchPath("/costs", pathname)) {
-		path = "/agents";
+	else if (matchPath("/agents", pathname)) path = settingsPath;
+	else if (matchPath("/config", pathname)) {
+		path = settingsPath;
+		if (!query.has("provider")) query.set("view", "git");
+	} else if (matchPath("/costs", pathname)) {
+		path = settingsPath;
 		query.set("view", "costs");
 	} else if (resolveRoute(pathname).page === "legacy-backlog") {
 		const view = query.get("view");
 		query.delete("view");
 		if (view === "agents") {
-			path = "/agents";
+			path = settingsPath;
 			query.set("view", "agents");
 		} else if (view === "notifications") path = "/notifications";
 		else if (query.has("ticket") || query.has("epic")) {

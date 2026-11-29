@@ -3,11 +3,11 @@
 ## Navigation
 
 Forge opens Projects (`/projects`). The right-aligned global navigation contains
-Projects, Agents (`/agents`), Config (`/config`) and a
+Projects, Settings (`/settings`) and a
 [notification bell](tickets.md#pending-notifications) (`/notifications`).
 Projects handles repository creation, import and retry. A project opens at Code and
-offers Code, Board, [Backlog](tickets.md#agentic-ticket-board), Pipelines and Terminals tabs. Agents offers
-Model providers, Agents and [Costs](agents.md#cost-and-usage) tabs.
+offers Code, Board, [Backlog](tickets.md#agentic-ticket-board), Pipelines and Terminals tabs. Settings offers
+Model providers, Agents, [Costs](agents.md#cost-and-usage), Git and Disk usage tabs.
 The Projects navigation control displays the current ready project, or the first ready project when none is selected. Its name opens that project at Code; its chevron opens a searchable switcher and a separate View all projects link. With no ready projects, Projects opens the project list.
 
 Project browser URLs use the local repository name, for example
@@ -27,7 +27,7 @@ retain their dismissal priority. Hidden retained views have no active dialogs.
 
 Every page accepts `ticket=TASK-n` with `tab=details|chat|history|cost|utils`. Direct
 links establish a dismissible parent preserving the pathname, unrelated query
-parameters and hash. Costs opens tickets over its own `/agents?view=costs` URL. The shared
+parameters and hash. Costs opens tickets over its own `/settings?view=costs` URL. The shared
 application ticket host stays outside retained page containers and uses one
 collection poller for project backlogs, boards and the notification feed. At widths ≥1024px those views shrink beside a
 580px non-modal right panel below navigation; other pages show a centred 580px
@@ -48,8 +48,9 @@ The editor retains its commit/discard exit restriction. See
 [task modal ancestry](tickets.md#task-navigation) and
 [workspace navigation](workspaces.md#navigation-history).
 
-Legacy `/repos`, `/tasks` and `/costs` browser URLs redirect to the corresponding
-views and preserve ticket deep links. Old provider links open in Agents.
+Legacy `/repos`, `/tasks`, `/agents`, `/config` and `/costs` browser URLs redirect to the
+corresponding views and preserve ticket deep links. Old provider links open in Model providers.
+Old Config links without a provider open in Git.
 Project APIs use the `/api/projects` namespace; tickets use
 owner-authorized `GET/POST /api/tickets` and ticket-ID routes instead. See the
 [workspace navigation contract](workspaces.md#slice-2-integrated-manual-workspace-and-pr-review).
@@ -64,7 +65,7 @@ browser to keep controls clear of system bars and cutouts. Installation requires
 authenticated HTTPS ingress and network access. An installed app may need a
 separate ingress login. No offline cache or service worker is provided. See
 [installation and device verification](development.md#phone-installation).
-Config's Cost tracking section uses the owner-only settings API to persist local
+The Costs tab's Cost tracking section uses the owner-only settings API to persist local
 currency and monthly plan price (AUD and A$30 by default). Validate a supported
 currency and a finite, nonnegative amount. Changes affect future turns. Cost APIs are owner-only and
 project-independent. See [cost settings](development.md#cost-settings) and
@@ -192,15 +193,16 @@ Backend foundation configuration:
 
 ### Forge settings
 
-Config contains **Model providers**, **Cost tracking**, **Ticket agents**,
-**Version control upstream**, and **Disk usage**. Billing, ticket instructions and Git identity use
-owner-only `GET/PUT /api/settings`. Instructions accept 4,000 characters each.
+The **Agents** tab places **Ticket agents** instructions below the reusable agents.
+**Costs** includes **Cost tracking** below the dashboard. **Git** contains the
+GitHub account and Git identity. Billing, ticket instructions and Git identity use
+owner-only `GET/PUT /api/settings`. Saving a tab applies its fields. Instructions accept 4,000 characters each.
 Set both Git identity fields or clear both. The public settings contract no longer
 contains inference routing, singleton Ollama configuration or OpenAI defaults.
 
 ### Disk usage
 
-Config shows free and total space on Forge's data filesystem, estimated allocated
+The Disk usage tab shows free and total space on Forge's data filesystem, estimated allocated
 bytes for pipeline directories, worktrees, known development caches and protected
 application data, and Docker's active and reclaimable storage counts. Shared
 files can count toward multiple entries. An unavailable measurement is explicit.
@@ -252,7 +254,7 @@ Providers may specify a compaction threshold in tokens. Codex uses the configure
 
 Fresh installations have no providers before relay discovery. The Model providers
 tab uses the [provider overview cards](#provider-overview) with an Edit action on each.
-Add and edit use routed dialogs at `/agents?provider=new|<id>`. The editor shows the
+Add and edit use routed dialogs at `/settings?provider=new|<id>`. The editor shows the
 OpenAI account or Ollama endpoint and offers Remove provider, which adds `remove=true`
 and requires confirmation. Dialogs use shared history, dismissal, draft guards,
 dropdowns and toasts. Cancelling OpenAI authentication leaves its saved card
@@ -278,7 +280,7 @@ ending in `/v1`, without credentials, query or fragment. Saving Ollama performs 
 connection test or model discovery.
 
 Provider create, edit and read contracts include `maxConcurrentAgents`, a
-positive integer that defaults to 1 for new and upgraded providers. Config
+positive integer that defaults to 1 for new and upgraded providers. The provider editor
 exposes it as **Max concurrent agents**. The slider offers 1–5 and 10; an existing
 custom limit remains selectable. Lowering it preserves current
 [ticket phase reservations](tickets.md#agentic-ticket-board) and blocks new

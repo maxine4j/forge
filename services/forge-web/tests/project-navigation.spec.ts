@@ -50,7 +50,7 @@ test("project navigation falls back to the list when there are no projects", asy
 	await expect(nav.getByRole("button", { name: "Switch project" })).toHaveCount(0);
 });
 
-test("dark project tabs hide infrastructure and keep model account setup in Agents", async ({ page }) => {
+test("dark project tabs hide infrastructure and keep model account setup in Settings", async ({ page }) => {
 	const projectId = "123e4567-e89b-42d3-a456-426614174000";
 	const id = "123e4567-e89b-42d3-a456-426614174001";
 	const head = "a".repeat(40);
@@ -182,8 +182,8 @@ test("dark project tabs hide infrastructure and keep model account setup in Agen
 	await page.reload();
 	await expect(page.getByRole("region", { name: "Terminal", exact: true })).toContainText("Connected");
 	expect(shells).toBe(1);
-	await page.getByRole("link", { name: "Agents", exact: true }).click();
-	await expect(page).toHaveURL(/\/agents$/);
+	await page.getByRole("link", { name: "Settings", exact: true }).click();
+	await expect(page).toHaveURL("/settings");
 	const editProvider = page.getByRole("button", { name: "Edit OpenAI", exact: true });
 	await expect(editProvider).toBeVisible();
 	await expect(page.getByRole("tablist", { name: "Project sections" })).toBeHidden();
@@ -195,7 +195,7 @@ test("dark project tabs hide infrastructure and keep model account setup in Agen
 	await editProvider.click();
 	await expect(page.getByRole("region", { name: "ChatGPT" })).toBeVisible();
 	await page.getByRole("dialog", { name: "Model provider" }).getByRole("button", { name: "Close" }).click();
-	await expect(page).toHaveURL("/agents");
+	await expect(page).toHaveURL("/settings");
 	await page.goBack();
 	await page.getByRole("tab", { name: "Code", exact: true }).click();
 	await expect(page.getByRole("button", { name: "readme.md", exact: true })).toBeVisible();

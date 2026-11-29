@@ -147,7 +147,7 @@ for (const device of ["phone", "tablet"] as const) {
 		await expect(ctrl).toHaveAttribute("aria-pressed", "true");
 		await textarea.focus();
 		await expect(ctrl).toHaveAttribute("aria-pressed", "true");
-		await page.getByRole("link", { name: "Config", exact: true }).focus();
+		await page.getByRole("link", { name: "Settings", exact: true }).focus();
 		await expect(toolbar).toHaveCount(0);
 		await textarea.focus();
 		await expect(ctrl).toHaveAttribute("aria-pressed", "false");
@@ -188,7 +188,7 @@ for (const device of ["phone", "tablet"] as const) {
 		await textarea.focus();
 		await expect(textarea).toBeFocused();
 		await expect(ctrl).toHaveAttribute("aria-pressed", "false");
-		await page.getByRole("link", { name: "Config", exact: true }).click();
+		await page.getByRole("link", { name: "Settings", exact: true }).click();
 		await expect(toolbar).toHaveCount(0);
 		await page.goBack();
 		await expect(page.getByRole("region", { name: "Terminal", exact: true })).toBeVisible();

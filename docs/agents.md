@@ -461,7 +461,7 @@ live ChatGPT inference remains a separate manual check.
 
 ### Cost and usage
 
-The Costs tab at `/agents?view=costs` reads `GET /api/costs` through the owner-only
+The Settings Costs tab at `/settings?view=costs` reads `GET /api/costs` through the owner-only
 API. Both cost endpoints accept `?range=-7d` and default to that range when
 omitted. Use a positive whole number with `d` or `hr`; duplicate and malformed
 values return 400. Days are rolling 24-hour periods. The page offers `-28d`,

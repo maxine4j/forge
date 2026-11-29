@@ -24,9 +24,11 @@ import {
 	projectPath,
 	redirectRoute,
 	resolveRoute,
+	settingsPath,
 } from "./navigation/routes.ts";
 import type { ProjectRouteIndex } from "./navigation/types.ts";
 import { SectionTab, SectionTabs } from "./section-tabs.tsx";
+import { DiskUsageSettings } from "./settings/disk-usage.tsx";
 import { ModelProviders } from "./settings/model-providers.tsx";
 import { ForgeSettingsForm } from "./settings/settings-form.tsx";
 import { TaskAgents } from "./tasks/task-agents.tsx";
@@ -37,6 +39,14 @@ import { useErrorState, useFailureToast, ToastVisibility } from "./toasts/toasts
 import { Workbench } from "./workspace/workbench.tsx";
 
 const CostDashboard = lazy(() => import("./cost/cost-dashboard.tsx"));
+
+const settingsTabs = [
+	["providers", "Model providers"],
+	["agents", "Agents"],
+	["costs", "Costs"],
+	["git", "Git"],
+	["disk", "Disk usage"],
+] as const;
 
 const failureMessages = {
 	unavailable: "Check the CLI installation and credential-home permissions on the server.",
@@ -210,9 +220,8 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 			window.removeEventListener("resize", update);
 		};
 	}, []);
-	const config = route.page === "config";
-	const global =
-		config || route.page === "agents" || route.page === "notifications" || route.page === "legacy-backlog";
+	const settings = route.page === "settings";
+	const global = settings || route.page === "notifications" || route.page === "legacy-backlog";
 	const [retained, setRetained] = useState<Project>();
 	const [projects, setProjects] = useState<Project[]>();
 	const [projectSearch, setProjectSearch] = useState("");
@@ -240,8 +249,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 			const next = resolveRoute(nextLocation.pathname);
 			const blocked =
 				dirty
-				&& next.page !== "config"
-				&& next.page !== "agents"
+				&& next.page !== "settings"
 				&& next.page !== "notifications"
 				&& next.page !== "legacy-backlog"
 				&& !(
@@ -270,8 +278,8 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 	const [agentOptionsRevision, setAgentOptionsRevision] = useState(0);
 	const defaultsSaved = () => setAgentOptionsRevision((revision) => revision + 1);
 	const [creatingAgent, setCreatingAgent] = useState(false);
-	const agentView = new URLSearchParams(location.search).get("view");
-	const agentsTab = agentView === "agents" || agentView === "costs" ? agentView : "providers";
+	const settingsView = new URLSearchParams(location.search).get("view");
+	const settingsTab = settingsTabs.find(([id]) => id === settingsView)?.[0] ?? "providers";
 	const projectPoller = useRef<ResourcePoller<Project[]> | undefined>(undefined);
 	const createDialog = useRef<HTMLDialogElement>(null);
 	const projectName = useRef<HTMLInputElement>(null);
@@ -454,17 +462,13 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 							</DropdownSurface>
 						)}
 					</div>
-					<Link
-						to='/agents'
-						aria-current={route.page === "agents" ? "page" : undefined}
-						aria-label='Agents'
-						title='Agents'
-					>
-						<InterfaceIcon name='agents' />
-						<span className='agents-label'>Agents</span>
-					</Link>
 					<NotificationLink selected={route.page === "notifications"} />
-					<Link to='/config' aria-current={config ? "page" : undefined} aria-label='Config' title='Config'>
+					<Link
+						to={settingsPath}
+						aria-current={settings ? "page" : undefined}
+						aria-label='Settings'
+						title='Settings'
+					>
 						<InterfaceIcon name='settings' />
 					</Link>
 				</nav>
@@ -484,29 +488,23 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 						</AgentOptionsRevision.Provider>
 					</div>
 				)}
-				{route.page === "agents" && (
-					<section className='tasks agents-view'>
-						<SectionTabs aria-label='Agent views'>
-							{(
-								[
-									["providers", "Model providers"],
-									["agents", "Agents"],
-									["costs", "Costs"],
-								] as const
-							).map(([id, name]) => (
+				{settings && (
+					<section className='tasks settings-view' aria-label='Settings'>
+						<SectionTabs aria-label='Settings sections'>
+							{settingsTabs.map(([id, name]) => (
 								<SectionTab
 									key={id}
-									id={`agents-${id}`}
-									panel='agents-panel'
-									selected={agentsTab === id}
-									to={id === "providers" ? "/agents" : `/agents?view=${id}`}
+									id={`settings-${id}`}
+									panel='settings-panel'
+									selected={settingsTab === id}
+									to={id === "providers" ? settingsPath : `${settingsPath}?view=${id}`}
 								>
 									{name}
 								</SectionTab>
 							))}
 						</SectionTabs>
-						<div id='agents-panel' role='tabpanel' aria-labelledby={`agents-${agentsTab}`}>
-							{agentsTab === "providers" && (
+						<div id='settings-panel' role='tabpanel' aria-labelledby={`settings-${settingsTab}`}>
+							{settingsTab === "providers" && (
 								<ModelProviders
 									api={workspaceApi}
 									changed={defaultsSaved}
@@ -531,7 +529,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 									}
 								/>
 							)}
-							{agentsTab === "agents" && (
+							{settingsTab === "agents" && (
 								<TaskAgents
 									api={workspaceApi}
 									creating={creatingAgent}
@@ -539,11 +537,43 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 									closeCreate={() => setCreatingAgent(false)}
 								/>
 							)}
-							{agentsTab === "costs" && (
+							{settingsTab === "costs" && (
 								<Suspense fallback={<p role='status'>Loading Costs…</p>}>
 									<CostDashboard api={workspaceApi} />
 								</Suspense>
 							)}
+							{settingsTab === "git" && (
+								<div className='forge-settings'>
+									<div className='section-heading'>
+										<h2>Git</h2>
+										<button
+											className='quiet'
+											disabled={accountBusy}
+											onClick={() => accountPoller.current?.refresh()}
+										>
+											Refresh accounts
+										</button>
+									</div>
+									<AccountCard
+										provider='github'
+										status={accounts?.github}
+										busy={accountBusy}
+										action={(action) => void accountAction("github", action)}
+									/>
+								</div>
+							)}
+							{settingsTab === "disk" && (
+								<div className='forge-settings'>
+									<DiskUsageSettings api={workspaceApi} />
+								</div>
+							)}
+							<ForgeSettingsForm
+								api={workspaceApi}
+								defaultsSaved={defaultsSaved}
+								section={
+									settingsTab === "providers" || settingsTab === "disk" ? undefined : settingsTab
+								}
+							/>
 						</div>
 					</section>
 				)}
@@ -703,34 +733,6 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 							</form>
 						</dialog>
 					</section>
-				)}
-				<section className='accounts-section' aria-labelledby='accounts-heading' hidden={!config}>
-					<div className='section-heading'>
-						<div>
-							<h1 id='accounts-heading'>Config</h1>
-						</div>
-						<button
-							className='quiet'
-							disabled={accountBusy}
-							onClick={() => accountPoller.current?.refresh()}
-						>
-							Refresh accounts
-						</button>
-					</div>
-				</section>
-				{config && (
-					<ForgeSettingsForm
-						api={workspaceApi}
-						githubAccount={
-							<AccountCard
-								provider='github'
-								status={accounts?.github}
-								busy={accountBusy}
-								action={(action) => void accountAction("github", action)}
-							/>
-						}
-						defaultsSaved={defaultsSaved}
-					/>
 				)}
 				<AgentOptionsRevision.Provider value={agentOptionsRevision}>
 					{!redirect && (route.page !== "project" || projects || projectError) && (

@@ -128,7 +128,7 @@ and ticket planning conversations. Open TASK-14 in Chat to exercise the composer
 inference overlay and a seven-file [change summary](agents.md#following-chat-activity).
 Board settings includes two
 sample running containers with resource statistics.
-Agents → Model providers shows quota-limited OpenAI and three sample MacBooks behind the
+Settings → Model providers shows quota-limited OpenAI and three sample MacBooks behind the
 Ollama relay. The workers are busy, idle, and offline, with varied capabilities,
 reservations, and recent usage. See [scheduler metrics](tickets.md#agent-scheduler-metrics).
 Commit history opens shareable commit pages with parent navigation, structured
@@ -245,7 +245,7 @@ commands against the internal socket, failed execution and recovery.
 
 ## Cost settings
 
-Owner-only Config and `GET/PUT /api/settings` persist `localCurrency` and
+The owner-only Costs tab and `GET/PUT /api/settings` persist `localCurrency` and
 `monthlyPlanLocal`, defaulting to AUD and A$30. The currency must be one of the
 supported billing currencies and price must be finite and nonnegative. Changes
 apply to future turns. AUD-specific billing environment settings are removed.
@@ -363,7 +363,7 @@ UID 1000, restart disposal and persistent data/credentials. These require real
 privileged Docker validation; mocked browser and service tests cannot prove them.
 
 The image includes a Forge-managed identity file from Git's system configuration.
-Saving a name and email in [Config](foundation.md#forge-settings) updates the
+Saving a name and email in [Settings → Git](foundation.md#forge-settings) updates the
 default author and committer for new Git commands across the container, including
 all Codex agents and workspace terminals. Normal Git configuration precedence
 applies in shells. Forge's restricted Git commands receive the same identity
@@ -539,7 +539,7 @@ conversations or workspaces. Back up persistent data as described under
 [development databases](#development-databases).
 
 See [architecture](architecture.md#persistent-resources),
-[Config/API contracts](foundation.md#model-providers),
+[Settings/API contracts](foundation.md#model-providers),
 [agent recovery](agents.md#codex-harness-and-lifecycle) and
 [ticket selection](tickets.md#ticket-execution-settings).
 Controlled tests cover migration idempotency, active uniqueness, retirement and

@@ -2,6 +2,7 @@ import type { ModelProvider } from "@forge/contracts/model-providers";
 import { defaultForgeSettings } from "@forge/contracts/settings";
 import { expect, test, type Page } from "@playwright/test";
 
+import { MockApi } from "../dev/mock-api.ts";
 import { chooseDropdown } from "./dropdown-helpers.ts";
 
 async function setup(page: Page, verified = false) {
@@ -13,6 +14,10 @@ async function setup(page: Page, verified = false) {
 		? { connection: "available", account: { name: "owner@example.test" }, login: { state: "completed" } }
 		: { connection: "available", login: { state: "idle" } };
 	await page.route("**/api/projects", (route) => route.fulfill({ json: [] }));
+	await page.route("**/api/task-agents", (route) => route.fulfill({ json: [] }));
+	await page.route("**/api/costs?*", (route) =>
+		route.fulfill({ json: new MockApi().read(new URL(route.request().url())) }),
+	);
 	await page.route("**/api/settings", (route) => {
 		if (route.request().method() === "PUT") settings = route.request().postDataJSON();
 		return route.fulfill({ json: settings });
@@ -84,11 +89,10 @@ async function setup(page: Page, verified = false) {
 		}
 		return route.fulfill({ json: providers.filter((p) => !p.retired) });
 	});
-	await page.goto("/config");
 	return { providers, writes, settings: () => settings, loginRequests: () => loginRequests };
 }
 
-test("Config protects active storage and confirms orphan deletion and Docker prune", async ({ page }) => {
+test("Disk usage protects active storage and confirms orphan deletion and Docker prune", async ({ page }) => {
 	await setup(page);
 	let removed = false;
 	const actions: unknown[] = [];
@@ -145,7 +149,7 @@ test("Config protects active storage and confirms orphan deletion and Docker pru
 	await page.route(`**/api/board/docker/operations/${operation.id}`, (route) =>
 		route.fulfill({ json: { ...operation, status: "completed" } }),
 	);
-	await page.reload();
+	await page.goto("/settings?view=disk");
 	const disk = page.getByRole("region", { name: "Disk usage" });
 	await expect(disk.getByText("4 KiB available of 8 KiB", { exact: false })).toBeVisible();
 	await expect(disk.getByRole("button", { name: "Delete Active checkout" })).toBeDisabled();
@@ -170,7 +174,7 @@ test("Config protects active storage and confirms orphan deletion and Docker pru
 
 test("a replacement OpenAI provider reuses a verified account without starting another login", async ({ page }) => {
 	const f = await setup(page, true);
-	await page.goto("/agents");
+	await page.goto("/settings");
 	for (const name of ["Original", "Replacement"]) {
 		await page.getByRole("button", { name: "Add provider", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "Model provider", exact: true });
@@ -192,20 +196,44 @@ test("a replacement OpenAI provider reuses a verified account without starting a
 	expect(f.providers[1]!.id).not.toBe(f.providers[0]!.id);
 });
 
-test("Config retains billing, instructions and Git identity", async ({ page }) => {
+test("Settings tabs save their own fields and preserve drafts across tab changes", async ({ page }) => {
 	const f = await setup(page);
+	await page.setViewportSize({ width: 390, height: 900 });
+	await page.goto("/settings");
+	const tabs = page.getByRole("tablist", { name: "Settings sections" });
+	await expect(tabs.getByRole("tab")).toHaveText(["Model providers", "Agents", "Costs", "Git", "Disk usage"]);
+	await expect(page.getByRole("link", { name: "Agents", exact: true })).toHaveCount(0);
+	await tabs.getByRole("tab", { name: "Agents", exact: true }).click();
 	await page.getByLabel("Planning instructions").fill("Check migrations.");
 	await page.getByLabel("Implementation instructions").fill("Run tests.");
+	await tabs.getByRole("tab", { name: "Git", exact: true }).click();
+	await expect(page.getByRole("region", { name: "GitHub", exact: true })).toBeVisible();
 	await page.getByLabel("Git name").fill("Forge Developer");
 	await page.getByLabel("Git email").fill("forge@example.com");
+	await page.getByRole("button", { name: "Save settings" }).click();
+	await expect(page.getByText("Settings saved.", { exact: true })).toBeVisible();
+	expect(f.settings()).toMatchObject({ gitName: "Forge Developer", planningInstructions: "" });
+	await page.goBack();
+	await expect(page.getByLabel("Planning instructions")).toHaveValue("Check migrations.");
+	await page.getByRole("button", { name: "Save settings" }).click();
+	await expect(page.getByText("Settings saved.", { exact: true })).toBeVisible();
+	await tabs.getByRole("tab", { name: "Costs", exact: true }).click();
 	await chooseDropdown(page.getByRole("combobox", { name: "Local currency" }), "EUR");
 	await page.getByLabel("Monthly plan price").fill("45.5");
 	await page.getByRole("button", { name: "Save settings" }).click();
-	await expect(page.getByRole("status")).toHaveText("Settings saved.");
-	expect(f.settings()).toMatchObject({ localCurrency: "EUR", monthlyPlanLocal: 45.5, gitName: "Forge Developer" });
-	expect(f.settings()).not.toHaveProperty("inferenceProvider");
+	await expect(page.getByText("Settings saved.", { exact: true })).toBeVisible();
+	expect(f.settings()).toMatchObject({
+		localCurrency: "EUR",
+		monthlyPlanLocal: 45.5,
+		gitName: "Forge Developer",
+		planningInstructions: "Check migrations.",
+		implementationInstructions: "Run tests.",
+	});
+	await tabs.getByRole("tab", { name: "Git", exact: true }).click();
 	await page.reload();
+	await expect(page).toHaveURL("/settings?view=git");
 	await expect(page.getByLabel("Git email")).toHaveValue("forge@example.com");
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
 test("comparison catalog failure blocks saving until retry", async ({ page }) => {
@@ -217,7 +245,7 @@ test("comparison catalog failure blocks saving until retry", async ({ page }) =>
 			? route.fulfill({ status: 503, json: {} })
 			: route.fulfill({ json: { models: ["gpt-5.4"], defaultModel: "gpt-5.4" } });
 	});
-	await page.goto("/agents");
+	await page.goto("/settings");
 	await page.getByRole("button", { name: "Add provider" }).click();
 	const dialog = page.getByRole("dialog", { name: "Model provider" });
 	await chooseDropdown(dialog.getByRole("combobox", { name: "Provider type" }), "ollama");
@@ -238,7 +266,7 @@ test("provider slider preserves an existing custom concurrency limit", async ({ 
 		retired: false,
 		maxConcurrentAgents: 7,
 	});
-	await page.goto("/agents");
+	await page.goto("/settings");
 	await page.getByRole("button", { name: "Edit Custom" }).click();
 	const slider = page.getByRole("slider", { name: "Max concurrent agents" });
 	await expect(slider).toHaveAttribute("aria-valuetext", "7");
@@ -252,7 +280,7 @@ for (const width of [1280, 390]) {
 	test(`provider flows, comparison pricing, retirement and modal navigation at ${width}px`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 900 });
 		const f = await setup(page);
-		await page.goto("/agents");
+		await page.goto("/settings");
 		await page.getByRole("button", { name: "Add provider", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "Model provider", exact: true });
 		await dialog.getByLabel("Name", { exact: true }).fill("Account");
@@ -320,6 +348,7 @@ for (const width of [1280, 390]) {
 			.click();
 		await expect(page.getByRole("heading", { name: "Renamed", exact: true })).toHaveCount(0);
 		await page.goto(`/agents?provider=${f.providers[0]!.id}`);
+		await expect(page).toHaveURL(`/settings?provider=${f.providers[0]!.id}`);
 		await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Account");
 		await dialog.getByRole("button", { name: "Save provider", exact: true }).click();
 		await expect(dialog).toHaveCount(0);
