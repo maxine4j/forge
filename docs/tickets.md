@@ -124,6 +124,7 @@ Its non-modal dialog has no backdrop
 or focus trap; outside clicks leave it open. Toolbars wrap, board columns retain
 horizontal scrolling, and backlog overflow stays inside the reduced task area.
 As the board narrows, it scrolls horizontally only as needed to reveal the selected ticket's entire column, with a 12px gap beside the panel.
+Backlog, Notifications and Agents content has a 16px inset beside the docked panel.
 Notifications and Agents remain scrollable in the reduced task area, with provider
 metrics adapting to the available width. On other pages, a native 580px modal is centred in both
 axes with a maximum height of the visible viewport minus 32px. Below 1024px,
