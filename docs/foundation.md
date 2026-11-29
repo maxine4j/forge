@@ -41,7 +41,7 @@ repository management APIs keep their `/api/projects` namespace; tickets use
 owner-authorized `GET/POST /api/tickets` and ticket-ID routes instead. See the
 [workspace navigation contract](workspaces.md#slice-2-integrated-manual-workspace-and-pr-review).
 
-The global header and browser favicon share the Forge anvil mark.
+The global header and browser favicon share the Forge hammer mark.
 Forge can be installed from iPhone Safari or Android Chrome through browser controls.
 Its owner-authorized manifest uses credentialed fetching, launches `/tasks` in a
 standalone window, and provides anvil icons including a maskable icon and Apple
