@@ -409,6 +409,10 @@ is deferred; the Code UI only opens existing files. Edits remain in
 browser memory, scoped by branch and path, until Commit submits all changed drafts
 for that branch in one request. Switching branches, files, project sections or
 Config retains drafts. Project exit and page unload guard uncommitted drafts.
+Editor tabs show an asterisk for unsaved changes and close with their close button
+or middle click. Closing a changed tab requires confirmation and discards only that
+file's draft; the active tab selects the next open file, then the previous one,
+or returns to the file list when none remain.
 There is no Save file or server-version comparison action. Commit failures retain
 drafts and the commit message. Discard all drafts explicitly clears that branch's
 drafts and reloads its current head; copy needed edits before discarding. Typing

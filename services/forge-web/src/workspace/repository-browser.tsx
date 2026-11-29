@@ -124,6 +124,9 @@ const BranchBrowser = ({
 	const [syncStatus, setSyncStatus] = useState<UpstreamSyncStatus>();
 	const [syncing, setSyncing] = useState(false);
 	const forceSyncDialog = useRef<HTMLDialogElement>(null);
+	const closeFileDialog = useRef<HTMLDialogElement>(null);
+	const closedActiveFile = useRef("");
+	const [closingFile, setClosingFile] = useState("");
 	const forceSyncDialogId = useId();
 	const driftUnavailable = useRef(false);
 	const [seenRefresh, setSeenRefresh] = useState(refreshVersion);
@@ -257,6 +260,8 @@ const BranchBrowser = ({
 		}
 	};
 	useEffect(() => {
+		if (closedActiveFile.current && closedActiveFile.current !== active) closedActiveFile.current = "";
+		if (closedActiveFile.current === active && active) return;
 		if (!active || Object.hasOwn(drafts, active) || showingHistory) return;
 		let cancelled = false;
 		void api
@@ -265,7 +270,7 @@ const BranchBrowser = ({
 				repositoryFileSchema,
 			)
 			.then((value) => {
-				if (!cancelled) {
+				if (!cancelled && closedActiveFile.current !== active) {
 					setError("");
 					setDrafts((current) => ({
 						...current,
@@ -299,7 +304,34 @@ const BranchBrowser = ({
 		};
 	}, [api, root, branch, showingHistory, revision, reportError, setError]);
 	const open = async (file: string) => {
+		if (closedActiveFile.current === file) closedActiveFile.current = "";
 		navigateCode(file.split("/").slice(0, -1).join("/"), file);
+	};
+	const closeFile = (file: string) => {
+		const files = Object.keys(drafts);
+		const index = files.indexOf(file);
+		if (index < 0) return;
+		if (active === file) {
+			closedActiveFile.current = file;
+			const next = files[index + 1] ?? files[index - 1];
+			if (next) void open(next);
+			else navigateCode(file.split("/").slice(0, -1).join("/"));
+		}
+		setDrafts((current) => {
+			const next = { ...current };
+			delete next[file];
+			return next;
+		});
+	};
+	const requestCloseFile = (file: string) => {
+		if (disabled) return;
+		const value = drafts[file];
+		if (!value) return;
+		if (value.original === value.content) closeFile(file);
+		else {
+			setClosingFile(file);
+			closeFileDialog.current?.showModal();
+		}
 	};
 	const browse = (directory: string) => {
 		if (path !== directory) {
@@ -497,21 +529,68 @@ const BranchBrowser = ({
 						<>
 							<div className='editor-tabs' role='tablist' aria-label='Editor tabs'>
 								{Object.entries(drafts).map(([file, value], index) => (
-									<button
+									<div
 										key={file}
-										id={`${editorId}-tab-${index}`}
-										role='tab'
-										aria-selected={active === file}
-										aria-controls={`${editorId}-panel`}
-										disabled={disabled}
-										onClick={() => void open(file)}
+										className={`editor-tab${active === file ? " selected" : ""}`}
+										role='presentation'
+										onMouseDown={(event) => {
+											if (event.button === 1) event.preventDefault();
+										}}
+										onAuxClick={(event) => {
+											if (event.button === 1) {
+												event.preventDefault();
+												requestCloseFile(file);
+											}
+										}}
 									>
-										<FileIcon name={file} />
-										{file}
-										{value.original !== value.content ? " *" : ""}
-									</button>
+										<button
+											id={`${editorId}-tab-${index}`}
+											role='tab'
+											aria-selected={active === file}
+											aria-controls={`${editorId}-panel`}
+											disabled={disabled}
+											onClick={() => void open(file)}
+										>
+											<FileIcon name={file} />
+											{file}
+											{value.original !== value.content ? "*" : ""}
+										</button>
+										<button
+											type='button'
+											className='editor-tab-close'
+											aria-label={`Close ${file}`}
+											disabled={disabled}
+											onClick={() => requestCloseFile(file)}
+										>
+											✕
+										</button>
+									</div>
 								))}
 							</div>
+							<dialog
+								ref={closeFileDialog}
+								className='ticket-dialog ticket-archive-dialog'
+								aria-labelledby={`${editorId}-close-title`}
+								onClose={() => setClosingFile("")}
+							>
+								<h2 id={`${editorId}-close-title`}>Discard changes to {closingFile}?</h2>
+								<p>Changes will be lost.</p>
+								<div className='ticket-dialog-actions'>
+									<button type='button' autoFocus onClick={() => closeFileDialog.current?.close()}>
+										Keep editing
+									</button>
+									<button
+										type='button'
+										className='danger'
+										onClick={() => {
+											closeFile(closingFile);
+											closeFileDialog.current?.close();
+										}}
+									>
+										Discard changes
+									</button>
+								</div>
+							</dialog>
 						</>
 					)}
 					{active && !showingHistory ? (

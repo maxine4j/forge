@@ -705,6 +705,55 @@ test("file editor fits the viewport and scrolls long content internally", async 
 	}
 });
 
+test("closing editor tabs preserves other drafts and confirms dirty files", async ({ page }) => {
+	await page.getByRole("button", { name: "README.md", exact: true }).click();
+	const editor = page.getByRole("textbox", { name: "File editor" });
+	await editor.fill("Unsaved README");
+	await expect(page.getByRole("tab", { name: "README.md*", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Open file-0.ts" }).click();
+	await page.getByRole("button", { name: "Close README.md" }).click();
+	const confirm = page.getByRole("dialog", { name: "Discard changes to README.md?" });
+	await expect(confirm).toContainText("Changes will be lost");
+	await confirm.getByRole("button", { name: "Keep editing" }).click();
+	await expect(page.getByRole("tab", { name: "README.md*" })).toBeVisible();
+	await page.getByRole("tab", { name: "README.md*" }).click({ button: "middle" });
+	await confirm.getByRole("button", { name: "Discard changes" }).click();
+	await expect(page.getByRole("tab", { name: "README.md*" })).toHaveCount(0);
+	await expect(editor).toContainText("export const value = 1;");
+	await page.getByRole("tab", { name: "file-0.ts" }).click({ button: "middle" });
+	await expect(page.getByRole("table", { name: "Repository files" })).toBeVisible();
+	await expect(page.getByRole("tablist", { name: "Editor tabs" })).toHaveCount(0);
+	await page.getByRole("button", { name: "README.md", exact: true }).click();
+	await expect(page.getByRole("textbox", { name: "File editor" })).toContainText("Forge documentation");
+});
+
+test("closing an active dirty tab selects another tab only after confirmation", async ({ page }) => {
+	await page.getByRole("button", { name: "README.md", exact: true }).click();
+	await page.getByRole("textbox", { name: "File editor" }).fill("Preserved README draft");
+	await page.getByRole("button", { name: "Open file-0.ts" }).click();
+	await expect(page.getByRole("textbox", { name: "File editor" })).toContainText("export const value = 1;");
+	await page.getByRole("textbox", { name: "File editor" }).fill("Unsaved second file");
+	await page.getByRole("button", { name: "Close file-0.ts" }).click();
+	await page
+		.getByRole("dialog", { name: "Discard changes to file-0.ts?" })
+		.getByRole("button", { name: "Discard changes" })
+		.click();
+	await expect(page.getByRole("tab", { name: "README.md*", exact: true })).toHaveAttribute("aria-selected", "true");
+	await expect(page.getByRole("textbox", { name: "File editor" })).toContainText("Preserved README draft");
+});
+
+test("discarding the last dirty tab does not reopen it", async ({ page }) => {
+	await page.getByRole("button", { name: "README.md", exact: true }).click();
+	await page.getByRole("textbox", { name: "File editor" }).fill("Discard this");
+	await page.getByRole("button", { name: "Close README.md" }).click();
+	await page
+		.getByRole("dialog", { name: "Discard changes to README.md?" })
+		.getByRole("button", { name: "Discard changes" })
+		.click();
+	await expect(page.getByRole("table", { name: "Repository files" })).toBeVisible();
+	await expect(page.getByRole("tablist", { name: "Editor tabs" })).toHaveCount(0);
+});
+
 test("left file tree expands folders while keeping the open editor and drafts", async ({ page }) => {
 	await page
 		.getByRole("table", { name: "Repository files" })
@@ -723,7 +772,7 @@ test("left file tree expands folders while keeping the open editor and drafts", 
 	await selectBranch(page, "main");
 	await page
 		.getByRole("tablist", { name: "Editor tabs" })
-		.getByRole("tab", { name: "file-0.ts *", exact: true })
+		.getByRole("tab", { name: "file-0.ts*", exact: true })
 		.click();
 	await expect(editor).toContainText("const draft = 42;");
 });

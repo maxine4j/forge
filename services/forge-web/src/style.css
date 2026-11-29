@@ -2445,23 +2445,39 @@ small {
 	background: #010409;
 	border-bottom: 1px solid #30363d;
 }
-.editor-tabs button {
+.editor-tab {
+	display: flex;
+	align-items: center;
+	flex-shrink: 0;
+	border-right: 1px solid #30363d;
+	border-top: 2px solid transparent;
+	background: transparent;
+}
+.editor-tabs .editor-tab > button {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	flex-shrink: 0;
 	border: 0;
-	border-right: 1px solid #30363d;
-	border-top: 2px solid transparent;
 	border-radius: 0;
 	padding: 12px 16px;
 	background: transparent;
+	color: inherit;
+}
+.editor-tab {
 	color: #8b949e;
 }
-.editor-tabs button[aria-selected="true"] {
+.editor-tab.selected {
 	border-top-color: #f78166;
 	background: #161b22;
 	color: #f0f6fc;
+}
+.editor-tabs .editor-tab > .editor-tab-close {
+	padding: 8px;
+	margin-right: 8px;
+	border-radius: 6px;
+}
+.editor-tabs .editor-tab > .editor-tab-close:hover {
+	background: #30363d;
 }
 .commit-drafts {
 	margin-top: 20px;
