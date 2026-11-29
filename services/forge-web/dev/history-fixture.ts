@@ -30,37 +30,40 @@ export function historyFixture(ticketId: string, currentStatus?: TicketHistoryEv
 	add("status", "completed");
 	status = "in-progress";
 	add("status", "completed");
-	add("planning", "working");
+	add("planning", "completed");
 	add("plan-created", "completed", 1);
-	add("awaiting-approval", "action-required");
-	add("planning", "working");
+	add("awaiting-approval", "completed");
+	add("planning", "completed");
 	add("plan-adjusted", "completed", 2);
-	add("awaiting-approval", "action-required");
+	add("awaiting-approval", "completed");
 	add("plan-approved", "completed", 2);
-	add("implementing", "working");
+	add("implementing", "failed");
 	add("failure", "failed", undefined, "Agent turn failed. Review Chat and retry.");
-	add("retry", "queued");
-	add("implementing", "working");
+	add("retry", "completed");
+	add("implementing", "canceled");
 	add("canceled", "canceled");
 	status = "backlog";
 	add("status", "completed");
 	status = "todo";
 	add("status", "completed");
 	status = "in-progress";
-	add("status", "completed");
+	add("status", currentStatus === undefined || currentStatus === "in-progress" ? "queued" : "completed");
 	add("plan-approved", "completed", 2);
-	add("implementing", "queued");
+	add(
+		"implementing",
+		currentStatus === "done" ? "completed" : currentStatus && currentStatus !== status ? "canceled" : "queued",
+	);
 	if (currentStatus === "done") {
-		add("implementing", "working");
+		add("implementing", "completed");
 		add("implemented", "completed");
-		add("merge-queued", "queued");
+		add("merge-queued", "completed");
 		add("merged", "completed");
 		status = "done";
 		add("status", "completed");
 	} else if (currentStatus && currentStatus !== status) {
 		add("canceled", "canceled");
 		status = currentStatus;
-		add("status", "completed");
+		add("status", status === "todo" ? "queued" : "completed");
 	}
-	return { recordedFrom: events[0]!.at, bootstrapped: false, events };
+	return { recordedFrom: events[0]!.at, bootstrapped: false, events, outcomeUpdates: [] };
 }

@@ -1,16 +1,16 @@
 import type { AgentTurnFailure } from "@forge/contracts/agents";
-import {
-	ticketHistorySchema,
-	ticketHistoryEventSchema,
-	type TicketHistory,
-	type TicketHistoryEvent,
-} from "@forge/contracts/tickets";
+import { ticketHistoryEventSchema, type TicketHistoryEvent } from "@forge/contracts/tickets";
 import { z } from "zod";
 
 import type { AgentThreadRecord } from "../agents/types.ts";
 import type { IDatabase } from "../database/sqlite-database.ts";
 import type { SqlStatement } from "../database/types.ts";
-import type { TicketWorkflowRecord } from "./types.ts";
+import type { TicketHistoryRecording, TicketWorkflowRecord } from "./types.ts";
+
+export interface ITicketHistoryStore {
+	/** Reads one consistent snapshot of the ticket's recorded events and recording boundary. */
+	read(ticketId: string): Promise<TicketHistoryRecording>;
+}
 
 export interface ITicketAgentHistory {
 	observe(record: AgentThreadRecord, failure?: AgentTurnFailure): Promise<void>;
@@ -127,35 +127,31 @@ export function historyMilestoneStatements(
 	});
 }
 
-export class TicketHistoryStore implements ITicketAgentHistory {
+export class TicketHistoryStore implements ITicketHistoryStore, ITicketAgentHistory {
 	constructor(
 		private readonly database: IDatabase,
 		private readonly now: () => Date = () => new Date(),
 	) {}
-	async read(ticketId: string, after: number): Promise<TicketHistory> {
-		const [metadata] = await this.database.all(
-			"SELECT at AS recordedFrom,bootstrapped FROM ticket_history WHERE ticketId=? ORDER BY id LIMIT 1",
+	async read(ticketId: string): Promise<TicketHistoryRecording> {
+		const rows = await this.database.all(
+			`SELECT id,ticketId,at,COALESCE(visitId,id) AS visitId,status,type,outcome,revision,reason,bootstrapped
+			 FROM ticket_history WHERE ticketId=? ORDER BY id`,
 			[ticketId],
 		);
-		const start = z.object({ recordedFrom: z.string(), bootstrapped: z.number() }).parse(metadata);
-		const rows = await this.database.all(
-			`SELECT id,ticketId,at,COALESCE(visitId,id) AS visitId,status,type,outcome,revision,reason FROM ticket_history WHERE ticketId=? AND id>? ORDER BY id LIMIT 101`,
-			[ticketId, after],
-		);
-		const events = rows.slice(0, 100).map((row) => {
-			const { revision, reason, ...event } = row as Record<string, unknown>;
+		const start = z.object({ at: z.iso.datetime(), bootstrapped: z.number() }).parse(rows.at(0));
+		const events = rows.map((row) => {
+			const { revision, reason, bootstrapped: _bootstrapped, ...event } = row as Record<string, unknown>;
 			return ticketHistoryEventSchema.parse({
 				...event,
 				...(revision !== null && { revision }),
 				...(reason !== null && { reason }),
 			});
 		});
-		return ticketHistorySchema.parse({
-			...start,
+		return {
+			recordedFrom: start.at,
 			bootstrapped: Boolean(start.bootstrapped),
 			events,
-			...(rows.length > 100 && { nextCursor: events.at(-1)?.id }),
-		});
+		};
 	}
 	async observe(record: AgentThreadRecord, failure?: AgentTurnFailure): Promise<void> {
 		if (!record.managed || record.abandoned || !record.turnId) return;

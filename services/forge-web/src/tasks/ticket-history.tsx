@@ -34,83 +34,7 @@ const outcomes = {
 	canceled: "Canceled",
 };
 
-/** Resolve only unfinished milestones; terminal failures survive later retries. */
-export function historyVisits(events: TicketHistoryEvent[]) {
-	const visits: { status: TicketHistoryEvent; steps: TicketHistoryEvent[] }[] = [];
-	for (const event of events) {
-		if (event.type === "status") {
-			const previous = visits.at(-1);
-			if (previous) {
-				for (const step of previous.steps) {
-					if (["working", "queued", "action-required"].includes(step.outcome))
-						step.outcome =
-							event.status === "done"
-							|| (previous.status.status === "todo" && event.status === "in-progress")
-								? "completed"
-								: "canceled";
-				}
-			}
-			visits.push({ status: event, steps: [] });
-			continue;
-		}
-		const visit = visits.find((value) => value.status.id === event.visitId);
-		if (!visit) continue;
-		if (event.outcome === "working") {
-			for (const step of visit.steps) {
-				if (
-					(step.type === "retry" && step.outcome === "queued")
-					|| (step.type === "awaiting-approval"
-						&& step.outcome === "action-required"
-						&& event.type === "planning")
-				)
-					step.outcome = "completed";
-			}
-		}
-		const queued = visit.steps.findLast((step) => step.type === event.type && step.outcome === "queued");
-		if (queued && event.outcome === "working") {
-			Object.assign(queued, { outcome: "working", at: event.at });
-			for (const step of visit.steps)
-				if (step.type === "retry" && step.outcome === "queued") step.outcome = "completed";
-			continue;
-		}
-		for (const step of visit.steps) {
-			if (!["working", "queued", "action-required"].includes(step.outcome)) continue;
-			if (["failure", "canceled"].includes(event.type)) step.outcome = event.outcome;
-			else if (event.type === "action-required" || event.type === "recovery") step.outcome = "action-required";
-			else if (event.type === "resumed")
-				step.outcome = ["planning", "implementing", "rebasing"].includes(step.type) ? "working" : "completed";
-			else if (
-				["plan-created", "plan-adjusted", "plan-approved", "implemented", "merged"].includes(event.type)
-				|| (event.type === "cleanup" && event.outcome === "completed")
-				|| event.type === "rebasing"
-			)
-				step.outcome = "completed";
-		}
-		const resumedPhase = visit.steps.some(
-			(step) => ["planning", "implementing", "rebasing"].includes(step.type) && step.outcome === "working",
-		);
-		visit.steps.push({
-			...event,
-			...(event.type === "resumed" && resumedPhase && { outcome: "completed" as const }),
-		});
-	}
-	const current = visits.at(-1);
-	if (current && ["todo", "in-progress"].includes(current.status.status)) {
-		const pending = current.steps.findLast((step) =>
-			["working", "queued", "action-required"].includes(step.outcome),
-		);
-		current.status = {
-			...current.status,
-			outcome:
-				pending?.outcome
-				?? current.steps.at(-1)?.outcome
-				?? (current.status.status === "todo" ? "queued" : "completed"),
-		};
-	}
-	return visits;
-}
-
-const HistoryNode = ({ event, status = false }: { event: TicketHistoryEvent; status?: boolean }) => (
+const HistoryNode = ({ event }: { event: TicketHistoryEvent }) => (
 	<div className={`history-entry history-${event.outcome}`}>
 		<span className='history-node' aria-label={outcomes[event.outcome]}>
 			<svg viewBox='0 0 24 24' aria-hidden='true'>
@@ -133,7 +57,7 @@ const HistoryNode = ({ event, status = false }: { event: TicketHistoryEvent; sta
 			</svg>
 		</span>
 		<div>
-			{status ? (
+			{event.type === "status" ? (
 				<h3>{statuses[event.status]}</h3>
 			) : (
 				<strong>
@@ -184,7 +108,15 @@ export const TicketHistoryTimeline = ({
 				if (!active) return;
 				setData(result);
 				setError(false);
-				setEvents((old) => [...new Map([...old, ...result.events].map((event) => [event.id, event])).values()]);
+				setEvents((old) => {
+					const rows = new Map(old.map((event) => [event.id, event]));
+					for (const { id, outcome } of result.outcomeUpdates) {
+						const event = rows.get(id);
+						if (event && event.outcome !== outcome) rows.set(id, { ...event, outcome });
+					}
+					for (const event of result.events) rows.set(event.id, event);
+					return [...rows.values()];
+				});
 				// Stop at page boundaries until the reader explicitly loads more.
 				if (!result.nextCursor) cursor.current = result.events.at(-1)?.id ?? cursor.current;
 			} catch {
@@ -221,22 +153,13 @@ export const TicketHistoryTimeline = ({
 						{data.bootstrapped ? ". Earlier transitions are unknown." : "."}
 					</p>
 					{events.length === 0 && <p>No history recorded.</p>}
-					<ol className='history-visits' aria-label='Ticket history'>
-						{historyVisits(events).map((visit) => (
-							<li key={visit.status.id}>
-								<HistoryNode event={visit.status} status />
-								{visit.steps.length > 0 && (
-									<ol
-										className='history-steps'
-										aria-label={`${statuses[visit.status.status]} milestones`}
-									>
-										{visit.steps.map((step) => (
-											<li key={step.id}>
-												<HistoryNode event={step} />
-											</li>
-										))}
-									</ol>
-								)}
+					<ol className='history-timeline' aria-label='Ticket history'>
+						{events.map((event) => (
+							<li
+								key={event.id}
+								className={event.type === "status" ? "history-visit" : "history-milestone"}
+							>
+								<HistoryNode event={event} />
 							</li>
 						))}
 					</ol>

@@ -18,6 +18,7 @@ import { ProjectService } from "../../src/projects/project-service.ts";
 import { ProjectStore } from "../../src/projects/project-store.ts";
 import { NotificationService } from "../../src/tickets/notification-service.ts";
 import { NotificationStore } from "../../src/tickets/notification-store.ts";
+import { TicketHistoryService } from "../../src/tickets/ticket-history-service.ts";
 import { TicketHistoryStore } from "../../src/tickets/ticket-history-store.ts";
 import { TicketPrompts } from "../../src/tickets/ticket-prompts.ts";
 import { TicketRouter } from "../../src/tickets/ticket-router.ts";
@@ -110,7 +111,12 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 	const server = createServer(
 		new HttpApplication(new ProjectRouter(projectService), access)
 			.create([
-				new TicketRouter(service, workflow, new TicketHistoryStore(db), notifications),
+				new TicketRouter(
+					service,
+					workflow,
+					new TicketHistoryService(new TicketHistoryStore(db)),
+					notifications,
+				),
 				new EpicRouter(epicService),
 			])
 			.callback(),

@@ -2999,7 +2999,7 @@ test("ticket actions confirm recovery and refresh Done with Chat unavailable", a
 	).toBeVisible();
 });
 
-test("History retains nested visits, failed attempts, live state and reading position", async ({ page }) => {
+test("History appends live milestones from earlier visits and preserves reading position", async ({ page }) => {
 	await setup(page, false, true);
 	const history = historyFixture("TASK-1");
 	let reads = 0;
@@ -3013,18 +3013,21 @@ test("History retains nested visits, failed attempts, live state and reading pos
 	await modal.getByRole("tab", { name: "History", exact: true }).click();
 	const panel = modal.getByRole("tabpanel", { name: "History", exact: true });
 	await expect(panel.getByText(/History recorded from/u)).toBeVisible();
-	await expect(panel.locator(".history-visits > li")).toHaveCount(6);
-	await expect(panel.getByRole("list", { name: "In progress milestones" })).toHaveCount(2);
+	await expect(panel.locator(".history-visit")).toHaveCount(6);
 	for (const state of ["completed", "failed", "queued", "canceled"])
 		await expect(panel.locator(`.history-${state}`).first()).toBeAttached();
 	await expect(panel.getByText("Plan adjusted · Revision 2")).toHaveCount(1);
 	await page.screenshot({ path: "../../artifacts/forge-browser/ticket-history-desktop.png" });
 	await expect(panel.locator(".history-spinner")).toHaveCount(0);
 	const last = history.events.at(-1)!;
-	history.events.push({ ...last, id: last.id + 1, outcome: "working" });
-	await expect(panel.locator(".history-steps .history-spinner")).toHaveCount(1);
+	const earlierVisit = history.events.find((event) => event.type === "status" && event.status === "in-progress")!;
+	const rows = panel.getByRole("list", { name: "Ticket history", exact: true }).getByRole("listitem");
+	history.events.push({ ...earlierVisit, id: last.id + 1, type: "cleanup", outcome: "working" });
+	await expect(rows.nth(-2)).toContainText("Implementing");
+	await expect(rows.last()).toContainText("Cleanup");
+	await expect(rows.last().locator(".history-spinner")).toHaveCount(1);
 	await page.emulateMedia({ reducedMotion: "reduce" });
-	await expect(panel.locator(".history-steps .history-spinner")).toHaveCSS("animation-name", "none");
+	await expect(rows.last().locator(".history-spinner")).toHaveCSS("animation-name", "none");
 	await panel.evaluate((element) => {
 		element.scrollTop = 180;
 	});
@@ -3034,14 +3037,11 @@ test("History retains nested visits, failed attempts, live state and reading pos
 	await expect.poll(() => reads).toBeGreaterThan(previousReads);
 	await expect(panel.locator("li")).toHaveCount(count);
 	expect(await panel.evaluate((element) => element.scrollTop)).toBe(scroll);
-	history.events.push({
-		...last,
-		id: last.id + 2,
-		type: "action-required",
-		outcome: "action-required",
-		reason: "Action required in Chat",
-	});
-	await expect(panel.locator(".history-action-required").first()).toBeAttached();
+	history.outcomeUpdates.push({ id: last.id + 1, outcome: "completed" });
+	history.events.push({ ...earlierVisit, id: last.id + 2, type: "cleanup", outcome: "completed" });
+	await expect(rows).toHaveCount(count + 1);
+	await expect(rows.nth(-2)).toContainText("Completed");
+	await expect(rows.last()).toContainText("Cleanup");
 	await expect(panel.locator(".history-spinner")).toHaveCount(0);
 	await expect(panel.getByText("Agent turn failed. Review Chat and retry.")).toHaveCount(1);
 	await modal.getByRole("tab", { name: "Details", exact: true }).click();
@@ -3065,6 +3065,10 @@ test("History exposes loading, retryable errors, empty data and cursor pages", a
 		release = resolve;
 	});
 	const history = historyFixture("TASK-1");
+	const visit = history.events.at(2)!;
+	const cleanup = { ...visit, id: 9, type: "cleanup", outcome: "completed", at: "2026-11-14T11:12:38.000Z" } as const;
+	const backlog = { ...visit, id: 10, visitId: 10, status: "backlog", at: cleanup.at } as const;
+	history.events.splice(8, Infinity, cleanup, backlog, { ...cleanup, id: 11, at: "2026-11-14T11:12:41.000Z" });
 	let empty = true;
 	await page.route("**/api/tickets/TASK-1/history?*", async (route) => {
 		await hold;
@@ -3085,10 +3089,17 @@ test("History exposes loading, retryable errors, empty data and cursor pages", a
 	await panel.getByRole("button", { name: "Retry", exact: true }).click();
 	await expect(panel.getByText("No history recorded.")).toBeVisible();
 	empty = false;
-	await expect(panel.getByRole("button", { name: "Load more history" })).toBeAttached();
-	await panel.getByRole("button", { name: "Load more history" }).click();
-	await expect(panel.locator(".history-visits > li")).toHaveCount(6);
-	await expect(panel.getByRole("button", { name: "Load more history" })).toHaveCount(0);
+	const rows = panel.getByRole("list", { name: "Ticket history", exact: true }).getByRole("listitem");
+	const loadMore = panel.getByRole("button", { name: "Load more history" });
+	await expect(loadMore).toBeAttached();
+	await expect(rows.nth(-2)).toContainText("Cleanup");
+	await expect(rows.nth(-2)).toContainText("Completed");
+	await expect(rows.last()).toContainText("Backlog");
+	await loadMore.click();
+	await expect(rows).toHaveCount(11);
+	await expect(rows.nth(-2)).toContainText("Backlog");
+	await expect(rows.last()).toContainText("Cleanup");
+	await expect(loadMore).toHaveCount(0);
 	await expect(panel.getByText("Plan adjusted · Revision 2")).toHaveCount(1);
 });
 

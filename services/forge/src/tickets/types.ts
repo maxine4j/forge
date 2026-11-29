@@ -1,7 +1,13 @@
-import { ticketWorkflowSchema, type TicketWorkflow } from "@forge/contracts/tickets";
+import { ticketWorkflowSchema, type TicketHistoryEvent, type TicketWorkflow } from "@forge/contracts/tickets";
 import { z } from "zod";
 
 import { providerSnapshotSchema } from "../model-providers/types.ts";
+
+export interface TicketHistoryRecording {
+	recordedFrom: string;
+	bootstrapped: boolean;
+	events: TicketHistoryEvent[];
+}
 
 export const ticketWorkflowRecordSchema = ticketWorkflowSchema.extend({
 	planningProviderSnapshot: providerSnapshotSchema.optional(),

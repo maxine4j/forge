@@ -745,10 +745,10 @@ See [quota attribution](agents.md#quota-cost-attribution),
 ### Ticket History
 
 The read-only History tab uses the existing labelled panels, arrow/Home/End
-navigation and remembered selection, between Chat and Cost. It shows status visits
-oldest first as large connected nodes with bold headings. Returning to Backlog or
-Ready adds a visit. Smaller indented workflow milestones use nested semantic lists
-and muted timestamps. Completed steps stay green with a check, active work is blue
+navigation and remembered selection, between Chat and Cost. Status visits and
+milestones share one ordered list. Status visits use large connected nodes with
+bold headings. Returning to Backlog or Ready adds a visit. Milestones use smaller
+nodes, indented text and muted timestamps. Completed steps stay green with a check, active work is blue
 with a spinner, failures are red with a safe reason, actions are orange with a solid
 dot and explicit label, queued work uses a muted clock, and cancellation a stopped
 indicator. Reduced motion disables rotation; text wraps on narrow screens.
@@ -756,7 +756,8 @@ indicator. Reduced motion disables rotation; text wraps on narrow screens.
 Milestones include planning, created/adjusted plan revisions, awaiting approval,
 approval, implementation, implemented candidates, merge queue, rebase, merge,
 failure, retry, action requests/resumption, recovery, cancellation and cleanup.
-Failures survive retries. Leaving In progress cancels unfinished work. Approval,
+Failures survive retries. Leaving In progress cancels unfinished execution work.
+Workspace cleanup can continue after the status changes. Approval,
 feedback and recovery remain in the existing controls; history excludes scope and
 settings edits, conversation/tool contents, plan text and private runtime identities.
 
@@ -783,14 +784,18 @@ is invented. History remains after plans clear, abandonment, worktree removal,
 archive and application restart.
 
 Owner-authorized `GET /api/tickets/:id/history?after=<eventId>` returns
-`{recordedFrom,bootstrapped,events,nextCursor?}` using shared Zod contracts from
-`@forge/contracts/tickets`. Events are ascending by ID, with at most 100 per page;
+`{recordedFrom,bootstrapped,events,outcomeUpdates,nextCursor?}` using shared Zod
+contracts from `@forge/contracts/tickets`. The history service projects milestone
+and status outcomes against the full recording before slicing the page.
+Events are ascending by append ID, including when timestamps tie or a late
+milestone refers to an earlier visit. Each page contains up to 100 events.
 `nextCursor` identifies the last returned event when another page exists. Omitted
 `after` starts at zero; invalid cursors return 400, missing tickets 404. Archived
 tickets remain readable. Private attempt identities and runtime data are excluded.
-The tab loads on selection, refreshes once per second without overlapping requests,
-retains loaded pages and reading position, and offers Load more, loading, empty
-and retryable error states.
+`outcomeUpdates` carries the current outcomes of revisable rows at or before
+the cursor, keyed by ID. The tab applies these updates in place, preserving row
+order and reading position. It loads on selection, polls once per second without
+overlapping requests and offers Load more, loading, empty and retryable error states.
 
 ## Implementer completion and handover
 
