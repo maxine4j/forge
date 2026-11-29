@@ -19,6 +19,7 @@ const rates = new Map([
 ]);
 
 export const defaultOllamaBenchmark = "gpt-6.1-terra";
+export const comparisonModels = (): string[] => [...rates.keys()];
 export const longContextThreshold = 272_000;
 export const hasLongContextPricing = (model?: string): boolean =>
 	model === "gpt-6.2-sol" || model === "gpt-6.2-astra" || model === "gpt-6-sol";

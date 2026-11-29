@@ -279,7 +279,8 @@ connection test or model discovery.
 
 Provider create, edit and read contracts include `maxConcurrentAgents`, a
 positive integer that defaults to 1 for new and upgraded providers. Config
-exposes it as **Max concurrent agents**. Lowering it preserves current
+exposes it as **Max concurrent agents**. The slider offers 1–5 and 10; an existing
+custom limit remains selectable. Lowering it preserves current
 [ticket phase reservations](tickets.md#agentic-ticket-board) and blocks new
 admissions until the count falls below the limit. The provider limit is shared
 across all named Agents. New phases skip full providers and skip OpenAI while
@@ -289,6 +290,10 @@ their pinned provider.
 The OpenAI provider editor reuses the [account APIs](#account-login-and-application-access) and device-code flow.
 Model and thinking selections live in the [Agents tab](tickets.md#named-agents).
 Ollama providers can optionally select a comparison model from the pricing table.
+The selector loads the owner-only `GET /api/model-providers/comparison-models`
+catalog, independently of OpenAI account availability. If it cannot load, saving
+an Ollama provider waits for a successful retry. An obsolete saved selection is
+shown as unavailable until replaced.
 An empty selection uses `gpt-6.1-terra`. Historical snapshots keep their saved prices.
 See [Ollama cost estimates](agents.md#cost-and-usage).
 Provider responses never contain credentials or internal login identifiers.

@@ -54,6 +54,11 @@ test("provider HTTP routes require owner/origin, expose safe records and return 
 		expect((await request("", "GET", undefined, "other")).status).toBe(403);
 		expect((await request("", "POST", {}, "owner", "https://other.test")).status).toBe(403);
 		expect(await (await request()).json()).toEqual([]);
+		expect((await request("/comparison-models", "GET", undefined, "other")).status).toBe(403);
+		expect(await (await request("/comparison-models")).json()).toMatchObject({
+			models: expect.arrayContaining(["gpt-5.4"]),
+			defaultModel: "gpt-6.1-terra",
+		});
 		expect((await request("/health", "GET", undefined, "other")).status).toBe(403);
 		expect((await request("/relay-metrics", "GET", undefined, "other")).status).toBe(403);
 		const relayMetrics = await request("/relay-metrics");

@@ -8,6 +8,9 @@ export class ModelProviderRouter implements IHttpRouter {
 	constructor(private readonly service: IModelProviderService) {}
 	create(): Router<{ actor: Actor }> {
 		const router = new Router<{ actor: Actor }>();
+		router.get("/api/model-providers/comparison-models", (ctx) => {
+			ctx.body = this.service.comparisonModels(ctx.state.actor);
+		});
 		router.get("/api/model-providers/relay-metrics", async (ctx) => {
 			ctx.set("Cache-Control", "no-store");
 			ctx.body = await this.service.relayMetrics(ctx.state.actor);

@@ -44,6 +44,8 @@ async function setup(page: Page, verified = false) {
 		const request = route.request();
 		const path = new URL(request.url()).pathname;
 		const provider = providers.find((p) => path.includes(p.id));
+		if (path.endsWith("comparison-models"))
+			return route.fulfill({ json: { models: ["gpt-5.4", "gpt-6.1-terra"], defaultModel: "gpt-6.1-terra" } });
 		if (path.endsWith("model-options"))
 			return route.fulfill({
 				json: {
@@ -206,6 +208,46 @@ test("Config retains billing, instructions and Git identity", async ({ page }) =
 	await expect(page.getByLabel("Git email")).toHaveValue("forge@example.com");
 });
 
+test("comparison catalog failure blocks saving until retry", async ({ page }) => {
+	await setup(page);
+	let attempts = 0;
+	await page.route("**/api/model-providers/comparison-models", (route) => {
+		attempts++;
+		return attempts === 1
+			? route.fulfill({ status: 503, json: {} })
+			: route.fulfill({ json: { models: ["gpt-5.4"], defaultModel: "gpt-5.4" } });
+	});
+	await page.goto("/agents");
+	await page.getByRole("button", { name: "Add provider" }).click();
+	const dialog = page.getByRole("dialog", { name: "Model provider" });
+	await chooseDropdown(dialog.getByRole("combobox", { name: "Provider type" }), "ollama");
+	await expect(dialog.getByText("Comparison models unavailable.")).toBeVisible();
+	await expect(dialog.getByRole("button", { name: "Save provider" })).toBeDisabled();
+	await dialog.getByRole("button", { name: "Retry" }).click();
+	await expect(dialog.getByRole("combobox", { name: "Comparison model (optional)" })).toBeEnabled();
+	await expect(dialog.getByRole("button", { name: "Save provider" })).toBeEnabled();
+});
+
+test("provider slider preserves an existing custom concurrency limit", async ({ page }) => {
+	const f = await setup(page);
+	f.providers.push({
+		id: "123e4567-e89b-42d3-a456-426614174001",
+		name: "Custom",
+		kind: "ollama",
+		endpoint: "http://ollama/v1",
+		retired: false,
+		maxConcurrentAgents: 7,
+	});
+	await page.goto("/agents");
+	await page.getByRole("button", { name: "Edit Custom" }).click();
+	const slider = page.getByRole("slider", { name: "Max concurrent agents" });
+	await expect(slider).toHaveAttribute("aria-valuetext", "7");
+	await slider.fill("6");
+	await expect(slider).toHaveAttribute("aria-valuetext", "10");
+	await slider.fill("5");
+	await expect(slider).toHaveAttribute("aria-valuetext", "7");
+});
+
 for (const width of [1280, 390]) {
 	test(`provider flows, comparison pricing, retirement and modal navigation at ${width}px`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 900 });
@@ -242,7 +284,7 @@ for (const width of [1280, 390]) {
 		await expect(dialog).toBeVisible();
 		await dialog.getByLabel("Name", { exact: true }).fill("Local");
 		await dialog.getByLabel("Responses API base URL").fill("http://ollama/v1");
-		await dialog.getByLabel("Comparison model (optional)").fill("gpt-5.4");
+		await chooseDropdown(dialog.getByRole("combobox", { name: "Comparison model (optional)" }), "gpt-5.4");
 		await dialog.getByLabel("Automatic compaction threshold (tokens)").fill("64000");
 		await dialog.getByRole("button", { name: "Save provider", exact: true }).click();
 		await expect(dialog).toHaveCount(0);
@@ -257,8 +299,10 @@ for (const width of [1280, 390]) {
 		await expect(dialog.getByLabel("Automatic compaction threshold (tokens)")).toHaveValue("64000");
 		await dialog.getByLabel("Automatic compaction threshold (tokens)").fill("");
 		await dialog.getByLabel("Name", { exact: true }).fill("Renamed");
-		await expect(dialog.getByLabel("Max concurrent agents")).toHaveValue("1");
-		await dialog.getByLabel("Max concurrent agents").fill("3");
+		const concurrency = dialog.getByRole("slider", { name: "Max concurrent agents" });
+		await expect(concurrency).toHaveAttribute("aria-valuetext", "1");
+		await concurrency.fill("2");
+		await expect(concurrency).toHaveAttribute("aria-valuetext", "3");
 		await dialog.getByRole("button", { name: "Close", exact: true }).click();
 		await page.getByRole("button", { name: "Keep editing", exact: true }).click();
 		await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Renamed");

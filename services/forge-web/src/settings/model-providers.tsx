@@ -1,4 +1,9 @@
-import { modelProviderSchema, modelProvidersSchema, type ModelProvider } from "@forge/contracts/model-providers";
+import {
+	comparisonModelsSchema,
+	modelProviderSchema,
+	modelProvidersSchema,
+	type ModelProvider,
+} from "@forge/contracts/model-providers";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
@@ -147,7 +152,13 @@ function ProviderEditor({
 	const [kind, setKind] = useState(provider?.kind ?? (hasOpenAI ? "ollama" : "openai"));
 	const [endpoint, setEndpoint] = useState(provider?.endpoint ?? "");
 	const [comparisonModel, setComparisonModel] = useState(provider?.comparisonModel ?? "");
+	const [comparisonCatalog, setComparisonCatalog] = useState<{ models: string[]; defaultModel: string }>();
+	const [comparisonError, setComparisonError] = useState(false);
+	const [comparisonRevision, setComparisonRevision] = useState(0);
 	const [maxConcurrentAgents, setMaxConcurrentAgents] = useState(String(provider?.maxConcurrentAgents ?? 1));
+	const concurrencyStops = [
+		...new Set([1, 2, 3, 4, 5, 10, ...(provider ? [provider.maxConcurrentAgents] : [])]),
+	].sort((a, b) => a - b);
 	const [threshold, setThreshold] = useState(provider?.compactionThresholdTokens?.toString() ?? "");
 	const [busy, setBusy] = useState(false);
 	const [persisted, setPersisted] = useState(provider);
@@ -158,6 +169,24 @@ function ProviderEditor({
 	const release = useModalDraft(dirty, busy);
 	const { notify } = useToast();
 	useModalDialog(dialog);
+	useEffect(() => {
+		if (kind !== "ollama" || remove) return;
+		let active = true;
+		void api.read("model-providers/comparison-models", comparisonModelsSchema).then(
+			(models) => {
+				if (active) {
+					setComparisonCatalog(models);
+					setComparisonError(false);
+				}
+			},
+			() => {
+				if (active) setComparisonError(true);
+			},
+		);
+		return () => {
+			active = false;
+		};
+	}, [api, kind, remove, comparisonRevision]);
 	const save = async () => {
 		setBusy(true);
 		try {
@@ -288,18 +317,31 @@ function ProviderEditor({
 								<DropdownOption value='ollama'>Ollama</DropdownOption>
 							</Dropdown>
 						</label>
-						<label>
-							Max concurrent agents
+						<label className='task-agent-concurrency model-provider-concurrency'>
+							<span>Max concurrent agents</span>
 							<input
-								type='number'
-								min={1}
-								max={Number.MAX_SAFE_INTEGER}
+								type='range'
+								min={0}
+								max={concurrencyStops.length - 1}
 								step={1}
-								required
-								value={maxConcurrentAgents}
+								aria-label='Max concurrent agents'
+								aria-valuetext={maxConcurrentAgents}
+								value={concurrencyStops.indexOf(Number(maxConcurrentAgents))}
 								aria-describedby='provider-concurrency-help'
-								onChange={(e) => setMaxConcurrentAgents(e.target.value)}
+								onChange={(e) =>
+									setMaxConcurrentAgents(String(concurrencyStops[Number(e.target.value)]))
+								}
 							/>
+							<span className='task-agent-concurrency-stops' aria-hidden='true'>
+								{concurrencyStops.map((stop, index) => (
+									<span
+										key={stop}
+										style={{ left: `${(index / (concurrencyStops.length - 1)) * 100}%` }}
+									>
+										{stop}
+									</span>
+								))}
+							</span>
 						</label>
 						<small id='provider-concurrency-help'>
 							Shared across all Tasks board agents using this provider.
@@ -333,12 +375,44 @@ function ProviderEditor({
 								</label>
 								<label>
 									Comparison model (optional)
-									<input
-										placeholder='gpt-6.1-terra (default)'
+									<Dropdown
+										aria-label='Comparison model (optional)'
 										value={comparisonModel}
-										onChange={(e) => setComparisonModel(e.target.value)}
-									/>
+										disabled={!comparisonCatalog || busy}
+										onChange={(value) => {
+											setComparisonModel(value);
+											setDirty(true);
+										}}
+									>
+										<DropdownOption value=''>
+											Default ({comparisonCatalog?.defaultModel})
+										</DropdownOption>
+										{comparisonModel && !comparisonCatalog?.models.includes(comparisonModel) && (
+											<DropdownOption value={comparisonModel} disabled>
+												{comparisonModel} (unavailable)
+											</DropdownOption>
+										)}
+										{comparisonCatalog?.models.map((model) => (
+											<DropdownOption key={model} value={model}>
+												{model}
+											</DropdownOption>
+										))}
+									</Dropdown>
 								</label>
+								{comparisonError && (
+									<p>
+										Comparison models unavailable.{" "}
+										<button
+											type='button'
+											onClick={() => {
+												setComparisonError(false);
+												setComparisonRevision((value) => value + 1);
+											}}
+										>
+											Retry
+										</button>
+									</p>
+								)}
 							</>
 						)}
 						{kind === "openai" && persisted && account}
@@ -357,7 +431,17 @@ function ProviderEditor({
 					</button>
 				)}
 				{!remove && (
-					<button className='primary' type='submit' form='model-provider-form' disabled={busy}>
+					<button
+						className='primary'
+						type='submit'
+						form='model-provider-form'
+						disabled={
+							busy
+							|| (kind === "ollama"
+								&& (!comparisonCatalog
+									|| (!!comparisonModel && !comparisonCatalog.models.includes(comparisonModel))))
+						}
+					>
 						{busy ? "Saving…" : kind === "openai" && !persisted ? "Continue" : "Save provider"}
 					</button>
 				)}

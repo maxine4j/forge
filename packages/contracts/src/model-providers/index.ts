@@ -54,6 +54,7 @@ export const modelProviderSchema = z.object({
 	supportedConcurrency: z.int().positive().optional(),
 });
 export const modelProvidersSchema = z.array(modelProviderSchema);
+export const comparisonModelsSchema = z.object({ models: z.array(z.string().min(1)), defaultModel: z.string().min(1) });
 export const modelProviderHealthSchema = z.object({
 	providerId: z.uuid(),
 	status: z.enum(["healthy", "unhealthy", "usage-limits-reached"]),

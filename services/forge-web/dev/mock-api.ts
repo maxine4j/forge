@@ -232,6 +232,10 @@ export class MockApi implements IMockApi {
 			{ providerId: offlineMacBook.id, status: "unhealthy" },
 		]);
 		this.routes.set("/api/model-providers", () => [openaiProvider, ...relayProviders]);
+		this.routes.set("/api/model-providers/comparison-models", () => ({
+			models: ["gpt-6.1-terra", "gpt-5.5", "gpt-5.4"],
+			defaultModel: "gpt-6.1-terra",
+		}));
 		for (const provider of relayProviders) {
 			this.routes.set(`/api/model-providers/${provider.id}/model-options`, () => ({
 				models: [{ id: "local:latest", name: "local:latest", isDefault: true }],

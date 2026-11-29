@@ -9,12 +9,13 @@ import type { InferenceProvider } from "@forge/contracts/settings";
 
 import type { IAccessService } from "../auth/access-service.ts";
 import type { Actor } from "../auth/types.ts";
-import { defaultOllamaBenchmark, modelRates } from "../cost/api-pricing.ts";
+import { comparisonModels, defaultOllamaBenchmark, modelRates } from "../cost/api-pricing.ts";
 import { ModelProviderError } from "./errors.ts";
 import type { IModelProviderStore } from "./model-provider-store.ts";
 import type { RelayMetrics } from "./ollama-relay-metrics.ts";
 
 export interface IModelProviderService {
+	comparisonModels(actor: Actor): { models: string[]; defaultModel: string };
 	relayMetrics(actor: Actor): Promise<RelayMetrics[]>;
 	health(actor: Actor): Promise<ModelProviderHealth[]>;
 	healthStatus(actor: Actor, id: string): Promise<ModelProviderHealth["status"]>;
@@ -47,6 +48,10 @@ export class ModelProviderService implements IModelProviderService {
 			"unhealthy",
 		private readonly readRelay: (providers: ModelProvider[]) => Promise<RelayMetrics[]> = async () => [],
 	) {}
+	comparisonModels(actor: Actor): { models: string[]; defaultModel: string } {
+		this.access.assertOwner(actor);
+		return { models: comparisonModels(), defaultModel: defaultOllamaBenchmark };
+	}
 	async relayMetrics(actor: Actor): Promise<RelayMetrics[]> {
 		this.access.assertOwner(actor);
 		return this.readRelay(await this.store.list());

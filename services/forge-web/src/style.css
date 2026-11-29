@@ -2630,7 +2630,27 @@ small {
 	display: flex;
 	justify-content: space-between;
 }
+.ticket-dialog:not(.ticket-details) .model-provider-concurrency {
+	gap: 4px;
+}
+.model-provider-concurrency > span:first-child {
+	color: inherit;
+	font-weight: inherit;
+}
+.ticket-dialog:not(.ticket-details) .model-provider-concurrency input[type="range"]:not(.ticket-title-editor input) {
+	width: calc(100% - 16px);
+	height: 16px;
+	margin: 0 8px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+}
+.model-provider-concurrency .task-agent-concurrency-stops {
+	width: calc(100% - 32px);
+	height: 18px;
+}
 .ticket-dialog:not(.ticket-details) .task-agent-details .task-agent-concurrency input[type="range"],
+.ticket-dialog:not(.ticket-details) .model-provider-concurrency input[type="range"],
 .task-agent-concurrency input[type="range"] {
 	width: calc(100% - 28px);
 	margin-left: 8px;
