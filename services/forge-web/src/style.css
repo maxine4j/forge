@@ -3751,7 +3751,7 @@ summary {
 .commit-history-list {
 	border: 1px solid #30363d;
 	border-radius: 6px;
-	margin: 12px 0;
+	margin: 12px 0 0;
 	overflow: hidden;
 }
 .commit-history article {
