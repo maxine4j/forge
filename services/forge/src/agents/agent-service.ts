@@ -81,6 +81,7 @@ export interface ITicketAgents {
 		settings?: AgentSettings & { pinned?: true },
 	): Promise<AgentView>;
 	plan(actor: Actor, id: string, turnId: string): Promise<string | undefined>;
+	/** Reads the marked answer or terminal assistant message of this completed managed turn. */
 	finalAnswer?(actor: Actor, id: string, turnId: string): Promise<string | undefined>;
 	contextSample?(actor: Actor, id: string, turnId: string): Promise<TurnContextSample | undefined>;
 	get(actor: Actor, id: string): Promise<AgentView>;
@@ -243,7 +244,12 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			const record = await this.require(id);
 			if (!record.managed || !record.codexId) throw new AgentError("agent-conflict");
 			const runtime = this.client.read(record.codexId);
-			return runtime.status === "completed" && runtime.turnId === turnId ? runtime.finalAnswer : undefined;
+			if (runtime.status !== "completed" || runtime.turnId !== turnId) return undefined;
+			return runtime.finalAnswer?.trim()
+				? runtime.finalAnswer
+				: runtime.terminalItem?.turnId === turnId
+					? runtime.terminalItem.text
+					: undefined;
 		});
 	}
 	async contextSample(actor: Actor, id: string, turnId: string) {

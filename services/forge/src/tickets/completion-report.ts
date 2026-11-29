@@ -27,12 +27,14 @@ export function completionReportRequirements(hasNextSubtask = false, emergency =
 	return { complete, incomplete: emergency ? undefined : incomplete, handoff };
 }
 
-/** Accept a complete report or a standalone report on the final nonblank line. */
+/** Accept one JSON report, a fenced JSON reply, or a report on the final nonblank line. */
 export function parseCompletionReport(
 	answer: string,
 	requirements = completionReportRequirements(),
 ): CompletionReport | undefined {
 	const text = answer.trim();
+	const fence = /^```json[ \t]*\r?\n([\s\S]+)\r?\n```$/.exec(text);
+	if (fence) return parseReportObject(fence[1]!, requirements);
 	const lastLine = text.lastIndexOf("\n");
 	return (
 		parseReportObject(text, requirements)

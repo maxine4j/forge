@@ -22,6 +22,7 @@ export interface AgentRuntimeView {
 	turnId?: string;
 	plan?: string;
 	finalAnswer?: string;
+	terminalItem?: { turnId: string; text?: string };
 	items: AgentItem[];
 	requests: AgentRequest[];
 	truncated: boolean;

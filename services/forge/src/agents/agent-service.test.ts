@@ -192,6 +192,22 @@ const setup = (
 	};
 };
 
+test("reads an unmarked terminal message only for the settled managed turn", async () => {
+	const { service, views } = setup();
+	const { thread } = await service.createTicketThread(owner, projectId, "Implementer");
+	await service.dispatch(owner, thread.id, "Report");
+	const view = views.get("codex-1")!;
+	const report = '{"status":"handoff","handover":"Located the tests"}';
+	view.terminalItem = { turnId: "turn", text: report };
+	await expect(service.finalAnswer(owner, thread.id, "turn")).resolves.toBeUndefined();
+	view.status = "completed";
+	await expect(service.finalAnswer(owner, thread.id, "older-turn")).resolves.toBeUndefined();
+	await expect(service.finalAnswer(owner, thread.id, "turn")).resolves.toBe(report);
+	view.finalAnswer = '{"status":"complete"}';
+	await expect(service.finalAnswer(owner, thread.id, "turn")).resolves.toBe(view.finalAnswer);
+	await service.shutdown();
+});
+
 test("performance is independent of billing/provider and available without a workspace", async () => {
 	let changed: ((id: string) => void) | undefined;
 	const performance = {

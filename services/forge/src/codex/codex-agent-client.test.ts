@@ -438,6 +438,55 @@ test("history captures the final answer belonging to the latest completed turn",
 	expect(restored.items.map((item) => item.finalAnswer)).toEqual([true, true]);
 });
 
+test.each([undefined, "commentary"])("captures a terminal assistant message with phase %s", async (phase) => {
+	const { client, notify } = setup();
+	const id = await client.start("/data/worktrees/one");
+	await client.send(id, "/data/worktrees/one", "Report");
+	const text = '{"status":"handoff","handover":"Found the implementation files"}';
+	notify("item/completed", {
+		threadId: id,
+		turnId: "turn-1",
+		item: { id: "report", type: "agentMessage", phase, text },
+	});
+	notify("item/completed", {
+		threadId: id,
+		turnId: "older-turn",
+		item: { id: "stale", type: "agentMessage", text: '{"status":"complete"}' },
+	});
+	notify("turn/completed", { threadId: id, turn: { id: "turn-1", status: "completed", items: [] } });
+	expect(client.read(id).finalAnswer).toBeUndefined();
+	expect(client.read(id).terminalItem).toEqual({ turnId: "turn-1", text });
+	await client.send(id, "/data/worktrees/one", "New turn");
+	expect(client.read(id).terminalItem).toBeUndefined();
+});
+
+test("history uses only the terminal item of the latest completed turn as a report fallback", async () => {
+	const { client, rpc } = setup();
+	const id = await client.start("/data/worktrees/one");
+	const text = '{"status":"handoff","handover":"Located the tests"}';
+	rpc.mockResolvedValueOnce({
+		thread: { id, cwd: "/data/worktrees/one", historyMode: "paginated", turns: [], status: { type: "idle" } },
+	});
+	rpc.mockResolvedValueOnce({
+		data: [
+			{ id: "new", status: "completed", items: [] },
+			{ id: "old", status: "completed", items: [] },
+		],
+		nextCursor: null,
+	});
+	rpc.mockResolvedValueOnce({
+		data: [
+			{ turnId: "new", item: { id: "tool", type: "commandExecution", command: "git status" } },
+			{ turnId: "new", item: { id: "report", type: "agentMessage", text } },
+			{ turnId: "old", item: { id: "old-answer", type: "agentMessage", phase: "final_answer", text } },
+		],
+		nextCursor: null,
+	});
+	const restored = await client.resume(id, "/data/worktrees/one");
+	expect(restored.finalAnswer).toBeUndefined();
+	expect(restored.terminalItem).toEqual({ turnId: "new" });
+});
+
 test("reads paginated history without resuming or needing a working directory", async () => {
 	const { client, rpc } = setup();
 	const view = await client.loadHistory("codex-1");

@@ -179,6 +179,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 			const live = this.views.get(id)!;
 			if (this.settled.has(id)) {
 				view.status = live.status;
+				if (view.turnId !== live.turnId) delete view.finalAnswer;
 				view.turnId = live.turnId;
 				view.turnFailure = live.turnFailure;
 				if (live.status !== "completed") delete view.plan;
@@ -187,11 +188,15 @@ export class CodexAgentClient implements ICodexAgentClient {
 			view.contextWindow = live.contextWindow;
 			if (this.revisions.get(id) !== revision) {
 				view.status = live.status;
-				if (view.turnId !== live.turnId) delete view.plan;
+				if (view.turnId !== live.turnId) {
+					delete view.plan;
+					delete view.finalAnswer;
+				}
 				view.turnId = live.turnId;
 				view.turnFailure = live.turnFailure;
 				if (live.plan !== undefined) view.plan = live.plan;
 				if (live.finalAnswer !== undefined) view.finalAnswer = live.finalAnswer;
+				if (live.terminalItem?.turnId === live.turnId) view.terminalItem = live.terminalItem;
 				view.truncated ||= live.truncated;
 				for (const item of live.items) if (before.get(item.id) !== item.text) this.put(view, item);
 			}
@@ -338,6 +343,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 			delete view.turnId;
 			delete view.plan;
 			delete view.finalAnswer;
+			delete view.terminalItem;
 			delete view.turnFailure;
 			try {
 				if (usage)
@@ -584,8 +590,9 @@ export class CodexAgentClient implements ICodexAgentClient {
 		};
 		if (view.status === "failed") view.turnFailure = this.turnFailure(last?.error);
 		for (const turn of thread.turns) {
+			const capture = turn.id === last?.id && turn.status === "completed";
 			for (const item of turn.items)
-				this.item(view, item, turn.id === last?.id && turn.status === "completed", turn.status === "completed");
+				this.item(view, item, capture, turn.status === "completed", capture ? turn.id : undefined);
 			this.finishTools(view, this.status(turn.status));
 		}
 		return view;
@@ -632,14 +639,11 @@ export class CodexAgentClient implements ICodexAgentClient {
 					return view;
 				}
 				const itemView: AgentRuntimeView = { status: view.status, items: [], requests: [], truncated: false };
-				this.item(
-					itemView,
-					entry.item,
-					entry.turnId === view.turnId && status === "completed",
-					status === "completed",
-				);
+				const capture = entry.turnId === view.turnId && status === "completed";
+				this.item(itemView, entry.item, capture, status === "completed", capture ? entry.turnId : undefined);
 				if (itemView.plan !== undefined) view.plan ??= itemView.plan;
 				if (itemView.finalAnswer !== undefined) view.finalAnswer ??= itemView.finalAnswer;
+				view.terminalItem ??= itemView.terminalItem;
 				this.finishTools(itemView, this.status(status));
 				view.truncated ||= itemView.truncated;
 				const item = itemView.items[0]!;
@@ -678,7 +682,13 @@ export class CodexAgentClient implements ICodexAgentClient {
 					? "interrupted"
 					: "failed";
 	}
-	private item(view: AgentRuntimeView, raw: unknown, capturePlan = false, completed = capturePlan): void {
+	private item(
+		view: AgentRuntimeView,
+		raw: unknown,
+		capturePlan = false,
+		completed = capturePlan,
+		terminalTurnId?: string,
+	): void {
 		const item = z
 			.object({
 				id: z.string().min(1).max(256),
@@ -763,6 +773,10 @@ export class CodexAgentClient implements ICodexAgentClient {
 					}
 				: {}),
 		});
+		if (terminalTurnId && view.items.at(-1)?.id === item.id) {
+			const text = item.type === "agentMessage" && completed ? item.text : undefined;
+			view.terminalItem = { turnId: terminalTurnId, ...(text && text.length <= 32000 ? { text } : {}) };
+		}
 	}
 	private put(view: AgentRuntimeView, item: AgentItem): void {
 		if (item.text.length > 32000) {
@@ -851,11 +865,13 @@ export class CodexAgentClient implements ICodexAgentClient {
 					if (method === "turn/completed") return;
 					delete view.plan;
 					delete view.finalAnswer;
+					delete view.terminalItem;
 				}
 				view.turnId = turn.id;
 				view.status = this.status(turn.status);
 				view.turnFailure = view.status === "failed" ? this.turnFailure(turn.error) : undefined;
-				for (const item of turn.items) this.item(view, item, turn.status === "completed");
+				for (const item of turn.items)
+					this.item(view, item, turn.status === "completed", turn.status === "completed", turn.id);
 				if (method === "turn/completed") {
 					this.settled.add(id);
 					this.finishTools(view, view.status);
@@ -864,7 +880,9 @@ export class CodexAgentClient implements ICodexAgentClient {
 				}
 			} else if (method === "item/started" || method === "item/completed") {
 				const { item, turnId } = z.object({ item: z.unknown(), turnId: z.string().optional() }).parse(params);
-				this.item(view, item, method === "item/completed" && !!turnId && view.turnId === turnId);
+				const currentTurn = turnId === view.turnId ? turnId : undefined;
+				const completed = method === "item/completed" && currentTurn !== undefined;
+				this.item(view, item, completed, completed, currentTurn);
 			} else if (
 				["item/agentMessage/delta", "item/plan/delta", "item/commandExecution/outputDelta"].includes(method)
 			) {

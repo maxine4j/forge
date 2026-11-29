@@ -23,6 +23,16 @@ describe("parseCompletionReport", () => {
 			remaining: "tests",
 		});
 	});
+	it("accepts a single JSON-fenced report as the entire reply", () => {
+		expect(
+			parseCompletionReport(
+				'```json\r\n{\r\n  "status":"handoff",\r\n  "handover":"Located the tests"\r\n}\r\n```',
+			),
+		).toEqual({
+			status: "handoff",
+			handover: "Located the tests",
+		});
+	});
 	it("rejects prose, invalid fields and blank or oversized text", () => {
 		for (const answer of [
 			"not complete",
@@ -33,7 +43,8 @@ describe("parseCompletionReport", () => {
 			'Work is done.\n{"status":"complete","extra":true}',
 			'[{"status":"complete"}]',
 			"null",
-			'```json\n{"status":"complete"}\n```',
+			'Example:\n```json\n{"status":"complete"}\n```',
+			'```json\n{"status":"complete","extra":true}\n```',
 			'{"status":"complete","remaining":"tests"}',
 			'{"status":"incomplete"}',
 			'{"status":"incomplete","remaining":" "}',
