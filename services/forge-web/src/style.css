@@ -3644,11 +3644,6 @@ summary {
 	font-size: 14px;
 	font-weight: 600;
 }
-.file-controls {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-}
 .history-button {
 	display: inline-flex;
 }

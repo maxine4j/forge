@@ -315,7 +315,8 @@ Code contains a GitHub-style bordered directory listing followed by a safe READM
 preview. Directory listings and the editor's file tree show every returned entry
 without Show all/Show fewer controls; the 1,000-entry server bound remains explicit. Folder and common file
 types have themed icons. Opening a file replaces the overview with the editor;
-Back to files preserves drafts. The left directory tree appears alongside code on
+the Code tab and directory breadcrumbs return to files while preserving drafts.
+The left directory tree appears alongside code on
 tablet and laptop widths (above 600 CSS pixels), and is hidden on slab phones.
 
 The branch dropdown lists all local branches and defaults to `main`, or the first
@@ -349,8 +350,7 @@ See [upstream sync](git-and-ci.md#sync-with-upstream) for failure outcomes and
 Directory tables, including the root, use Name, Last commit message and Last commit
 date headers. Nested directories start with a `..` folder entry for navigating up.
 Breadcrumbs start with the repository's project name followed by directory segments.
-File tabs appear above and encapsulate the active
-file heading, Back to files, history action and editor. Tabs have a distinct active
+File tabs appear above the editor. Tabs have a distinct active
 surface and accent border, rather than standalone button styling.
 When editing a file, the editor fills the space below the navigation and toolbar;
 long file contents and the file tree scroll within their respective panes.

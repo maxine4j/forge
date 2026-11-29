@@ -67,9 +67,10 @@ test("history links retain context and drafts across parent and browser navigati
 	const editor = page.getByRole("textbox", { name: "File editor" });
 	await expect(editor).toBeVisible();
 	await editor.fill("const retainedDraft = true;");
+	await page.getByRole("navigation", { name: "File path" }).getByRole("button", { name: "src" }).click();
 	await page.getByRole("button", { name: "Commit history", exact: true }).click();
 	const subject = page.getByRole("link", { name: "Improve repository navigation", exact: true });
-	await expect(subject).toHaveAttribute("href", new RegExp(`path=src&file=src%2Findex.ts&view=commit&sha=${sha}`));
+	await expect(subject).toHaveAttribute("href", new RegExp(`path=src&view=commit&sha=${sha}`));
 	await expect(page.getByRole("link", { name: "aaaaaaa", exact: true })).toHaveAttribute(
 		"href",
 		(await subject.getAttribute("href")) ?? "",

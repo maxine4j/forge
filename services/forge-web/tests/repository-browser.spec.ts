@@ -588,10 +588,13 @@ test("code URLs restore branches, directories, files and history through reload 
 	await expect(page.getByRole("table", { name: "Repository files" })).toBeVisible();
 	await page.goForward();
 	await expect(page.getByRole("textbox", { name: "File editor" })).toBeVisible();
+	await page.getByRole("navigation", { name: "File path" }).getByRole("button", { name: "src" }).click();
 	await page.getByRole("button", { name: "Commit history" }).click();
 	expect(new URL(page.url()).searchParams.get("view")).toBe("history");
 	await page.reload();
 	await expect(page.getByRole("region", { name: "Commit history" })).toContainText("feature/navigation commit");
+	await page.goBack();
+	await expect(page).toHaveURL(directoryUrl);
 	await page.goBack();
 	await expect(page).toHaveURL(fileUrl);
 	await expect(page.getByRole("textbox", { name: "File editor" })).toBeVisible();
@@ -618,9 +621,11 @@ test("Code overview shows all entries, renders README and dates, and opens the e
 	await list.getByRole("button", { name: "file-0.ts", exact: true }).click();
 	await expect(page.getByRole("textbox", { name: "File editor" })).toBeVisible();
 	await expect(list).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Back to files" })).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Commit history" })).toHaveCount(0);
 	await expect(page.locator(".repository-sidebar .tree-entry")).toHaveCount(14);
 	await expect(page.getByRole("button", { name: /Show all|Show fewer/ })).toHaveCount(0);
-	await page.getByRole("button", { name: "Back to files", exact: true }).click();
+	await page.getByRole("tab", { name: "Code", exact: true }).click();
 	await expect(page.getByRole("textbox", { name: "File editor" })).toHaveCount(0);
 	await expect(list).toBeVisible();
 	await list.getByRole("button", { name: "src", exact: true }).click();

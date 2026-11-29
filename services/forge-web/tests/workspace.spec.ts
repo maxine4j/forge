@@ -67,8 +67,8 @@ test("existing file edits remain local, navigation guards drafts, and typing dur
 	await page.goForward();
 	await expect(page).toHaveURL(fileUrl);
 	await expect(editor).toContainText("first snapshot");
-	await page.getByRole("button", { name: "Back to files", exact: true }).click();
-	await page.getByRole("tab", { name: "index.ts *", exact: true }).click();
+	await page.getByRole("tab", { name: "Code", exact: true }).click();
+	await page.getByRole("tab", { name: "index.ts*", exact: true }).click();
 	await expect(editor).toContainText("first snapshot");
 	expect(mutations).toEqual([]);
 	await page.getByRole("link", { name: /^Notifications/ }).click();
@@ -97,7 +97,7 @@ test("existing file edits remain local, navigation guards drafts, and typing dur
 	}
 	await expect(page.getByRole("status").filter({ hasText: "Committed 1 file to main." })).toBeVisible();
 	await expect(editor).toContainText("newer draft");
-	await expect(page.getByRole("tab", { name: "index.ts *", exact: true })).toBeVisible();
+	await expect(page.getByRole("tab", { name: "index.ts*", exact: true })).toBeVisible();
 	expect(mutations).toEqual([
 		{
 			branch: "main",

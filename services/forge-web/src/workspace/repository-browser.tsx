@@ -600,13 +600,6 @@ const BranchBrowser = ({
 								role='tabpanel'
 								aria-labelledby={`${editorId}-tab-${Object.keys(drafts).indexOf(active)}`}
 							>
-								<div className='file-list-header'>
-									<span>{active}</span>
-									<div className='file-controls'>
-										{backToFiles}
-										{historyButton}
-									</div>
-								</div>
 								{!draft && !error && <p role='status'>Loading file…</p>}
 								{draft && (
 									<div className='repository-code'>
