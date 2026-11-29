@@ -9,19 +9,9 @@ type TicketInstructions = Pick<ForgeSettings, "planningInstructions" | "implemen
 const completionInstruction =
 	"Report complete only when the full assignment is finished and the required changes are committed. Assess the full assignment even when the latest request is a diagnostic or recovery instruction.";
 const handoffInstruction =
-	" If a handoff was requested and work remains, report handoff even if you only investigated or have no new checkpoint. Use incomplete when work remains and should continue in this thread.";
-const checkpointInstruction =
-	" For a handoff, commit only existing uncommitted assignment changes if a safe checkpoint is immediately possible.";
-const legacyCheckpointRequirement =
-	" Report handoff only if the work turn created a new safe checkpoint commit. If the assignment is unfinished and there is no new safe checkpoint, report incomplete and list what remains.";
-const legacyCompletionInstruction =
-	"Report complete only after finishing your assigned scope and committing the required changes.";
-const legacyCheckpointInstruction = " Report handoff only after committing a safe checkpoint.";
-const legacyEmergencyCheckpointInstruction =
-	" For a handoff, commit only existing uncommitted assignment changes if a safe checkpoint is immediately possible. Report promptly if there are no changes to commit or the checkpoint is blocked.";
-
+	" Report handoff when a fresh thread should continue, including after research or with uncommitted changes. A commit is optional for handoff. Report incomplete and list what remains when work should continue in this thread.";
 const emergencyHandoffInstruction =
-	"Use only what you already know. Choose complete only if the assignment is ready to advance or merge. Otherwise choose handoff, including when you were still investigating or there is no new checkpoint. In the handover, briefly state what changed, what is committed or unsaved, which verification finished, and what the next agent should do.";
+	"Use only what you already know. Choose complete only if the assignment is ready to advance or merge. Otherwise choose handoff, including after research or with uncommitted changes. A commit is optional for handoff. In the handover, briefly state what you learned or changed, what is committed or uncommitted, which verification finished, and what the next agent should do.";
 
 export function emergencyHandoverSteer(hasNextSubtask: boolean): string {
 	const report = renderCompletionInstructions(
@@ -30,11 +20,11 @@ export function emergencyHandoverSteer(hasNextSubtask: boolean): string {
 		"",
 	);
 	return `EMERGENCY: You MUST stop all work IMMEDIATELY!
-You are running critically low on context. One more operation could exhaust it and cut off this handover. This emergency instruction overrides earlier directions to finish the assignment, verify it, or wait for a checkpoint before reporting.
+You are running critically low on context. One more operation could exhaust it and cut off this handover. This emergency instruction takes precedence over earlier assignment and reporting instructions.
 
 You MUST NOT finish the current operation, even if it is almost done. You MUST NOT read another file, make another edit, finish or wait for a test run, start another test or build, check the result of a running command, investigate a failure, or reread earlier instructions. Stop now, even if you believe the assignment is already complete.
 
-The only tool actions allowed are the Git status, staging, and commit commands strictly needed to save assignment changes you already made. If you have uncommitted assignment changes and can safely checkpoint them now, commit only those changes on the current branch. If there are no uncommitted assignment changes, including when you already committed your work, skip the commit. Never create an empty commit. If a safe commit is blocked or fails, stop immediately and report what is unsaved. Do not retry, fix, or investigate it.
+You may report immediately. The only optional tool actions are Git status, staging, and committing existing assignment changes on the current branch if you can save them immediately and safely. Never create an empty commit. If a safe commit is blocked or fails, report what is uncommitted immediately.
 
 ${report} ${emergencyHandoffInstruction}`;
 }
@@ -56,11 +46,7 @@ export function hasNextSubtask(ticket: Ticket | undefined, job: TicketWorkflowRe
 type CompletionRequirements = ReturnType<typeof completionReportRequirements>;
 
 export function ticketCompletionInstructions(requirements = completionReportRequirements()): string {
-	return renderCompletionInstructions(
-		requirements,
-		completionInstruction,
-		handoffInstruction + checkpointInstruction,
-	);
+	return renderCompletionInstructions(requirements, completionInstruction, handoffInstruction);
 }
 
 function renderCompletionInstructions(
@@ -99,8 +85,16 @@ export function ticketIncompleteContinuationPrompt(requirements: CompletionRequi
 	return `You’ve made a start, and you can build on the work already in this chat and workspace. Please pick up the original assignment where you left off, use your last report to identify what remains, and keep going through the implementation, verification, and any required commits. You already have the context to take the next concrete step, even if the whole assignment takes several steps to finish. If you hit a real blocker, try the reasonable recovery steps available to you and tell us exactly what still prevents completion. Report completion once the full assignment is finished and verified.\n\n${ticketCompletionInstructions(requirements)}`;
 }
 
-// Older assignments could persist the rendered paragraph, including variants
-// that allowed handoff only for checkpoints.
+// Match historical paragraphs for removal from saved or pasted assignments.
+const legacyCheckpointRequirement =
+	" Report handoff only if the work turn created a new safe checkpoint commit. If the assignment is unfinished and there is no new safe checkpoint, report incomplete and list what remains.";
+const legacyWorkCheckpointInstruction = ` For a handoff, commit only existing uncommitted assignment changes if a safe checkpoint is immediately possible.${legacyCheckpointRequirement}`;
+const legacyCompletionInstruction =
+	"Report complete only after finishing your assigned scope and committing the required changes.";
+const legacyCheckpointInstruction = " Report handoff only after committing a safe checkpoint.";
+const legacyEmergencyCheckpointInstruction =
+	" For a handoff, commit only existing uncommitted assignment changes if a safe checkpoint is immediately possible. Report promptly if there are no changes to commit or the checkpoint is blocked.";
+
 const completionBlocks = new Set([
 	'End your final answer with exactly one JSON object, without Markdown fences or surrounding prose: {"status":"complete","summary":"Implemented and verified the assignment"} or {"status":"incomplete","remaining":"Still need to finish the integration tests"}. Summary is optional; remaining is required only for incomplete. Text must be nonblank and at most 2,000 characters. Report complete only after finishing your assigned scope and committing the required changes.',
 	...[false, true].flatMap((hasNext) => {
@@ -109,13 +103,8 @@ const completionBlocks = new Set([
 		const legacyReportInstruction = legacyCompletionInstruction.replace(" and committing the required changes", "");
 		return [
 			ticketCompletionInstructions(work),
-			renderCompletionInstructions(work, completionInstruction, handoffInstruction),
+			renderCompletionInstructions(work, completionInstruction, legacyWorkCheckpointInstruction),
 			renderCompletionInstructions(work, completionInstruction, legacyCheckpointRequirement),
-			renderCompletionInstructions(
-				work,
-				completionInstruction,
-				checkpointInstruction + legacyCheckpointRequirement,
-			),
 			...[work, checkpoint].flatMap((requirements) => [
 				renderCompletionInstructions(requirements, legacyCompletionInstruction, legacyCheckpointInstruction),
 				renderCompletionInstructions(

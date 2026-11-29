@@ -8,6 +8,7 @@ import {
 } from "./ticket-plan-format.ts";
 import {
 	cleanTicketAssignment,
+	emergencyHandoverSteer,
 	TicketPrompts,
 	ticketCompletionInstructions,
 	ticketFinalizationPrompt,
@@ -42,9 +43,9 @@ test("strips repeated exact historical completion blocks and preserves surroundi
 	const handoff =
 		'{"status":"handoff","handover":"…"} (handover is required and must be nonblank text of at most 1,500 tokens).';
 	const finish = "Report complete only after finishing your assigned scope and committing the required changes.";
-	const recentFinish =
+	const currentFinish =
 		"Report complete only when the full assignment is finished and the required changes are committed. Assess the full assignment even when the latest request is a diagnostic or recovery instruction.";
-	const recentCheckpoint =
+	const checkpointRequirement =
 		"Report handoff only if the work turn created a new safe checkpoint commit. If the assignment is unfinished and there is no new safe checkpoint, report incomplete and list what remains.";
 	const emergencyCheckpoint =
 		"For a handoff, commit only existing uncommitted assignment changes if a safe checkpoint is immediately possible. Report promptly if there are no changes to commit or the checkpoint is blocked.";
@@ -55,14 +56,14 @@ test("strips repeated exact historical completion blocks and preserves surroundi
 		ticketCompletionInstructions(),
 		ticketCompletionInstructions(completionReportRequirements(true)),
 		...[complete, bounded].flatMap((outcome) => [
-			`${prefix} ${outcome} ${incomplete} ${handoff} ${recentFinish} ${recentCheckpoint} ${guidance}`,
-			`${prefix} ${outcome} ${incomplete} ${handoff} ${recentFinish} For a handoff, commit only existing uncommitted assignment changes if a safe checkpoint is immediately possible. ${recentCheckpoint} ${guidance}`,
 			`${prefix} ${outcome} ${incomplete} ${finish}${outcome === bounded ? ` ${guidance}` : ""}`,
 			`${prefix} ${outcome} ${handoff} ${finish} ${guidance}`,
 			`${prefix} ${outcome} ${incomplete} ${handoff} ${finish} Report handoff only after committing a safe checkpoint. ${guidance}`,
 			`${prefix} ${outcome} ${handoff} ${finish} Report handoff only after committing a safe checkpoint. ${guidance}`,
 			`${prefix} ${outcome} ${incomplete} ${handoff} ${finish} ${emergencyCheckpoint} ${guidance}`,
 			`${prefix} ${outcome} ${handoff} ${finish} ${emergencyCheckpoint} ${guidance}`,
+			`${prefix} ${outcome} ${incomplete} ${handoff} ${currentFinish} For a handoff, commit only existing uncommitted assignment changes if a safe checkpoint is immediately possible. ${checkpointRequirement} ${guidance}`,
+			`${prefix} ${outcome} ${incomplete} ${handoff} ${currentFinish} ${checkpointRequirement} ${guidance}`,
 		]),
 	];
 	const retained = ["Verify the branch.", prefix, `Quoted inline: ${original}`, "Then run tests."];
@@ -74,21 +75,25 @@ test("strips repeated exact historical completion blocks and preserves surroundi
 	}
 });
 
-test("checkpoint guidance is conditional and report-only requests do not instruct commits", () => {
+test("work, report-only and emergency prompts allow research and uncommitted changes to be handed off", () => {
 	const requirements = completionReportRequirements(true);
-	expect(ticketCompletionInstructions(requirements)).toContain(
-		"commit only existing uncommitted assignment changes if a safe checkpoint is immediately possible",
-	);
-	const handoff =
-		"If a handoff was requested and work remains, report handoff even if you only investigated or have no new checkpoint.";
-	expect(ticketCompletionInstructions(requirements)).toContain(handoff);
-	expect(ticketCompletionInstructions(requirements)).toContain(
-		"Use incomplete when work remains and should continue in this thread.",
-	);
 	const report = ticketFinalizationPrompt(requirements);
+	const emergencyReport = ticketFinalizationPrompt(completionReportRequirements(true, true), true);
 	expect(report).toContain("Do not edit files or commit");
-	expect(report).not.toContain("commit only existing");
-	expect(report).toContain(handoff);
+	expect(emergencyReport).toContain("Do not edit files or commit");
+	for (const prompt of [
+		ticketCompletionInstructions(requirements),
+		report,
+		emergencyReport,
+		emergencyHandoverSteer(true),
+	]) {
+		expect(prompt).toContain(
+			"including after research or with uncommitted changes. A commit is optional for handoff.",
+		);
+		expect(prompt).not.toContain("checkpoint");
+	}
+	expect(report).toContain("Report incomplete and list what remains when work should continue in this thread.");
+	expect(emergencyReport).not.toContain('"status":"incomplete"');
 });
 
 test.each([false, true])("advertised report examples pass validation (has next subtask=%s)", (hasNextSubtask) => {

@@ -23,12 +23,10 @@ export const ticketWorkflowRecordSchema = ticketWorkflowSchema.extend({
 			prompt: z.string().optional(),
 			handover: z.string().optional(),
 			previousSubtaskSummary: z.string().optional(),
-			baseline: z.string().optional(),
 			workTurn: z.string().optional(),
 			attempted: z.string().optional(),
 			crossedTurnId: z.string().optional(),
 			insufficient: z.boolean().optional(),
-			checkpoint: z.string().optional(),
 			stage: z.enum(["work", "report"]),
 		})
 		.optional(),
