@@ -462,7 +462,8 @@ export const TicketDetails = ({
 						{
 							telemetry: "Context telemetry was unavailable.",
 							headroom: "There was not enough context remaining to request another report.",
-							checkpoint: "An earlier checkpoint verification failed.",
+							checkpoint:
+								"The worktree checkpoint could not be verified under the earlier handoff rules.",
 							report: "The completion or handoff report was missing or invalid.",
 							"no-progress": "An earlier handoff was blocked by a checkpoint requirement.",
 						}[job.contextFailure]
