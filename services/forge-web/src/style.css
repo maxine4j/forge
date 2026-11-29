@@ -3612,7 +3612,7 @@ summary {
 }
 .repository-files th:has(.repository-date-heading),
 .history-list-header {
-	padding-block: 5px;
+	padding: 5px;
 	height: 48px;
 }
 .repository-files {
@@ -3832,8 +3832,9 @@ summary {
 	.repository-toolbar {
 		gap: 10px;
 	}
+	.repository-files th:has(.repository-date-heading),
 	.history-list-header {
-		padding-inline: 10px;
+		padding-inline: 5px;
 	}
 	.repository-code {
 		padding: 0 6px 6px;
