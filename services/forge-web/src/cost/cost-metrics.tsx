@@ -1,5 +1,17 @@
 import type { CostSummary, TicketCost } from "@forge/contracts";
 
+const compactTokens = new Intl.NumberFormat("en-AU", { notation: "compact", maximumSignificantDigits: 3 });
+const cachedPercent = new Intl.NumberFormat("en-AU", { style: "percent" });
+
+export const formatTokens = (value: number): string => compactTokens.format(value).toLowerCase();
+
+export const InputTokens = ({ input, cached }: { input: number; cached: number }) => (
+	<span className='cost-input-tokens'>
+		{formatTokens(input)}{" "}
+		<span className='cost-cache-share cost-muted'>({cachedPercent.format(input ? cached / input : 0)} cached)</span>
+	</span>
+);
+
 export const money = (value: number | undefined, currency: string) =>
 	value === undefined
 		? "—"
@@ -8,7 +20,7 @@ export const money = (value: number | undefined, currency: string) =>
 				currency,
 				currencyDisplay: "narrowSymbol",
 				minimumFractionDigits: 2,
-				maximumFractionDigits: 4,
+				maximumFractionDigits: 2,
 			}).format(value);
 export const formatPercent = (value?: number) =>
 	value === undefined
@@ -102,7 +114,7 @@ export const PhaseCosts = ({ phases }: { phases: TicketCost["phases"] }) => (
 							<Money summary={phase} metric='effective' />
 						</td>
 						<td>
-							{phase.input + phase.output} / {phase.turns}
+							{formatTokens(phase.input + phase.output)} / {phase.turns}
 							{phase.incomplete.tokens > 0 && <small>Incomplete token usage</small>}
 						</td>
 					</tr>

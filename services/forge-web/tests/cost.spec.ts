@@ -5,10 +5,23 @@ import { chooseDropdown } from "./dropdown-helpers.ts";
 
 const projectId = "123e4567-e89b-42d3-a456-426614174000";
 const since = "2026-11-03T00:00:00.000Z";
-const tokens = costFixture({ input: 1800, cached: 600, output: 200, turns: 2 }, 0.0625, 0.123456, 0.015 / 1.44);
+const tokens = costFixture(
+	{ input: 1_200_000, cached: 299_800, output: 24_680, turns: 2 },
+	0.0625,
+	0.123456,
+	0.015 / 1.44,
+);
 tokens.incomplete.api = 1;
 const emptyProvider = { input: 0, cached: 0, output: 0, turns: 0, apiAud: 0, incomplete: 0, incompleteTokens: 0 };
-const openai = { ...emptyProvider, input: 1400, cached: 450, output: 100, turns: 1, apiAud: 0.125, incomplete: 1 };
+const openai = {
+	...emptyProvider,
+	input: 1_199_600,
+	cached: 299_650,
+	output: 24_580,
+	turns: 1,
+	apiAud: 0.125,
+	incomplete: 1,
+};
 const ollama = {
 	...emptyProvider,
 	input: 400,
@@ -60,7 +73,7 @@ const cost = {
 		{ phase: "review", ...tokens },
 		{ phase: "chat", ...tokens },
 	],
-	days: [{ date: "2026-11-10", input: 1800, cached: 600, output: 200 }],
+	days: [{ date: "2026-11-10", input: tokens.input, cached: tokens.cached, output: tokens.output }],
 	tickets: [
 		{
 			id: "TASK-2",
@@ -141,15 +154,23 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	unavailable = false;
 	await page.getByRole("button", { name: "Retry" }).click();
 	const openai = page.getByRole("region", { name: "OpenAI", exact: true });
+	await expect(openai.getByRole("definition").filter({ hasText: "1.2m" })).toHaveText("1.2m (25% cached)");
+	await expect(openai.getByText("24.6k", { exact: true })).toBeVisible();
 	await expect(openai.getByText("AUD $0.13", { exact: true })).toBeVisible();
 	await expect(openai.getByText("33%", { exact: true })).toBeVisible();
 	const ollamaCard = page.getByRole("region", { name: "Ollama", exact: true });
 	await expect(ollamaCard).toContainText("AUD $0.25");
 	await expect(ollamaCard).toContainText("1.23%");
 	const providerTable = page.getByRole("region", { name: "Provider costs" });
-	await expect(providerTable.getByRole("row", { name: /OpenAI Primary/ })).toContainText("75.0%");
+	await expect(providerTable.getByRole("row", { name: /OpenAI Primary/ }).getByRole("cell")).toHaveText([
+		"1.2m (25% cached)",
+		"24.6k",
+		"75.0%",
+		/^AUD \$0\.13/u,
+		"—",
+	]);
 	const localRow = providerTable.getByRole("row", { name: /Local Ollama/ });
-	await expect(localRow.getByRole("cell")).toHaveText(["400", "150", "100", "25.0%", "AUD $0.25", "1.23%"]);
+	await expect(localRow.getByRole("cell")).toHaveText(["400 (38% cached)", "100", "25.0%", "AUD $0.25", "1.23%"]);
 	await expect(page.getByText("Account usage including standalone chats")).toHaveCount(0);
 	await expect(page.getByText("Standalone chats", { exact: true })).toHaveCount(0);
 	await expect(page.getByText("Recorded timestamp and remaining allowance")).toHaveCount(0);
@@ -157,12 +178,17 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	const tokenChart = page.getByRole("application", { name: "Daily token usage" });
 	await expect(tokenChart).toBeVisible();
 	await tokenChart.press("ArrowRight");
-	await expect(page.getByText("Cached input : 600")).toBeVisible();
+	await expect(page.getByText("Input : 1.2m (25% cached)", { exact: true })).toBeVisible();
+	await expect(page.getByText(/^Cached input :/u)).toHaveCount(0);
+	await expect(page.getByText("Output : 24.7k")).toBeVisible();
+	await page.getByText("Daily values (UTC)", { exact: true }).click();
+	await expect(page.getByText("1.22m tokens", { exact: true })).toBeVisible();
 	const period = page.getByRole("combobox", { name: "Cost time range", exact: true });
 	await expect(period).toHaveText("-7d");
 	expect(requestedRange).toBe("-7d");
 	await chooseDropdown(period, "-1hr");
 	await expect(page.getByText("No tokens recorded in this period.")).toBeVisible();
+	await expect(localRow.getByRole("cell", { name: "0 (0% cached)", exact: true })).toBeVisible();
 	await expect(localRow).toContainText("0.0%");
 	await expect(page.getByRole("link", { name: "TASK-2 Search" })).toHaveAttribute(
 		"href",
@@ -195,11 +221,15 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	Object.assign(cost.weeklyBudget.buckets[1]!, { unavailable: "stale", fresh: false });
 	await page.getByRole("button", { name: "Refresh", exact: true }).click();
 	await expect(page.getByText(/Unavailable: latest observation/)).toBeVisible();
-	await expect(page.getByRole("img", { name: "Ticket tokens by phase" })).toContainText("Review");
+	await expect(page.getByRole("img", { name: "Ticket tokens by phase" })).toHaveAccessibleDescription("Review 1.22m");
 	await expect(page.getByText("5-hour window")).toBeVisible();
 	await expect(page.getByText("Weekly window")).toBeVisible();
 	const ticket = page.getByRole("row", { name: /TASK-2 Search/ });
-	await expect(ticket).toContainText("$0.015");
+	await expect(ticket.getByRole("cell", { name: "1.22m", exact: true })).toBeVisible();
+	await expect(ticket.getByText("AUD $0.02", { exact: true })).toBeVisible();
+	await expect(
+		ticket.getByRole("cell").filter({ hasText: "AUD $0.02" }).getByText("USD $0.01", { exact: true }),
+	).toBeVisible();
 	await expect(ticket).toContainText("$0.09");
 	await expect(ticket).toContainText("1 turn missing pricing or usage");
 	await expect(page.getByRole("row", { name: /TASK-1 Cleanup/ })).toContainText("Archived");
