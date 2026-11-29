@@ -21,6 +21,7 @@ const openai = {
 	turns: 1,
 	apiAud: 0.125,
 	incomplete: 1,
+	incompleteTokens: 1,
 };
 const ollama = {
 	...emptyProvider,
@@ -30,7 +31,9 @@ const ollama = {
 	turns: 1,
 	apiAud: 0.2456,
 	weeklySavedPercent: 1.234,
-	incompleteWeekly: 0,
+	incomplete: 1,
+	incompleteTokens: 1,
+	incompleteWeekly: 1,
 };
 const cost = {
 	providerTotals: { openai, ollama },
@@ -154,15 +157,23 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	unavailable = false;
 	await page.getByRole("button", { name: "Retry" }).click();
 	const openai = page.getByRole("region", { name: "OpenAI", exact: true });
+	await expect(openai.getByRole("heading", { name: "OpenAI" }).locator("svg")).toBeVisible();
+	await expect(openai).not.toContainText(/without an estimate|Token counts missing/);
 	await expect(openai.getByRole("definition").filter({ hasText: "1.2m" })).toHaveText("1.2m (25% cached)");
 	await expect(openai.getByText("24.6k", { exact: true })).toBeVisible();
 	await expect(openai.getByText("AUD $0.13", { exact: true })).toBeVisible();
 	await expect(openai.getByText("33%", { exact: true })).toBeVisible();
 	const ollamaCard = page.getByRole("region", { name: "Ollama", exact: true });
+	await expect(ollamaCard.getByRole("heading", { name: "Ollama" }).locator("img")).toBeVisible();
+	await expect(ollamaCard).not.toContainText(/without an estimate|Token counts missing/);
 	await expect(ollamaCard).toContainText("AUD $0.25");
 	await expect(ollamaCard).toContainText("1.23%");
 	const providerTable = page.getByRole("region", { name: "Provider costs" });
-	await expect(providerTable.getByRole("rowheader")).toHaveText(["OpenAI Primary", "Local Ollama"]);
+	await expect(providerTable).not.toContainText("without an estimate");
+	await expect(providerTable.getByRole("rowheader")).toHaveText([
+		"OpenAI PrimaryIncomplete token counts",
+		"Local OllamaIncomplete token counts",
+	]);
 	await expect(providerTable.getByRole("row", { name: /OpenAI Primary/ }).getByRole("cell")).toHaveText([
 		"1.2m (25% cached)",
 		"24.6k",

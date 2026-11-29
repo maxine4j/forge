@@ -4,8 +4,10 @@ import { Link, useLocation, useSearchParams } from "react-router";
 import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import ollamaIcon from "../assets/ollama.svg";
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
 import { nextModal } from "../navigation/controller.tsx";
+import { InterfaceIcon } from "../navigation/interface-icon.tsx";
 import { useToast } from "../toasts/toasts.tsx";
 import { InputTokens, Money, PhaseCosts, WeeklyUsage, formatPercent, formatTokens, money } from "./cost-metrics.tsx";
 import { WeeklyBudgetChart } from "./weekly-budget.tsx";
@@ -189,25 +191,8 @@ const Quotas = ({ limits }: { limits: Costs["limits"] }) => (
 	</section>
 );
 
-const ProviderEstimate = ({
-	value,
-	incomplete,
-	currency = false,
-}: {
-	value?: number;
-	incomplete: number;
-	currency?: boolean;
-}) => (
-	<>
-		<span>
-			{value === undefined ? "Unavailable" : currency ? `AUD ${money(value, "AUD")}` : formatPercent(value)}
-		</span>
-		{incomplete > 0 && (
-			<small>
-				{incomplete} {incomplete === 1 ? "turn" : "turns"} without an estimate
-			</small>
-		)}
-	</>
+const ProviderEstimate = ({ value, currency = false }: { value?: number; currency?: boolean }) => (
+	<span>{value === undefined ? "Unavailable" : currency ? `AUD ${money(value, "AUD")}` : formatPercent(value)}</span>
 );
 
 const ProviderCosts = ({ cost }: { cost: Costs }) => {
@@ -225,7 +210,14 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 							className='cost-card cost-provider'
 							aria-labelledby={`cost-provider-${kind}`}
 						>
-							<h3 id={`cost-provider-${kind}`}>{providerLabels[kind]}</h3>
+							<h3 id={`cost-provider-${kind}`} className='provider-metrics-name'>
+								{kind === "ollama" ? (
+									<img src={ollamaIcon} alt='' width='16' height='16' />
+								) : (
+									<InterfaceIcon name='cloud' />
+								)}
+								{providerLabels[kind]}
+							</h3>
 							<dl className='cost-metrics'>
 								<div>
 									<dt>Input tokens</dt>
@@ -242,17 +234,14 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 										{kind === "ollama" ? "OpenAI API equivalent (estimate)" : "Estimated API cost"}
 									</dt>
 									<dd>
-										<ProviderEstimate value={usage.apiAud} incomplete={usage.incomplete} currency />
+										<ProviderEstimate value={usage.apiAud} currency />
 									</dd>
 								</div>
 								{kind === "ollama" ? (
 									<div>
 										<dt>Weekly limit saved (estimate)</dt>
 										<dd>
-											<ProviderEstimate
-												value={cost.providerTotals.ollama.weeklySavedPercent}
-												incomplete={cost.providerTotals.ollama.incompleteWeekly}
-											/>
+											<ProviderEstimate value={cost.providerTotals.ollama.weeklySavedPercent} />
 										</dd>
 									</div>
 								) : (
@@ -267,12 +256,6 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 									</div>
 								)}
 							</dl>
-							{usage.incompleteTokens > 0 && (
-								<small>
-									Token counts missing for {usage.incompleteTokens}{" "}
-									{usage.incompleteTokens === 1 ? "turn" : "turns"}.
-								</small>
-							)}
 						</section>
 					);
 				})}
@@ -317,18 +300,11 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 													<td>{formatTokens(provider.output)}</td>
 													<td>{workShare.format(provider.workSharePercent)}%</td>
 													<td>
-														<ProviderEstimate
-															value={provider.apiAud}
-															incomplete={provider.incomplete}
-															currency
-														/>
+														<ProviderEstimate value={provider.apiAud} currency />
 													</td>
 													<td>
 														{provider.kind === "ollama" ? (
-															<ProviderEstimate
-																value={provider.weeklySavedPercent}
-																incomplete={provider.incompleteWeekly}
-															/>
+															<ProviderEstimate value={provider.weeklySavedPercent} />
 														) : (
 															"—"
 														)}
