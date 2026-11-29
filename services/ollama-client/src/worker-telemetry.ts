@@ -59,6 +59,7 @@ export const collectTelemetry = async (
 	},
 	lifetime: AbortSignal,
 	concurrency = 1,
+	clientCommit?: string,
 ): Promise<TelemetryFrame> => {
 	const signal = AbortSignal.any([lifetime, AbortSignal.timeout(2_000)]);
 	const [ready, loadedModels, gpus, macos] = await Promise.all([
@@ -72,6 +73,7 @@ export const collectTelemetry = async (
 		ready,
 		contextWindow,
 		concurrency,
+		...(clientCommit === undefined ? {} : { clientCommit }),
 		hostMemory: sources.hostMemory(),
 		loadedModels,
 		gpus: macos?.gpus ?? gpus,

@@ -1,4 +1,4 @@
-import { readMacosTelemetry } from "@forge/backend-infrastructure/ollama/telemetry";
+import { isClientCommit, readMacosTelemetry } from "@forge/backend-infrastructure/ollama/telemetry";
 import { isWorkerId } from "@forge/backend-infrastructure/ollama/types";
 import type { ModelProvider } from "@forge/contracts/model-providers";
 
@@ -6,6 +6,7 @@ export interface RelayMetrics {
 	providerId: string;
 	freshness: "fresh" | "stale" | "offline" | "unavailable";
 	receivedAt: string | null;
+	clientCommit?: string;
 	macos?: ReturnType<typeof readMacosTelemetry> & {
 		gpuUtilization: number | null;
 		memory: { total: number; free: number } | null;
@@ -55,6 +56,7 @@ export async function readRelayMetrics(
 					freshness: row["freshness"] as RelayMetrics["freshness"],
 					receivedAt: row["receivedAt"],
 				};
+				if (isClientCommit(row["clientCommit"])) result.clientCommit = row["clientCommit"];
 				if (row["macos"] !== undefined) {
 					const macos = readMacosTelemetry(row["macos"]);
 					const gpus = row["gpus"];

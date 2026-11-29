@@ -14,6 +14,7 @@ import { z } from "zod";
 
 import { OllamaClient } from "../../../ollama-client/src/ollama-client.ts";
 import { WorkerSession } from "../../../ollama-client/src/worker-session.ts";
+import { collectTelemetry } from "../../../ollama-client/src/worker-telemetry.ts";
 import { PairingLimiter } from "../../../ollama-relay/src/pairing-limiter.ts";
 import { RelayHttp } from "../../../ollama-relay/src/relay-http.ts";
 import { AccountProcess } from "../../src/accounts/account-process.ts";
@@ -24,6 +25,7 @@ import { CodexUsageClient } from "../../src/codex/codex-usage-client.ts";
 import { CostStore } from "../../src/cost/cost-store.ts";
 import { SqliteDatabase } from "../../src/database/sqlite-database.ts";
 import { HttpApplication } from "../../src/http/http-application.ts";
+import { modelProviderHealth } from "../../src/model-providers/model-provider-health.ts";
 import { ModelProviderRouter } from "../../src/model-providers/model-provider-router.ts";
 import { ModelProviderService } from "../../src/model-providers/model-provider-service.ts";
 import { ModelProviderStore } from "../../src/model-providers/model-provider-store.ts";
@@ -95,9 +97,11 @@ test("discovers a connected named worker and persists refreshed capabilities thr
 		await poll(service());
 		const initial = (await store.list())[0]!;
 		expect(initial).toMatchObject({ name: "gpu-1", contextWindow: 48000, supportedConcurrency: 1 });
+		const clientCommit = "0123456789abcdef0123456789abcdef01234567";
 		socket.send(
 			JSON.stringify({
 				...report,
+				clientCommit,
 				macos: {
 					chipName: "M4",
 					deviceModel: "MacBook",
@@ -146,7 +150,7 @@ test("discovers a connected named worker and persists refreshed capabilities thr
 			expect(response.status).toBe(200);
 			expect(response.headers.get("cache-control")).toBe("no-store");
 			expect(await response.json()).toMatchObject([
-				{ providerId: initial.id, freshness: "fresh", macos: { chipName: "M4" } },
+				{ providerId: initial.id, freshness: "fresh", clientCommit, macos: { chipName: "M4" } },
 			]);
 		} finally {
 			await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
@@ -191,6 +195,85 @@ test("discovers a connected named worker and persists refreshed capabilities thr
 		await relay.close();
 		await database.close();
 		await files.rm(root, { recursive: true, force: true });
+	}
+});
+
+test("relay health follows local Ollama while an inference stream holds the worker slot", async () => {
+	const relay = new RelayHttp(
+		Buffer.from("Bearer secret"),
+		sleep,
+		new PairingLimiter(Date.now),
+		{ warn: () => {} },
+		Date.now,
+	);
+	await relay.listen("127.0.0.1", 0, 0);
+	const origin = `http://127.0.0.1:${relay.ports.inference}`;
+	const socket = new WebSocket(`ws://127.0.0.1:${relay.ports.pairing}/pair`, {
+		headers: { Authorization: "Bearer secret", "X-Forge-Worker-Id": "gpu-1" },
+	});
+	const turn = new AbortController();
+	try {
+		await once(socket, "open");
+		const endpoint = `${origin}/gpu-1/openai/v1`;
+		const provider = {
+			id: "worker",
+			name: "gpu-1",
+			kind: "ollama" as const,
+			endpoint,
+			retired: false,
+			maxConcurrentAgents: 1,
+		};
+		const localRequest = vi
+			.fn<typeof fetch>()
+			.mockResolvedValueOnce(Response.json({ models: [{ name: "local" }] }));
+		const local = new OllamaClient("http://127.0.0.1:11434", localRequest);
+		const report = async () => {
+			const sample = await collectTelemetry(
+				48000,
+				{
+					hasLocalModel: (signal) => local.hasLocalModel(signal),
+					loadedModels: async () => null,
+					hostMemory: () => null,
+					gpus: async () => [],
+				},
+				turn.signal,
+			);
+			socket.send(JSON.stringify(sample));
+		};
+		new WorkerSession(socket, {
+			infer: async () =>
+				new Response(new ReadableStream({ start: (stream) => stream.enqueue(new Uint8Array([1])) })),
+			listModels: (signal) => local.listModels(signal),
+		});
+		const response = await fetch(`${endpoint}/responses`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: "{}",
+			signal: turn.signal,
+		});
+		expect(response.ok).toBe(true);
+		const health = modelProviderHealth(
+			fetch,
+			async () => {},
+			async () => false,
+			sleep,
+			origin,
+		);
+		await report();
+		await vi.waitFor(async () => expect(await health(provider)).toBe("healthy"));
+		localRequest.mockRejectedValueOnce(new Error("Ollama stopped responding"));
+		await report();
+		await vi.waitFor(async () => expect(await health(provider)).toBe("unhealthy"));
+		localRequest.mockResolvedValueOnce(Response.json({ models: [{ name: "local" }] }));
+		await report();
+		await vi.waitFor(async () => expect(await health(provider)).toBe("healthy"));
+		expect(localRequest.mock.calls.map(([url]) => String(url))).toEqual(
+			Array(3).fill("http://127.0.0.1:11434/api/tags"),
+		);
+	} finally {
+		turn.abort();
+		socket.terminate();
+		await relay.close();
 	}
 });
 

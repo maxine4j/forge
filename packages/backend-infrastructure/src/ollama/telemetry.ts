@@ -15,6 +15,7 @@ export interface TelemetryFrame {
 	ready: boolean;
 	contextWindow: number;
 	concurrency?: number;
+	clientCommit?: string;
 	hostMemory: { total: number; free: number } | null;
 	loadedModels: { count: number; size: number; sizeVram: number } | null;
 	gpus: { utilization: number | null; memoryUsed: number | null; memoryTotal: number | null }[];
@@ -26,6 +27,9 @@ const bytes = (value: unknown): value is number =>
 const nullableBytes = (value: unknown): boolean => value === null || bytes(value);
 const record = (value: unknown): value is Record<string, unknown> =>
 	value !== null && typeof value === "object" && !Array.isArray(value);
+
+export const isClientCommit = (value: unknown): value is string =>
+	typeof value === "string" && /^[0-9a-f]{40}$/u.test(value);
 
 /** Validate and allowlist macOS metadata before it crosses a service boundary. */
 export const readMacosTelemetry = (value: unknown): MacosTelemetry => {
@@ -66,6 +70,7 @@ export const readTelemetry = (data: Buffer): TelemetryFrame => {
 		|| !bytes(value["contextWindow"])
 		|| value["contextWindow"] === 0
 		|| (value["concurrency"] !== undefined && (!bytes(value["concurrency"]) || value["concurrency"] === 0))
+		|| (value["clientCommit"] !== undefined && !isClientCommit(value["clientCommit"]))
 		|| !(
 			value["hostMemory"] === null
 			|| (record(value["hostMemory"])
@@ -100,6 +105,7 @@ export const readTelemetry = (data: Buffer): TelemetryFrame => {
 		ready: value["ready"],
 		contextWindow: value["contextWindow"],
 		...(value["concurrency"] === undefined ? {} : { concurrency: value["concurrency"] as number }),
+		...(value["clientCommit"] === undefined ? {} : { clientCommit: value["clientCommit"] }),
 		hostMemory:
 			value["hostMemory"] === null
 				? null

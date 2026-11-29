@@ -64,6 +64,10 @@ export const relayMetricsListSchema = z.array(
 		providerId: z.uuid(),
 		freshness: z.enum(["fresh", "stale", "offline", "unavailable"]),
 		receivedAt: z.string().nullable(),
+		clientCommit: z
+			.string()
+			.regex(/^[0-9a-f]{40}$/u)
+			.optional(),
 		macos: z
 			.object({
 				chipName: z.string().nullable(),

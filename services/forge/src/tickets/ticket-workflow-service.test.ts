@@ -2378,8 +2378,7 @@ test("dispatch reserves the next ready relay worker when the preferred worker is
 	const request = vi
 		.fn<typeof fetch>()
 		.mockResolvedValueOnce(Response.json({ workerId: "preferred", status: "unhealthy" }, { status: 503 }))
-		.mockResolvedValueOnce(Response.json({ workerId: "fallback", status: "ready" }))
-		.mockResolvedValueOnce(Response.json({ data: [{ id: "local" }] }));
+		.mockResolvedValueOnce(Response.json({ workerId: "fallback", status: "ready" }));
 	f.checkHealth.mockImplementation(
 		modelProviderHealth(
 			request,
@@ -2395,7 +2394,6 @@ test("dispatch reserves the next ready relay worker when the preferred worker is
 	expect(request.mock.calls.map(([url]) => String(url))).toEqual([
 		`${origin}/preferred/health`,
 		`${origin}/fallback/health`,
-		`${origin}/fallback/openai/v1/models`,
 	]);
 	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "running", reservation: fallback.id });
 	const [, , , , , snapshot] = f.agents.createTicketThread.mock.lastCall!;

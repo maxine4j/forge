@@ -16,10 +16,13 @@ describe("telemetry frames", () => {
 	it("accepts unavailable device counters and discards extra properties", () => {
 		expect(readTelemetry(encode({ ...sample, token: "secret" }))).toEqual(sample);
 		expect(readTelemetry(encode({ ...sample, concurrency: 2 }))).toEqual({ ...sample, concurrency: 2 });
+		const clientCommit = "0123456789abcdef".repeat(2) + "01234567";
+		expect(readTelemetry(encode({ ...sample, clientCommit }))).toEqual({ ...sample, clientCommit });
 	});
 	it("rejects malformed and unbounded reports", () => {
 		for (const value of [
 			{ ...sample, contextWindow: 0 },
+			{ ...sample, clientCommit: "latest" },
 			...[0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, null].map((concurrency) => ({ ...sample, concurrency })),
 			{ ...sample, loadedModels: { count: -1, size: 0, sizeVram: 0 } },
 			{ ...sample, gpus: [{ utilization: 101, memoryUsed: null, memoryTotal: null }] },

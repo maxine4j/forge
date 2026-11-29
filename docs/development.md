@@ -405,8 +405,9 @@ Their inference paths remain `/v1/responses` and `/v1/models`.
 Worker IDs contain 1–63 lowercase ASCII letters, digits, or hyphens and begin
 and end with a letter or digit. A duplicate live ID receives HTTP 409 and
 a new ID at capacity receives HTTP 503.
-The [Agents health check](tickets.md#named-agents) requires a ready worker on
-the configured relay and then checks the model list at the provider URL.
+The [Agents health check](tickets.md#named-agents) requires a fresh local Ollama
+readiness report from the named worker on the configured relay. It runs outside
+the inference queue.
 Treat that network as trusted for inference requests.
 
 Private `GET /{workerId}/health` returns `workerId`, `status`, and the relay's
@@ -427,7 +428,11 @@ for the exact command described in the [worker guide](../services/ollama-client/
 Deploy Forge and the relay before upgrading workers that send the optional metadata. Forge reads matching workers on demand through the private relay listener; see [provider metrics](foundation.md#relay-provider-metrics) and [worker setup](../services/ollama-client/README.md).
 See also [model providers](foundation.md#model-providers).
 
-Readiness checks for an installed local model. Metrics include the configured
+Readiness requires the worker to get a valid response from its local Ollama
+`/api/tags` within two seconds with at least one installed local model. A failed
+probe reports the worker as unhealthy. The worker closes its relay connection
+when its Ollama process exits. Installed workers also report the Git commit that
+supplied their client bundle. Metrics include the configured
 context in tokens, host total and free memory, and the count, total memory
 and VRAM of running models reported by [Ollama's running-model API](https://docs.ollama.com/api/ps).
 Where `nvidia-smi` is available, GPU metrics include utilization percent and used

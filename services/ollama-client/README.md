@@ -15,6 +15,10 @@ Edit `run-ollama-client.sh` to set `OLLAMA_RELAY_TOKEN`, the relay URL, a unique
 ```
 
 Run the install command again to refresh the bundle from `main` and keep your launcher settings. The download needs no GitHub token and uses no npm configuration.
+Restart the worker to load the new bundle. The installer pins the download to the
+latest commit on `main` that updated the bundle. The running client reports that
+full commit hash to Forge, where the Agents tab shows an abbreviated hash with
+the full value on hover. Local builds omit the commit.
 
 On macOS the worker also samples hardware identity, macOS and Ollama versions,
 battery state, and system memory. Apple Silicon GPU utilization and combined

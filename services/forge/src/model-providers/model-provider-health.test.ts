@@ -57,7 +57,7 @@ test("aborts a timed-out model list", async () => {
 	expect(await result).toBe("unhealthy");
 });
 
-test("requires named relay readiness before checking the worker model list", async () => {
+test("uses host readiness without requesting a model list through the inference queue", async () => {
 	const origin = "http://ollama-relay:8081";
 	const provider = { ...local, name: "Renamed worker", endpoint: `${origin}/worker-1/openai/v1` };
 	const request = vi.fn<typeof fetch>();
@@ -75,10 +75,11 @@ test("requires named relay readiness before checking the worker model list", asy
 	expect(request.mock.calls.map(([url]) => String(url))).toEqual(Array(3).fill(`${origin}/worker-1/health`));
 	request.mockResolvedValueOnce(Response.json({ workerId: "worker-1", status: "stale" }));
 	expect(await check(provider)).toBe("unhealthy");
+	request.mockResolvedValueOnce(Response.json({ workerId: "other", status: "ready" }));
+	expect(await check(provider)).toBe("unhealthy");
 	request.mockResolvedValueOnce(Response.json({ workerId: "worker-1", status: "ready" }));
-	request.mockResolvedValueOnce(Response.json({ data: [{ id: "local" }] }));
 	expect(await check(provider)).toBe("healthy");
-	expect(String(request.mock.lastCall?.at(0))).toBe(`${provider.endpoint}/models`);
+	expect(request.mock.calls.map(([url]) => String(url))).toEqual(Array(6).fill(`${origin}/worker-1/health`));
 
 	const direct = { ...provider, endpoint: "http://other/worker-1/openai/v1" };
 	request.mockResolvedValueOnce(Response.json({ data: [{ id: "local" }] }));

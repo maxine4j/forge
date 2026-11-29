@@ -444,4 +444,4 @@ after a limit reduction. See [ticket scheduler metrics](tickets.md#agent-schedul
 
 # Relay provider metrics
 
-The owner-only `GET /api/model-providers/relay-metrics` returns current relay snapshots for matching named Ollama providers with `Cache-Control: no-store`. Readings are not saved with provider settings. Provider cards show sample freshness and available macOS readings below recent usage. See [relay telemetry and retention](development.md#ollama-relay) and the [worker setup](../services/ollama-client/README.md).
+The owner-only `GET /api/model-providers/relay-metrics` returns current relay snapshots for matching named Ollama providers with `Cache-Control: no-store`. Readings are not saved with provider settings. Provider cards show sample freshness, the worker client commit when reported, and available macOS readings below recent usage. See [relay telemetry and retention](development.md#ollama-relay) and the [worker setup](../services/ollama-client/README.md).

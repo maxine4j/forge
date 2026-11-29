@@ -23,6 +23,7 @@ export function useProviderMetrics(api: IWorkspaceApi) {
 	useEffect(() => {
 		let active = true;
 		let relayRequest = 0;
+		let healthRequest = 0;
 		const readRelay = () => {
 			const request = ++relayRequest;
 			void api.read("model-providers/relay-metrics", relayMetricsListSchema).then(
@@ -34,15 +35,21 @@ export function useProviderMetrics(api: IWorkspaceApi) {
 				},
 			);
 		};
-		const readHealth = () =>
+		const readHealth = () => {
+			const request = ++healthRequest;
 			void api.read("model-providers/health", modelProviderHealthListSchema).then(
 				(value) => {
-					if (active) setHealth({ value, failed: false });
+					if (active && request === healthRequest) setHealth({ value, failed: false });
 				},
 				() => {
-					if (active) setHealth((old) => ({ ...old, failed: true }));
+					if (active && request === healthRequest) setHealth((old) => ({ ...old, failed: true }));
 				},
 			);
+		};
+		const readProviderStatus = () => {
+			readHealth();
+			readRelay();
+		};
 		const readUsage = () =>
 			void api.read("costs?range=-7d", costsSchema).then(
 				(value) => {
@@ -61,21 +68,20 @@ export function useProviderMetrics(api: IWorkspaceApi) {
 					if (active) setScheduler((old) => ({ ...old, failed: true }));
 				},
 			);
-		readHealth();
 		readUsage();
 		readScheduler();
-		readRelay();
+		readProviderStatus();
 		const interval = window.setInterval(() => {
 			if (!document.hidden) readScheduler();
 		}, 10000);
 		const visibility = () => {
 			if (!document.hidden) {
 				readScheduler();
-				readRelay();
+				readProviderStatus();
 			}
 		};
 		const relayInterval = window.setInterval(() => {
-			if (!document.hidden) readRelay();
+			if (!document.hidden) readProviderStatus();
 		}, 15000);
 		document.addEventListener("visibilitychange", visibility);
 		return () => {
@@ -204,6 +210,12 @@ export function ProviderMetrics({
 									<p>
 										Relay metrics: {metrics.relay.failed ? "stale" : relay.freshness}
 										{relay.receivedAt && ` · ${new Date(relay.receivedAt).toLocaleString()}`}
+									</p>
+								)}
+								{relay?.clientCommit && (
+									<p>
+										Worker client commit:{" "}
+										<code title={relay.clientCommit}>{relay.clientCommit.slice(0, 12)}</code>
 									</p>
 								)}
 								{mac && (

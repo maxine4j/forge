@@ -1,15 +1,24 @@
 #!/usr/bin/env bash
-set -eu
+set -euo pipefail
 
 install_worker() {
     bundle=forge-ollama-client.cjs
     launcher=run-ollama-client.sh
-    base_url=https://raw.githubusercontent.com/maxine4j/forge/main/services/ollama-client
+    repo=maxine4j/forge
+    bundle_path=services/ollama-client/dist/$bundle
 
     temp_dir=$(mktemp -d ./.forge-ollama-client.XXXXXX)
     trap 'rm -rf -- "$temp_dir"' EXIT
 
-    curl -fsSL "$base_url/dist/$bundle" -o "$temp_dir/$bundle"
+    commit=$(curl -fsSLG "https://api.github.com/repos/$repo/commits" \
+        --data-urlencode 'sha=main' --data-urlencode "path=$bundle_path" --data-urlencode 'per_page=1' |
+        node -e 'const [entry] = JSON.parse(require("node:fs").readFileSync(0, "utf8")); process.stdout.write(entry?.sha ?? "");')
+    if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+        printf 'Could not resolve the Forge Ollama client commit.\n' >&2
+        exit 1
+    fi
+    curl -fsSL "https://raw.githubusercontent.com/$repo/$commit/$bundle_path" -o "$temp_dir/$bundle"
+    printf '\nfunction forgeInstalledClientCommit() { return "%s"; }\n' "$commit" >> "$temp_dir/$bundle"
     mv -f -- "$temp_dir/$bundle" "./$bundle"
 
     if [[ ! -e "$launcher" && ! -L "$launcher" ]]; then

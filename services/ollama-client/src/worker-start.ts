@@ -19,7 +19,7 @@ import { collectTelemetry, parseNvidiaMetrics } from "./worker-telemetry.ts";
 const logger = createLogger("ollama-relay-worker");
 const parallelism = 1;
 
-export const startWorker = async (signal: AbortSignal): Promise<void> => {
+export const startWorker = async (signal: AbortSignal, clientCommit?: string): Promise<void> => {
 	const config = workerConfig(process.env, process.argv.slice(2));
 	await requireFreePort();
 	signal.throwIfAborted();
@@ -99,6 +99,7 @@ export const startWorker = async (signal: AbortSignal): Promise<void> => {
 					},
 					signal,
 					parallelism,
+					clientCommit,
 				),
 			lifetime.signal,
 		);

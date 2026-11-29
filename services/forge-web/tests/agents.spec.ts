@@ -9,6 +9,7 @@ const openai = "123e4567-e89b-42d3-a456-426614174000";
 const ollama = "123e4567-e89b-42d3-a456-426614174001";
 const id = "123e4567-e89b-42d3-a456-426614174002";
 const unused = "123e4567-e89b-42d3-a456-426614174003";
+const clientCommit = "0123456789abcdef0123456789abcdef01234567";
 
 test("Tasks Agents manages models and avatar colours and shows the assignee on tickets", async ({ page }) => {
 	let agent: TaskAgent | undefined;
@@ -17,6 +18,7 @@ test("Tasks Agents manages models and avatar colours and shows the assignee on t
 	let healthReads = 0;
 	let schedulerReads = 0;
 	let healthFails = false;
+	let workerReady = false;
 	let usageFails = false;
 	let schedulerFails = false;
 	let sparse = false;
@@ -40,6 +42,7 @@ test("Tasks Agents manages models and avatar colours and shows the assignee on t
 							...(relayState === "unavailable"
 								? {}
 								: {
+										clientCommit,
 										macos: {
 											chipName: "Apple M4",
 											deviceModel: "MacBook Pro",
@@ -99,7 +102,7 @@ test("Tasks Agents manages models and avatar colours and shows the assignee on t
 				return route.fulfill({
 					json: [
 						{ providerId: openai, status: "healthy" },
-						{ providerId: ollama, status: "unhealthy" },
+						{ providerId: ollama, status: workerReady ? "healthy" : "unhealthy" },
 						{ providerId: unused, status: "usage-limits-reached" },
 					],
 				});
@@ -212,29 +215,33 @@ test("Tasks Agents manages models and avatar colours and shows the assignee on t
 	await expect(localCard).toContainText("Battery: 0%");
 	await expect(localCard).toContainText("CPU / GPU / ANE power: 2.5 W");
 	await expect(localCard).toContainText("Apple M4");
+	await expect(localCard.getByTitle(clientCommit)).toHaveText(clientCommit.slice(0, 12));
+	workerReady = true;
 	for (const state of ["stale", "offline", "unavailable"] as const) {
 		relayState = state;
 		await page.clock.fastForward(15_000);
 		await expect(localCard).toContainText(`Relay metrics: ${state}`);
 	}
+	await expect(localCard.getByText("Healthy", { exact: true })).toBeVisible();
 	await expect(localCard).not.toContainText("Apple M4");
-	const healthBeforePoll = healthReads;
 	const schedulerBeforePoll = schedulerReads;
 	await page.clock.fastForward(10_000);
 	await expect.poll(() => schedulerReads).toBeGreaterThan(schedulerBeforePoll);
-	expect(healthReads).toBe(healthBeforePoll);
 	await page.evaluate(() => {
 		Object.defineProperty(document, "hidden", { configurable: true, value: true });
 		document.dispatchEvent(new Event("visibilitychange"));
 	});
 	const schedulerWhileHidden = schedulerReads;
-	await page.clock.fastForward(10_000);
+	const healthWhileHidden = healthReads;
+	await page.clock.fastForward(15_000);
 	expect(schedulerReads).toBe(schedulerWhileHidden);
+	expect(healthReads).toBe(healthWhileHidden);
 	await page.evaluate(() => {
 		Object.defineProperty(document, "hidden", { configurable: true, value: false });
 		document.dispatchEvent(new Event("visibilitychange"));
 	});
 	await expect.poll(() => schedulerReads).toBeGreaterThan(schedulerWhileHidden);
+	await expect.poll(() => healthReads).toBeGreaterThan(healthWhileHidden);
 	for (const [width, columns] of [
 		[1280, 3],
 		[820, 2],

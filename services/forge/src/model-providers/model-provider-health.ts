@@ -34,13 +34,14 @@ export function modelProviderHealth(
 						return "unhealthy";
 					}
 					const health: unknown = await readiness.json();
-					if (
-						!health
-						|| typeof health !== "object"
-						|| !("workerId" in health && health.workerId === workerId)
-						|| !("status" in health && health.status === "ready")
-					)
-						return "unhealthy";
+					return health
+						&& typeof health === "object"
+						&& "workerId" in health
+						&& health.workerId === workerId
+						&& "status" in health
+						&& health.status === "ready"
+						? "healthy"
+						: "unhealthy";
 				}
 				url.pathname += "/models";
 				const response = await request(url, options);
