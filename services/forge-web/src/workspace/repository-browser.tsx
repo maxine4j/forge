@@ -557,52 +557,47 @@ const BranchBrowser = ({
 							)}
 							{showingHistory ? (
 								<section className='commit-history' aria-label='Commit history'>
-									<h2>{branch}</h2>
 									{!history && !error && <p role='status'>Loading commits…</p>}
-									{!!history?.commits.length && (
-										<div className='commit-history-list'>
-											{history.commits.map((commit) => (
-												<article key={commit.sha}>
-													<div className='commit-history-details'>
-														<strong>
-															<Link to={commitLink(commit.sha)}>{commit.subject}</Link>
-														</strong>
-														<p>
-															{commit.author} committed <ChangedAt date={commit.date} />
-														</p>
-													</div>
-													<div className='commit-history-actions'>
-														<Link to={commitLink(commit.sha)}>
-															<code>{commit.sha.slice(0, 7)}</code>
-														</Link>
-														<button
-															type='button'
-															aria-label='Copy SHA'
-															title='Copy SHA'
-															onClick={() =>
-																void navigator.clipboard
-																	.writeText(commit.sha)
-																	.catch(() => notify("Could not copy SHA."))
-															}
-														>
-															<svg
-																aria-hidden='true'
-																width='16'
-																height='16'
-																viewBox='0 0 16 16'
-																fill='none'
-																stroke='currentColor'
-																strokeWidth='1.5'
-															>
-																<rect x='5' y='1.75' width='9' height='9' rx='1' />
-																<path d='M11 13.25v1H2.75a1 1 0 0 1-1-1V5h1' />
-															</svg>
-														</button>
-													</div>
-												</article>
-											))}
-										</div>
-									)}
+									{history?.commits.map((commit) => (
+										<article key={commit.sha}>
+											<div className='commit-history-details'>
+												<strong>
+													<Link to={commitLink(commit.sha)}>{commit.subject}</Link>
+												</strong>
+												<p>
+													{commit.author} committed <ChangedAt date={commit.date} />
+												</p>
+											</div>
+											<div className='commit-history-actions'>
+												<Link to={commitLink(commit.sha)}>
+													<code>{commit.sha.slice(0, 7)}</code>
+												</Link>
+												<button
+													type='button'
+													aria-label='Copy SHA'
+													title='Copy SHA'
+													onClick={() =>
+														void navigator.clipboard
+															.writeText(commit.sha)
+															.catch(() => notify("Could not copy SHA."))
+													}
+												>
+													<svg
+														aria-hidden='true'
+														width='16'
+														height='16'
+														viewBox='0 0 16 16'
+														fill='none'
+														stroke='currentColor'
+														strokeWidth='1.5'
+													>
+														<rect x='5' y='1.75' width='9' height='9' rx='1' />
+														<path d='M11 13.25v1H2.75a1 1 0 0 1-1-1V5h1' />
+													</svg>
+												</button>
+											</div>
+										</article>
+									))}
 									{history?.commits.length === 0 && <p>No commits yet.</p>}
 									{history?.hasMore && (
 										<ToolbarButton

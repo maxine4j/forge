@@ -3745,15 +3745,6 @@ summary {
 	background: #161b22;
 	border-radius: 6px;
 }
-.commit-history {
-	padding: 16px;
-}
-.commit-history-list {
-	border: 1px solid #30363d;
-	border-radius: 6px;
-	margin: 12px 0 0;
-	overflow: hidden;
-}
 .commit-history article {
 	display: flex;
 	align-items: center;
@@ -3772,10 +3763,10 @@ summary {
 .commit-history-details strong a {
 	color: #e6edf3;
 }
-.commit-history-list a {
+.commit-history a {
 	text-decoration: none;
 }
-.commit-history-list a:hover {
+.commit-history a:hover {
 	text-decoration: underline;
 }
 .commit-history-details p {
@@ -3803,6 +3794,10 @@ summary {
 }
 .commit-history-actions button:hover {
 	color: #e6edf3;
+}
+.commit-history > p,
+.commit-history > .toolbar-button {
+	margin: 16px;
 }
 @media (max-width: 800px) {
 	.account-grid {
