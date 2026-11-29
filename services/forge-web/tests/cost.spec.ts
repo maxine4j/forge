@@ -161,12 +161,12 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await expect(openai).not.toContainText(/without an estimate|Token counts missing/);
 	await expect(openai.getByRole("definition").filter({ hasText: "1.2m" })).toHaveText("1.2m (25% cached)");
 	await expect(openai.getByText("24.6k", { exact: true })).toBeVisible();
-	await expect(openai.getByText("AUD $0.13", { exact: true })).toBeVisible();
+	await expect(openai.getByText("$0.13", { exact: true })).toBeVisible();
 	await expect(openai.getByText("33%", { exact: true })).toBeVisible();
 	const ollamaCard = page.getByRole("region", { name: "Ollama", exact: true });
 	await expect(ollamaCard.getByRole("heading", { name: "Ollama" }).locator("img")).toBeVisible();
 	await expect(ollamaCard).not.toContainText(/without an estimate|Token counts missing/);
-	await expect(ollamaCard).toContainText("AUD $0.25");
+	await expect(ollamaCard.getByText("$0.25", { exact: true })).toBeVisible();
 	await expect(ollamaCard).toContainText("1.23%");
 	const providerTable = page.getByRole("region", { name: "Provider costs" });
 	await expect(providerTable).not.toContainText("without an estimate");
