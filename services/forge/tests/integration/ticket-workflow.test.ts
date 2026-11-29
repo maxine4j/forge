@@ -563,7 +563,10 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 		expect((await workspaces.get(owner, old.workspaceId!)).status).toBe("archived");
 		await restart();
 		expect((await jobs.get(returning.id))?.plan).toEqual(old.plan);
-		expect((await cost.read(owner)).tickets.find(({ id }) => id === returning.id)).toEqual(beforeReturn);
+		expect((await cost.read(owner)).tickets.find(({ id }) => id === returning.id)).toEqual({
+			...beforeReturn,
+			status: "backlog",
+		});
 		const calls = rpc.mock.calls.filter(([method]) => method === "turn/start").length;
 		await tickets.move(owner, returning.id, { status: "todo" });
 		await workflow.tick(owner);

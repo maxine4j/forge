@@ -80,8 +80,8 @@ console.log(git(['rev-parse','HEAD']));`);
 		),
 	);
 	// Short injected deadline, with actual service/storage/Git/act/process-group cleanup.
-	const deadlineRun = JSON.parse(
-		execute(`
+	execute(`
+import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {Worker} from 'node:worker_threads';
 import * as files from '@forge/backend-infrastructure/file';
@@ -98,10 +98,9 @@ const db=new SqliteDatabase('/data/forge.sqlite',(url,path)=>new Worker(url,{wor
 const service=new PipelineService({get:async()=>({status:'ready'})},store,new GitSnapshotClient('/data',git,files,new RepositoryClient('/data',[],files,git)),new ActProcess(docker,files,sleep,process.env.PATH),randomUUID,()=>new Date(),sleep,15000);
 const run=await service.submit({username:'owner'},'${project.id}',{branch:'main',workflowPath:'.github/workflows/ci.yml',event:'push'});
 let result;do{await sleep(100);result=await store.get(run.id);}while(['pending','running'].includes(result.state));
-await service.shutdown();await git.close();await docker.close();await db.close();console.log(JSON.stringify(result));`),
-	);
-	assert.equal(deadlineRun.state, "failed");
-	assert.match(deadlineRun.failure, /deadline/u);
+await service.shutdown();await git.close();await docker.close();await db.close();
+assert.equal(result.state,'failed',JSON.stringify(result));
+assert.match(result.failure,/deadline/u);`);
 	assert.equal(nested("ps", "-aq"), "");
 	const interrupted = await submit();
 	await waitRun(interrupted.id, (run) => run.jobs.some((job) => job.steps.some((step) => step.state === "running")));
