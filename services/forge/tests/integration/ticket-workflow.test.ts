@@ -35,6 +35,7 @@ import { RepositoryClient } from "../../src/repositories/repository-client.ts";
 import { TaskAgentService } from "../../src/task-agents/task-agent-service.ts";
 import { TaskAgentStore } from "../../src/task-agents/task-agent-store.ts";
 import { completionReportRequirements } from "../../src/tickets/completion-report.ts";
+import { TicketHistoryService } from "../../src/tickets/ticket-history-service.ts";
 import { TicketHistoryStore } from "../../src/tickets/ticket-history-store.ts";
 import { emergencyHandoverSteer, ticketFinalizationPrompt, TicketPrompts } from "../../src/tickets/ticket-prompts.ts";
 import { TicketRouter } from "../../src/tickets/ticket-router.ts";
@@ -1116,7 +1117,7 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		const historyStore = new TicketHistoryStore(db);
 		await using server = createServer(
 			new HttpApplication(new ProjectRouter(projects), access)
-				.create([new TicketRouter(tickets, workflow, historyStore)])
+				.create([new TicketRouter(tickets, workflow, new TicketHistoryService(historyStore))])
 				.callback(),
 		);
 		server.listen(0, "127.0.0.1");
@@ -1176,7 +1177,7 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		expect((await run("rev-parse", "main")).trim()).toBe(final.sha);
 		expect((await tickets.get(owner, manual.id)).status).toBe("done");
 		expect((await post(land)).status).toBe(409);
-		const history = (await historyStore.read(manual.id, 0)).events;
+		const history = (await historyStore.read(manual.id)).events;
 		expect(history.filter(({ type }) => type === "merged")).toHaveLength(1);
 		expect(history.some(({ type }) => type === "implemented")).toBe(false);
 		expect(runtimeUnavailable).not.toHaveBeenCalled();
@@ -1226,9 +1227,9 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		await vi.waitFor(async () => expect((await jobs.get(interrupted.id))?.workspaceCleaned).toBe(true));
 		expect((await ticketStore.get(interrupted.id))?.status).toBe("done");
 		expect((await jobs.get(interrupted.id))?.manualMergeSha).toBeUndefined();
-		expect(
-			(await historyStore.read(interrupted.id, 0)).events.filter(({ type }) => type === "merged"),
-		).toHaveLength(1);
+		expect((await historyStore.read(interrupted.id)).events.filter(({ type }) => type === "merged")).toHaveLength(
+			1,
+		);
 	} finally {
 		await git.close();
 		await db.close();

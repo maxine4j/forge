@@ -90,6 +90,7 @@ export const ticketHistorySchema = z.strictObject({
 	recordedFrom: z.iso.datetime(),
 	bootstrapped: z.boolean(),
 	events: z.array(ticketHistoryEventSchema).max(100),
+	outcomeUpdates: z.array(ticketHistoryEventSchema.pick({ id: true, outcome: true })),
 	nextCursor: z.number().int().positive().optional(),
 });
 export type TicketHistoryEvent = z.infer<typeof ticketHistoryEventSchema>;

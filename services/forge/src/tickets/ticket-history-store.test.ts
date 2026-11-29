@@ -6,6 +6,7 @@ import { afterEach, expect, test } from "vitest";
 
 import { SqliteDatabase } from "../database/sqlite-database.ts";
 import { ProjectStore } from "../projects/project-store.ts";
+import { TicketHistoryService } from "./ticket-history-service.ts";
 import { TicketHistoryStore } from "./ticket-history-store.ts";
 import { TicketStore } from "./ticket-store.ts";
 import { TicketWorkflowStore } from "./ticket-workflow-store.ts";
@@ -43,18 +44,18 @@ test("ordered visits are atomic, survive archive/restart, and ignore reordering"
 	expect(await db.all("SELECT ticketId FROM ticket_history")).toEqual([{ ticketId: ticket.id }]);
 	const job: TicketWorkflowRecord = { ticketId: ticket.id, phase: "planning", state: "queued", mergeAttempts: 0 };
 	await workflow.save(job, { status: "todo" });
-	const before = await history.read(ticket.id, 0);
+	const before = await history.read(ticket.id);
 	await workflow.save(job, { status: "todo" });
-	expect(await history.read(ticket.id, 0)).toEqual(before);
+	expect(await history.read(ticket.id)).toEqual(before);
 	await tickets.move(ticket.id, { status: "backlog" });
 	await tickets.move(ticket.id, { status: "todo" });
 	await tickets.move(ticket.id, { status: "in-progress" });
 	await db.run(
 		"CREATE TRIGGER reject_done BEFORE UPDATE OF status ON tickets WHEN NEW.status='done' BEGIN SELECT RAISE(ABORT,'blocked'); END",
 	);
-	const snapshot = await history.read(ticket.id, 0);
+	const snapshot = await history.read(ticket.id);
 	await expect(workflow.save({ ...job, state: "idle" }, { status: "done" })).rejects.toThrow();
-	expect(await history.read(ticket.id, 0)).toEqual(snapshot);
+	expect(await history.read(ticket.id)).toEqual(snapshot);
 	expect((await workflow.get(ticket.id))?.state).toBe("queued");
 	await tickets.move(ticket.id, { status: "backlog" });
 	await tickets.archive(ticket.id, at);
@@ -63,7 +64,7 @@ test("ordered visits are atomic, survive archive/restart, and ignore reordering"
 	cleanup.push(() => reopened.close());
 	await reopened.initialize();
 	await new TicketStore(reopened).initialize();
-	const result = await new TicketHistoryStore(reopened).read(ticket.id, 0);
+	const result = await new TicketHistoryStore(reopened).read(ticket.id);
 	expect(result.events.filter((event) => event.type === "status").map((event) => event.status)).toEqual([
 		"backlog",
 		"todo",
@@ -85,7 +86,7 @@ test("additive bootstrap uses recording time and is idempotent without inventing
 	await tickets.archive(ticket.id, at);
 	await tickets.initialize();
 	await tickets.initialize();
-	const result = await history.read(ticket.id, 0);
+	const result = await history.read(ticket.id);
 	expect(result).toMatchObject({
 		recordedFrom: at,
 		bootstrapped: true,
@@ -123,7 +124,7 @@ test("workflow milestones preserve revisions, failures, retries, merge attempts 
 	await workflow.save({ ...job, state: "idle" }, { status: "done" });
 	await workflow.save({ ...job, state: "idle" }, { status: "done" });
 	await save({ workspaceCleaned: true, state: "idle" });
-	const result = await history.read(ticket.id, 0);
+	const result = await history.read(ticket.id);
 	expect(result.events.filter((event) => event.type === "failure")).toHaveLength(2);
 	expect(result.events.filter((event) => event.type === "retry")).toHaveLength(2);
 	expect(result.events.filter((event) => event.type === "merged")).toHaveLength(1);
@@ -165,23 +166,22 @@ test("agent synchronization records waiting/resume independently, suppresses rep
 	await history.observe(agent);
 	await history.observe({ ...agent, status: "running" });
 	await history.observe({ ...agent, status: "waiting" });
-	expect((await history.read(ticket.id, 0)).events.filter((event) => event.type === "action-required")).toHaveLength(
-		2,
-	);
+	expect((await history.read(ticket.id)).events.filter((event) => event.type === "action-required")).toHaveLength(2);
 	await tickets.move(ticket.id, { status: "backlog" });
 	await workflow.save({ ...job, state: "resetting", resetStage: "cleanup" });
-	const before = await history.read(ticket.id, 0);
+	const before = await history.read(ticket.id);
 	await history.observe({ ...agent, status: "failed" });
 	await history.observe({ ...agent, status: "running", turnId: "older-turn" });
-	expect(await history.read(ticket.id, 0)).toEqual(before);
+	expect(await history.read(ticket.id)).toEqual(before);
 	expect(before.events.at(-1)).toMatchObject({ type: "cleanup", status: "in-progress" });
 });
 
 test("cursor pages are bounded and deterministic even when timestamps tie", async () => {
 	const { tickets, history, ticket } = await setup();
 	for (let i = 0; i < 105; i++) await tickets.move(ticket.id, { status: i % 2 ? "backlog" : "todo" });
-	const first = await history.read(ticket.id, 0);
-	const second = await history.read(ticket.id, first.nextCursor!);
+	const service = new TicketHistoryService(history);
+	const first = await service.read(ticket.id, 0);
+	const second = await service.read(ticket.id, first.nextCursor!);
 	expect(first.events).toHaveLength(100);
 	expect(second.events).toHaveLength(58);
 	expect(second.nextCursor).toBeUndefined();
@@ -216,9 +216,9 @@ test("admission precedes dispatch and waiting activity without duplicating miles
 	});
 	const running = { ...job, state: "running" as const, turnId: "turn" };
 	await workflow.save(running);
-	const snapshot = await history.read(ticket.id, 0);
+	const snapshot = await history.read(ticket.id);
 	await workflow.save(running);
-	expect(await history.read(ticket.id, 0)).toEqual(snapshot);
+	expect(await history.read(ticket.id)).toEqual(snapshot);
 	expect(snapshot.events.slice(-2)).toMatchObject([
 		{ type: "planning", outcome: "working", status: "in-progress" },
 		{ type: "action-required", outcome: "action-required", status: "in-progress" },
@@ -241,7 +241,7 @@ test("merge and setup retries retain distinct failures even when the last turn i
 	await workflow.save({ ...job, state: "failed" });
 	await workflow.save({ ...job, state: "queued" });
 	await workflow.save({ ...job, state: "setup-failed" });
-	const events = (await history.read(ticket.id, 0)).events;
+	const events = (await history.read(ticket.id)).events;
 	expect(events.filter((event) => event.type === "failure")).toHaveLength(3);
 	expect(events.filter((event) => event.type === "retry")).toHaveLength(2);
 });
@@ -260,7 +260,7 @@ test("cancellation associates existing execution cleanup before moving its known
 		};
 		await workflow.save(job, { status: "backlog" });
 		await workflow.save({ ...job, resetStage: "cleanup" });
-		expect((await history.read(ticket.id, 0)).events.at(-1)).toMatchObject({
+		expect((await history.read(ticket.id)).events.at(-1)).toMatchObject({
 			type: "cleanup",
 			outcome: "working",
 			status,

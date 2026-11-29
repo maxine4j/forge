@@ -3869,7 +3869,7 @@ summary {
 .state-succeeded {
 	color: #3fb950;
 }
-/* Ticket history uses list structure for both status visits and nested milestones. */
+/* Status visits and milestones share a single timeline. */
 .ticket-history-panel {
 	overflow: auto;
 	min-height: 0;
@@ -3884,18 +3884,19 @@ summary {
 	color: var(--text-muted, #8c94a4);
 	font-size: 0.8rem;
 }
-.history-visits,
-.history-steps {
+.history-timeline {
 	list-style: none;
 	padding: 0;
 	margin: 0;
 }
-.history-visits > li {
+.history-timeline > li {
 	border-left: 2px solid #596274;
 	margin-left: 18px;
+}
+.history-visit {
 	padding: 0 0 24px 28px;
 }
-.history-visits > li:last-child {
+.history-timeline > li:last-child {
 	border-color: transparent;
 }
 .history-entry {
@@ -3935,26 +3936,19 @@ summary {
 .history-entry p {
 	margin: 6px 0;
 }
-.history-steps {
-	margin: 8px 0 0 10px;
+.history-milestone {
+	padding-left: 38px;
 }
-.history-steps > li {
-	border-left: 1px solid #596274;
-	padding-left: 20px;
-}
-.history-steps > li:last-child {
-	border-color: transparent;
-}
-.history-steps .history-node {
+.history-milestone .history-node {
 	width: 18px;
 	height: 18px;
-	left: -30px;
+	left: -48px;
 }
-.history-steps .history-node svg {
+.history-milestone .history-node svg {
 	width: 14px;
 	height: 14px;
 }
-.history-steps strong {
+.history-milestone strong {
 	font-size: 0.9rem;
 }
 .history-working .history-node {

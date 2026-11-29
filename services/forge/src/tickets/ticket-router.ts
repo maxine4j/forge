@@ -23,7 +23,7 @@ import type { Actor } from "../auth/types.ts";
 import type { IHttpRouter } from "../http/http-application.ts";
 import { TicketError } from "./errors.ts";
 import type { NotificationService } from "./notification-service.ts";
-import type { TicketHistoryStore } from "./ticket-history-store.ts";
+import type { ITicketHistoryService } from "./ticket-history-service.ts";
 import type { ITicketService } from "./ticket-service.ts";
 import type { ITicketWorkflowService } from "./ticket-workflow-service.ts";
 
@@ -31,7 +31,7 @@ export class TicketRouter implements IHttpRouter {
 	constructor(
 		private readonly service: ITicketService,
 		private readonly workflow: ITicketWorkflowService,
-		private readonly history: Pick<TicketHistoryStore, "read">,
+		private readonly history: ITicketHistoryService,
 		private readonly notifications?: NotificationService,
 	) {}
 	create(): Router<{ actor: Actor }> {
@@ -54,6 +54,7 @@ export class TicketRouter implements IHttpRouter {
 			const ticket = await this.service.get(ctx.state.actor, ctx.params["id"]!);
 			const query = ticketHistoryQuerySchema.safeParse(ctx.query);
 			if (!query.success) throw new TicketError("invalid-request");
+			ctx.set("Cache-Control", "no-store");
 			ctx.body = ticketHistorySchema.parse(await this.history.read(ticket.id, query.data.after));
 		});
 		router.post("/api/tickets/:id/clear-plan", async (ctx) => {
