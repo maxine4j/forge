@@ -1,4 +1,5 @@
 import type { DockerContainer, DockerResources, DockerStats } from "@forge/contracts/docker";
+import type { DockerDiskRow } from "@forge/contracts/settings";
 import { z } from "zod";
 
 import { DockerError, type IDockerCommand } from "./docker-command.ts";
@@ -40,7 +41,7 @@ export interface IDockerClient {
 	resources(): Promise<DockerResources>;
 	remove(kind: "container" | "volume" | "network" | "image", id: string): Promise<void>;
 	imageTags(id: string): Promise<string[]>;
-	prune(): Promise<void>;
+	prune(includeVolumes?: boolean): Promise<void>;
 	pruneVolumes(): Promise<void>;
 }
 const lines = (value: string) => value.split("\n").filter(Boolean);
@@ -133,6 +134,46 @@ export class DockerClient implements IDockerClient {
 				.map((row) => `${row.TotalCount} entries (${row.Size})`),
 		};
 	}
+	async diskUsage(): Promise<DockerDiskRow[]> {
+		const count = z.coerce.number().int().nonnegative();
+		const schema = z.object({ Type: text, TotalCount: count, Active: count, Size: text, Reclaimable: text });
+		return lines(await this.command.run(["system", "df", "--format", "{{json .}}"])).map((row) => {
+			const item = schema.parse(JSON.parse(row));
+			return {
+				type: item.Type,
+				total: item.TotalCount,
+				active: item.Active,
+				size: item.Size,
+				reclaimable: item.Reclaimable,
+			};
+		});
+	}
+	/** Internal only. Mount paths are used for cleanup guards and never sent to the browser. */
+	async activeBindMounts(): Promise<string[]> {
+		const ids = z
+			.array(z.string().regex(/^[a-f0-9]{64}$/))
+			.parse(lines(await this.command.run(["container", "ls", "--quiet", "--no-trunc"])));
+		if (ids.length === 0) return [];
+		const mounts = z.array(z.object({ Type: text, Source: text.optional() })).nullable();
+		const sources = new Set<string>();
+		for (let offset = 0; offset < ids.length; offset += 100) {
+			const rows = lines(
+				await this.command.run([
+					"container",
+					"inspect",
+					"--format",
+					"{{json .Mounts}}",
+					...ids.slice(offset, offset + 100),
+				]),
+			);
+			for (const row of rows) {
+				for (const mount of mounts.parse(JSON.parse(row)) ?? []) {
+					if (mount.Type === "bind") sources.add(z.string().startsWith("/").parse(mount.Source));
+				}
+			}
+		}
+		return [...sources];
+	}
 	async remove(kind: "container" | "volume" | "network" | "image", id: string): Promise<void> {
 		try {
 			await this.command.run([kind, "rm", ...(kind === "container" ? ["--force", "--volumes"] : []), "--", id]);
@@ -149,8 +190,8 @@ export class DockerClient implements IDockerClient {
 			throw error;
 		}
 	}
-	async prune(): Promise<void> {
-		await this.command.run(["system", "prune", "-a", "--volumes", "--force"], 120_000);
+	async prune(includeVolumes = true): Promise<void> {
+		await this.command.run(["system", "prune", "-a", ...(includeVolumes ? ["--volumes"] : []), "--force"], 120_000);
 	}
 	async pruneVolumes(): Promise<void> {
 		await this.command.run(["volume", "prune", "-a", "--force"], 120_000);

@@ -20,6 +20,7 @@ export class DockerService implements IDockerService {
 		private readonly access: IAccessService,
 		private readonly id: () => string,
 		private readonly now: () => Date,
+		private readonly withPrune: (work: () => Promise<void>) => Promise<void> = (work) => work(),
 	) {}
 	async overview(actor: Actor): Promise<DockerOverview> {
 		this.access.assertOwner(actor);
@@ -58,7 +59,8 @@ export class DockerService implements IDockerService {
 	}
 	cleanup(actor: Actor, target = "all"): DockerOperation {
 		this.access.assertOwner(actor);
-		if (target !== "all" && !dockerIdSchema.safeParse(target).success) throw new DockerError("invalid-request");
+		if (!["all", "prune", "prune-volumes"].includes(target) && !dockerIdSchema.safeParse(target).success)
+			throw new DockerError("invalid-request");
 		if (this.latest?.status === "running") throw new DockerError("docker-busy");
 		const operation: DockerOperation = {
 			id: this.id(),
@@ -91,6 +93,14 @@ export class DockerService implements IDockerService {
 					await attempt(`Remove container ${item.id}`, () => this.client.remove("container", item.id));
 				await attempt("Prune unused images, networks and build cache", () => this.client.prune());
 				await attempt("Prune unused named and anonymous volumes", () => this.client.pruneVolumes());
+			} else if (operation.target === "prune" || operation.target === "prune-volumes") {
+				await attempt(
+					operation.target === "prune" ? "Prune unused Docker resources" : "Prune unused Docker volumes",
+					() =>
+						this.withPrune(() =>
+							operation.target === "prune" ? this.client.prune(false) : this.client.pruneVolumes(),
+						),
+				);
 			} else {
 				const target = (await this.client.inspect(operation.target)) ?? this.targets.get(operation.target);
 				if (target) {

@@ -52,6 +52,16 @@ test("weights incremental API costs including chats and conserves fractional quo
 	});
 });
 
+test("allocates only the incremental usage when the same reset timestamp drifts", () => {
+	const after = sample(end, 82, [turn("one", 1)]);
+	after.weekly!.resetsAt = "2026-11-15T00:00:01.000Z";
+	expect(allocateQuota(sample(start, 80), after)).toMatchObject({
+		consumption: 2,
+		unallocated: 0,
+		allocations: [{ percent: 2 }],
+	});
+});
+
 test("missing pricing, no activity, resets, stale gaps, counter decreases and missing selection stay unallocated", () => {
 	const before = sample(start, 20);
 	for (const after of [

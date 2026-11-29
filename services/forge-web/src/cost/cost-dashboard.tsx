@@ -10,7 +10,18 @@ import { nextModal } from "../navigation/controller.tsx";
 import { InterfaceIcon } from "../navigation/interface-icon.tsx";
 import { EpicIcon } from "../tasks/epic-icon.tsx";
 import { useToast } from "../toasts/toasts.tsx";
-import { InputTokens, Money, PhaseCosts, WeeklyUsage, formatPercent, formatTokens, money } from "./cost-metrics.tsx";
+import {
+	InputTokens,
+	Money,
+	OllamaEstimate,
+	PhaseCosts,
+	ProviderCoverage,
+	ProviderTurnStats,
+	WeeklyUsage,
+	formatPercent,
+	formatTokens,
+	money,
+} from "./cost-metrics.tsx";
 import { WeeklyBudgetChart } from "./weekly-budget.tsx";
 
 const number = new Intl.NumberFormat("en-AU");
@@ -189,6 +200,10 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 	const weekly = cost.limits?.windows.filter((window) => window.minutes === 10080) ?? [];
 	const current = weekly.length === 1 ? weekly.at(0) : weekly.find((window) => window.bucketId === "codex");
 	const remaining = current && Math.max(0, 100 - current.usedPercent);
+	const calibration =
+		cost.quotaAttribution.length === 1
+			? cost.quotaAttribution.at(0)
+			: cost.quotaAttribution.find((entry) => entry.bucketId === "codex");
 	return (
 		<>
 			<div className='cost-provider-summary'>
@@ -223,13 +238,45 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 									<dt>
 										{kind === "ollama" ? "OpenAI API equivalent (estimate)" : "Estimated API cost"}
 									</dt>
-									<dd>{usage.apiAud === undefined ? "Unavailable" : money(usage.apiAud, "AUD")}</dd>
+									<dd>
+										{kind === "ollama" && usage.details ? (
+											<OllamaEstimate usage={usage} />
+										) : (
+											<>
+												<span>
+													{usage.apiAud === undefined
+														? "Unavailable"
+														: money(usage.apiAud, "AUD")}
+												</span>
+												<ProviderCoverage usage={usage} />
+											</>
+										)}
+									</dd>
+								</div>
+								<div>
+									<dt>Turns and duration</dt>
+									<dd>
+										<ProviderTurnStats usage={usage} />
+									</dd>
 								</div>
 								{kind === "ollama" ? (
 									<div>
 										<dt>Weekly limit saved (estimate)</dt>
 										<dd>
 											<ProviderEstimate value={cost.providerTotals.ollama.weeklySavedPercent} />
+											{calibration && calibration.consumption > 0 && (
+												<small>
+													{number.format(calibration.allocated)} of{" "}
+													{number.format(calibration.consumption)} observed quota points
+													allocated
+												</small>
+											)}
+											{cost.providerTotals.ollama.incompleteWeekly > 0 && (
+												<small>
+													{cost.providerTotals.ollama.incompleteWeekly} turns without a quota
+													estimate
+												</small>
+											)}
 										</dd>
 									</div>
 								) : (
@@ -254,9 +301,9 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 				{cost.providers.length ? (
 					<>
 						<p className='cost-muted'>
-							Work share uses recorded input and output tokens. Input includes cached tokens. Ollama
-							estimates use the OpenAI default model at dispatch and observed weekly quota usage in this
-							range.
+							Work share uses recorded input and output tokens. Input includes cached tokens. Ollama API
+							equivalents apply the selected OpenAI model’s prices to Ollama’s recorded tokens and cache
+							split. Weekly savings also depend on quota attribution in this range.
 						</p>
 						<div className='cost-table-scroll' role='region' aria-label='Provider costs' tabIndex={0}>
 							<table className='cost-table'>
@@ -289,7 +336,13 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 													<td>{formatTokens(provider.output)}</td>
 													<td>{workShare.format(provider.workSharePercent)}%</td>
 													<td>
-														<ProviderEstimate value={provider.apiAud} currency />
+														{provider.kind === "ollama"
+														&& provider.details
+														&& provider.turns ? (
+															<OllamaEstimate usage={provider} />
+														) : (
+															<ProviderEstimate value={provider.apiAud} currency />
+														)}
 													</td>
 													<td>
 														{provider.kind === "ollama" ? (
@@ -325,23 +378,22 @@ const TicketCosts = ({ cost }: { cost: Costs }) => {
 	};
 	const [sort, setSort] = useState("tokens");
 	const [visibleCount, setVisibleCount] = useState(15);
+	const rank = (ticket: Costs["tickets"][number]) => {
+		switch (sort) {
+			case "api":
+				return ticket.apiUsd ?? -1;
+			case "ollama":
+				return ticket.providerTotals?.ollama.details?.apiUsd ?? -1;
+			case "weekly":
+				return ticket.weeklyUsagePercent ?? -1;
+			case "effective":
+				return ticket.effectiveUsd ?? -1;
+			default:
+				return tokens(ticket);
+		}
+	};
 	const tickets = [...cost.tickets].sort((a, b) =>
-		sort === "ticket"
-			? a.id.localeCompare(b.id, undefined, { numeric: true })
-			: (sort === "api"
-					? (b.apiUsd ?? -1)
-					: sort === "weekly"
-						? (b.weeklyUsagePercent ?? -1)
-						: sort === "effective"
-							? (b.effectiveUsd ?? -1)
-							: tokens(b))
-				- (sort === "api"
-					? (a.apiUsd ?? -1)
-					: sort === "weekly"
-						? (a.weeklyUsagePercent ?? -1)
-						: sort === "effective"
-							? (a.effectiveUsd ?? -1)
-							: tokens(a)),
+		sort === "ticket" ? a.id.localeCompare(b.id, undefined, { numeric: true }) : rank(b) - rank(a),
 	);
 	return (
 		<section className='cost-card'>
@@ -360,6 +412,7 @@ const TicketCosts = ({ cost }: { cost: Costs }) => {
 						<DropdownOption value='ticket'>Ticket</DropdownOption>
 						<DropdownOption value='tokens'>Tokens</DropdownOption>
 						<DropdownOption value='api'>Estimated API cost</DropdownOption>
+						<DropdownOption value='ollama'>Ollama OpenAI equivalent</DropdownOption>
 						<DropdownOption value='weekly'>Weekly limit spent</DropdownOption>
 						<DropdownOption value='effective'>Effective cost</DropdownOption>
 					</Dropdown>
@@ -376,6 +429,7 @@ const TicketCosts = ({ cost }: { cost: Costs }) => {
 									<th>Ticket</th>
 									<th>Tokens</th>
 									<th>Estimated OpenAI API cost</th>
+									<th>Ollama · OpenAI equivalent</th>
 									<th>Weekly limit spent (estimate)</th>
 									<th>Effective cost (estimate)</th>
 								</tr>
@@ -420,6 +474,9 @@ const TicketCosts = ({ cost }: { cost: Costs }) => {
 											<Money summary={ticket} metric='api' />
 										</td>
 										<td>
+											<OllamaEstimate usage={ticket.providerTotals?.ollama} />
+										</td>
+										<td>
 											<WeeklyUsage summary={ticket} />
 										</td>
 										<td>
@@ -427,7 +484,7 @@ const TicketCosts = ({ cost }: { cost: Costs }) => {
 										</td>
 									</tr>
 									<tr className='cost-ticket-details'>
-										<td colSpan={5}>
+										<td colSpan={6}>
 											<details>
 												<summary>Phase breakdown</summary>
 												<PhaseCosts phases={ticket.phases} />

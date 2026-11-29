@@ -45,6 +45,33 @@ export const weeklyBudgetSchema = z.object({
 });
 export type WeeklyObservation = z.infer<typeof weeklyObservationSchema>;
 export type WeeklyBudget = z.infer<typeof weeklyBudgetSchema>;
+const providerDetails = z.object({
+	apiUsd: amount.optional(),
+	uncachedAud: amount.optional(),
+	uncachedUsd: amount.optional(),
+	pricedTurns: count,
+	noPrice: count,
+	noFx: count,
+	backfilled: count,
+	approximate: count,
+	durationMs: count,
+	timedTurns: count,
+	completedTurns: count,
+	failedTurns: count,
+	interruptedTurns: count,
+	unknownOutcome: count,
+	partialTurns: count,
+	requestUsage: z.object({ requests: count, input: count, output: count }).optional(),
+	benchmarkModels: z.array(z.string()),
+});
+const providerMetrics = tokens.extend({
+	turns: count,
+	apiAud: amount.optional(),
+	incomplete: count,
+	incompleteTokens: count,
+	details: providerDetails.optional(),
+});
+const ollamaMetrics = providerMetrics.extend({ weeklySavedPercent: amount.optional(), incompleteWeekly: count });
 export const ticketEstimateSchema = tokens.extend({
 	turns: count,
 	apiUsd: amount.optional(),
@@ -52,9 +79,11 @@ export const ticketEstimateSchema = tokens.extend({
 	effectiveUsd: amount.optional(),
 	incomplete: z.object({ api: count, weekly: count, effective: count, conversion: count, tokens: count }),
 	weeklyBuckets: z.array(z.object({ bucketId: z.string(), percent: amount })),
+	quotaBackfilledTurns: count.optional(),
 	localCurrencies: z.array(
 		z.object({ currency: z.string(), api: amount.optional(), effective: amount.optional(), incomplete: count }),
 	),
+	providerTotals: z.object({ openai: providerMetrics, ollama: ollamaMetrics }).optional(),
 });
 export type CostSummary = z.infer<typeof ticketEstimateSchema>;
 const phaseSummary = ticketEstimateSchema.extend({ phase: costPhaseSchema });
@@ -64,13 +93,6 @@ export const ticketCostSchema = z.object({
 	phases: z.array(phaseSummary),
 });
 export type TicketCost = z.infer<typeof ticketCostSchema>;
-const providerMetrics = tokens.extend({
-	turns: count,
-	apiAud: amount.optional(),
-	incomplete: count,
-	incompleteTokens: count,
-});
-const ollamaMetrics = providerMetrics.extend({ weeklySavedPercent: amount.optional(), incompleteWeekly: count });
 const costProvider = z.object({ id: z.string(), name: z.string(), workSharePercent: amount });
 export const costsSchema = z.object({
 	since: z.iso.datetime(),

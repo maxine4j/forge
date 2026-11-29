@@ -593,7 +593,7 @@ test("discovers runtime models and enabled worktree skills, searches only that w
 		],
 	});
 	expect(await client.options("/data/worktrees/one")).toEqual({
-		models: [{ id: "test-model", name: "Test model", isDefault: true }],
+		models: [{ id: "test-model", name: "Test model", isDefault: true, apiPricingUnavailable: true }],
 		skills: [{ name: "review", description: "Review changes" }],
 	});
 	rpc.mockResolvedValueOnce({

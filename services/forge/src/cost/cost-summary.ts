@@ -1,5 +1,6 @@
 import type { CostSummary } from "@forge/contracts";
 
+import { observedWeeklyPercentPerUsd, openaiProviderTotals, summarizeProviderCosts } from "./provider-costs.ts";
 import { turnKey, type QuotaInterval } from "./quota-attribution.ts";
 import type { UsageTurn } from "./types.ts";
 
@@ -12,16 +13,20 @@ export function summarizeCosts(turns: UsageTurn[], intervals: QuotaInterval[]): 
 		incomplete: { api: 0, weekly: 0, effective: 0, conversion: 0, tokens: 0 },
 		weeklyBuckets: [],
 		localCurrencies: [],
+		providerTotals: turns.length
+			? {
+					openai: openaiProviderTotals(turns.filter((turn) => turn.providerKind !== "ollama")),
+					ollama: summarizeProviderCosts(
+						turns.filter((turn) => turn.providerKind === "ollama"),
+						observedWeeklyPercentPerUsd(intervals),
+					),
+				}
+			: undefined,
 	};
 	if (!turns.length) return { ...summary, apiUsd: 0, weeklyUsagePercent: 0, effectiveUsd: 0 };
-	if (turns.every((turn) => turn.providerKind === "ollama")) {
-		summary.apiUsd = 0;
-		summary.weeklyUsagePercent = 0;
-		summary.effectiveUsd = 0;
-	}
 	const allocations = new Map<
 		string,
-		{ bucketId: string; percent: number; effectiveUsd?: number; apiUsd: number }[]
+		{ bucketId: string; percent: number; effectiveUsd?: number; apiUsd: number; backfilled?: boolean }[]
 	>();
 	for (const interval of intervals)
 		for (const allocation of interval.allocations) {
@@ -45,6 +50,8 @@ export function summarizeCosts(turns: UsageTurn[], intervals: QuotaInterval[]): 
 		};
 		if (!summary.localCurrencies.includes(local)) summary.localCurrencies.push(local);
 		const entries = allocations.get(turnKey(turn)) ?? [];
+		if (entries.some((entry) => entry.backfilled))
+			summary.quotaBackfilledTurns = (summary.quotaBackfilledTurns ?? 0) + 1;
 		const covered = entries.reduce((sum, entry) => sum + entry.apiUsd, 0);
 		const weeklyIncomplete =
 			!entries.length || turn.apiUsd === undefined || Math.abs(covered - turn.apiUsd) > 1e-10;

@@ -94,6 +94,30 @@ test("validates stats and targets both global pruning commands with bounded dead
 	});
 	await client.prune();
 	expect(command.run).toHaveBeenLastCalledWith(["system", "prune", "-a", "--volumes", "--force"], 120_000);
+	await client.prune(false);
+	expect(command.run).toHaveBeenLastCalledWith(["system", "prune", "-a", "--force"], 120_000);
 	await client.pruneVolumes();
 	expect(command.run).toHaveBeenLastCalledWith(["volume", "prune", "-a", "--force"], 120_000);
+});
+
+test("Docker storage exposes reclaimable usage and retains bind sources only for internal guards", async () => {
+	const command = { run: vi.fn(async () => "") };
+	command.run
+		.mockResolvedValueOnce(
+			JSON.stringify({ Type: "Images", TotalCount: "2", Active: "1", Size: "1GB", Reclaimable: "500MB (50%)" }),
+		)
+		.mockResolvedValueOnce(id)
+		.mockResolvedValueOnce(
+			JSON.stringify([
+				{ Type: "bind", Source: "/data/worktrees/example" },
+				{ Type: "volume", Source: "/var/lib/docker/volumes/example" },
+				{ Type: "tmpfs" },
+			]),
+		);
+	const client = new DockerClient(command);
+	expect(await client.diskUsage()).toEqual([
+		{ type: "Images", active: 1, total: 2, size: "1GB", reclaimable: "500MB (50%)" },
+	]);
+	expect(await client.activeBindMounts()).toEqual(["/data/worktrees/example"]);
+	expect(command.run).toHaveBeenCalledWith(["container", "ls", "--quiet", "--no-trunc"]);
 });

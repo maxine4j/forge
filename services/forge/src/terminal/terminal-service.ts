@@ -185,6 +185,12 @@ export class TerminalService implements ITerminalService {
 	async recover(): Promise<void> {
 		await this.store.loseActive(this.now().toISOString());
 	}
+	withStorageMaintenance<T>(operation: (liveWorkspaces: ReadonlySet<string>) => Promise<T>): Promise<T> {
+		return this.serialize(() => operation(this.liveWorkspaceIds()));
+	}
+	liveWorkspaceIds(): ReadonlySet<string> {
+		return new Set([...this.live.values()].map((item) => item.session.workspaceId));
+	}
 	async shutdown(): Promise<void> {
 		this.stopping = true;
 		await this.serialize(async () => {

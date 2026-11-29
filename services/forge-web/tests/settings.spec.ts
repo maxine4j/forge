@@ -17,6 +17,11 @@ async function setup(page: Page, verified = false) {
 		if (route.request().method() === "PUT") settings = route.request().postDataJSON();
 		return route.fulfill({ json: settings });
 	});
+	await page.route("**/api/settings/disk-usage", (route) =>
+		route.fulfill({
+			json: { filesystem: null, entries: [], docker: null, pipelineBusy: false, mountCheckAvailable: true },
+		}),
+	);
 	await page.route("**/api/accounts", (route) =>
 		route.fulfill({ json: { codex: login, github: { connection: "available", login: { state: "idle" } } } }),
 	);
@@ -80,6 +85,86 @@ async function setup(page: Page, verified = false) {
 	await page.goto("/config");
 	return { providers, writes, settings: () => settings, loginRequests: () => loginRequests };
 }
+
+test("Config protects active storage and confirms orphan deletion and Docker prune", async ({ page }) => {
+	await setup(page);
+	let removed = false;
+	const actions: unknown[] = [];
+	const operation = {
+		id: "123e4567-e89b-42d3-a456-426614174001",
+		target: "prune",
+		status: "running",
+		progress: "Pruning",
+		failures: [],
+		retained: [],
+		remaining: null,
+	};
+	await page.route("**/api/settings/disk-usage", (route) =>
+		route.fulfill({
+			json: {
+				filesystem: { total: 8192, available: 4096 },
+				entries: [
+					{
+						kind: "worktree",
+						id: "ready",
+						label: "Active checkout",
+						bytes: 1024,
+						status: "in-use",
+						canDelete: false,
+					},
+					...(removed
+						? []
+						: [
+								{
+									kind: "artifact",
+									id: "artifact",
+									label: "Old run",
+									bytes: 2048,
+									status: "orphaned",
+									canDelete: true,
+								},
+							]),
+				],
+				docker: [{ type: "Images", total: 2, active: 1, size: "700MB", reclaimable: "500MB" }],
+				pipelineBusy: false,
+				mountCheckAvailable: true,
+			},
+		}),
+	);
+	await page.route("**/api/settings/disk-usage/cleanup", (route) => {
+		actions.push(route.request().postDataJSON());
+		removed = true;
+		return route.fulfill({ json: { removed: 1, skipped: 0, failures: [] } });
+	});
+	await page.route("**/api/settings/disk-usage/docker-prune", (route) => {
+		actions.push(route.request().postDataJSON());
+		return route.fulfill({ status: 202, json: operation });
+	});
+	await page.route(`**/api/board/docker/operations/${operation.id}`, (route) =>
+		route.fulfill({ json: { ...operation, status: "completed" } }),
+	);
+	await page.reload();
+	const disk = page.getByRole("region", { name: "Disk usage" });
+	await expect(disk.getByText("4 KiB available of 8 KiB", { exact: false })).toBeVisible();
+	await expect(disk.getByRole("button", { name: "Delete Active checkout" })).toBeDisabled();
+	await disk.getByRole("button", { name: "Delete Old run" }).click();
+	await page.getByRole("dialog", { name: "Delete Old run?" }).getByRole("button", { name: "Cancel" }).click();
+	expect(actions).toEqual([]);
+	await disk.getByRole("button", { name: "Delete orphaned" }).click();
+	await page
+		.getByRole("dialog", { name: /Delete all orphaned/ })
+		.getByRole("button", { name: "Delete", exact: true })
+		.click();
+	await expect(disk.getByText("1 removed.")).toBeVisible();
+	await expect(disk.getByText("Old run")).toHaveCount(0);
+	await disk.getByRole("button", { name: "Prune unused Docker resources" }).click();
+	await page
+		.getByRole("dialog", { name: "Run docker system prune -a?" })
+		.getByRole("button", { name: "Prune" })
+		.click();
+	await expect(disk.getByText("Docker prune completed.")).toBeVisible();
+	expect(actions).toEqual([{ mode: "orphaned" }, { target: "prune" }]);
+});
 
 test("a replacement OpenAI provider reuses a verified account without starting another login", async ({ page }) => {
 	const f = await setup(page, true);

@@ -27,6 +27,7 @@ export interface IPipelineService {
 export class PipelineService implements IPipelineService {
 	private active: { abort: AbortController; done: Promise<void> } | undefined;
 	private submitting = false;
+	private maintainingStorage = false;
 	private closing = false;
 	private submission: Promise<void> | undefined;
 	private readonly log = createLogger(PipelineService.name);
@@ -62,7 +63,7 @@ export class PipelineService implements IPipelineService {
 		await this.authorize(actor, projectId);
 		const parsed = pipelineInputSchema.safeParse(value);
 		if (!parsed.success) throw new PipelineError("pipeline-invalid", "Select a valid branch, workflow and event.");
-		if (this.submitting || this.active) throw new PipelineError("pipeline-busy");
+		if (this.storageBusy()) throw new PipelineError("pipeline-busy");
 		if (this.closing) throw new PipelineError("pipeline-unavailable");
 		this.submitting = true;
 		let submitted!: () => void;
@@ -133,6 +134,18 @@ export class PipelineService implements IPipelineService {
 		const run = await this.store.get(id);
 		if (!run || run.projectId !== projectId) throw new PipelineError("pipeline-not-found");
 		return run;
+	}
+	storageBusy(): boolean {
+		return this.submitting || this.active !== undefined || this.maintainingStorage;
+	}
+	async withStorageMaintenance<T>(operation: () => Promise<T>): Promise<T> {
+		if (this.storageBusy()) throw new PipelineError("pipeline-busy");
+		this.maintainingStorage = true;
+		try {
+			return await operation();
+		} finally {
+			this.maintainingStorage = false;
+		}
 	}
 	private async execute(run: PipelineRun, workflow: Workflow, abort: AbortController): Promise<void> {
 		const timer = new AbortController();

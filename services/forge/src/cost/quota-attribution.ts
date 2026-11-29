@@ -1,7 +1,7 @@
 import type { WeeklyObservation } from "@forge/contracts";
 
 import type { UsageTurn } from "./types.ts";
-import { quotaGap } from "./weekly-budget.ts";
+import { quotaGap, sameQuotaCycle } from "./weekly-budget.ts";
 
 export interface QuotaSample {
 	observedAt: string;
@@ -15,6 +15,7 @@ export interface QuotaAllocation {
 	percent: number;
 	apiUsd: number;
 	effectiveUsd?: number;
+	backfilled?: boolean;
 }
 export interface QuotaInterval {
 	start: string;
@@ -31,7 +32,7 @@ export function allocateQuota(previous: QuotaSample, current: QuotaSample): Quot
 	const a = previous.weekly,
 		b = current.weekly;
 	if (!b) return undefined;
-	const sameCycle = a?.bucketId === b.bucketId && a.resetsAt === b.resetsAt;
+	const sameCycle = a !== undefined && sameQuotaCycle(a, b);
 	const consumption = Math.max(
 		0,
 		sameCycle ? b.usedPercent - a.usedPercent : a?.bucketId === b.bucketId ? b.usedPercent : 0,
@@ -51,7 +52,7 @@ export function allocateQuota(previous: QuotaSample, current: QuotaSample): Quot
 		|| !sameCycle
 		|| gap <= 0
 		|| gap > quotaGap
-		|| Date.parse(b.observedAt) >= Date.parse(b.resetsAt)
+		|| Date.parse(b.observedAt) >= Math.min(Date.parse(a.resetsAt), Date.parse(b.resetsAt))
 		|| b.usedPercent < a.usedPercent
 	)
 		return interval;

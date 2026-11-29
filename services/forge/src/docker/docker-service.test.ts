@@ -161,6 +161,17 @@ test("serializes operations, validates IDs and enforces service owner access", a
 	expect(f.service.cleanup(actor).id).not.toBe(op.id);
 });
 
+test("Config pruning leaves running containers untouched and requires a separate volume action", async () => {
+	const f = fixture();
+	const pruned = await f.finish(f.service.cleanup(actor, "prune").id);
+	expect(pruned.remaining?.containers).toEqual([targetId]);
+	expect(f.client.prune).toHaveBeenCalledExactlyOnceWith(false);
+	expect(f.calls).toEqual(["prune"]);
+	await f.finish(f.service.cleanup(actor, "prune-volumes").id);
+	expect(f.calls).toEqual(["prune", "volumes"]);
+	expect(f.client.remove).not.toHaveBeenCalled();
+});
+
 test("Docker outage and stale statistics leave the overview usable", async () => {
 	const f = fixture();
 	await expect(f.service.overview(actor)).resolves.toMatchObject({ available: true, statisticsStale: false });

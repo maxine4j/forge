@@ -24,6 +24,7 @@ import { CodexUsageClient } from "./codex/codex-usage-client.ts";
 import { PerformanceStore } from "./codex/performance-store.ts";
 import { PerformanceTelemetry } from "./codex/performance-telemetry.ts";
 import { TelemetryReceiver, telemetryArguments } from "./codex/telemetry-receiver.ts";
+import { UsageRecovery, UsageRollouts } from "./codex/usage-rollouts.ts";
 import { releaseWorktree } from "./codex/worktree-release.ts";
 import { Configuration } from "./config/configuration.ts";
 import { CostRouter } from "./cost/cost-router.ts";
@@ -34,7 +35,7 @@ import { QuotaCollector } from "./cost/quota-collector.ts";
 import { QuotaStore } from "./cost/quota-store.ts";
 import { SqliteDatabase } from "./database/sqlite-database.ts";
 import { DockerClient } from "./docker/docker-client.ts";
-import { DockerCommand } from "./docker/docker-command.ts";
+import { DOCKER_SOCKET, DockerCommand } from "./docker/docker-command.ts";
 import { DockerRouter } from "./docker/docker-router.ts";
 import { DockerService } from "./docker/docker-service.ts";
 import { EpicRouter } from "./epics/epic-router.ts";
@@ -71,6 +72,10 @@ import { RepositoryClient } from "./repositories/repository-client.ts";
 import { UpstreamSyncClient } from "./repositories/upstream-sync-client.ts";
 import { UpstreamSyncRouter } from "./repositories/upstream-sync-router.ts";
 import { UpstreamSyncService } from "./repositories/upstream-sync-service.ts";
+import { DiskCatalog } from "./settings/disk-catalog.ts";
+import { DiskFiles } from "./settings/disk-files.ts";
+import { DiskUsageRouter } from "./settings/disk-usage-router.ts";
+import { DiskUsageService } from "./settings/disk-usage-service.ts";
 import { GitSystemConfig } from "./settings/git-system-config.ts";
 import { SettingsRouter } from "./settings/settings-router.ts";
 import { SettingsService } from "./settings/settings-service.ts";
@@ -127,13 +132,16 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	const access = new AccessService(config);
 	const dockerCommand = new DockerCommand(sleep);
 	lifecycle.register(() => dockerCommand.close());
-	const docker = new DockerService(new DockerClient(dockerCommand), access, randomUUID, () => new Date());
+	const dockerClient = new DockerClient(dockerCommand);
 	const costStore = new CostStore(database);
 	await costStore.initialize(new Date().toISOString());
 	const performanceStore = new PerformanceStore(database);
 	await performanceStore.initialize();
-	const performance = new PerformanceTelemetry(database, performanceStore, (threadId) =>
-		performanceStore.ownsThread(threadId),
+	const performance = new PerformanceTelemetry(
+		database,
+		performanceStore,
+		(threadId) => performanceStore.ownsThread(threadId),
+		(sample) => costStore.saveRequestUsage(sample),
 	);
 	await performance.initialize();
 	const telemetrySecret = randomUUID();
@@ -201,6 +209,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		},
 		() => collector.sample(),
 		async (id) => (id ? (await providerStore.get(id))?.comparisonModel : undefined),
+		costStore,
 	);
 	lifecycle.register(() => usage.close());
 	const agentClient = new CodexAgentClient(connection, files.realpath, randomUUID, usage, {
@@ -244,6 +253,13 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	);
 	lifecycle.register(() => pipelines.shutdown());
 	await pipelines.recover();
+	const docker = new DockerService(
+		dockerClient,
+		access,
+		randomUUID,
+		() => new Date(),
+		(work) => pipelines.withStorageMaintenance(work),
+	);
 	let recovery = Promise.resolve();
 	lifecycle.register(async () => {
 		await Promise.all([git.close(), githubGit.close()]);
@@ -254,8 +270,14 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	if (!lifecycle.isOpen()) return;
 	const workspaceStore = new WorkspaceStore(database);
 	await workspaceStore.initialize();
-	const workspaceClient = new WorkspaceClient(config.dataDirectory, files, git, repositories, (path) =>
-		agentClient.releaseWorktree(path, () => releaseWorktree(connection, path, sleep)),
+	const workspaceClient = new WorkspaceClient(
+		config.dataDirectory,
+		files,
+		git,
+		repositories,
+		(path) => agentClient.releaseWorktree(path, () => releaseWorktree(connection, path, sleep)),
+		(path, operation) =>
+			agentClient.withWorktreeReleased(path, () => releaseWorktree(connection, path, sleep), operation),
 	);
 	const workspaces = new WorkspaceService(
 		workspaceStore,
@@ -373,6 +395,16 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	await taskAgentStore.initialize();
 	await migrateTaskAgents(database, randomUUID);
 	await migrateProviderReservations(database);
+	const codexHome = join(config.dataDirectory, "codex");
+	await new UsageRecovery(new UsageRollouts(codexHome, files), costStore).recover();
+	await costStore.backfillPrices(
+		new Map(
+			(await providerStore.list(true)).flatMap((provider) =>
+				provider.comparisonModel ? [[provider.id, provider.comparisonModel] as const] : [],
+			),
+		),
+	);
+	await quotas.repairResetJitter();
 	await agentStore.recover();
 	const taskAgents = new TaskAgentService(
 		taskAgentStore,
@@ -455,6 +487,39 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	});
 	const agentRouter = new AgentRouter(agents, sleep);
 	lifecycle.register(() => agentRouter.close());
+	const diskUsage = new DiskUsageService(
+		access,
+		new DiskFiles(await files.realpath(config.dataDirectory), files),
+		new DiskCatalog(database),
+		{
+			list: () => workspaceStore.list(),
+			get: (id) => workspaceStore.get(id),
+			exclusive: (work) => workspaces.withStorageMaintenance(work),
+			purge: (record) => workspaceClient.purgeCheckout(record),
+		},
+		pipelines,
+		terminals,
+		() => dockerClient.diskUsage(),
+		() => tracker.activeIds().length > 0,
+		async () => {
+			try {
+				await files.lstat(DOCKER_SOCKET);
+			} catch (error) {
+				if (files.isFileError(error, "ENOENT") && !options.containerGitConfig) return [];
+				throw error;
+			}
+			const sources = await dockerClient.activeBindMounts();
+			const canonicalSources = await Promise.all(
+				sources.map((source) =>
+					files.realpath(source).catch((error: unknown) => {
+						if (files.isFileError(error, "ENOENT")) return source;
+						throw error;
+					}),
+				),
+			);
+			return [...new Set([...sources, ...canonicalSources])];
+		},
+	);
 	const assets = new StaticAssets(fileURLToPath(new URL("../../forge-web/dist", import.meta.url)), files);
 	if (!(await assets.read("/"))) throw new Error("Build Forge frontend before starting the application");
 	if (!lifecycle.isOpen()) return;
@@ -462,6 +527,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		[
 			new AccountRouter(accounts),
 			new SettingsRouter(settings),
+			new DiskUsageRouter(diskUsage, docker),
 			new ModelProviderRouter(providers),
 			new TaskAgentRouter(taskAgents),
 			agentRouter,

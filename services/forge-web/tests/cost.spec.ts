@@ -35,6 +35,30 @@ const ollama = {
 	incompleteTokens: 1,
 	incompleteWeekly: 1,
 };
+const ticketProviders = {
+	openai: emptyProvider,
+	ollama: {
+		...ollama,
+		details: {
+			apiUsd: 0.17,
+			uncachedAud: 0.75,
+			uncachedUsd: 0.52,
+			pricedTurns: 1,
+			noPrice: 0,
+			noFx: 0,
+			backfilled: 1,
+			approximate: 0,
+			durationMs: 20_000,
+			timedTurns: 1,
+			completedTurns: 1,
+			failedTurns: 0,
+			interruptedTurns: 0,
+			unknownOutcome: 0,
+			partialTurns: 0,
+			benchmarkModels: ["gpt-6.1-terra"],
+		},
+	},
+};
 const cost = {
 	providerTotals: { openai, ollama },
 	providers: [
@@ -84,7 +108,10 @@ const cost = {
 			epicId: "EPIC-1",
 			status: "in-progress",
 			...tokens,
-			phases: phaseFixtures(tokens),
+			providerTotals: ticketProviders,
+			phases: phaseFixtures(tokens).map((phase) =>
+				phase.phase === "implementation" ? { ...phase, providerTotals: ticketProviders } : phase,
+			),
 		},
 		{
 			id: "TASK-1",
@@ -264,7 +291,9 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 		.locator("details");
 	await phaseDetails.locator("summary").click();
 	await expect(phaseDetails.getByRole("table", { name: "Cost by phase" })).toBeVisible();
-	await expect(phaseDetails.locator("xpath=..")).toHaveAttribute("colspan", "5");
+	await expect(phaseDetails.locator("xpath=..")).toHaveAttribute("colspan", "6");
+	await expect(ticket).toContainText("gpt-6.1-terra");
+	await expect(phaseDetails).toContainText("All input uncached · AUD $0.75 / USD $0.52");
 	await chooseDropdown(page.getByRole("combobox", { name: "Sort tickets", exact: true }), "ticket");
 	await expect(page.getByRole("region", { name: "Ticket costs" }).getByRole("row").nth(1)).toContainText("TASK-1");
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

@@ -25,6 +25,7 @@ export const agentOptionsSchema = z.strictObject({
 				id: z.string().min(1).max(256),
 				name: z.string().max(256),
 				isDefault: z.boolean(),
+				apiPricingUnavailable: z.literal(true).optional(),
 				supportedReasoningEfforts: z
 					.array(
 						z.strictObject({

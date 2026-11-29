@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
 import { useErrorState } from "../toasts/toasts.tsx";
+import { DiskUsageSettings } from "./disk-usage.tsx";
 import { ModelProviders } from "./model-providers.tsx";
 
 const currencyFlags: Partial<Record<ForgeSettings["localCurrency"], string>> = {
@@ -217,6 +218,7 @@ export const ForgeSettingsForm = ({
 					)}
 				</>
 			)}
+			<DiskUsageSettings api={api} />
 		</section>
 	);
 };

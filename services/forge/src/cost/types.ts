@@ -11,7 +11,8 @@ export interface BillingSnapshot extends CostSettings {
 	rateDate?: string;
 	fetchedAt?: string;
 	rates?: TokenCounts;
-	benchmark?: { model: string; rates?: TokenCounts };
+	ratesBackfilled?: boolean;
+	benchmark?: { model: string; rates?: TokenCounts; backfilled?: boolean };
 }
 
 export interface TicketUsageScope {
@@ -39,6 +40,10 @@ export type UsageSnapshot = UsageScope & {
 	threadId: string;
 	startedAt: string;
 	durationMs?: number;
+	outcome?: "completed" | "failed" | "interrupted";
+	completedAt?: string;
+	longContext?: TokenCounts;
+	requestPricingIncomplete?: boolean;
 	billing: BillingSnapshot;
 	apiUsd?: number;
 	pricingUnavailable?: boolean;
@@ -48,7 +53,10 @@ export type UsageSnapshot = UsageScope & {
 	output?: number;
 };
 
-export type UsageTurn = UsageSnapshot & { turnId: string };
+export type UsageTurn = UsageSnapshot & {
+	turnId: string;
+	requestUsage?: { requests: number; input: number; output: number };
+};
 
 export interface AccountLimits {
 	plan?: string;

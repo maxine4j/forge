@@ -4,6 +4,10 @@ import type { CostWindow } from "./types.ts";
 
 const day = 86_400_000;
 export const quotaGap = 15 * 60_000;
+const resetJitterMs = 5_000;
+export const sameQuotaCycle = (previous: WeeklyObservation, current: WeeklyObservation): boolean =>
+	previous.bucketId === current.bucketId
+	&& Math.abs(Date.parse(previous.resetsAt) - Date.parse(current.resetsAt)) <= resetJitterMs;
 
 /** Intervals are open on the left so a completion is counted only once. */
 export function weeklyBudget(
@@ -39,8 +43,8 @@ export function weeklyBudget(
 			if (
 				end <= start
 				|| end - start > quotaGap
-				|| previous.resetsAt !== current.resetsAt
-				|| end >= Date.parse(previous.resetsAt)
+				|| !sameQuotaCycle(previous, current)
+				|| end >= Math.min(Date.parse(previous.resetsAt), Date.parse(current.resetsAt))
 				|| current.usedPercent < previous.usedPercent
 			)
 				continue;
