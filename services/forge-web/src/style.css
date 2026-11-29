@@ -3746,7 +3746,7 @@ summary {
 	border-radius: 6px;
 }
 .commit-history {
-	padding: 16px 0;
+	padding: 16px;
 }
 .commit-history-list {
 	border: 1px solid #30363d;
