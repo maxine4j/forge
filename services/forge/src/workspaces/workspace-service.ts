@@ -37,6 +37,7 @@ export interface IWorkspaceService {
 		input: CreateWorkspace,
 		allocated?: (workspaceId: string) => Promise<void>,
 	): Promise<Workspace>;
+	/** Reports unverifiable checkouts as failed without changing their stored state. */
 	list(actor: Actor, projectId: string): Promise<Workspace[]>;
 	get(actor: Actor, id: string): Promise<Workspace>;
 	rename(actor: Actor, id: string, input: CreateWorkspace): Promise<Workspace>;
@@ -118,7 +119,16 @@ export class WorkspaceService implements IWorkspaceService, IMergedWorkspaceClea
 		this.access.assertOwner(actor);
 		await this.projects.get(actor, projectId);
 		return this.serialize(async () =>
-			Promise.all((await this.store.list(projectId)).map((record) => this.publicWorkspace(record))),
+			Promise.all(
+				(await this.store.list(projectId)).map(async (record) => {
+					try {
+						return await this.publicWorkspace(record);
+					} catch (cause) {
+						if (!(cause instanceof WorkspaceError) || cause.code !== "workspace-unavailable") throw cause;
+						return { ...record, status: "failed" as const };
+					}
+				}),
+			),
 		);
 	}
 	async get(actor: Actor, id: string): Promise<Workspace> {

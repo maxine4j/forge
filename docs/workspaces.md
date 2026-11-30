@@ -67,6 +67,7 @@ the Terminals tab automatically inspects the latest session, attaches a live
 session, or creates one when absent or ended/lost. While mounted, the browser
 automatically replaces ended/lost shells and reconnects disconnected sockets.
 Reset terminal closes the current live shell and waits for cleanup before creating and attaching a replacement.
+If file verification prevents the shell from opening, use [New terminal](#slice-2-integrated-manual-workspace-and-pr-review) to start in a fresh checkout.
 
 On touch devices, focusing the terminal and reducing the keyboard-closed viewport
 height by at least 120 CSS pixels and 20% opens a single horizontally scrollable
@@ -201,7 +202,9 @@ HTTP maps them to 400/404/503/409/415 respectively, without diagnostic strings.
 Services recheck owner authorization for all operations. Internal
 `IWorkspaceService.resolve(actor,id)` returns the verified path for future terminal
 integration; entry points must never serialize it. Future PR services can inspect
-workspace identity/head through the same service interface. Startup initializes
+workspace identity/head through the same service interface. Project workspace lists
+report an unverifiable checkout as failed without changing its stored status or
+omitting other checkouts. Startup initializes
 the workspace store and completes recovery before listening.
 
 ## Ticket recovery workspaces
@@ -305,11 +308,13 @@ not used for modal forms.
 Workspaces are internal execution resources, not a user-facing concept. Do not
 show workspace creation, selection, archival, names or raw
 execution identifiers. The terminal adapters use the internal
-workspace APIs: reuse the project's retained non-archived checkout (prefer the
-internally named Project files checkout), or prepare one automatically when none
-exists, only after opening Terminals. A failed checkout requires explicit
-Retry opening files. Preparation
-never starts an agent or shell. Preserve existing files and metadata.
+workspace APIs: reuse the newest retained, non-archived Repository files checkout
+when present, or fall back to another retained checkout. If none exists, opening
+Terminals prepares one automatically. When preparation or shell connection fails
+because the checkout is unavailable, Retry opening files attempts to reuse it.
+New terminal explicitly prepares a fresh checkout from main and opens a shell
+there. Reloads prefer that checkout. The previous checkout, branch, and local
+changes are preserved. Checkout preparation itself never starts an agent or shell.
 
 Code contains a GitHub-style bordered directory listing followed by a safe README
 preview. Directory listings and the editor's file tree show every returned entry

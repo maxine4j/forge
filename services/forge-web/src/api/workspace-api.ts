@@ -8,6 +8,15 @@ export interface IWorkspaceApi {
 	): Promise<T>;
 }
 
+export class WorkspaceApiError extends Error {
+	constructor(
+		message: string,
+		readonly code: string | undefined,
+	) {
+		super(message);
+	}
+}
+
 export class WorkspaceApi implements IWorkspaceApi {
 	constructor(private readonly request: typeof fetch) {}
 	async read<T>(
@@ -114,11 +123,9 @@ export class WorkspaceApi implements IWorkspaceApi {
 				&& typeof value.message === "string"
 			)
 				throw new Error(value.message);
-			throw new Error(
-				typeof error === "string" && Object.hasOwn(messages, error)
-					? messages[error]
-					: "Request failed. Refresh and try again.",
-			);
+			const code = typeof error === "string" ? error : undefined;
+			const message = code !== undefined && Object.hasOwn(messages, code) ? messages[code] : undefined;
+			throw new WorkspaceApiError(message ?? "Request failed. Refresh and try again.", code);
 		}
 		try {
 			return schema.parse(value);
