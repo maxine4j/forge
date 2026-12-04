@@ -50,6 +50,79 @@ test("project navigation falls back to the list when there are no projects", asy
 	await expect(nav.getByRole("button", { name: "Switch project" })).toHaveCount(0);
 });
 
+for (const failedDuring of ["file preparation", "shell connection"]) {
+	test(`a new terminal recovers from workspace failure during ${failedDuring}`, async ({ page }) => {
+		const api = new MockApi();
+		const projectId = "123e4567-e89b-42d3-a456-426614174000";
+		const id = "123e4567-e89b-42d3-a456-426614174001";
+		const replacementId = "123e4567-e89b-42d3-a456-426614174002";
+		const createdAt = "2026-11-02T00:00:00.000Z";
+		const original = {
+			id,
+			projectId,
+			name: "Repository files",
+			branch: `forge/workspace/${id}`,
+			createdAt,
+			status: failedDuring === "file preparation" ? "failed" : "ready",
+		};
+		const replacement = {
+			...original,
+			id: replacementId,
+			branch: `forge/workspace/${replacementId}`,
+			createdAt: "2026-11-03T00:00:00.000Z",
+			status: "ready",
+		};
+		const session = {
+			id: "123e4567-e89b-42d3-a456-426614174003",
+			workspaceId: replacement.id,
+			status: "running",
+			cols: 80,
+			rows: 24,
+			createdAt,
+		};
+		let preparations = 0;
+		let shells = 0;
+		await page.route(
+			(url) => url.pathname.startsWith("/api/"),
+			(route) => {
+				const url = new URL(route.request().url());
+				const method = route.request().method();
+				if (url.pathname === `/api/projects/${projectId}/workspaces`) {
+					if (method === "POST") {
+						preparations++;
+						return route.fulfill({ status: 201, json: replacement });
+					}
+					return route.fulfill({ json: preparations ? [original, replacement] : [original] });
+				}
+				if (url.pathname === `/api/workspaces/${id}/terminal`)
+					return route.fulfill({ status: 503, json: { error: "workspace-unavailable" } });
+				if (url.pathname === `/api/workspaces/${replacement.id}/terminal`) {
+					if (method === "POST") {
+						shells++;
+						return route.fulfill({ status: 201, json: session });
+					}
+					return route.fulfill({ json: shells ? { session } : {} });
+				}
+				const json = api.read(url);
+				return route.fulfill({ status: json === undefined ? 404 : 200, json: json ?? { error: "not-found" } });
+			},
+		);
+		await page.routeWebSocket("**/api/terminals/*/socket?after=*", (socket) => {
+			socket.send(JSON.stringify({ type: "status", session }));
+		});
+		await page.goto("/projects/forge/terminals");
+		const recover = page.getByRole("button", { name: "New terminal", exact: true });
+		await expect(recover).toBeVisible();
+		expect(preparations).toBe(0);
+		await recover.click();
+		await expect(page.getByRole("region", { name: "Terminal", exact: true })).toContainText("Connected");
+		await page.reload();
+		await expect(page.getByRole("region", { name: "Terminal", exact: true })).toContainText("Connected");
+		expect(preparations).toBe(1);
+		expect(shells).toBe(1);
+	});
+}
+
 test("dark project tabs hide infrastructure and keep model account setup in Settings", async ({ page }) => {
 	const projectId = "123e4567-e89b-42d3-a456-426614174000";
 	const id = "123e4567-e89b-42d3-a456-426614174001";

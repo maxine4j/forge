@@ -130,7 +130,7 @@ test("terminal automatically creates, fits, reconnects, replaces lost shells and
 	await expect(page.getByText("Output gap through 10. Some terminal output is unavailable.")).toHaveCount(0);
 	const beforeLeaving = disconnected;
 	const retainedAttachments = attaches;
-	for (const destination of [/^Notifications/, /^Agents$/, /^Config$/]) {
+	for (const destination of [/^Notifications/, /^Settings$/]) {
 		await page.getByRole("link", { name: destination }).click();
 		await page.goBack();
 		await expect(page.getByText("Connected", { exact: true })).toBeVisible();

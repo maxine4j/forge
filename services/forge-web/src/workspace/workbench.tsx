@@ -9,6 +9,7 @@ import { Pipelines } from "../pipelines/pipelines.tsx";
 import { SectionTabs, SectionTab } from "../section-tabs.tsx";
 import { Tasks } from "../tasks/tasks.tsx";
 import { ToastVisibility, useErrorState } from "../toasts/toasts.tsx";
+import { ToolbarButton } from "../toolbar-button.tsx";
 import { RepositoryBrowser } from "./repository-browser.tsx";
 import { WorkspaceTerminal } from "./terminal.tsx";
 
@@ -17,14 +18,21 @@ const ProjectTerminal = ({ projectId, api }: { projectId: string; api: IWorkspac
 	const [error, setError] = useErrorState();
 	const [busy, setBusy] = useState(false);
 	const preparing = useRef<Promise<Workspace> | undefined>(undefined);
+	const createWorkspace = useCallback(
+		() => api.read(`projects/${projectId}/workspaces`, workspaceSchema, "POST", { name: "Repository files" }),
+		[api, projectId],
+	);
 	const prepare = useCallback(async () => {
 		const values = await api.read(`projects/${projectId}/workspaces`, workspacesSchema);
 		return (
-			values.find((value) => value.name === "Repository files" && value.status !== "archived")
+			values.findLast((value) => value.name === "Repository files" && value.status !== "archived")
 			?? values.find((value) => value.status !== "archived")
-			?? api.read(`projects/${projectId}/workspaces`, workspaceSchema, "POST", { name: "Repository files" })
+			?? createWorkspace()
 		);
-	}, [api, projectId]);
+	}, [api, projectId, createWorkspace]);
+	const markWorkspaceUnavailable = useCallback(() => {
+		setWorkspace((current) => current && { ...current, status: "failed" });
+	}, []);
 	useEffect(() => {
 		let cancelled = false;
 		preparing.current ??= prepare();
@@ -39,27 +47,48 @@ const ProjectTerminal = ({ projectId, api }: { projectId: string; api: IWorkspac
 			cancelled = true;
 		};
 	}, [prepare, setError]);
-	if (workspace?.status === "ready") return <WorkspaceTerminal id={workspace.id} api={api} />;
+	if (workspace?.status === "ready")
+		return (
+			<WorkspaceTerminal
+				key={workspace.id}
+				id={workspace.id}
+				api={api}
+				onWorkspaceUnavailable={markWorkspaceUnavailable}
+			/>
+		);
+	const runPreparation = (operation: () => Promise<Workspace>) => {
+		setBusy(true);
+		void operation()
+			.then((value) => {
+				setWorkspace(value);
+				setError("");
+			})
+			.catch(() => setError("Terminal files unavailable."))
+			.finally(() => setBusy(false));
+	};
 	return (
 		<section>
 			{workspace?.status === "failed" || error ? (
-				<button
-					disabled={busy}
-					onClick={() => {
-						setBusy(true);
-						setError("");
-						void (
-							workspace?.status === "failed"
-								? api.read(`workspaces/${workspace.id}/retry`, workspaceSchema, "POST", {})
-								: prepare()
-						)
-							.then(setWorkspace)
-							.catch(() => setError("Terminal files unavailable."))
-							.finally(() => setBusy(false));
-					}}
-				>
-					Retry opening files
-				</button>
+				<>
+					<p role='status'>
+						{busy ? "Preparing terminal files…" : "Terminal files unavailable. Start fresh or retry."}
+					</p>
+					<ToolbarButton
+						disabled={busy}
+						onClick={() =>
+							runPreparation(
+								workspace?.status === "failed"
+									? () => api.read(`workspaces/${workspace.id}/retry`, workspaceSchema, "POST", {})
+									: prepare,
+							)
+						}
+					>
+						Retry opening files
+					</ToolbarButton>
+					<ToolbarButton disabled={busy} onClick={() => runPreparation(createWorkspace)}>
+						New terminal
+					</ToolbarButton>
+				</>
 			) : (
 				<p role='status'>Preparing terminal files…</p>
 			)}

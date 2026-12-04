@@ -4,7 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router";
 
-import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import { WorkspaceApiError, type IWorkspaceApi } from "../api/workspace-api.ts";
 import { useErrorState } from "../toasts/toasts.tsx";
 import { ToolbarButton } from "../toolbar-button.tsx";
 import { TerminalKeyboardToolbar } from "./terminal-keyboard-toolbar.tsx";
@@ -14,7 +14,15 @@ import { useTerminalKeyboard } from "./use-terminal-keyboard.ts";
 
 import "@xterm/xterm/css/xterm.css";
 
-export const WorkspaceTerminal = ({ id, api }: { id: string; api: IWorkspaceApi }) => {
+export const WorkspaceTerminal = ({
+	id,
+	api,
+	onWorkspaceUnavailable,
+}: {
+	id: string;
+	api: IWorkspaceApi;
+	onWorkspaceUnavailable: () => void;
+}) => {
 	const [connection, setConnection] = useState("Connecting…");
 	const [, setError] = useErrorState();
 	const [gap, setGap] = useState<number>();
@@ -134,6 +142,10 @@ export const WorkspaceTerminal = ({ id, api }: { id: string; api: IWorkspaceApi 
 				};
 			} catch (failure) {
 				if (disposed) return;
+				if (failure instanceof WorkspaceApiError && failure.code === "workspace-unavailable") {
+					onWorkspaceUnavailable();
+					return;
+				}
 				setError(failure instanceof Error ? failure.message : "Terminal unavailable");
 				schedule();
 			}
@@ -198,7 +210,7 @@ export const WorkspaceTerminal = ({ id, api }: { id: string; api: IWorkspaceApi 
 			view.dispose();
 			terminal.current = undefined;
 		};
-	}, [id, api, setError]);
+	}, [id, api, setError, onWorkspaceUnavailable]);
 	return (
 		<section aria-label='Terminal' ref={root}>
 			<div className='terminal-status'>

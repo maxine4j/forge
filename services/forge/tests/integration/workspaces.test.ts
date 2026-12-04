@@ -287,6 +287,27 @@ test("owned worktrees remain resolvable during a conflicted rebase, but unrelate
 	await expect(service.resolve(owner, branch.id)).rejects.toThrow("workspace-unavailable");
 });
 
+test("a switched worktree does not hide its replacement from the project workspace list", async () => {
+	const { service, project, git, store } = await setup();
+	const original = await service.create(owner, project.id, { name: "Repository files" });
+	const { path } = await service.resolve(owner, original.id);
+	await git.run(["-C", path, "checkout", "main"]);
+	await files.writeFile(join(path, "draft.txt"), "keep this draft");
+	await git.run(["-C", path, "add", "draft.txt"]);
+	await expect(service.resolve(owner, original.id)).rejects.toThrow("workspace-unavailable");
+	await expect(service.list(owner, project.id)).resolves.toMatchObject([{ id: original.id, status: "failed" }]);
+
+	const replacement = await service.create(owner, project.id, { name: "Repository files" });
+	await expect(service.list(owner, project.id)).resolves.toMatchObject([
+		{ id: original.id, status: "failed" },
+		{ id: replacement.id, status: "ready", head: replacement.head },
+	]);
+	expect((await store.get(original.id))?.status).toBe("ready");
+	expect((await git.run(["-C", path, "symbolic-ref", "HEAD"])).trim()).toBe("refs/heads/main");
+	expect((await git.run(["-C", path, "show", ":draft.txt"])).trim()).toBe("keep this draft");
+	expect((await git.run(["-C", path, "rev-parse", original.branch])).trim()).toBe(original.head);
+});
+
 test("repository HTTP serves branch-specific trees, files and history behind owner authorization", async () => {
 	const { service, project, projects, access, root, git } = await setup();
 	const workspace = await service.create(owner, project.id, { name: "Browser" });
