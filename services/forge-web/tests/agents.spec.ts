@@ -7,6 +7,7 @@ import { defaultBoardSettings } from "@forge/contracts/tickets";
 import { expect, test, type Page } from "@playwright/test";
 
 import { MockApi } from "../dev/mock-api.ts";
+import { chooseDropdown, expectDropdownValue } from "./dropdown-helpers.ts";
 
 const openai = "123e4567-e89b-42d3-a456-426614174000";
 const ollama = "123e4567-e89b-42d3-a456-426614174001";
@@ -25,6 +26,68 @@ const mockProjectReads = (page: Page, mock: MockApi) =>
 			return value === undefined ? route.fulfill({ status: 404, json: {} }) : route.fulfill({ json: value });
 		},
 	);
+
+test("input request submit stays right aligned after choices on desktop and mobile", async ({ page }) => {
+	await mockProjectReads(page, new MockApi());
+	for (const width of [1280, 320]) {
+		await page.setViewportSize({ width, height: 900 });
+		await page.goto("/projects/forge/chats?chat=123e4567-e89b-42d3-a456-426614174005");
+		const form = page.locator(".agent-request");
+		const choices = form.getByRole("button", { name: /navigation/ });
+		const submit = form.getByRole("button", { name: "Submit answers" });
+		await expect(submit).toBeDisabled();
+		const actionBox = (await submit.locator("..").boundingBox())!;
+		const submitBox = (await submit.boundingBox())!;
+		const lastChoice = (await choices.last().boundingBox())!;
+		expect(submitBox.x + submitBox.width).toBeCloseTo(actionBox.x + actionBox.width, 0);
+		expect(submitBox.y).toBeGreaterThanOrEqual(lastChoice.y);
+		if (width === 1280) expect(submitBox.y).toBeCloseTo(lastChoice.y, 0);
+		await choices.first().click();
+		await expect(submit).toBeEnabled();
+	}
+});
+
+test("archive is available from the list and the mobile conversation heading", async ({ page }) => {
+	const mock = new MockApi();
+	await mockProjectReads(page, mock);
+	const chatId = "123e4567-e89b-42d3-a456-426614174005";
+	let archived = false;
+	await page.route(
+		(url) => url.pathname === `/api/projects/${openai}/chats`,
+		(route) =>
+			route.fulfill({
+				json:
+					(new URL(route.request().url()).searchParams.get("archived") === "true") === archived
+						? mock.read(new URL(`/api/projects/${openai}/chats`, "http://forge.test"))
+						: [],
+			}),
+	);
+	await page.route(`**/api/projects/${openai}/chats/${chatId}/archive`, (route) => {
+		archived = true;
+		return route.fulfill({ json: { archived: true } });
+	});
+	await page.goto(`/projects/forge/chats?chat=${chatId}`);
+	const row = page.getByRole("navigation", { name: "Chat sessions" }).locator(".project-chat-row");
+	const indicator = row.getByRole("img", { name: "Needs attention" });
+	const beforeHover = (await indicator.boundingBox())!;
+	await row.hover();
+	const afterHover = (await indicator.boundingBox())!;
+	expect(afterHover.x).toBeLessThan(beforeHover.x);
+	await row.getByRole("button", { name: "Chat actions" }).click();
+	await page.getByRole("button", { name: "Archive chat" }).click();
+	await expect(page).toHaveURL("/projects/forge/chats");
+	await expect(row).toHaveCount(0);
+	await page.getByRole("button", { name: "Show archived chats" }).click();
+	await page.getByRole("button", { name: /Review repository navigation/ }).click();
+	await expect(page.getByRole("heading", { name: "Review repository navigation" })).toBeVisible();
+	archived = false;
+	await page.setViewportSize({ width: 390, height: 740 });
+	await page.goto(`/projects/forge/chats?chat=${chatId}`);
+	await page.getByRole("region", { name: "Chat conversation" }).getByRole("button", { name: "Chat actions" }).click();
+	await page.getByRole("button", { name: "Archive chat" }).click();
+	await expect(page).toHaveURL("/projects/forge/chats");
+	await expect(page.getByRole("button", { name: /Review repository navigation/ })).toHaveCount(0);
+});
 
 test("project chats share the composer, preserve drafts and follow background status", async ({ page }) => {
 	const mock = new MockApi();
@@ -118,15 +181,19 @@ test("project chats share the composer, preserve drafts and follow background st
 	const model = page.getByRole("combobox", { name: "Model", exact: true });
 	const thinking = page.getByRole("combobox", { name: "Thinking level" });
 	const approval = page.getByRole("combobox", { name: "Approval mode" });
-	await providerControl.selectOption({ label: "MacBook Pro M4" });
-	await expect(model.getByRole("option", { name: "local:latest" })).toHaveCount(1);
-	await expect(approval.getByRole("option", { name: "Approve for me" })).toHaveCount(0);
+	await page.getByRole("button", { name: "Model settings" }).click();
+	await chooseDropdown(providerControl, { label: "MacBook Pro M4" });
+	await model.click();
+	await expect(page.getByRole("option", { name: "local:latest" })).toBeVisible();
+	await model.press("Escape");
 	await expect(thinking).toBeDisabled();
-	await providerControl.selectOption({ label: "OpenAI" });
-	await expect(model.getByRole("option", { name: "Codex" })).toHaveCount(1);
-	await model.selectOption("preview-model");
-	await thinking.selectOption("high");
-	await approval.selectOption("approve-for-me");
+	await chooseDropdown(providerControl, { label: "OpenAI" });
+	await chooseDropdown(model, "preview-model");
+	await chooseDropdown(thinking, "high");
+	await page.getByRole("button", { name: "Model settings" }).click();
+	await approval.click();
+	await expect(page.getByRole("option", { name: "Approve for me" })).toBeVisible();
+	await page.getByRole("option", { name: "Approve for me" }).click();
 	backgroundWaiting = true;
 	await expect(backgroundRow.getByRole("img", { name: "Needs attention" })).toBeVisible();
 	await expect(backgroundRow.getByRole("img", { name: "Working" })).toHaveCount(0);
@@ -138,16 +205,19 @@ test("project chats share the composer, preserve drafts and follow background st
 	await page.getByRole("button", { name: "Close ticket" }).click();
 	await expect(page).toHaveURL(`${base}?draft=1`);
 	await expect(message).toHaveValue("Build the first feature");
-	await expect(providerControl).toHaveValue(activeProviderId);
-	await expect(model).toHaveValue("preview-model");
-	await expect(thinking).toHaveValue("high");
-	await expect(approval).toHaveValue("approve-for-me");
+	await page.getByRole("button", { name: "Model settings" }).click();
+	await expectDropdownValue(providerControl, activeProviderId);
+	await expectDropdownValue(model, "preview-model");
+	await expectDropdownValue(thinking, "high");
+	await page.getByRole("button", { name: "Model settings" }).click();
+	await expectDropdownValue(approval, "approve-for-me");
 	blocked = false;
 	await send.click();
 	await expect(page).toHaveURL(`${base}?chat=${savedId}`);
 	await expect(page.getByText("Build the first feature", { exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Model settings" }).click();
 	await expect(providerControl).toBeDisabled();
-	await expect(providerControl).toHaveValue(activeProviderId);
+	await page.getByRole("button", { name: "Model settings" }).click();
 	await message.fill("Follow up here");
 	await send.click();
 	await page.getByRole("link", { name: "TASK-12", exact: true }).click();
@@ -161,7 +231,8 @@ test("project chats share the composer, preserve drafts and follow background st
 	await expect(message).toHaveValue("Follow up here");
 	await page.reload();
 	await expect(page.getByText("Build the first feature", { exact: true })).toBeVisible();
-	await expect(thinking).toHaveValue("high");
+	await page.getByRole("button", { name: "Model settings" }).click();
+	await expectDropdownValue(thinking, "high");
 	await page.goto(`/projects/homelab-dashboard/chats?chat=${savedId}`);
 	await expect(page.getByText("Chat unavailable in this project.")).toBeVisible();
 });
@@ -175,17 +246,18 @@ test("mobile project chats navigate back to the list and retain the draft", asyn
 	await expect(newChat).toBeHidden();
 	const message = page.getByPlaceholder("What should we build in Forge?");
 	await message.fill("Mobile draft");
-	await page.getByRole("button", { name: "Back to chats" }).click();
+	await expect(page.getByRole("button", { name: "Back to chats" })).toHaveCount(0);
+	await page.goBack();
 	await expect(page).toHaveURL("/projects/forge/chats");
 	await page.getByRole("button", { name: /Review repository navigation/ }).click();
 	await expect(page.getByText("Which scope should I use?")).toBeVisible();
 	await page.reload();
-	await page.getByRole("button", { name: "Back to chats" }).click();
+	await page.goBack();
 	await expect(page).toHaveURL("/projects/forge/chats");
 	await newChat.click();
 	await expect(message).toHaveValue("");
 	await message.fill("Retain this draft");
-	await page.getByRole("button", { name: "Back to chats" }).click();
+	await page.goBack();
 	await newChat.click();
 	await expect(message).toHaveValue("Retain this draft");
 });

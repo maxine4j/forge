@@ -28,5 +28,4 @@ export interface ModalEntry {
 }
 export interface NavigationState {
 	modal?: ModalEntry;
-	chatList?: { url: string; depth: number };
 }

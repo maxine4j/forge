@@ -47,6 +47,7 @@ export const Conversation = ({
 	snapshots,
 	scrollStates,
 	navigation,
+	headingAction,
 	notices,
 	projectChat,
 }: {
@@ -72,6 +73,7 @@ export const Conversation = ({
 	snapshots?: Map<string, AgentView>;
 	scrollStates?: Map<string, ConversationScroll>;
 	navigation?: ReactNode;
+	headingAction?: ReactNode;
 	notices?: ReactNode;
 	projectChat?: {
 		name: string;
@@ -338,6 +340,7 @@ export const Conversation = ({
 						</span>
 					</div>
 					<div className='agent-actions'>
+						{headingAction}
 						{active && !readOnly && !projectChat && (
 							<button disabled={busy || !view?.thread.turnId} onClick={() => act("interrupt", {})}>
 								Interrupt

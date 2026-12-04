@@ -39,9 +39,8 @@ shared link. Selection is scoped to the project's chat list. A new conversation
 starts as a browser draft and gets its own project worktree through the
 [standalone agent API](agents.md#interactive-agents) on the first accepted send.
 
-Mobile **Back to chats** returns to its known list ancestor, skipping intervening
-chat selections. Direct chat links fall back to the list route with replacement.
-Draft text and settings remain while browsing. A blocking ticket opens in the
+Browser Back and Forward retrace chat selections, including on mobile. Draft text
+and settings remain while browsing. A blocking ticket opens in the
 ticket modal over Chats, so closing it restores the selected conversation or
 draft. [Notification links](tickets.md#pending-notifications) open the selected
 chat, where pending requests remain actionable even after feed archival.

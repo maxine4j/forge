@@ -132,6 +132,8 @@ DTOs and excludes archived tickets and abandoned/superseded attempts. See
 
 ### Persistent resources
 
+Project chat archive membership and the latest recorded owner message or reply are stored separately from mutable agent records, so runtime updates cannot undo archival. Existing chats without interaction timestamps use creation time for ordering. Archiving preserves the worktree, execution and Codex history; see [project chats](agents.md#interactive-agents).
+
 ```text
 /data/
   forge.sqlite

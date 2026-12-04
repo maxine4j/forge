@@ -39,7 +39,9 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 	let changed = () => {};
 	const detach = vi.fn();
 	const create = vi.fn<IAgentService["create"]>(async () => view);
+	const archive = vi.fn<IAgentService["archive"]>(async () => {});
 	const service: IAgentService = {
+		archive,
 		options: vi.fn(async () => ({ models: [], skills: [] })),
 		files: vi.fn(async () => ["src/main.ts"]),
 		create,
@@ -87,6 +89,8 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 			...(body === undefined ? {} : { body: JSON.stringify(body) }),
 		});
 	try {
+		expect((await request(`projects/${id}/chats/${id}/archive`, "POST")).status).toBe(200);
+		expect(archive).toHaveBeenCalledWith(expect.objectContaining({ username: "owner" }), id, id);
 		expect(await (await request(`agents/${id}`)).json()).toEqual(view);
 		view.performance.requestDurationMs = 0;
 		expect((await request(`agents/${id}`)).status).toBe(500);

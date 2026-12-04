@@ -12,6 +12,7 @@ import { Conversation, type ConversationScroll } from "../agents/agent-chat.tsx"
 import { AgentComposer, type ChatExecutionSelection } from "../agents/agent-composer.tsx";
 import { ResourcePoller } from "../api/resource-poller.ts";
 import { ProjectChatCapacityError, ProjectChatRecoveryError, type IWorkspaceApi } from "../api/workspace-api.ts";
+import { DropdownSurface } from "../dropdown.tsx";
 import { NavigationRouter, navigationState, useModalNavigation } from "../navigation/controller.tsx";
 import { ToastVisibility } from "../toasts/toasts.tsx";
 
@@ -34,12 +35,15 @@ export const ProjectChats = ({
 	const chatId = search.get("chat");
 	const isDraft = !chatId && search.has("draft");
 	const [chats, setChats] = useState<ProjectChatSummary[]>();
+	const [archivedChats, setArchivedChats] = useState<ProjectChatSummary[]>([]);
+	const [showArchived, setShowArchived] = useState(false);
 	const [listError, setListError] = useState("");
 	const [draft, setDraft] = useState("");
 	const [selection, setSelection] = useState<ChatExecutionSelection>({ settings: {} });
 	const [error, setError] = useState<string>();
 	const [capacity, setCapacity] = useState<ProjectChatCapacityError>();
 	const [sending, setSending] = useState(false);
+	const [archiving, setArchiving] = useState<string>();
 	const creating = useRef(false);
 	const [draftsByChat] = useState(() => new Map<string, Map<string, string>>());
 	const [selections] = useState(() => new Map<string, ChatExecutionSelection>());
@@ -47,15 +51,20 @@ export const ProjectChats = ({
 	const [recoveryNotices] = useState(() => new Map<string, string>());
 	const created = useRef(new Map<string, ProjectChatSummary>());
 	const [scrollStates] = useState(() => new Map<string, ConversationScroll>());
-	const list = useRef<ResourcePoller<ProjectChatSummary[]>>(undefined);
+	const list = useRef<ResourcePoller<[ProjectChatSummary[], ProjectChatSummary[]]>>(undefined);
 	const refreshList = useCallback(() => list.current?.refresh(), []);
 	const resource = `projects/${project.id}/chats`;
 	useEffect(() => {
 		if (!visible) return;
 		const poller = new ResourcePoller(
-			(signal) => api.read(resource, projectChatSummariesSchema, "GET", undefined, signal),
-			(values) => {
+			(signal) =>
+				Promise.all([
+					api.read(resource, projectChatSummariesSchema, "GET", undefined, signal),
+					api.read(`${resource}?archived=true`, projectChatSummariesSchema, "GET", undefined, signal),
+				]),
+			([values, archived]) => {
 				const scoped = values.filter(({ projectId }) => projectId === project.id);
+				setArchivedChats(archived.filter(({ projectId }) => projectId === project.id));
 				for (const { id } of scoped) created.current.delete(id);
 				setChats([...created.current.values(), ...scoped]);
 				setListError("");
@@ -70,7 +79,7 @@ export const ProjectChats = ({
 			list.current = undefined;
 		};
 	}, [api, project.id, resource, visible]);
-	const selected = chats?.find(({ id }) => id === chatId);
+	const selected = [...(chats ?? []), ...archivedChats].find(({ id }) => id === chatId);
 	const draftsForChat = (id: string) => {
 		const existing = draftsByChat.get(id);
 		if (existing) return existing;
@@ -82,20 +91,61 @@ export const ProjectChats = ({
 	const choose = (id?: string) => {
 		const url = id ? `${path}?chat=${encodeURIComponent(id)}` : `${path}?draft=1`;
 		if (url === location.pathname + location.search) return;
-		const ancestor = navigationState(location).chatList;
-		const chatList =
-			ancestor?.url === path
-				? { ...ancestor, depth: ancestor.depth + 1 }
-				: !chatId && !isDraft && !location.search
-					? { url: path, depth: 1 }
-					: undefined;
-		void navigate(url, { state: { chatList } });
+		void navigate(url);
 	};
-	const back = () => {
-		const ancestor = navigationState(location).chatList;
-		if (ancestor?.url === path) void navigate(-ancestor.depth);
-		else void navigate(path, { replace: true });
+	const archive = async (id: string) => {
+		setArchiving(id);
+		setListError("");
+		try {
+			await api.read(
+				`${resource}/${id}/archive`,
+				{
+					parse(value: unknown) {
+						if (!value || typeof value !== "object" || !("archived" in value) || value.archived !== true)
+							throw new Error("Invalid archive response.");
+						return value;
+					},
+				},
+				"POST",
+			);
+			created.current.delete(id);
+			setChats((current) => current?.filter((chat) => chat.id !== id));
+			if (chatId === id) void navigate(path, { replace: true });
+			refreshList();
+		} catch (failure) {
+			setListError(failure instanceof Error ? failure.message : "Could not archive chat.");
+		} finally {
+			setArchiving(undefined);
+		}
 	};
+	const actions = (id: string) => (
+		<DropdownSurface
+			label='Chat actions'
+			className='chat-actions-trigger'
+			showChevron={false}
+			disabled={archiving === id}
+			trigger={
+				<svg width='18' height='18' viewBox='0 0 18 18' fill='currentColor' aria-hidden='true'>
+					<circle cx='4' cy='9' r='1.3' />
+					<circle cx='9' cy='9' r='1.3' />
+					<circle cx='14' cy='9' r='1.3' />
+				</svg>
+			}
+		>
+			{(close) => (
+				<button
+					className='chat-archive-action'
+					type='button'
+					onClick={() => {
+						close();
+						void archive(id);
+					}}
+				>
+					Archive chat
+				</button>
+			)}
+		</DropdownSurface>
+	);
 	const capacityNotice = (failure: ProjectChatCapacityError) => {
 		const ticket = failure.conflict.blockingTicket;
 		const query = new URLSearchParams(location.search);
@@ -187,40 +237,72 @@ export const ProjectChats = ({
 		}
 	};
 	const detail = Boolean(chatId || isDraft);
-	const mobileBack = (
-		<button className='chat-list-back' type='button' onClick={back}>
-			Back to chats
-		</button>
-	);
 	return (
 		<ToastVisibility value={visible}>
 			<div className='project-chats' data-chat-detail={detail}>
 				<aside className='project-chat-list' aria-label='Project chats'>
 					<button type='button' aria-current={isDraft ? "page" : undefined} onClick={() => choose()}>
+						<svg
+							width='16'
+							height='16'
+							viewBox='0 0 24 24'
+							fill='none'
+							stroke='currentColor'
+							strokeWidth='2'
+							aria-hidden='true'
+						>
+							<path d='M12 5v14M5 12h14' />
+						</svg>
 						New chat
 					</button>
 					{listError && <p role='status'>{listError}</p>}
 					<nav aria-label='Chat sessions'>
 						{chats?.map((chat) => (
-							<button
-								key={chat.id}
-								type='button'
-								aria-current={chat.id === chatId ? "page" : undefined}
-								className={chat.attention ? "chat-attention" : undefined}
-								onClick={() => choose(chat.id)}
-							>
-								<span>{chat.title}</span>
-								{chat.attention ? (
-									<span role='img' aria-label='Needs attention' className='chat-attention-dot' />
-								) : (
-									chat.working && <span role='img' aria-label='Working' className='chat-spinner' />
-								)}
-							</button>
+							<div className='project-chat-row' key={chat.id}>
+								<button
+									type='button'
+									aria-current={chat.id === chatId ? "page" : undefined}
+									className={chat.attention ? "chat-attention" : undefined}
+									onClick={() => choose(chat.id)}
+								>
+									<span>{chat.title}</span>
+									{chat.attention ? (
+										<span role='img' aria-label='Needs attention' className='chat-attention-dot' />
+									) : (
+										chat.working && (
+											<span role='img' aria-label='Working' className='chat-spinner' />
+										)
+									)}
+								</button>
+								{actions(chat.id)}
+							</div>
 						))}
 					</nav>
+					<button
+						className='chat-archive-toggle'
+						type='button'
+						aria-expanded={showArchived}
+						onClick={() => setShowArchived(!showArchived)}
+					>
+						{showArchived ? "Hide archived chats" : "Show archived chats"}
+					</button>
+					{showArchived && (
+						<nav aria-label='Archived chats'>
+							{archivedChats.map((chat) => (
+								<button
+									key={chat.id}
+									type='button'
+									aria-current={chat.id === chatId ? "page" : undefined}
+									onClick={() => choose(chat.id)}
+								>
+									{chat.title}
+								</button>
+							))}
+							{archivedChats.length === 0 && <p>No archived chats.</p>}
+						</nav>
+					)}
 				</aside>
 				<div className='project-chat-detail'>
-					{detail && mobileBack}
 					{visible && selected && (
 						<Conversation
 							key={selected.id}
@@ -229,6 +311,9 @@ export const ProjectChats = ({
 							changed={refreshList}
 							selected
 							navigation={<h2 className='project-chat-title'>{selected.title}</h2>}
+							headingAction={
+								archivedChats.some(({ id }) => id === selected.id) ? undefined : actions(selected.id)
+							}
 							drafts={selectedDrafts}
 							scrollStates={scrollStates}
 							snapshots={snapshots}
@@ -241,6 +326,7 @@ export const ProjectChats = ({
 							projectChat={{ name: project.name, selections, capacityNotice }}
 						/>
 					)}
+					{listError && <p role='alert'>{listError}</p>}
 					{visible && isDraft && (
 						<section className='agent-conversation project-chat-draft' aria-label='New chat conversation'>
 							{error && <p role='alert'>{error}</p>}

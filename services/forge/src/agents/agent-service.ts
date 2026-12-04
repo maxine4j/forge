@@ -50,7 +50,8 @@ export interface IAgentWorkspaces {
 export interface IAgentService {
 	/** Owner-only. Creates a dedicated workspace; Codex identifiers stay private. Throws AgentError. */
 	create(actor: Actor, projectId: string, input: CreateProjectChat): Promise<AgentView>;
-	list(actor: Actor, projectId: string): Promise<ProjectChatSummary[]>;
+	list(actor: Actor, projectId: string, archived?: boolean): Promise<ProjectChatSummary[]>;
+	archive(actor: Actor, projectId: string, id: string): Promise<void>;
 	get(actor: Actor, id: string): Promise<AgentView>;
 	send(actor: Actor, id: string, text: string, settings?: AgentSettings): Promise<AgentView>;
 	options(actor: Actor, id: string): Promise<AgentOptions>;
@@ -285,12 +286,19 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			}
 		});
 	}
-	async list(actor: Actor, projectId: string): Promise<ProjectChatSummary[]> {
+	async list(actor: Actor, projectId: string, includeArchived = false): Promise<ProjectChatSummary[]> {
 		this.authorize(actor);
 		await this.projects.get(actor, projectId);
+		const archived = new Set(await this.store.archived(projectId));
+		const interactions = await this.store.interactions(projectId);
 		return (await this.store.list(projectId))
-			.filter((record) => !record.managed && record.projectId === projectId)
-			.sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+			.filter(
+				(record) =>
+					!record.managed && record.projectId === projectId && archived.has(record.id) === includeArchived,
+			)
+			.sort((left, right) =>
+				(interactions[right.id] ?? right.createdAt).localeCompare(interactions[left.id] ?? left.createdAt),
+			)
 			.map((record) => {
 				const { id, projectId, title, createdAt, status, providerId, providerName } = this.publicThread(record);
 				const attention = record.requests.length > 0;
@@ -306,6 +314,15 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 					working: !attention && isActive(status),
 				});
 			});
+	}
+	async archive(actor: Actor, projectId: string, id: string): Promise<void> {
+		this.authorize(actor);
+		await this.projects.get(actor, projectId);
+		await this.serialize(id, async () => {
+			const record = await this.require(id);
+			if (record.managed || record.projectId !== projectId) throw new AgentError("agent-not-found");
+			await this.store.archive(id);
+		});
 	}
 	async get(actor: Actor, id: string): Promise<AgentView> {
 		this.authorize(actor);
@@ -344,7 +361,11 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		this.authorize(actor);
 		if (!agentMessageSchema.safeParse({ text, ...settings }).success) throw new AgentError("invalid-request");
 		if ((await this.require(id)).managed) throw new AgentError("agent-conflict");
-		return this.execute(actor, id, text, settings);
+		const view = await this.execute(actor, id, text, settings);
+		await this.store
+			.touch(id, this.now().toISOString())
+			.catch((err: unknown) => this.log.error({ err }, "Could not persist chat interaction"));
+		return view;
 	}
 	private async assertChatCapacity(actor: Actor, admission: IStandaloneAdmission, providerId: string): Promise<void> {
 		const capacity = await admission.check(actor, providerId);
@@ -700,6 +721,10 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			await this.workspaces.resolve(actor, record.workspaceId);
 			if (this.abandoning.has(id)) throw new AgentError("agent-conflict");
 			this.client.reply(record.codexId, input);
+			if (!record.managed)
+				await this.store
+					.touch(id, this.now().toISOString())
+					.catch((err: unknown) => this.log.error({ err }, "Could not persist chat interaction"));
 			return this.sync(record);
 		});
 	}

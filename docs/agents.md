@@ -322,7 +322,7 @@ Browser-safe schemas are exported from `@forge/contracts/agents`:
 
 | Route                                 | Contract                                                                                                                                                                                                   |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/projects/:projectId/chats`  | Project-scoped standalone summaries ordered newest-created first. Summaries use stored metadata and include `working` and `attention` flags.                                                               |
+| `GET /api/projects/:projectId/chats`  | Project-scoped standalone summaries ordered by interaction. Summaries use stored metadata and include `working` and `attention` flags.                                                                     |
 | `POST /api/projects/:projectId/chats` | First message with `providerId`, `text`, and optional `model`, `reasoningEffort`, and `permissions`. Returns the agent view with status 201.                                                               |
 | `POST /api/agents/:id/messages`       | Sends a standalone follow-up with `text` and optional execution settings. Managed ticket threads keep their ticket message endpoints.                                                                      |
 | `GET /api/agents/:id`                 | `{thread,items,requests,truncated}`; no Codex thread IDs or internal workspace paths in metadata.                                                                                                          |
@@ -334,6 +334,7 @@ Browser-safe schemas are exported from `@forge/contracts/agents`:
 | `GET /api/agents/:id/events`          | Authorized SSE invalidations (`data: changed`); read the current view after each notification/reconnect.                                                                                                   |
 
 Every operation rechecks owner access; HTTP mutations retain exact-origin checks.
+Add `?archived=true` to list archived chats. Older chats without recorded interactions use creation time for ordering. `POST /api/projects/:projectId/chats/:id/archive` hides a chat from the active list without stopping execution or deleting history; it returns `{archived: true}`.
 Errors are `invalid-request` (400), `agent-not-found` (404), `agent-conflict` (409),
 `agent-unavailable` (503), plus existing access/project/workspace failures. A
 failed turn may expose a normalized `turnFailure` in the agent view for the chat
@@ -365,6 +366,7 @@ model catalog. Ollama takes an explicit model name and offers Ask and Full acces
 Bulk stop continues to target ticket executions. The [project Chats route](workspaces.md#project-chats)
 uses the same conversation, composer and request forms as ticket Chat.
 Project chat requests also follow the [global notification lifecycle](#notification-request-lifecycle).
+The chat list offers archive actions on each active row and in the conversation heading. A link below the active list shows archived chats in the same interaction order.
 
 Forge reads `thread.name` and falls back to `thread.preview` in the pinned
 Codex 0.171.0 protocol. It also handles `thread/name/updated` with `threadName`
@@ -433,6 +435,7 @@ transcript. Inference speed floats along the bottom edge. The ticket header uses
 board activity icons for running and queued execution, with an error icon for failures.
 
 The rounded composer grows from one to seven visible lines, then scrolls.
+Project chat composers place approval mode beside a combined provider, model and thinking settings flyout, aligned with the send or stop action.
 When the selected thread's worktree has changes, a pill above the composer shows
 the file count and line totals from the [workspace summary](workspaces.md#integrated-agent-workspace).
 Hover or activate the pill to see changed paths, with scrolling after five rows.

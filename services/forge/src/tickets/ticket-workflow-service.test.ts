@@ -2332,6 +2332,10 @@ test.each([
 			update,
 			get: async (id) => structuredClone(records.get(id)),
 			list: async () => [...records.values()],
+			archive: async () => {},
+			archived: async () => [],
+			touch: async () => {},
+			interactions: async () => ({}),
 			recover: vi.fn(),
 		},
 		{
