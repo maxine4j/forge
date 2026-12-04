@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { mkdtemp, rm } from "@forge/backend-infrastructure/file";
 import { expect, test } from "vitest";
 
+import { AgentThreadStore } from "../../src/agents/agent-thread-store.ts";
 import type { AgentThreadRecord } from "../../src/agents/types.ts";
 import { AccessService } from "../../src/auth/access-service.ts";
 import { SqliteDatabase } from "../../src/database/sqlite-database.ts";
@@ -12,6 +13,7 @@ import { NotificationService } from "../../src/tickets/notification-service.ts";
 import { NotificationStore } from "../../src/tickets/notification-store.ts";
 import { TicketStore } from "../../src/tickets/ticket-store.ts";
 import { TicketWorkflowStore } from "../../src/tickets/ticket-workflow-store.ts";
+import { WorkspaceStore } from "../../src/workspaces/workspace-store.ts";
 
 test("feed bootstraps once, globally orders requests, counts multiple questions once and excludes abandoned attempts", async () => {
 	const root = await mkdtemp(join(tmpdir(), "forge-notification-feed-"));
@@ -28,6 +30,18 @@ test("feed bootstraps once, globally orders requests, counts multiple questions 
 		await tickets.initialize();
 		const metadata = new NotificationStore(db, () => new Date(at));
 		await metadata.initialize();
+		const workspaces = new WorkspaceStore(db);
+		await workspaces.initialize();
+		await workspaces.insert({
+			id: projectId,
+			projectId,
+			name: "Chat workspace",
+			branch: `forge/workspace/${projectId}`,
+			status: "ready",
+			createdAt: at,
+		});
+		const chats = new AgentThreadStore(db, metadata);
+		await chats.initialize();
 		const jobs = new TicketWorkflowStore(db, () => new Date(at), metadata);
 		await jobs.initialize();
 		const one = await tickets.insert({ title: "First", description: "", projectId }, at);
@@ -76,12 +90,16 @@ test("feed bootstraps once, globally orders requests, counts multiple questions 
 			metadata,
 			{ list: () => tickets.list() },
 			{ list: async () => [] },
-			{ get: async (id) => threads.get(id) },
+			{ get: async (id) => threads.get(id), pendingStandaloneRequests: () => chats.pendingStandaloneRequests() },
 			new AccessService({ owner: "owner", origin: "https://forge.test" }),
 		);
 		await feed.initialize();
 		const initial = await feed.list(owner);
-		expect(initial.map((item) => item.ticket.id)).toEqual([two.id, two.id, one.id]);
+		expect(initial.map((item) => ("ticket" in item ? item.ticket.id : item.chatId))).toEqual([
+			two.id,
+			two.id,
+			one.id,
+		]);
 		expect(initial.map((item) => item.kind)).toEqual(["request", "request", "plan"]);
 		expect(initial[0]!.request!.questions).toHaveLength(2);
 		await feed.archive(owner, initial[0]!.id);
@@ -108,6 +126,56 @@ test("feed bootstraps once, globally orders requests, counts multiple questions 
 		});
 		expect((await feed.list(owner)).map((item) => item.kind)).toEqual(["plan"]);
 		await tickets.archive(one.id, at);
+		expect(await feed.list(owner)).toEqual([]);
+
+		const chat: AgentThreadRecord = {
+			id: "123e4567-e89b-42d3-a456-426614174012",
+			projectId,
+			workspaceId: projectId,
+			title: "Background chat",
+			status: "running",
+			createdAt: at,
+			requests: [],
+		};
+		await chats.insert(chat);
+		const request = { id: "approval", kind: "command" as const, description: "Review command", questions: [] };
+		const waiting = { ...chat, status: "waiting" as const, requests: [request] };
+		await chats.update(waiting, at);
+		const [first] = await feed.list(owner);
+		expect(first).toEqual({
+			id: expect.any(String),
+			at,
+			kind: "chat-request",
+			chatId: chat.id,
+			projectId,
+			title: chat.title,
+			request,
+		});
+		at = "2026-11-14T04:00:00.000Z";
+		await chats.update(waiting, at);
+		await feed.initialize();
+		expect(await feed.list(owner)).toEqual([first]);
+		await feed.archive(owner, first!.id);
+		await chats.update(waiting);
+		expect(await feed.list(owner)).toEqual([]);
+		expect((await chats.get(chat.id))?.requests).toEqual([request]);
+
+		await chats.update(chat);
+		expect((await metadata.read()).some((item) => item.id === first!.id)).toBe(false);
+		await chats.update({ ...waiting, title: "Updated chat title" }, at);
+		const [recurring] = await feed.list(owner);
+		expect(recurring).toMatchObject({ kind: "chat-request", at, title: "Updated chat title" });
+		expect(recurring?.id).not.toBe(first!.id);
+		await chats.update(chat);
+		expect(await feed.list(owner)).toEqual([]);
+
+		// An older record with a pending request receives an identity on startup reconciliation.
+		const legacy = { ...waiting, id: "123e4567-e89b-42d3-a456-426614174013" };
+		await new AgentThreadStore(db).insert(legacy);
+		expect(await feed.list(owner)).toEqual([]);
+		await feed.initialize();
+		expect(await feed.list(owner)).toMatchObject([{ kind: "chat-request", chatId: legacy.id, at }]);
+		await chats.recover();
 		expect(await feed.list(owner)).toEqual([]);
 	} finally {
 		await db.close();

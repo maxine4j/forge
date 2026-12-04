@@ -1,6 +1,6 @@
 import { ticketNotificationsSchema, type TicketNotification } from "@forge/contracts/tickets";
 
-import type { IAgentThreadStore } from "../agents/agent-thread-store.ts";
+import type { AgentThreadStore } from "../agents/agent-thread-store.ts";
 import type { IAccessService } from "../auth/access-service.ts";
 import type { Actor } from "../auth/types.ts";
 import type { IEpicStore } from "../epics/epic-store.ts";
@@ -14,7 +14,7 @@ export class NotificationService {
 		private readonly store: INotificationStore,
 		private readonly tickets: Pick<ITicketService, "list">,
 		private readonly epics: Pick<IEpicStore, "list">,
-		private readonly agents: Pick<IAgentThreadStore, "get">,
+		private readonly agents: Pick<AgentThreadStore, "get" | "pendingStandaloneRequests">,
 		private readonly access: IAccessService,
 	) {}
 	/** Bootstrap only first-observed metadata; never infer historical timestamps. */
@@ -30,13 +30,19 @@ export class NotificationService {
 				);
 			}
 		}
+		for (const chat of await this.agents.pendingStandaloneRequests())
+			await this.store.sync(
+				`agent:${chat.id}`,
+				chat.requests.map((request) => request.id),
+			);
 	}
 	async list(actor: Actor): Promise<TicketNotification[]> {
 		this.access.assertOwner(actor);
-		const [tickets, epics, jobs, metadata] = await Promise.all([
+		const [tickets, epics, jobs, chats, metadata] = await Promise.all([
 			this.tickets.list(actor, false),
 			this.epics.list(),
 			this.store.workflows(),
+			this.agents.pendingStandaloneRequests(),
 			this.store.read(),
 		]);
 		const visible = metadata.filter((item) => !item.archivedAt);
@@ -78,6 +84,23 @@ export class NotificationService {
 					(item) => item.source === `agent:${agentId}` && item.condition === request.id,
 				);
 				if (item) result.push({ ...context, id: item.id, at: item.at, kind: "request", agentId, request });
+			}
+		}
+		for (const chat of chats) {
+			for (const request of chat.requests) {
+				const item = visible.find(
+					(item) => item.source === `agent:${chat.id}` && item.condition === request.id,
+				);
+				if (item)
+					result.push({
+						id: item.id,
+						at: item.at,
+						kind: "chat-request",
+						projectId: chat.projectId,
+						chatId: chat.id,
+						title: chat.title,
+						request,
+					});
 			}
 		}
 		return ticketNotificationsSchema.parse(

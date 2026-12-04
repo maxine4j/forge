@@ -118,7 +118,10 @@ test("ticket header uses the same running activity icon as the board", async ({ 
 	await expect(chat.getByText("running", { exact: true })).toHaveCount(0);
 });
 
-const notificationFixture = (id: string, ticketId = "TASK-1"): TicketNotification => ({
+const notificationFixture = (
+	id: string,
+	ticketId = "TASK-1",
+): Exclude<TicketNotification, { kind: "chat-request" }> => ({
 	id,
 	at: createdAt,
 	kind: "request",
@@ -184,6 +187,66 @@ const setupNotifications = async (page: Page, initial: TicketNotification[]) => 
 	await expect(page.getByRole("link", { name: `Notifications (${initial.length})`, exact: true })).toBeVisible();
 	return state;
 };
+
+test("background chat requests join the bell, link to chat and remain actionable after archive", async ({ page }) => {
+	const state = await setupNotifications(page, []);
+	const chatId = "123e4567-e89b-42d3-a456-426614174090";
+	const title = "Review the project";
+	const chatPath = `/projects/forge/chats?chat=${chatId}`;
+	const request = { id: "chat-approval", kind: "command" as const, description: "Review changes", questions: [] };
+	const notification = { id: "101", at: createdAt, kind: "chat-request" as const, projectId, chatId, title, request };
+	let pending = false;
+	const thread = { id: chatId, projectId, title, createdAt };
+	const view = () => ({
+		thread: { ...thread, workspaceId: chatId, status: pending ? "waiting" : "running" },
+		items: [],
+		truncated: false,
+		requests: pending ? [request] : [],
+	});
+	await page.route(`**/api/projects/${projectId}/chats`, (route) =>
+		route.fulfill({ json: [{ ...thread, status: view().thread.status, working: !pending, attention: pending }] }),
+	);
+	await page.route(`**/api/agents/${chatId}{,/resume}`, (route) => route.fulfill({ json: view() }));
+	await page.route(`**/api/agents/${chatId}/replies`, (route) => {
+		const body = route.request().postDataJSON();
+		state.posts.push({ path: "chat reply", body });
+		pending = false;
+		state.items = [];
+		return route.fulfill({ json: view() });
+	});
+	await page.route("**/api/tickets/notifications/102/archive", (route) => {
+		state.items = [];
+		return route.fulfill({ status: 204 });
+	});
+
+	pending = true;
+	state.items = [notification];
+	await page.getByRole("link", { name: "Notifications (1)" }).click();
+	const card = page.locator('[data-notification="101"]');
+	const link = card.getByRole("link", { name: title });
+	await expect(link).toHaveAttribute("href", `/projects/${projectId}/chats?chat=${chatId}`);
+	await card.getByRole("button", { name: "Allow once" }).click();
+	await expect(card).toHaveCount(0);
+
+	pending = true;
+	state.items = [{ ...notification, id: "102" }];
+	const recurring = page.locator('[data-notification="102"]');
+	await recurring.getByRole("link", { name: title }).click();
+	await expect(page).toHaveURL(chatPath);
+	const chatRow = page.getByRole("button", { name: title });
+	await expect(chatRow.getByRole("img", { name: "Needs attention" })).toBeVisible();
+	await page.getByRole("link", { name: "Notifications (1)" }).click();
+	await recurring.getByRole("button", { name: "Archive notification" }).click();
+	await expect(page.getByRole("link", { name: "Notifications (0)" })).toBeVisible();
+	await page.goto(chatPath);
+	await expect(chatRow.getByRole("img", { name: "Needs attention" })).toBeVisible();
+	await page.getByRole("button", { name: "Decline" }).click();
+	await expect(chatRow.getByRole("img", { name: "Working" })).toBeVisible();
+	expect(state.posts).toEqual([
+		{ path: "chat reply", body: { requestId: request.id, decision: "accept" } },
+		{ path: "chat reply", body: { requestId: request.id, decision: "decline" } },
+	]);
+});
 
 test("ticket actions open and dismiss by touch within the phone viewport", async ({ browser }) => {
 	const context = await browser.newContext({
@@ -358,10 +421,13 @@ test("notifications approvals, plan feedback, plan approval and recovery use inl
 		state.posts.push({ path, body: route.request().postDataJSON() });
 		if (state.failAction) return route.fulfill({ status: 409, json: { error: "ticket-conflict" } });
 		const index = state.items.findIndex((item) =>
-			path === "approve" || path === "messages" ? item.kind === "plan" : item.action === path,
+			path === "approve" || path === "messages"
+				? item.kind === "plan"
+				: item.kind !== "chat-request" && item.action === path,
 		);
 		const [removed] = state.items.splice(index, 1);
-		return route.fulfill({ json: removed!.workflow });
+		if (!removed || removed.kind === "chat-request") throw new Error(`Missing notification for ${path}`);
+		return route.fulfill({ json: removed.workflow });
 	});
 	await page.getByRole("link", { name: "Notifications (7)", exact: true }).click();
 	await page.locator('[data-notification="command"]').getByRole("button", { name: "Allow once" }).click();

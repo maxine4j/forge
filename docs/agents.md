@@ -96,13 +96,15 @@ turns have no estimates. See [the private boundary](architecture.md#private-requ
 Archiving a notification only hides its current occurrence; it does not answer or
 resolve the request. See [pending notifications](tickets.md#pending-notifications).
 
-Managed-agent request snapshots feed [Tasks Notifications](tickets.md#pending-notifications)
+Ticket and standalone agent request snapshots feed [Notifications](tickets.md#pending-notifications)
 without loading conversation history or selecting a chat. Agent store insert/update
 paths synchronize request-handle identities and injected-clock observation times
 as callbacks persist current requests. Answers, approvals, external resolution and
 abandonment remove metadata when the request leaves the authoritative snapshot.
 Startup clears runtime approval handles before bootstrapping current conditions;
-stale handles cannot be replayed. Shared request forms retain choices, free text
+stale handles cannot be replayed. Project chat rows derive attention from current
+requests, so archiving a feed occurrence leaves the chat marked until resolution.
+Shared request forms retain choices, free text
 and masked secrets in browser memory, including failed replies. Plan review uses
 saved workflow revisions, and feedback rejects a changed or approved revision.
 Opening Chat or Notifications does not acknowledge or dismiss any request.

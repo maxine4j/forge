@@ -105,7 +105,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 		notificationStore,
 		service,
 		epics,
-		{ get: async () => undefined },
+		{ get: async () => undefined, pendingStandaloneRequests: async () => [] },
 		access,
 	);
 	const server = createServer(

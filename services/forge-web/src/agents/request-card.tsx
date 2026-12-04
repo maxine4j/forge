@@ -6,29 +6,28 @@ export const RequestCard = ({
 	busy,
 	reply,
 	drafts,
+	draftScope = `request:${request.id}`,
 }: {
 	request: AgentRequest;
 	busy: boolean;
 	reply: (input: AgentReply) => void;
 	drafts?: Map<string, string>;
+	draftScope?: string;
 }) => {
 	const [localAnswers, setAnswers] = useState<Record<string, string>>(() =>
 		Object.fromEntries(
-			request.questions.map((question) => [
-				question.id,
-				drafts?.get(`request:${request.id}:${question.id}`) ?? "",
-			]),
+			request.questions.map((question) => [question.id, drafts?.get(`${draftScope}:${question.id}`) ?? ""]),
 		),
 	);
 	const answers = Object.fromEntries(
 		request.questions.map((question) => [
 			question.id,
-			drafts?.get(`request:${request.id}:${question.id}`) ?? localAnswers[question.id] ?? "",
+			drafts?.get(`${draftScope}:${question.id}`) ?? localAnswers[question.id] ?? "",
 		]),
 	);
 	const answer = (id: string, value: string) => {
 		setAnswers((current) => ({ ...current, [id]: value }));
-		drafts?.set(`request:${request.id}:${id}`, value);
+		drafts?.set(`${draftScope}:${id}`, value);
 	};
 	const formId = useId();
 	return (

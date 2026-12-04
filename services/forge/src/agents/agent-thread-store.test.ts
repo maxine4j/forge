@@ -91,10 +91,10 @@ test("persists thread identities and approvals; startup makes execution uncertai
 			id: "123e4567-e89b-42d3-a456-426614174010",
 			capacityProviderId: "123e4567-e89b-42d3-a456-426614174011",
 		};
-		const pending = await notifications.read();
-		expect(pending).toHaveLength(1);
 		expect(await store.list(id)).toEqual([record]);
 		await store.insert(standalone);
+		const pending = await notifications.read();
+		expect(pending.map(({ source }) => source)).toEqual([`agent:${id}`, `agent:${standalone.id}`]);
 		await db.close();
 		db = new SqliteDatabase(path);
 		await db.initialize();

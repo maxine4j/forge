@@ -6,11 +6,13 @@ import {
 	type Ticket,
 } from "@forge/contracts/tickets";
 import { useLayoutEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 
 import { PlanMarkdown } from "../agents/agent-activity.tsx";
 import { PlanReviewControls } from "../agents/plan-review-controls.tsx";
 import { RequestCard } from "../agents/request-card.tsx";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import { projectPath } from "../navigation/routes.ts";
 import { EpicIcon } from "./epic-icon.tsx";
 import { TicketIndicator } from "./ticket-indicator.tsx";
 import { ticketLabels } from "./ticket-labels.ts";
@@ -47,6 +49,7 @@ const NotificationCard = ({
 	const [feedback, setFeedback] = useState(() => drafts.get(draftKey) ?? "");
 	const date = new Date(item.at);
 	const plan = item.kind === "plan" ? item.workflow.plan : undefined;
+	const requestAgentId = item.kind === "chat-request" ? item.chatId : item.agentId;
 	const archive = async () => {
 		if (locked.current) return;
 		locked.current = true;
@@ -107,64 +110,75 @@ const NotificationCard = ({
 					</svg>
 				</button>
 				<div className='ticket-details-heading'>
-					<nav className='ticket-details-key-row' aria-label='Ticket breadcrumb'>
-						{item.epic && (
-							<>
-								<a
-									className='ticket-epic-link'
-									href={`/notifications?epic=${item.epic.id}`}
-									aria-label={`${item.epic.id} ${item.epic.title}`}
-									title={item.epic.title}
-									onClick={(event) => {
-										event.preventDefault();
-										openEpic(item.epic!.id);
-									}}
-								>
-									<EpicIcon /> <span>{item.epic.id}</span>
-								</a>
-								<span className='ticket-breadcrumb-divider' aria-hidden='true'>
-									/
-								</span>
-							</>
-						)}
-						<a
-							className='notification-ticket-link'
-							href={`/notifications?ticket=${item.ticket.id}&tab=chat`}
-							onClick={(event) => {
-								event.preventDefault();
-								open(item.ticket);
-							}}
-						>
-							<span
-								className={`ticket-type ${item.ticket.status === "done" ? "ticket-complete" : ""}`}
-								aria-hidden='true'
+					{item.kind !== "chat-request" && (
+						<nav className='ticket-details-key-row' aria-label='Ticket breadcrumb'>
+							{item.epic && (
+								<>
+									<a
+										className='ticket-epic-link'
+										href={`/notifications?epic=${item.epic.id}`}
+										aria-label={`${item.epic.id} ${item.epic.title}`}
+										title={item.epic.title}
+										onClick={(event) => {
+											event.preventDefault();
+											openEpic(item.epic!.id);
+										}}
+									>
+										<EpicIcon /> <span>{item.epic.id}</span>
+									</a>
+									<span className='ticket-breadcrumb-divider' aria-hidden='true'>
+										/
+									</span>
+								</>
+							)}
+							<a
+								className='notification-ticket-link'
+								href={`/notifications?ticket=${item.ticket.id}&tab=chat`}
+								onClick={(event) => {
+									event.preventDefault();
+									open(item.ticket);
+								}}
 							>
-								✓
+								<span
+									className={`ticket-type ${item.ticket.status === "done" ? "ticket-complete" : ""}`}
+									aria-hidden='true'
+								>
+									✓
+								</span>
+								{item.ticket.id}
+							</a>
+							<span className={`ticket-status-pill ticket-status-${item.ticket.status}`}>
+								{ticketLabels[item.ticket.status]}
 							</span>
-							{item.ticket.id}
-						</a>
-						<span className={`ticket-status-pill ticket-status-${item.ticket.status}`}>
-							{ticketLabels[item.ticket.status]}
-						</span>
-					</nav>
+						</nav>
+					)}
 					<time dateTime={item.at} title={date.toLocaleString()}>
 						{formatNotificationAge(date)}
 					</time>
 				</div>
 				<div className='notification-title'>
-					<h3>{item.ticket.title}</h3>
-					<TicketIndicator ticket={item.ticket} />
+					{item.kind === "chat-request" ? (
+						<h3>
+							<Link to={`${projectPath(item.projectId, "chats")}?chat=${item.chatId}`}>{item.title}</Link>
+						</h3>
+					) : (
+						<>
+							<h3>{item.ticket.title}</h3>
+							<TicketIndicator ticket={item.ticket} />
+						</>
+					)}
 				</div>
 			</div>
-			{item.request && item.agentId && (
+			{item.request && requestAgentId && (
 				<RequestCard
 					request={item.request}
 					drafts={drafts}
+					draftScope={item.kind === "chat-request" ? `notification:${item.id}` : undefined}
 					busy={busy}
-					reply={(input) => void act(`agents/${item.agentId}/replies`, input, true)}
+					reply={(input) => void act(`agents/${requestAgentId}/replies`, input, true)}
 				/>
 			)}
-			{plan && (
+			{item.kind !== "chat-request" && plan && (
 				<>
 					<div className='notification-plan'>
 						<PlanMarkdown text={plan.text} />
@@ -206,8 +220,8 @@ const NotificationCard = ({
 					</form>
 				</>
 			)}
-			{item.message && <p>{item.message}</p>}
-			{item.action && (
+			{item.kind !== "chat-request" && item.message && <p>{item.message}</p>}
+			{item.kind !== "chat-request" && item.action && (
 				<div className='agent-actions notification-actions'>
 					<button disabled={busy} onClick={() => void act(`tickets/${item.ticket.id}/${item.action}`, {})}>
 						{item.action === "merge"

@@ -84,11 +84,7 @@ export class AgentThreadStore implements IAgentThreadStore {
 				value.workspaceId,
 				JSON.stringify(value),
 			]);
-			if (value.managed)
-				await this.notifications?.sync(
-					`agent:${value.id}`,
-					value.upstreamRecovery || value.abandoned ? [] : value.requests.map((request) => request.id),
-				);
+			await this.syncRequests(value);
 		});
 	}
 	async update(record: AgentThreadRecord, observedAt?: string): Promise<void> {
@@ -101,18 +97,26 @@ export class AgentThreadStore implements IAgentThreadStore {
 				)) !== 1
 			)
 				throw new AgentError("agent-not-found");
-			if (value.managed)
-				await this.notifications?.sync(
-					`agent:${value.id}`,
-					value.upstreamRecovery || value.abandoned ? [] : value.requests.map((request) => request.id),
-					observedAt,
-				);
+			await this.syncRequests(value, observedAt);
 		});
 	}
 	async get(id: string): Promise<AgentThreadRecord | undefined> {
 		return this.guard(async () => {
 			const rows = await this.database.all("SELECT record FROM agent_threads WHERE id=?", [id]);
 			return rows.length ? this.parse(rows[0]) : undefined;
+		});
+	}
+	async pendingStandaloneRequests(): Promise<AgentThreadRecord[]> {
+		return this.guard(async () => {
+			const result: AgentThreadRecord[] = [];
+			for (let offset = 0; ; offset += 500) {
+				const rows = await this.database.all(
+					"SELECT record FROM agent_threads WHERE COALESCE(json_extract(record,'$.managed'),0)=0 AND COALESCE(json_extract(record,'$.abandoned'),0)=0 AND json_array_length(record,'$.requests')>0 ORDER BY rowid LIMIT 500 OFFSET ?",
+					[offset],
+				);
+				result.push(...rows.map((row) => this.parse(row)));
+				if (rows.length < 500) return result;
+			}
 		});
 	}
 	async list(projectId: string): Promise<AgentThreadRecord[]> {
@@ -147,6 +151,13 @@ export class AgentThreadStore implements IAgentThreadStore {
 	}
 	private parse(row: unknown): AgentThreadRecord {
 		return recordSchema.parse(JSON.parse(z.object({ record: z.string() }).parse(row).record));
+	}
+	private async syncRequests(record: AgentThreadRecord, observedAt?: string): Promise<void> {
+		await this.notifications?.sync(
+			`agent:${record.id}`,
+			record.upstreamRecovery || record.abandoned ? [] : record.requests.map((request) => request.id),
+			observedAt,
+		);
 	}
 	private async guard<T>(operation: () => Promise<T>): Promise<T> {
 		try {

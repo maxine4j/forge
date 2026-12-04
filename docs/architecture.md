@@ -115,7 +115,7 @@ underlying condition resolves; a later recurrence receives a fresh identity. See
 
 SQLite's additive `ticket_notifications` table stores only source, condition,
 monotonic identity and first-observed UTC timestamp. Content and eligible actions
-are derived from current workflow records and managed-agent request snapshots;
+are derived from current workflow records and managed or standalone agent request snapshots;
 conversation history is never copied into this table or loaded for the feed.
 Workflow saves and agent request writes synchronize metadata independently of
 browser selection, using injected clocks. Unresolved identities preserve their

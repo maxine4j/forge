@@ -223,9 +223,12 @@ export const ticketCheckpointSchema = z.strictObject({
 });
 export const ticketManualMergeSchema = z.strictObject({ workflow: ticketWorkflowSchema, sha: gitShaSchema });
 export type TicketCheckpoint = z.infer<typeof ticketCheckpointSchema>;
-export const ticketNotificationSchema = z.strictObject({
+const notificationIdentity = {
 	id: z.string().min(1),
 	at: z.iso.datetime(),
+};
+const ticketWorkflowNotificationSchema = z.strictObject({
+	...notificationIdentity,
 	ticket: ticketSchema,
 	epic: epicSchema.optional(),
 	kind: z.enum(["request", "plan", "recovery", "review"]),
@@ -235,6 +238,15 @@ export const ticketNotificationSchema = z.strictObject({
 	message: z.string().optional(),
 	action: z.enum(["reconcile", "merge"]).optional(),
 });
+const chatRequestNotificationSchema = z.strictObject({
+	...notificationIdentity,
+	kind: z.literal("chat-request"),
+	projectId: z.uuid(),
+	chatId: z.uuid(),
+	title: z.string(),
+	request: agentRequestSchema,
+});
+export const ticketNotificationSchema = z.union([ticketWorkflowNotificationSchema, chatRequestNotificationSchema]);
 export const ticketNotificationsSchema = z.array(ticketNotificationSchema);
 export type TicketNotification = z.infer<typeof ticketNotificationSchema>;
 /** Shared status-menu and drag eligibility. The server rechecks under workflow serialization. */
