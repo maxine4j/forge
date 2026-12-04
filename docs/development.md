@@ -433,9 +433,11 @@ Build locally with `pnpm image`. Both image builds use the repository root as
 their build context and select the Dockerfile in the corresponding service.
 GitHub Actions publishes
 `ghcr.io/maxine4j/forge` alongside the independent checks and image validation
-jobs. Publishing can succeed even when validation fails. A push to `main` publishes
-the full commit SHA and `latest`. A `vX.X.X` tag publishes the full SHA and
-release tag. The root descriptor selects the image by its full commit SHA.
+jobs. CI also runs on every push and pull request; pushes to `main` and release
+tags additionally invoke CI through the publishing workflow. Publishing can
+succeed even when validation fails. A push to `main` publishes the full commit
+SHA and `latest`. A `vX.X.X` tag publishes the full SHA and release tag. The root
+descriptor selects the image by its full commit SHA.
 Configure the platform to read the descriptor from this repository and retain
 the [Forge ingress trust boundary](foundation.md#slice-1-foundation-contract).
 
