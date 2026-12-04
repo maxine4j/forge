@@ -265,6 +265,28 @@ test("a chat claims the last slot before contacting Codex and releases it on set
 	await f.service.shutdown();
 });
 
+test("concurrent first sends persist only as many chats as the provider can admit", async () => {
+	const f = capacityFixture(2, true);
+	try {
+		const results = await Promise.allSettled(
+			["First", "Second", "Third"].map((text) =>
+				f.service.create(owner, projectId, { providerId: capacityProvider, text }),
+			),
+		);
+		expect(results.filter(({ status }) => status === "fulfilled")).toHaveLength(2);
+		expect(results.filter(({ status }) => status === "rejected")).toEqual([
+			expect.objectContaining({ reason: expect.objectContaining({ providerId: capacityProvider }) }),
+		]);
+		expect(f.workspaces.create).toHaveBeenCalledTimes(2);
+		expect(await f.service.list(owner, projectId)).toEqual([
+			expect.objectContaining({ working: true }),
+			expect.objectContaining({ working: true }),
+		]);
+	} finally {
+		await f.service.shutdown();
+	}
+});
+
 test("first sends allocate only after admission, and saved chats retain titles and settings across turns", async () => {
 	const f = capacityFixture(1, true);
 	const input = {

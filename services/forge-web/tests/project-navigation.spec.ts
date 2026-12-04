@@ -32,6 +32,10 @@ test("repository slugs are shareable and legacy paths preserve the section, quer
 	await expect(page).toHaveURL("/projects/forge/code");
 	await page.goto(`/projects/${projectId}/pipelines?branch=main#runs`);
 	await expect(page).toHaveURL("/projects/homelab-dashboard/pipelines?branch=main#runs");
+	const chatId = "123e4567-e89b-42d3-a456-426614174090";
+	await page.goto(`/projects/${projectId}/chats?chat=${chatId}`);
+	await expect(page).toHaveURL(`/projects/homelab-dashboard/chats?chat=${chatId}`);
+	await expect(page.getByRole("tab", { name: "Chats", exact: true })).toHaveAttribute("aria-selected", "true");
 	await page.goto("/projects/homelab-dashboard");
 	await expect(page).toHaveURL("/projects/homelab-dashboard/code");
 	await page.getByRole("button", { name: "Switch project" }).click();

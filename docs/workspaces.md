@@ -26,12 +26,25 @@ leave files and metadata for cleanup retry. See [agent tools](agents.md#worktree
 Global destinations, repository sections, editor file tabs, commit details and
 history use React Router URLs. Selecting the displayed section or file does not
 add a duplicate history step. Back/Forward retraces deliberate selections.
-Mobile **Back to chats** returns to its known list ancestor, skipping intervening
-chat selections; direct chat links fall back to the list route with replacement.
-Chat drafts remain retained while browsing. Editor drafts still require commit
+Editor drafts require commit
 or discard before leaving their retained repository; the shared
 [application guard](foundation.md#navigation) preserves this restriction.
 Task modal ancestry follows the [task navigation contract](tickets.md#task-navigation).
+
+### Project Chats
+
+`/projects/:projectKey/chats` lists conversations for the current project. The
+`?chat=<Forge chat ID>` query selects a saved conversation on reload or from a
+shared link. Selection is scoped to the project's chat list. A new conversation
+starts as a browser draft and gets its own project worktree through the
+[standalone agent API](agents.md#interactive-agents) on the first accepted send.
+
+Mobile **Back to chats** returns to its known list ancestor, skipping intervening
+chat selections. Direct chat links fall back to the list route with replacement.
+Draft text and settings remain while browsing. A blocking ticket opens in the
+ticket modal over Chats, so closing it restores the selected conversation or
+draft. [Notification links](tickets.md#pending-notifications) open the selected
+chat, where pending requests remain actionable even after feed archival.
 
 ## Slice 2 terminal contract
 

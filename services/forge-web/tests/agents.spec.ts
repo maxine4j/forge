@@ -138,6 +138,8 @@ test("project chats share the composer, preserve drafts and follow background st
 	await page.getByRole("button", { name: "Close ticket" }).click();
 	await expect(page).toHaveURL(`${base}?draft=1`);
 	await expect(message).toHaveValue("Build the first feature");
+	await expect(providerControl).toHaveValue(activeProviderId);
+	await expect(model).toHaveValue("preview-model");
 	await expect(thinking).toHaveValue("high");
 	await expect(approval).toHaveValue("approve-for-me");
 	blocked = false;

@@ -6,7 +6,8 @@ Forge opens Projects (`/projects`). The right-aligned global navigation contains
 Projects, Settings (`/settings`) and a
 [notification bell](tickets.md#pending-notifications) (`/notifications`).
 Projects handles repository creation, import and retry. A project opens at Code and
-offers Code, Board, [Backlog](tickets.md#agentic-ticket-board), Pipelines and Terminals tabs. Settings offers
+offers Code, Board, [Backlog](tickets.md#agentic-ticket-board), Pipelines, Terminals and
+[Chats](workspaces.md#project-chats) tabs. Settings offers
 Model providers, Agents, [Costs](agents.md#cost-and-usage), Git, CI providers and Disk usage tabs.
 The Projects navigation control displays the current ready project, or the first ready project when none is selected. Its name opens that project at Code; its chevron opens a searchable switcher and a separate View all projects link. With no ready projects, Projects opens the project list.
 

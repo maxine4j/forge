@@ -358,7 +358,11 @@ dispatch. Proven setup failures and confirmed settlement release the chat's
 claim and wake the scheduler. Lowering a provider limit preserves existing
 claims and reservations and delays new work until usage falls below the limit.
 A full provider rejects a chat submission with the reserving ticket's ID and
-display key when a ticket holds a slot. See [provider admission](architecture.md#provider-admission).
+display key when a ticket holds a slot. The blocker opens over the
+[Chats route](workspaces.md#project-chats), preserving the selection and draft.
+When the preferred provider is full, a queued ticket keeps its assigned Agent
+and tries that Agent's next eligible model in priority order. See
+[provider admission](architecture.md#provider-admission).
 
 **Stop all agents** durably stops ticket dispatch until explicitly resumed and
 remains available while dispatch is stopped. `POST /api/board/settings/stop`

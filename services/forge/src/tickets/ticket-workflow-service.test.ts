@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { sleep } from "@forge/backend-infrastructure/sleep";
 import type { AgentView } from "@forge/contracts/agents";
 import type { ModelProvider, ModelProviderHealth } from "@forge/contracts/model-providers";
@@ -6,9 +8,11 @@ import type { Ticket } from "@forge/contracts/tickets";
 import { expect, test, vi } from "vitest";
 
 import { AgentExecutionTracker } from "../agents/agent-execution-tracker.ts";
-import type { ITicketAgents } from "../agents/agent-service.ts";
+import { AgentService, StandaloneCapacityError, type ITicketAgents } from "../agents/agent-service.ts";
 import { AgentError } from "../agents/errors.ts";
+import type { AgentThreadRecord } from "../agents/types.ts";
 import { AccessService } from "../auth/access-service.ts";
+import type { AgentRuntimeView } from "../codex/types.ts";
 import { modelProviderHealth } from "../model-providers/model-provider-health.ts";
 import { ModelProviderService, type IModelProviderService } from "../model-providers/model-provider-service.ts";
 import { TaskAgentService, type ITaskAgents } from "../task-agents/task-agent-service.ts";
@@ -1349,6 +1353,7 @@ const fixture = (
 		cleanupAbandoned,
 		checkpoint,
 		store,
+		projectId,
 	};
 };
 
@@ -2284,6 +2289,142 @@ test("chat claims participate in priority fallback and current provider limits a
 	await restarted.tick(actor);
 	expect(f.jobs.get(mixed.id)?.reservation).toBe(cloud);
 	expect(f.jobs.get(queued.id)?.state).toBe("queued");
+});
+
+test.each([
+	{ first: "chat", limit: 1 },
+	{ first: "ticket", limit: 1 },
+	{ first: "chat", limit: 2 },
+	{ first: "ticket", limit: 2 },
+])("shared admission with $first first and $limit provider slots", async ({ first, limit }) => {
+	const records = new Map<string, AgentThreadRecord>();
+	const countClaims = async (id: string) =>
+		[...records.values()].filter(({ capacityProviderId }) => capacityProviderId === id).length;
+	const f = namedFixture(undefined, undefined, countClaims);
+	const providerId = f.planner.id;
+	await f.providers.update(actor, providerId, { maxConcurrentAgents: limit });
+	const planner = await f.addAgent("Planner", [{ providerId, model: "test-model" }], 4);
+	const ticket = f.create("TASK-1");
+	const queued = f.create("TASK-2");
+	const { createdAt } = ticket;
+	const { projectId } = f;
+	const hasCapacity = providerCapacityCheck(f.store, { countClaims });
+	const workspace = {
+		id: randomUUID(),
+		projectId,
+		createdAt,
+		name: "Chat",
+		branch: "chat",
+		status: "ready" as const,
+	};
+	const view: AgentRuntimeView = { status: "idle", items: [], requests: [], truncated: false };
+	const update = async (record: AgentThreadRecord) => {
+		records.set(record.id, structuredClone(record));
+	};
+	let wokenTick: Promise<void> | undefined;
+	const wake = vi.fn(() => {
+		wokenTick = f.service.tick(actor);
+	});
+	let changed: (id: string) => void = () => {};
+	const chats = new AgentService(
+		{
+			insert: update,
+			update,
+			get: async (id) => structuredClone(records.get(id)),
+			list: async () => [...records.values()],
+			recover: vi.fn(),
+		},
+		{
+			start: async () => "codex-chat",
+			read: () => structuredClone(view),
+			send: async () => {
+				view.status = "running";
+				view.turnId = "turn-1";
+			},
+			subscribe: (listener) => {
+				changed = listener;
+				return () => {};
+			},
+			interrupt: vi.fn(),
+			reconcile: vi.fn(),
+			resume: vi.fn(),
+			loadHistory: vi.fn(),
+			options: vi.fn(),
+			files: vi.fn(),
+			steer: vi.fn(),
+			reply: vi.fn(),
+		},
+		{
+			create: vi.fn(async () => workspace),
+			resolve: async () => ({ path: "/work/chat", workspace }),
+			get: vi.fn(),
+			retry: vi.fn(),
+			tree: vi.fn(),
+		},
+		{
+			get: async () => ({ id: projectId, name: "Project", status: "ready", createdAt }),
+			list: vi.fn(),
+			create: vi.fn(),
+			retry: vi.fn(),
+			recover: vi.fn(),
+		},
+		new AccessService({ owner: "owner", origin: "https://forge.example" }),
+		randomUUID,
+		() => new Date(createdAt),
+		new AgentExecutionTracker(),
+		undefined,
+		undefined,
+		undefined,
+		true,
+		wake,
+		{
+			serialize: (operation) => f.service.serialize(operation),
+			providerId: async (thread) => thread.providerId,
+			check: async (owner, id) => {
+				const available = await hasCapacity(id, (await f.providers.require(owner, id)).maxConcurrentAgents);
+				const blockingTicket =
+					!available && f.jobs.get(ticket.id)?.reservation === id
+						? { id: ticket.id, key: ticket.id }
+						: undefined;
+				return { available, blockingTicket };
+			},
+		},
+		f.providers,
+	);
+	const send = () => chats.create(actor, projectId, { providerId, text: "Start a chat" });
+	try {
+		await f.ready(ticket, planner);
+		if (first === "ticket") await f.service.tick(actor);
+		if (first === "ticket" && limit === 1) {
+			const blocked = send();
+			await expect(blocked).rejects.toBeInstanceOf(StandaloneCapacityError);
+			await expect(blocked).rejects.toMatchObject({
+				providerId,
+				blockingTicket: { id: ticket.id, key: ticket.id },
+			});
+			expect(records.size).toBe(0);
+			return;
+		}
+		await expect(send()).resolves.toMatchObject({ thread: { status: "running" } });
+		await f.ready(queued, planner);
+		await f.service.tick(actor);
+		expect((await countClaims(providerId)) + (await f.store.countReservations(providerId))).toBe(limit);
+		expect(f.jobs.get(queued.id)).toMatchObject({ state: "queued" });
+		expect(f.jobs.get(ticket.id)?.reservation).toBe(limit === 2 ? providerId : undefined);
+
+		wake.mockClear();
+		view.status = "completed";
+		changed("codex-chat");
+		const next = limit === 1 ? ticket : queued;
+		await vi.waitFor(() =>
+			expect(f.jobs.get(next.id)).toMatchObject({ state: "running", reservation: providerId }),
+		);
+		expect(wake).toHaveBeenCalledOnce();
+		expect(await countClaims(providerId)).toBe(0);
+	} finally {
+		await chats.shutdown();
+		await wokenTick;
+	}
 });
 
 test("planning holds capacity through waits, feedback and restart, then approval releases it", async () => {

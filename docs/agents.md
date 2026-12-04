@@ -362,7 +362,9 @@ after first-message allocation returns HTTP 503 with
 to reconcile execution or load history. Resume never replays the message.
 The stored provider routes later turns. OpenAI selections use the provider's
 model catalog. Ollama takes an explicit model name and offers Ask and Full access.
-Bulk stop continues to target ticket executions.
+Bulk stop continues to target ticket executions. The [project Chats route](workspaces.md#project-chats)
+uses the same conversation, composer and request forms as ticket Chat.
+Project chat requests also follow the [global notification lifecycle](#notification-request-lifecycle).
 
 Forge reads `thread.name` and falls back to `thread.preview` in the pinned
 Codex 0.171.0 protocol. It also handles `thread/name/updated` with `threadName`

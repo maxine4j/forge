@@ -66,13 +66,16 @@ HTTP / WebSocket / Git protocol adapters / background tasks
 Ticket admission, standalone turn claims, and provider limit changes use the
 same serialization boundary. Checks count SQLite ticket reservations and
 standalone thread claims against the current provider limit before either
-workload can claim capacity. Standalone catalog and execution RPCs run after
-the claim has been saved and the admission lock has been released.
+workload can claim capacity. First sends check capacity before catalog lookup
+and recheck before persisting a claim. Catalog lookup and execution RPCs run
+outside the admission lock.
 
 Standalone claims are optional, indexed provider IDs on thread records.
 Startup counts existing claims and restores identifiable legacy active threads
 before accepting work. Recovery never replays a turn. It retains uncertain
-claims until it can confirm settlement. See [ticket and chat capacity](tickets.md#agentic-ticket-board).
+claims until it can confirm settlement. Releasing a standalone claim wakes
+ticket dispatch. See [ticket priority fallback](tickets.md#agentic-ticket-board)
+and the [standalone API](agents.md#interactive-agents).
 
 ### Worktree TypeScript intelligence
 

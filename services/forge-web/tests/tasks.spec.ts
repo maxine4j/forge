@@ -235,13 +235,19 @@ test("background chat requests join the bell, link to chat and remain actionable
 	await expect(page).toHaveURL(chatPath);
 	const chatRow = page.getByRole("button", { name: title });
 	await expect(chatRow.getByRole("img", { name: "Needs attention" })).toBeVisible();
+	const composer = page.getByPlaceholder("What should we build in Forge?");
+	await composer.fill("Keep this follow-up");
 	await page.getByRole("link", { name: "Notifications (1)" }).click();
 	await recurring.getByRole("button", { name: "Archive notification" }).click();
 	await expect(page.getByRole("link", { name: "Notifications (0)" })).toBeVisible();
-	await page.goto(chatPath);
+	await page.goBack();
+	await expect(page).toHaveURL(chatPath);
+	await expect(composer).toHaveValue("Keep this follow-up");
 	await expect(chatRow.getByRole("img", { name: "Needs attention" })).toBeVisible();
 	await page.getByRole("button", { name: "Decline" }).click();
 	await expect(chatRow.getByRole("img", { name: "Working" })).toBeVisible();
+	await expect(page).toHaveURL(chatPath);
+	await expect(composer).toHaveValue("Keep this follow-up");
 	expect(state.posts).toEqual([
 		{ path: "chat reply", body: { requestId: request.id, decision: "accept" } },
 		{ path: "chat reply", body: { requestId: request.id, decision: "decline" } },
