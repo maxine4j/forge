@@ -494,6 +494,43 @@ test("reads paginated history without resuming or needing a working directory", 
 	expect(rpc.mock.calls.map(([method]) => method)).toEqual(["thread/read", "thread/turns/list", "thread/items/list"]);
 });
 
+test("loads a preview, prefers the Codex name, and accepts a name update after settlement", async () => {
+	const { client, rpc, notify } = setup();
+	const thread = {
+		id: "codex-1",
+		cwd: "/data/worktrees/one",
+		historyMode: "paginated",
+		turns: [],
+		status: { type: "idle" },
+		preview: "First message",
+	};
+	rpc.mockResolvedValueOnce({ thread });
+	const id = await client.start(thread.cwd);
+	expect(client.read(id).displayTitle).toBe("First message");
+	rpc.mockResolvedValueOnce({ thread: { ...thread, name: "Saved title" } });
+	expect((await client.loadHistory(id)).displayTitle).toBe("Saved title");
+	await client.send(id, thread.cwd, "New turn");
+	notify("turn/completed", { threadId: id, turn: { id: "turn-1", status: "completed", items: [] } });
+	const changed = vi.fn();
+	client.subscribe(changed);
+	notify("thread/name/updated", { threadId: id, threadName: "  Updated\n title  " });
+	expect(client.read(id)).toMatchObject({ status: "completed", displayTitle: "Updated  title" });
+	expect(changed).toHaveBeenCalledWith(id, undefined);
+});
+
+test("a name update during resume preserves the restored execution state", async () => {
+	const { client, rpc, notify } = setup();
+	const request = rpc.getMockImplementation()!;
+	rpc.mockImplementationOnce(request).mockImplementationOnce((method, params) => {
+		notify("thread/name/updated", { threadId: "codex-1", threadName: "Live title" });
+		return request(method, params);
+	});
+	expect(await client.resume("codex-1", "/data/worktrees/one")).toMatchObject({
+		status: "completed",
+		displayTitle: "Live title",
+	});
+});
+
 test("steering uses the pinned active-turn protocol without starting or reviving a turn", async () => {
 	const track = vi.fn();
 	const { client, rpc, notify } = setup({ track });

@@ -432,6 +432,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 				};
 			},
 		},
+		providers,
 	);
 	lifecycle.register(() => agents.shutdown());
 	const boardStore = new BoardSettingsStore(database);

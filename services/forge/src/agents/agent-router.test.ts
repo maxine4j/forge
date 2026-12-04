@@ -8,7 +8,7 @@ import { expect, test, vi } from "vitest";
 import { AccessService } from "../auth/access-service.ts";
 import { HttpApplication } from "../http/http-application.ts";
 import { AgentRouter } from "./agent-router.ts";
-import type { IAgentService } from "./agent-service.ts";
+import { StandaloneCapacityError, StandaloneRecoveryError, type IAgentService } from "./agent-service.ts";
 import { AgentError } from "./errors.ts";
 
 test("owner/origin validation, bounded inputs, safe failures and reconnectable SSE invalidations", async () => {
@@ -38,11 +38,22 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 	};
 	let changed = () => {};
 	const detach = vi.fn();
+	const create = vi.fn<IAgentService["create"]>(async () => view);
 	const service: IAgentService = {
 		options: vi.fn(async () => ({ models: [], skills: [] })),
 		files: vi.fn(async () => ["src/main.ts"]),
-		create: vi.fn(async () => view),
-		list: async () => [view.thread],
+		create,
+		list: async () => [
+			{
+				id,
+				projectId: id,
+				title: view.thread.title,
+				createdAt: view.thread.createdAt,
+				status: view.thread.status,
+				working: false,
+				attention: false,
+			},
+		],
 		get: async () => view,
 		send: vi.fn(async () => view),
 		resume: async () => view,
@@ -86,7 +97,36 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 		expect((await request(`agents/${id}/files?query=${"x".repeat(501)}`)).status).toBe(400);
 		expect((await request(`projects/${id}/agents`)).status).toBe(404);
 		expect((await request(`projects/${id}/agents`, "POST", { title: "Chat" })).status).toBe(404);
-		expect((await request(`agents/${id}/messages`, "POST", { text: "Hello" })).status).toBe(404);
+		const chats = `projects/${id}/chats`;
+		expect((await request(chats, "GET", undefined, "other")).status).toBe(403);
+		expect(await (await request(chats)).json()).toEqual([
+			{
+				id,
+				projectId: id,
+				title: "Chat",
+				createdAt: view.thread.createdAt,
+				status: "idle",
+				working: false,
+				attention: false,
+			},
+		]);
+		expect((await request(chats, "POST", { text: "Hello", providerId: id, title: "Injected" })).status).toBe(400);
+		expect((await request(chats, "POST", { text: " Hello ", providerId: id })).status).toBe(201);
+		expect(create).toHaveBeenLastCalledWith({ username: "owner" }, id, { text: "Hello", providerId: id });
+		create.mockRejectedValueOnce(new StandaloneCapacityError(id, { id: "TASK-114", key: "TASK-114" }));
+		const blocked = await request(chats, "POST", { text: "Hello", providerId: id });
+		expect(blocked.status).toBe(409);
+		expect(await blocked.json()).toEqual({
+			error: "provider-capacity",
+			providerId: id,
+			blockingTicket: { id: "TASK-114", key: "TASK-114" },
+		});
+		create.mockRejectedValueOnce(new StandaloneRecoveryError(id, new Error("SECRET")));
+		const recovery = await request(chats, "POST", { text: "Hello", providerId: id });
+		expect(recovery.status).toBe(503);
+		expect(await recovery.json()).toEqual({ error: "agent-unavailable", chatId: id });
+		expect((await request(`agents/${id}/messages`, "POST", { text: "Hello", providerId: id })).status).toBe(400);
+		expect((await request(`agents/${id}/messages`, "POST", { text: "Hello" })).status).toBe(200);
 		expect(
 			(await request(`agents/${id}/replies`, "POST", { requestId: "request" }, "owner", "https://evil.example"))
 				.status,

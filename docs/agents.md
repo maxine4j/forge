@@ -318,15 +318,18 @@ inference, automatic ticket cleanup, or attribution UI.
 
 Browser-safe schemas are exported from `@forge/contracts/agents`:
 
-| Route                               | Contract                                                                                                                                                                                                   |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/agents/:id`               | `{thread,items,requests,truncated}`; no Codex thread IDs or internal workspace paths in metadata.                                                                                                          |
-| `GET /api/agents/:id/options`       | Runtime models `{id,name,isDefault}` and enabled worktree skills `{name,description}`; no internal skill paths.                                                                                            |
-| `GET /api/agents/:id/files?query=…` | At most 100 relative file paths from the chat's verified worktree. Empty query lists root files through the workspace tree API; nonempty query uses runtime fuzzy search. Query bounded to 500 characters. |
-| `POST /api/agents/:id/resume`       | History loading and reconciliation; never sends input.                                                                                                                                                     |
-| `POST /api/agents/:id/interrupt`    | Requests interruption of the known active turn.                                                                                                                                                            |
-| `POST /api/agents/:id/replies`      | `{requestId,decision: "accept"/"decline"}` or `{requestId,answers:{questionId:text}}`.                                                                                                                     |
-| `GET /api/agents/:id/events`        | Authorized SSE invalidations (`data: changed`); read the current view after each notification/reconnect.                                                                                                   |
+| Route                                 | Contract                                                                                                                                                                                                   |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/projects/:projectId/chats`  | Project-scoped standalone summaries ordered newest-created first. Summaries use stored metadata and include `working` and `attention` flags.                                                               |
+| `POST /api/projects/:projectId/chats` | First message with `providerId`, `text`, and optional `model`, `reasoningEffort`, and `permissions`. Returns the agent view with status 201.                                                               |
+| `POST /api/agents/:id/messages`       | Sends a standalone follow-up with `text` and optional execution settings. Managed ticket threads keep their ticket message endpoints.                                                                      |
+| `GET /api/agents/:id`                 | `{thread,items,requests,truncated}`; no Codex thread IDs or internal workspace paths in metadata.                                                                                                          |
+| `GET /api/agents/:id/options`         | Runtime models `{id,name,isDefault}` and enabled worktree skills `{name,description}`; no internal skill paths.                                                                                            |
+| `GET /api/agents/:id/files?query=…`   | At most 100 relative file paths from the chat's verified worktree. Empty query lists root files through the workspace tree API; nonempty query uses runtime fuzzy search. Query bounded to 500 characters. |
+| `POST /api/agents/:id/resume`         | History loading and reconciliation; never sends input.                                                                                                                                                     |
+| `POST /api/agents/:id/interrupt`      | Requests interruption of the known active turn.                                                                                                                                                            |
+| `POST /api/agents/:id/replies`        | `{requestId,decision: "accept"/"decline"}` or `{requestId,answers:{questionId:text}}`.                                                                                                                     |
+| `GET /api/agents/:id/events`          | Authorized SSE invalidations (`data: changed`); read the current view after each notification/reconnect.                                                                                                   |
 
 Every operation rechecks owner access; HTTP mutations retain exact-origin checks.
 Errors are `invalid-request` (400), `agent-not-found` (404), `agent-conflict` (409),
@@ -348,6 +351,23 @@ turn timeout. Standalone chats share [provider capacity](architecture.md#provide
 submissions preserve browser drafts for retry. SSE sends 15-second heartbeats,
 disconnects slow consumers and closes on application shutdown. Reconnection reads
 a current snapshot rather than replaying mutations.
+
+A full provider returns HTTP 409 with `{error: "provider-capacity", providerId, blockingTicket?}`.
+The optional blocker contains the ticket's `id` and display `key`. First-message
+capacity rejection happens before Forge allocates a chat or worktree. An error
+after first-message allocation returns HTTP 503 with
+`{error: "agent-unavailable", chatId}`. Open that chat and use its resume route
+to reconcile execution or load history. Resume never replays the message.
+The stored provider routes later turns. OpenAI selections use the provider's
+model catalog. Ollama takes an explicit model name and offers Ask and Full access.
+Bulk stop continues to target ticket executions.
+
+Forge reads `thread.name` and falls back to `thread.preview` in the pinned
+Codex 0.171.0 protocol. It also handles `thread/name/updated` with `threadName`
+after turn settlement. Forge persists the bounded display title and keeps the
+last known value when Codex omits metadata. A new chat displays “New chat” until
+Codex supplies metadata. Pending questions or approvals take precedence over
+the working indicator.
 
 Tests use injected service fakes, real Git/SQLite, controlled stdio peers and a
 temporary credential-free pinned Codex process. The real probe verifies start,

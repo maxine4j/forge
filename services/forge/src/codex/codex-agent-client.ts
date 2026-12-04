@@ -17,7 +17,19 @@ import { AgentError } from "../agents/errors.ts";
 import { modelRates } from "../cost/api-pricing.ts";
 import type { UsageScope } from "../cost/types.ts";
 import type { ICodexUsageTracker } from "./codex-usage-client.ts";
-import type { AgentRuntimeView, ExecutionReconciliation, TurnContextSample } from "./types.ts";
+import type { AgentRuntimeView as RuntimeView, ExecutionReconciliation, TurnContextSample } from "./types.ts";
+
+type AgentRuntimeView = RuntimeView & { displayTitle?: string };
+
+function displayTitle(value?: string | null): string | undefined {
+	return (
+		value
+			?.replace(/[\p{Cc}\p{Bidi_Control}]+/gu, " ")
+			.trim()
+			.slice(0, 120)
+			.trim() || undefined
+	);
+}
 
 export interface ICodexAgentClient {
 	reconcile(id?: string, path?: string, provider?: InferenceProvider): Promise<ExecutionReconciliation>;
@@ -48,6 +60,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 	private readonly resuming = new Set<string>();
 	private readonly models = new Map<string, string>();
 	private readonly ollamaThreads = new Set<string>();
+	private readonly chatThreads = new Set<string>();
 	private readonly creations = new Map<object, number>();
 	private readonly settled = new Set<string>();
 	private readonly releasedWorktrees = new Set<string>();
@@ -119,8 +132,10 @@ export class CodexAgentClient implements ICodexAgentClient {
 				}
 				throw error;
 			}
+			const title = displayTitle(thread.name) ?? displayTitle(thread.preview);
 			if (thread.status.type === "idle") {
 				this.settle(id);
+				if (title) this.views.get(id)!.displayTitle = title;
 				return { state: "inactive" };
 			}
 			if (thread.status.type !== "active") return { state: "unavailable" };
@@ -136,6 +151,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 			if (!turn) return { state: "unavailable" };
 			this.settled.delete(id);
 			const view = this.views.get(id) ?? this.hydrate(thread);
+			if (title) view.displayTitle = title;
 			view.status = view.requests.length ? "waiting" : "running";
 			view.turnId = turn.id;
 			delete view.turnFailure;
@@ -160,6 +176,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		this.resuming.add(id);
 		return this.guard(async () => {
 			const revision = this.revisions.get(id);
+			const previousTitle = this.views.get(id)?.displayTitle;
 			const before = new Map(this.views.get(id)?.items.map((item) => [item.id, item.text]));
 			if (!this.views.has(id))
 				this.views.set(id, { status: "uncertain", items: [], requests: [], truncated: false });
@@ -177,6 +194,10 @@ export class CodexAgentClient implements ICodexAgentClient {
 			this.rememberRouting(result, provider);
 			const view = await this.history(result.thread);
 			const live = this.views.get(id)!;
+			view.displayTitle =
+				live.displayTitle !== previousTitle
+					? (live.displayTitle ?? view.displayTitle)
+					: (view.displayTitle ?? live.displayTitle);
 			if (this.settled.has(id)) {
 				view.status = live.status;
 				if (view.turnId !== live.turnId) delete view.finalAnswer;
@@ -214,12 +235,13 @@ export class CodexAgentClient implements ICodexAgentClient {
 	}
 	async loadHistory(id: string): Promise<AgentRuntimeView> {
 		return this.guard(async () => {
+			const previousTitle = this.views.get(id)?.displayTitle;
 			await this.connection.initialize();
-			const { thread } = threadResponse.parse(
-				await this.connection.request("thread/read", { threadId: id, includeTurns: false }),
-			);
-			if (thread.id !== id) throw new Error("Codex thread identity mismatch");
+			const thread = await this.readThread(id);
 			const view = await this.history(thread);
+			const liveTitle = this.views.get(id)?.displayTitle;
+			view.displayTitle =
+				liveTitle !== previousTitle ? (liveTitle ?? view.displayTitle) : (view.displayTitle ?? liveTitle);
 			if (this.settled.has(id)) {
 				const settled = this.views.get(id)!;
 				view.status = settled.status;
@@ -231,6 +253,27 @@ export class CodexAgentClient implements ICodexAgentClient {
 			this.views.set(id, view);
 			return this.read(id);
 		});
+	}
+	private async readThread(id: string): Promise<z.infer<typeof threadSchema>> {
+		const { thread } = threadResponse.parse(
+			await this.connection.request("thread/read", { threadId: id, includeTurns: false }),
+		);
+		if (thread.id !== id) throw new Error("Codex thread identity mismatch");
+		return thread;
+	}
+	private async refreshChatTitle(id: string, view: AgentRuntimeView): Promise<void> {
+		const previous = view.displayTitle;
+		try {
+			const thread = await this.readThread(id);
+			const live = this.views.get(id);
+			if (live?.displayTitle !== previous || !live) return;
+			const title = displayTitle(thread.name) ?? displayTitle(thread.preview);
+			if (!title || title === previous) return;
+			live.displayTitle = title;
+			this.notifyListeners(id);
+		} catch (err) {
+			this.log.debug({ err }, "Could not read Codex chat title");
+		}
 	}
 	read(id: string): AgentRuntimeView {
 		const view = this.views.get(id);
@@ -337,6 +380,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 				? (await this.skills(path)).filter((skill) => text.split(/\s+/).includes(`$${skill.name}`))
 				: [];
 			const model = settings?.model ?? this.models.get(id);
+			if (usage?.phase === "chat") this.chatThreads.add(id);
 			if (usage?.phase === "planning" && !model) throw new AgentError("agent-unavailable");
 			view.status = "running";
 			this.settled.delete(id);
@@ -386,6 +430,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 					view.status = this.status(result.turn.status);
 					if (view.status === "failed") view.turnFailure = this.turnFailure(result.turn.error);
 				}
+				if (this.chatThreads.has(id) && !view.displayTitle) void this.refreshChatTitle(id, view);
 			} catch (cause) {
 				view.status = "uncertain";
 				this.emit(id);
@@ -576,6 +621,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 	private hydrate(thread: z.infer<typeof threadSchema>): AgentRuntimeView {
 		const last = thread.turns.at(-1);
 		const view: AgentRuntimeView = {
+			displayTitle: displayTitle(thread.name) ?? displayTitle(thread.preview),
 			status: ["systemError", "notLoaded"].includes(thread.status.type)
 				? "uncertain"
 				: thread.status.type === "active"
@@ -808,9 +854,18 @@ export class CodexAgentClient implements ICodexAgentClient {
 		const envelope = z.object({ threadId: z.string() }).safeParse(params);
 		if (!envelope.success) return;
 		const id = envelope.data.threadId;
-		if (this.settled.has(id) && method !== "thread/tokenUsage/updated") return;
 		const view = this.views.get(id);
 		if (!view) return;
+		if (method === "thread/name/updated") {
+			const name = z.object({ threadName: z.string().nullish() }).safeParse(params);
+			const title = name.success && displayTitle(name.data.threadName);
+			if (title && title !== view.displayTitle) {
+				view.displayTitle = title;
+				this.notifyListeners(id);
+			}
+			return;
+		}
+		if (this.settled.has(id) && method !== "thread/tokenUsage/updated") return;
 		try {
 			if (method === "thread/tokenUsage/updated") {
 				const sample = contextUpdate.safeParse(params);
@@ -873,6 +928,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 				for (const item of turn.items)
 					this.item(view, item, turn.status === "completed", turn.status === "completed", turn.id);
 				if (method === "turn/completed") {
+					if (this.chatThreads.has(id) && !view.displayTitle) void this.refreshChatTitle(id, view);
 					this.settled.add(id);
 					this.finishTools(view, view.status);
 					view.requests = [];
@@ -993,6 +1049,9 @@ export class CodexAgentClient implements ICodexAgentClient {
 	}
 	private emit(id: string, schedulingUpdate?: boolean): void {
 		this.revisions.set(id, (this.revisions.get(id) ?? 0) + 1);
+		this.notifyListeners(id, schedulingUpdate);
+	}
+	private notifyListeners(id: string, schedulingUpdate?: boolean): void {
 		for (const listener of this.listeners) listener(id, schedulingUpdate);
 	}
 	private async guard<T>(operation: () => Promise<T>): Promise<T> {
@@ -1024,6 +1083,8 @@ const threadStatusSchema = z.object({ type: z.enum(["notLoaded", "idle", "active
 const threadSchema = z.object({
 	id: z.string().min(1).max(256),
 	cwd: z.string(),
+	name: z.string().nullish(),
+	preview: z.string().optional(),
 	modelProvider: z.string().optional(),
 	historyMode: z.literal("paginated"),
 	status: threadStatusSchema,

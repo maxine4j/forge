@@ -1,8 +1,9 @@
 import { createLogger } from "@forge/backend-infrastructure/logger";
 import type { Workspace, CreateWorkspace, WorkspaceTree } from "@forge/contracts";
 import {
-	agentThreadSchema,
 	createAgentSchema,
+	createProjectChatSchema,
+	projectChatSummarySchema,
 	agentMessageSchema,
 	agentSettingsSchema,
 	resolveAgentSettings,
@@ -12,6 +13,8 @@ import {
 	type AgentView,
 	type AgentReply,
 	type AgentTurnFailure,
+	type CreateProjectChat,
+	type ProjectChatSummary,
 } from "@forge/contracts/agents";
 import type { InferenceProvider } from "@forge/contracts/settings";
 import { z } from "zod";
@@ -23,6 +26,7 @@ import type { IAgentPerformance } from "../codex/performance-telemetry.ts";
 import type { TurnContextSample } from "../codex/types.ts";
 import type { TicketUsageScope } from "../cost/types.ts";
 import { ModelProviderError } from "../model-providers/errors.ts";
+import { inferenceConfiguration, type IModelProviderService } from "../model-providers/model-provider-service.ts";
 import type { ModelProviderSnapshot } from "../model-providers/types.ts";
 import type { IProjectService } from "../projects/project-service.ts";
 import type { ITicketAgentHistory } from "../tickets/ticket-history-store.ts";
@@ -45,8 +49,8 @@ export interface IAgentWorkspaces {
 }
 export interface IAgentService {
 	/** Owner-only. Creates a dedicated workspace; Codex identifiers stay private. Throws AgentError. */
-	create(actor: Actor, projectId: string, title: string, providerId?: string): Promise<AgentView>;
-	list(actor: Actor, projectId: string): Promise<AgentThread[]>;
+	create(actor: Actor, projectId: string, input: CreateProjectChat): Promise<AgentView>;
+	list(actor: Actor, projectId: string): Promise<ProjectChatSummary[]>;
 	get(actor: Actor, id: string): Promise<AgentView>;
 	send(actor: Actor, id: string, text: string, settings?: AgentSettings): Promise<AgentView>;
 	options(actor: Actor, id: string): Promise<AgentOptions>;
@@ -101,8 +105,20 @@ export interface IStandaloneAdmission {
 }
 
 export class StandaloneCapacityError extends AgentError {
-	constructor(readonly blockingTicket?: { id: string; key: string }) {
+	constructor(
+		readonly providerId: string,
+		readonly blockingTicket?: { id: string; key: string },
+	) {
 		super("agent-conflict");
+	}
+}
+
+export class StandaloneRecoveryError extends AgentError {
+	constructor(
+		readonly chatId: string,
+		cause: unknown,
+	) {
+		super("agent-unavailable", { cause });
 	}
 }
 
@@ -139,6 +155,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		private readonly ticketOnly = false,
 		private readonly wakeScheduler: () => void = () => {},
 		private readonly standaloneAdmission?: IStandaloneAdmission,
+		private readonly chatProviders?: Pick<IModelProviderService, "require" | "options">,
 	) {
 		this.unsubscribePerformance = performance?.subscribe((codexId) => {
 			const id = this.identities.get(codexId);
@@ -157,9 +174,59 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			}).catch((err: unknown) => this.log.error({ err }, "Could not persist agent activity"));
 		});
 	}
-	async create(actor: Actor, projectId: string, title: string): Promise<AgentView> {
-		if (this.ticketOnly) throw new AgentError("agent-not-found");
-		return this.createThread(actor, projectId, title, false);
+	async create(actor: Actor, projectId: string, input: CreateProjectChat | string): Promise<AgentView> {
+		if (typeof input === "string") {
+			if (this.ticketOnly) throw new AgentError("agent-not-found");
+			return this.createThread(actor, projectId, input, false);
+		}
+		this.authorize(actor);
+		const parsed = createProjectChatSchema.safeParse(input);
+		if (!parsed.success) throw new AgentError("invalid-request");
+		const admission = this.standaloneAdmission;
+		const providers = this.chatProviders;
+		if (!admission || !providers) throw new AgentError("agent-unavailable");
+		const { providerId, text, ...settings } = parsed.data;
+		await this.assertRepositoryReady(actor, projectId);
+		const provider = await providers.require(actor, providerId);
+		await admission.serialize(() => this.assertChatCapacity(actor, admission, providerId));
+		const configuration = inferenceConfiguration(provider, settings.model);
+		const catalog = await providers.options(actor, providerId, settings.model);
+		if (!resolveAgentSettings(catalog, settings).supported) throw new AgentError("unsupported-settings");
+		const { thread } = await admission.serialize(async () => {
+			await this.assertChatCapacity(actor, admission, providerId);
+			return this.createThread(
+				actor,
+				projectId,
+				"New chat",
+				false,
+				undefined,
+				undefined,
+				{
+					providerId,
+					providerName: provider.name,
+					configuration,
+				},
+				undefined,
+				undefined,
+				providerId,
+			);
+		});
+		try {
+			return await this.execute(
+				actor,
+				thread.id,
+				text,
+				settings,
+				undefined,
+				undefined,
+				false,
+				undefined,
+				catalog,
+			);
+		} catch (cause) {
+			if (cause instanceof StandaloneRecoveryError) throw cause;
+			throw new StandaloneRecoveryError(thread.id, cause);
+		}
 	}
 	async createTicketThread(
 		actor: Actor,
@@ -218,12 +285,27 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			}
 		});
 	}
-	async list(actor: Actor, projectId: string): Promise<AgentThread[]> {
+	async list(actor: Actor, projectId: string): Promise<ProjectChatSummary[]> {
 		this.authorize(actor);
 		await this.projects.get(actor, projectId);
 		return (await this.store.list(projectId))
-			.filter((record) => !record.managed)
-			.map((record) => agentThreadSchema.parse(this.publicThread(record)));
+			.filter((record) => !record.managed && record.projectId === projectId)
+			.sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+			.map((record) => {
+				const { id, projectId, title, createdAt, status, providerId, providerName } = this.publicThread(record);
+				const attention = record.requests.length > 0;
+				return projectChatSummarySchema.parse({
+					id,
+					projectId,
+					title,
+					createdAt,
+					status,
+					providerId,
+					providerName,
+					attention,
+					working: !attention && isActive(status),
+				});
+			});
 	}
 	async get(actor: Actor, id: string): Promise<AgentView> {
 		this.authorize(actor);
@@ -263,6 +345,10 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		if (!agentMessageSchema.safeParse({ text, ...settings }).success) throw new AgentError("invalid-request");
 		if ((await this.require(id)).managed) throw new AgentError("agent-conflict");
 		return this.execute(actor, id, text, settings);
+	}
+	private async assertChatCapacity(actor: Actor, admission: IStandaloneAdmission, providerId: string): Promise<void> {
+		const capacity = await admission.check(actor, providerId);
+		if (!capacity.available) throw new StandaloneCapacityError(providerId, capacity.blockingTicket);
 	}
 	/** Ticket scheduler dispatch; the prompt is internal and can include a complete approved plan. */
 	async dispatch(
@@ -338,6 +424,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		allowed?: () => boolean,
 		pinned = false,
 		recovery?: (turnId: string | undefined) => void,
+		firstChatCatalog?: AgentOptions,
 	): Promise<AgentView> {
 		this.authorize(actor);
 		const input = z.object({ text: z.string().trim().min(1).max(64000) }).safeParse({ text });
@@ -348,12 +435,14 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			if (Boolean(record.upstreamRecovery) !== Boolean(recovery) || (recovery && record.status !== "idle"))
 				throw new AgentError("agent-conflict");
 			if (record.abandoned || this.abandoning.has(id)) throw new AgentError("agent-conflict");
-			if (this.stopping || revision !== this.stopRevision) {
+			const bulkStoppable = record.managed || !this.ticketOnly;
+			if (bulkStoppable && (this.stopping || revision !== this.stopRevision)) {
 				this.tracker.observe(id, record.status);
 				throw new AgentError("agent-capacity");
 			}
-			const previousStatus = record.status;
-			if (isActive(record.status) || record.capacityProviderId) throw new AgentError("agent-conflict");
+			const previousStatus = firstChatCatalog ? "idle" : record.status;
+			if (!firstChatCatalog && (isActive(record.status) || record.capacityProviderId))
+				throw new AgentError("agent-conflict");
 			const selection = agentSettingsSchema.safeParse(
 				settings ?? {
 					model: record.model,
@@ -363,12 +452,11 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			);
 			if (!selection.success) throw new AgentError("invalid-request");
 			const admission = record.managed ? undefined : this.standaloneAdmission;
-			if (admission) {
+			if (admission && !firstChatCatalog) {
 				await admission.serialize(async () => {
 					const providerId = await admission.providerId(record);
 					if (!providerId) throw new ModelProviderError("provider-required");
-					const capacity = await admission.check(actor, providerId);
-					if (!capacity.available) throw new StandaloneCapacityError(capacity.blockingTicket);
+					await this.assertChatCapacity(actor, admission, providerId);
 					await this.store.update({ ...record, capacityProviderId: providerId, status: "creating" });
 					record.capacityProviderId = providerId;
 					record.status = "creating";
@@ -377,17 +465,21 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			let contactedRuntime = false;
 			let mayHaveActiveTurn = false;
 			try {
-				const catalog = await this.client.options(undefined, record.provider).catch((cause: unknown) => {
-					throw new AgentCatalogError(cause);
-				});
+				const catalog =
+					firstChatCatalog
+					?? (await this.client.options(undefined, record.provider).catch((cause: unknown) => {
+						throw new AgentCatalogError(cause);
+					}));
 				const resolved = resolveAgentSettings(catalog, selection.data);
 				if (!resolved.supported) throw new AgentError("unsupported-settings");
 				if (allowed && !allowed()) throw new AgentError("agent-capacity");
-				if (record.managed || !this.ticketOnly) this.tracker.claim(id);
+				if (bulkStoppable) this.tracker.claim(id);
 				record.model = selection.data.model;
 				record.reasoningEffort = selection.data.reasoningEffort;
 				record.permissions = selection.data.permissions;
 				const location = await this.workspaces.resolve(actor, record.workspaceId);
+				if (!record.managed && location.workspace.projectId !== record.projectId)
+					throw new AgentError("agent-conflict");
 				contactedRuntime = true;
 				if (record.codexId) {
 					const runtime = await this.client.resume(
@@ -396,6 +488,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 						this.runtimeProvider(record),
 					);
 					this.identities.set(record.codexId, id);
+					if (!record.managed) record.title = runtime.displayTitle ?? record.title;
 					if (isActive(runtime.status)) {
 						mayHaveActiveTurn = true;
 						throw new AgentError("agent-conflict");
@@ -406,18 +499,18 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 					await this.store.update(record);
 					record.codexId = await this.client.start(location.path, this.runtimeProvider(record));
 					this.identities.set(record.codexId, id);
+					if (!record.managed) record.title = this.client.read(record.codexId).displayTitle ?? record.title;
 				}
 				record.status = "running";
 				await this.store.update(record);
 				if (
 					this.abandoning.has(id)
-					|| this.stopping
-					|| revision !== this.stopRevision
+					|| (bulkStoppable && (this.stopping || revision !== this.stopRevision))
 					|| (allowed && !allowed())
 				) {
 					record.status = previousStatus;
 					await this.saveExecution(record, record);
-					this.tracker.observe(id, previousStatus);
+					if (bulkStoppable) this.tracker.observe(id, previousStatus);
 					return undefined;
 				}
 				mayHaveActiveTurn = true;
@@ -442,20 +535,26 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				if (record.capacityProviderId && !mayHaveActiveTurn) {
 					record.status = previousStatus;
 					await this.saveExecution(record, record);
-					this.tracker.observe(id, previousStatus);
+					if (bulkStoppable) this.tracker.observe(id, previousStatus);
 					throw cause;
 				}
 				if (!contactedRuntime) {
-					this.tracker.observe(id, record.status);
+					if (bulkStoppable) this.tracker.observe(id, record.status);
 					throw cause;
 				}
 				record.status = "uncertain";
-				this.tracker.observe(id, "uncertain");
+				if (bulkStoppable) this.tracker.observe(id, "uncertain");
 				await this.store.update(record);
+				if (!record.managed && record.providerId) throw new StandaloneRecoveryError(id, cause);
 				throw cause;
 			}
 			// A view failure after settlement must not restore a released claim.
-			return this.sync(record);
+			try {
+				return await this.sync(record);
+			} catch (cause) {
+				if (!record.managed && record.providerId) throw new StandaloneRecoveryError(id, cause);
+				throw cause;
+			}
 		});
 		if (!view) throw new AgentError("agent-capacity");
 		return view;
@@ -678,6 +777,11 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			result.state === "active"
 				? { ...record, status: "running", turnId: result.turnId, requests: [] }
 				: { ...record, status: "interrupted", requests: [] };
+		if (!record.managed && record.codexId && result.state !== "missing") {
+			try {
+				updated.title = this.client.read(record.codexId)?.displayTitle ?? record.title;
+			} catch {}
+		}
 		await this.saveExecution(record, updated);
 		if (record.managed || !this.ticketOnly) this.tracker.observe(record.id, updated.status);
 		for (const listener of this.listeners.get(record.id) ?? []) listener();
@@ -693,6 +797,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		snapshot?: ModelProviderSnapshot,
 		role?: "planning" | "implementation",
 		upstreamRecovery?: true,
+		capacityProviderId?: string,
 	): Promise<AgentView> {
 		this.authorize(actor);
 		if (this.ticketOnly && !snapshot) throw new ModelProviderError("provider-required");
@@ -712,7 +817,8 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				workspaceId: workspace.id,
 				title: input.data,
 				createdAt: this.now().toISOString(),
-				status: "idle",
+				status: capacityProviderId ? "creating" : "idle",
+				capacityProviderId,
 				requests: [],
 				managed,
 				managedRole: role,
@@ -732,7 +838,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	}
 	private async require(id: string, allowStandalone = false): Promise<AgentThreadRecord> {
 		const record = await this.store.get(id);
-		if (!record || (this.ticketOnly && !record.managed && !allowStandalone))
+		if (!record || (this.ticketOnly && !record.managed && !allowStandalone && !this.chatProviders))
 			throw new AgentError("agent-not-found");
 		if (record.managed && !record.managedRole && !record.upstreamRecovery) {
 			const role = await this.store.role?.(id);
@@ -805,13 +911,17 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	private async sync(record: AgentThreadRecord, observedAt?: string): Promise<AgentView> {
 		if (record.codexId) {
 			const runtime = this.client.read(record.codexId);
+			const title = record.managed ? record.title : (runtime.displayTitle ?? record.title);
 			// A persisted terminal outcome survives an unloaded runtime/history snapshot.
 			if (["completed", "failed", "interrupted"].includes(record.status) && runtime.status === "uncertain") {
-				await this.recordHistory(record);
-				return this.view(record);
+				const updated = { ...record, title };
+				if (title !== record.title) await this.store.update(updated, observedAt);
+				await this.recordHistory(updated);
+				return this.view(updated);
 			}
 			const updated = {
 				...record,
+				title,
 				status: runtime.status,
 				turnId: runtime.turnId,
 				requests: runtime.requests,

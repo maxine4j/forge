@@ -18,6 +18,22 @@ export const agentSettingsSchema = z.strictObject({
 	permissions: z.enum(["ask", "approve-for-me", "full-access"]).optional(),
 });
 export const agentMessageSchema = agentSettingsSchema.extend({ text: z.string().trim().min(1).max(8000) });
+export const createProjectChatSchema = agentMessageSchema.extend({ providerId: z.uuid() });
+export type CreateProjectChat = z.infer<typeof createProjectChatSchema>;
+export const projectChatCapacitySchema = z.strictObject({
+	error: z.literal("provider-capacity"),
+	providerId: z.uuid(),
+	blockingTicket: z
+		.strictObject({
+			id: z.string().regex(/^TASK-\d+$/),
+			key: z.string().regex(/^TASK-\d+$/),
+		})
+		.optional(),
+});
+export const projectChatRecoverySchema = z.strictObject({
+	error: z.literal("agent-unavailable"),
+	chatId: z.uuid(),
+});
 export const agentOptionsSchema = z.strictObject({
 	models: z
 		.array(
@@ -81,6 +97,19 @@ export const agentThreadSchema = agentSettingsSchema.extend({
 	turnId: z.string().min(1).max(256).optional(),
 });
 export const agentThreadsSchema = z.array(agentThreadSchema);
+export const projectChatSummarySchema = agentThreadSchema
+	.pick({
+		id: true,
+		projectId: true,
+		title: true,
+		createdAt: true,
+		status: true,
+		providerId: true,
+		providerName: true,
+	})
+	.extend({ working: z.boolean(), attention: z.boolean() });
+export const projectChatSummariesSchema = z.array(projectChatSummarySchema);
+export type ProjectChatSummary = z.infer<typeof projectChatSummarySchema>;
 export const agentItemSchema = z.strictObject({
 	finalAnswer: z.literal(true).optional(),
 	id: z.string().min(1).max(256),

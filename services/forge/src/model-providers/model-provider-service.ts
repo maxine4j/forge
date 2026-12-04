@@ -5,7 +5,7 @@ import {
 	type ModelProvider,
 	type ModelProviderHealth,
 } from "@forge/contracts/model-providers";
-import type { InferenceProvider } from "@forge/contracts/settings";
+import { inferenceProviderSchema, type InferenceProvider } from "@forge/contracts/settings";
 
 import type { IAccessService } from "../auth/access-service.ts";
 import type { Actor } from "../auth/types.ts";
@@ -24,7 +24,7 @@ export interface IModelProviderService {
 	update(actor: Actor, id: string, input: unknown): Promise<ModelProvider>;
 	remove(actor: Actor, id: string): Promise<void>;
 	require(actor: Actor, id?: string): Promise<ModelProvider>;
-	options(actor: Actor, id: string): Promise<AgentOptions>;
+	options(actor: Actor, id: string, model?: string): Promise<AgentOptions>;
 	snapshotOptions(actor: Actor, configuration: InferenceProvider): Promise<AgentOptions>;
 }
 export function inferenceConfiguration(provider: ModelProvider, model?: string): InferenceProvider {
@@ -33,8 +33,14 @@ export function inferenceConfiguration(provider: ModelProvider, model?: string):
 			? {}
 			: { compactionThresholdTokens: provider.compactionThresholdTokens };
 	if (provider.kind === "openai") return { kind: "openai", ...threshold };
-	if (!model || !provider.endpoint) throw new ModelProviderError("invalid-provider");
-	return { kind: "ollama", endpoint: provider.endpoint, model, ...threshold };
+	const result = inferenceProviderSchema.safeParse({
+		kind: "ollama",
+		endpoint: provider.endpoint,
+		model,
+		...threshold,
+	});
+	if (!result.success) throw new ModelProviderError("invalid-provider");
+	return result.data;
 }
 export class ModelProviderService implements IModelProviderService {
 	constructor(
@@ -87,10 +93,9 @@ export class ModelProviderService implements IModelProviderService {
 		if (provider.retired) throw new ModelProviderError("provider-retired");
 		return provider;
 	}
-	async options(actor: Actor, id: string): Promise<AgentOptions> {
+	async options(actor: Actor, id: string, model?: string): Promise<AgentOptions> {
 		const provider = await this.require(actor, id);
-		if (provider.kind === "ollama") throw new ModelProviderError("invalid-provider");
-		return this.snapshotOptions(actor, inferenceConfiguration(provider));
+		return this.snapshotOptions(actor, inferenceConfiguration(provider, model));
 	}
 	async snapshotOptions(actor: Actor, configuration: InferenceProvider): Promise<AgentOptions> {
 		this.access.assertOwner(actor);

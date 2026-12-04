@@ -19,10 +19,11 @@ const setup = (
 	provider?: () => InferenceProvider,
 	performance?: IAgentPerformance,
 	admission?: (records: Map<string, AgentThreadRecord>) => IStandaloneAdmission,
+	ticketOnly = false,
 ) => {
 	let sequence = 0;
 	const records = new Map<string, AgentThreadRecord>();
-	const views = new Map<string, AgentRuntimeView>();
+	const views = new Map<string, AgentRuntimeView & { displayTitle?: string }>();
 	let changed: (id: string, schedulingUpdate?: boolean) => void = () => {};
 	const wakeScheduler = vi.fn();
 	const id = () => `123e4567-e89b-42d3-a456-${String(++sequence).padStart(12, "0")}`;
@@ -176,9 +177,19 @@ const setup = (
 		provider,
 		history,
 		performance,
-		false,
+		ticketOnly,
 		wakeScheduler,
 		admission?.(records),
+		{
+			require: async (_actor, id) => ({
+				id: id!,
+				kind: "openai",
+				name: "Chat provider",
+				retired: false,
+				maxConcurrentAgents: 1,
+			}),
+			options: async () => client.options(undefined, { kind: "openai" }),
+		},
 	);
 	return {
 		service,
@@ -195,20 +206,27 @@ const setup = (
 };
 
 const capacityProvider = "123e4567-e89b-42d3-a456-426614174099";
-function capacityFixture(limit = 1) {
+function capacityFixture(limit = 1, ticketOnly = false) {
 	let tail: Promise<unknown> = Promise.resolve();
-	return setup(undefined, undefined, undefined, (records) => ({
-		serialize<T>(operation: () => Promise<T>): Promise<T> {
-			const result = tail.then(operation);
-			tail = result.catch(() => {});
-			return result;
-		},
-		providerId: async (record) => record.providerId ?? capacityProvider,
-		check: async () => ({
-			available:
-				[...records.values()].filter((record) => record.capacityProviderId === capacityProvider).length < limit,
+	return setup(
+		undefined,
+		undefined,
+		undefined,
+		(records) => ({
+			serialize<T>(operation: () => Promise<T>): Promise<T> {
+				const result = tail.then(operation);
+				tail = result.catch(() => {});
+				return result;
+			},
+			providerId: async (record) => record.providerId ?? capacityProvider,
+			check: async () => ({
+				available:
+					[...records.values()].filter((record) => record.capacityProviderId === capacityProvider).length
+					< limit,
+			}),
 		}),
-	}));
+		ticketOnly,
+	);
 }
 
 test("a chat claims the last slot before contacting Codex and releases it on settlement", async () => {
@@ -244,6 +262,67 @@ test("a chat claims the last slot before contacting Codex and releases it on set
 	await expect(f.service.send(owner, second.id, "Retry second")).resolves.toMatchObject({
 		thread: { status: "running" },
 	});
+	await f.service.shutdown();
+});
+
+test("first sends allocate only after admission, and saved chats retain titles and settings across turns", async () => {
+	const f = capacityFixture(1, true);
+	const input = {
+		providerId: capacityProvider,
+		text: " First message ",
+		model: "test-model",
+		reasoningEffort: "high",
+	};
+	await expect(f.service.create(owner, projectId, { ...input, reasoningEffort: "low" })).rejects.toThrow(
+		"unsupported-settings",
+	);
+	expect(f.workspaces.create).not.toHaveBeenCalled();
+	const { thread } = await f.service.create(owner, projectId, input);
+	expect(thread).toMatchObject({
+		title: "New chat",
+		providerId: capacityProvider,
+		status: "running",
+		reasoningEffort: "high",
+	});
+	await expect(f.service.create(owner, projectId, input)).rejects.toMatchObject({ providerId: capacityProvider });
+	expect(f.workspaces.create).toHaveBeenCalledTimes(1);
+	expect(await f.service.stopAll(owner)).toEqual({ requested: 0, recovered: 0, failed: 0 });
+	await expect(f.service.list(owner, capacityProvider)).resolves.toEqual([]);
+	await expect(f.service.list({ username: "other" }, projectId)).rejects.toThrow();
+	const runtime = f.views.get("codex-1")!;
+	runtime.status = "waiting";
+	runtime.requests = [{ id: "request", kind: "command", description: "Approve command", questions: [] }];
+	f.changed("codex-1");
+	await f.service.get(owner, thread.id);
+	expect(await f.service.list(owner, projectId)).toMatchObject([{ working: false, attention: true }]);
+	runtime.status = "completed";
+	runtime.requests = [];
+	f.changed("codex-1");
+	await f.service.get(owner, thread.id);
+	runtime.displayTitle = "Codex title";
+	f.changed("codex-1");
+	await f.service.get(owner, thread.id);
+	expect(f.records.get(thread.id)?.title).toBe("Codex title");
+	expect(await f.service.list(owner, projectId)).toMatchObject([{ title: "Codex title", working: false }]);
+	await expect(
+		f.service.send(owner, thread.id, "Follow-up", { model: "alternate", reasoningEffort: "low" }),
+	).resolves.toMatchObject({ thread: { providerId: capacityProvider, model: "alternate", title: "Codex title" } });
+	const ticket = await f.service.createTicketThread(owner, projectId, "Ticket", undefined, undefined, {
+		configuration: { kind: "openai" },
+	});
+	await expect(f.service.send(owner, ticket.thread.id, "Forbidden")).rejects.toThrow("agent-conflict");
+	await f.service.shutdown();
+});
+
+test("an ambiguous first dispatch returns the existing recovery identity and keeps the claim", async () => {
+	const f = capacityFixture(1, true);
+	f.client.send.mockRejectedValueOnce(new Error("Turn response lost"));
+	await expect(
+		f.service.create(owner, projectId, { providerId: capacityProvider, text: "First" }),
+	).rejects.toMatchObject({ chatId: expect.any(String), code: "agent-unavailable" });
+	const [chat] = await f.service.list(owner, projectId);
+	expect(f.records.get(chat!.id)).toMatchObject({ status: "uncertain", capacityProviderId: capacityProvider });
+	expect(await f.service.stopAll(owner)).toEqual({ requested: 0, recovered: 0, failed: 0 });
 	await f.service.shutdown();
 });
 

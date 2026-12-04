@@ -1,12 +1,22 @@
 import { PassThrough } from "node:stream";
 
 import type { ISleep } from "@forge/backend-infrastructure/sleep";
-import { agentReplySchema, agentViewSchema, agentOptionsSchema, agentFilesSchema } from "@forge/contracts/agents";
+import {
+	agentReplySchema,
+	agentViewSchema,
+	agentOptionsSchema,
+	agentFilesSchema,
+	agentMessageSchema,
+	createProjectChatSchema,
+	projectChatSummariesSchema,
+	projectChatCapacitySchema,
+	projectChatRecoverySchema,
+} from "@forge/contracts/agents";
 import Router from "@koa/router";
 import { z } from "zod";
 
 import type { Actor } from "../auth/types.ts";
-import type { IAgentService } from "./agent-service.ts";
+import { type IAgentService, StandaloneCapacityError, StandaloneRecoveryError } from "./agent-service.ts";
 import { AgentError } from "./errors.ts";
 export class AgentRouter {
 	private readonly streams = new Map<PassThrough, () => void>();
@@ -22,6 +32,20 @@ export class AgentRouter {
 				await next();
 			} catch (error) {
 				if (!(error instanceof AgentError)) throw error;
+				if (error instanceof StandaloneCapacityError) {
+					ctx.status = 409;
+					ctx.body = projectChatCapacitySchema.parse({
+						error: "provider-capacity",
+						providerId: error.providerId,
+						blockingTicket: error.blockingTicket,
+					});
+					return;
+				}
+				if (error instanceof StandaloneRecoveryError) {
+					ctx.status = 503;
+					ctx.body = projectChatRecoverySchema.parse({ error: error.code, chatId: error.chatId });
+					return;
+				}
 				ctx.status =
 					error.code === "invalid-request" || error.code === "unsupported-settings"
 						? 400
@@ -33,9 +57,30 @@ export class AgentRouter {
 				ctx.body = { error: error.code };
 			}
 		});
+		router.get("/api/projects/:projectId/chats", async (ctx) => {
+			ctx.body = projectChatSummariesSchema.parse(
+				await this.service.list(ctx.state.actor, ctx.params["projectId"]!),
+			);
+		});
+		router.post("/api/projects/:projectId/chats", async (ctx) => {
+			const input = createProjectChatSchema.safeParse(ctx.request.body);
+			if (!input.success) throw new AgentError("invalid-request");
+			ctx.body = agentViewSchema.parse(
+				await this.service.create(ctx.state.actor, ctx.params["projectId"]!, input.data),
+			);
+			ctx.status = 201;
+		});
 		router.param("id", (id, _ctx, next) => {
 			if (!z.uuid().safeParse(id).success) throw new AgentError("invalid-request");
 			return next();
+		});
+		router.post("/api/agents/:id/messages", async (ctx) => {
+			const input = agentMessageSchema.safeParse(ctx.request.body);
+			if (!input.success) throw new AgentError("invalid-request");
+			const { text, ...settings } = input.data;
+			ctx.body = agentViewSchema.parse(
+				await this.service.send(ctx.state.actor, ctx.params["id"]!, text, settings),
+			);
 		});
 		router.get("/api/agents/:id", async (ctx) => {
 			ctx.body = agentViewSchema.parse(await this.service.get(ctx.state.actor, ctx.params["id"]!));
