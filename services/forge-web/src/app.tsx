@@ -45,6 +45,7 @@ const settingsTabs = [
 	["agents", "Agents"],
 	["costs", "Costs"],
 	["git", "Git"],
+	["ci", "CI providers"],
 	["disk", "Disk usage"],
 ] as const;
 
@@ -570,6 +571,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 							<ForgeSettingsForm
 								api={workspaceApi}
 								defaultsSaved={defaultsSaved}
+								githubAccount={accounts?.github.account?.name}
 								section={
 									settingsTab === "providers" || settingsTab === "disk" ? undefined : settingsTab
 								}

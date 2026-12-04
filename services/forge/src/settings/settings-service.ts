@@ -46,7 +46,7 @@ export class SettingsService implements ISettingsService {
 	}
 
 	current(): ForgeSettings {
-		return { ...this.settings };
+		return { ...this.settings, ciProvider: { ...this.settings.ciProvider } };
 	}
 
 	gitIdentity(): GitIdentity | undefined {

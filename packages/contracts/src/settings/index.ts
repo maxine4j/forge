@@ -35,6 +35,19 @@ export const inferenceProviderSchema = z.discriminatedUnion("kind", [
 ]);
 export type InferenceProvider = z.infer<typeof inferenceProviderSchema>;
 
+const githubRepository = z
+	.string()
+	.trim()
+	.regex(
+		/^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?\/(?!\.{1,2}$)[a-z\d._-]{1,100}$/i,
+		"Enter a GitHub repository as owner/repository.",
+	);
+
+export const ciProviderSchema = z.discriminatedUnion("kind", [
+	z.strictObject({ kind: z.literal("local-act") }),
+	z.strictObject({ kind: z.literal("github-actions"), repository: githubRepository }),
+]);
+
 // Frankfurter fiat currencies supported by Forge's billing selector.
 export const billingCurrencies = [
 	"AUD",
@@ -75,6 +88,7 @@ export const forgeSettingsSchema = z
 		monthlyPlanLocal: z.number().nonnegative(),
 		planningInstructions: instructions,
 		implementationInstructions: instructions,
+		ciProvider: ciProviderSchema.default(() => ({ kind: "local-act" as const })),
 		gitName: z
 			.string()
 			.trim()
@@ -102,6 +116,7 @@ export const defaultForgeSettings: Readonly<ForgeSettings> = {
 	monthlyPlanLocal: 30,
 	planningInstructions: "",
 	implementationInstructions: "",
+	ciProvider: { kind: "local-act" },
 	gitName: "",
 	gitEmail: "",
 };

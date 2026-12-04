@@ -19,7 +19,7 @@ export class SettingsStore implements ISettingsStore {
 
 	async load(): Promise<ForgeSettings> {
 		const rows = await this.database.all("SELECT payload FROM forge_settings WHERE id=1");
-		if (!rows.length) return { ...defaultForgeSettings };
+		if (!rows.length) return { ...defaultForgeSettings, ciProvider: { ...defaultForgeSettings.ciProvider } };
 		const { payload } = z.object({ payload: z.string() }).parse(rows.at(0));
 		const stored: unknown = JSON.parse(payload);
 		const {

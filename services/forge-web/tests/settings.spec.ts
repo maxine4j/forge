@@ -201,7 +201,14 @@ test("Settings tabs save their own fields and preserve drafts across tab changes
 	await page.setViewportSize({ width: 390, height: 900 });
 	await page.goto("/settings");
 	const tabs = page.getByRole("tablist", { name: "Settings sections" });
-	await expect(tabs.getByRole("tab")).toHaveText(["Model providers", "Agents", "Costs", "Git", "Disk usage"]);
+	await expect(tabs.getByRole("tab")).toHaveText([
+		"Model providers",
+		"Agents",
+		"Costs",
+		"Git",
+		"CI providers",
+		"Disk usage",
+	]);
 	await expect(page.getByRole("link", { name: "Agents", exact: true })).toHaveCount(0);
 	await tabs.getByRole("tab", { name: "Agents", exact: true }).click();
 	await page.getByLabel("Planning instructions").fill("Check migrations.");
@@ -234,6 +241,46 @@ test("Settings tabs save their own fields and preserve drafts across tab changes
 	await expect(page).toHaveURL("/settings?view=git");
 	await expect(page.getByLabel("Git email")).toHaveValue("forge@example.com");
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("CI providers validate and persist their selection", async ({ page }) => {
+	const f = await setup(page);
+	await page.route("**/api/accounts", (route) =>
+		route.fulfill({
+			json: {
+				codex: { connection: "available", login: { state: "idle" } },
+				github: { connection: "available", account: { name: "forge-owner" }, login: { state: "completed" } },
+			},
+		}),
+	);
+	await page.goto("/settings");
+	await page.getByRole("tab", { name: "CI providers" }).click();
+	const provider = page.getByRole("combobox", { name: "CI provider" });
+	const repository = page.getByLabel("GitHub repository");
+	const save = page.getByRole("button", { name: "Save settings" });
+	const saved = page.getByText("Settings saved.", { exact: true });
+	await expect(provider).toContainText("Local (act)");
+	await expect(repository).toHaveCount(0);
+	await chooseDropdown(provider, "github-actions");
+	await expect(page.getByText("Forge is linked to GitHub as forge-owner.", { exact: false })).toBeVisible();
+	await repository.fill("https://github.com/forge-owner/ci");
+	await save.click();
+	await expect(page.getByText("Enter a GitHub repository as owner/repository.")).toBeVisible();
+	expect(f.settings().ciProvider).toEqual({ kind: "local-act" });
+	await repository.fill("  forge-owner/ci  ");
+	await save.click();
+	await expect(saved).toBeVisible();
+	expect(f.settings().ciProvider).toEqual({ kind: "github-actions", repository: "forge-owner/ci" });
+	await page.reload();
+	await expect(provider).toContainText("GitHub Actions");
+	await expect(repository).toHaveValue("forge-owner/ci");
+	await chooseDropdown(provider, "local-act");
+	await expect(repository).toHaveCount(0);
+	await save.click();
+	await expect(saved).toBeVisible();
+	await page.reload();
+	await expect(provider).toContainText("Local (act)");
+	await expect(repository).toHaveCount(0);
 });
 
 test("comparison catalog failure blocks saving until retry", async ({ page }) => {

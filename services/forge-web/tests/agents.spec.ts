@@ -179,7 +179,7 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await page.clock.install();
 	await page.goto("/settings");
 	const tabs = page.getByRole("tablist", { name: "Settings sections" }).getByRole("tab");
-	await expect(tabs).toHaveText(["Model providers", "Agents", "Costs", "Git", "Disk usage"]);
+	await expect(tabs).toHaveText(["Model providers", "Agents", "Costs", "Git", "CI providers", "Disk usage"]);
 	const providerCard = page.locator(".provider-metrics-card").filter({ hasText: "Local" });
 	await providerCard.getByRole("button", { name: "Edit Local", exact: true }).click();
 	const editor = page.getByRole("dialog", { name: "Model provider" });

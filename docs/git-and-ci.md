@@ -29,6 +29,18 @@ require owner action. This path bypasses automated rebase and completion reports
 Restart recovery checks reachability and records the outcome without updating refs.
 See [workspace safeguards](workspaces.md#ticket-recovery-workspaces).
 
+## CI provider configuration
+
+Use [Settings → CI providers](foundation.md#forge-settings) to save the
+Forge-wide provider selection. Local act is the default. GitHub Actions uses
+the account linked under Settings → Git. The destination repository's visibility
+determines who can see pushed source. Use a private repository for private
+source. The linked account needs permission to push and to read GitHub Actions.
+
+Remote execution is pending. When remote submission is available, it must check
+repository reachability and Actions read access with the linked account before
+pushing source. Settings saves validate the repository name locally.
+
 ## Manual local pipelines
 
 Discovery, validation, request and saved run failures use the application-wide

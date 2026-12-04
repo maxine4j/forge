@@ -1,17 +1,27 @@
 import { billingCurrencies, forgeSettingsSchema, type ForgeSettings } from "@forge/contracts/settings";
 import { useEffect, useState, type FormEvent } from "react";
+import { Link } from "react-router";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
+import { settingsPath } from "../navigation/routes.ts";
 import { useErrorState } from "../toasts/toasts.tsx";
 
 const sectionFields = {
 	costs: ["localCurrency", "monthlyPlanLocal"],
 	agents: ["planningInstructions", "implementationInstructions"],
 	git: ["gitName", "gitEmail"],
+	ci: ["ciProvider"],
 } as const;
 
 type SettingsSection = keyof typeof sectionFields;
+
+const validationMessages: Record<SettingsSection, string> = {
+	git: "Provide a valid Git name and email, or leave both blank.",
+	costs: "Check the currency and monthly plan price.",
+	agents: "Check the ticket agent instruction lengths.",
+	ci: "Enter a GitHub repository as owner/repository.",
+};
 
 const currencyFlags: Partial<Record<ForgeSettings["localCurrency"], string>> = {
 	AUD: "🇦🇺",
@@ -49,10 +59,12 @@ const currencyFlags: Partial<Record<ForgeSettings["localCurrency"], string>> = {
 export const ForgeSettingsForm = ({
 	api,
 	defaultsSaved,
+	githubAccount,
 	section,
 }: {
 	api: IWorkspaceApi;
 	defaultsSaved: () => void;
+	githubAccount?: string | undefined;
 	section: SettingsSection | undefined;
 }) => {
 	const [settings, setSettings] = useState<ForgeSettings>();
@@ -98,13 +110,7 @@ export const ForgeSettingsForm = ({
 			...Object.fromEntries(fields.map((field) => [field, draft[field]])),
 		});
 		if (!parsed.success) {
-			setError(
-				section === "git"
-					? "Provide a valid Git name and email, or leave both blank."
-					: section === "costs"
-						? "Check the currency and monthly plan price."
-						: "Check the ticket agent instruction lengths.",
-			);
+			setError(validationMessages[section]);
 			return;
 		}
 		setError("");
@@ -216,6 +222,64 @@ export const ForgeSettingsForm = ({
 									/>
 								</label>
 							</div>
+						</fieldset>
+					)}
+					{section === "ci" && (
+						<fieldset disabled={saving}>
+							<legend>CI provider</legend>
+							<label>
+								Provider
+								<Dropdown
+									aria-label='CI provider'
+									value={draft.ciProvider.kind}
+									onChange={(kind) =>
+										change(
+											"ciProvider",
+											kind === "github-actions"
+												? {
+														kind,
+														repository:
+															settings?.ciProvider.kind === kind
+																? settings.ciProvider.repository
+																: "",
+													}
+												: { kind: "local-act" },
+										)
+									}
+								>
+									<DropdownOption value='local-act'>Local (act)</DropdownOption>
+									<DropdownOption value='github-actions'>GitHub Actions</DropdownOption>
+								</Dropdown>
+							</label>
+							{draft.ciProvider.kind === "github-actions" && (
+								<>
+									<p>Pipeline runs currently use local act.</p>
+									<label>
+										GitHub repository
+										<input
+											placeholder='owner/repository'
+											value={draft.ciProvider.repository}
+											onChange={(event) =>
+												change("ciProvider", {
+													kind: "github-actions",
+													repository: event.target.value,
+												})
+											}
+										/>
+									</label>
+									<p>
+										Use a private repository to keep pushed source private. A public repository
+										makes pushed source public. The linked GitHub account needs permission to push
+										and read GitHub Actions.
+									</p>
+									<p>
+										{githubAccount
+											? `Forge is linked to GitHub as ${githubAccount}.`
+											: "Link a GitHub account to use GitHub Actions."}{" "}
+										<Link to={`${settingsPath}?view=git`}>Manage GitHub account</Link>
+									</p>
+								</>
+							)}
 						</fieldset>
 					)}
 					<div className='forge-settings-actions'>

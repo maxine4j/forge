@@ -7,7 +7,7 @@ Projects, Settings (`/settings`) and a
 [notification bell](tickets.md#pending-notifications) (`/notifications`).
 Projects handles repository creation, import and retry. A project opens at Code and
 offers Code, Board, [Backlog](tickets.md#agentic-ticket-board), Pipelines and Terminals tabs. Settings offers
-Model providers, Agents, [Costs](agents.md#cost-and-usage), Git and Disk usage tabs.
+Model providers, Agents, [Costs](agents.md#cost-and-usage), Git, CI providers and Disk usage tabs.
 The Projects navigation control displays the current ready project, or the first ready project when none is selected. Its name opens that project at Code; its chevron opens a searchable switcher and a separate View all projects link. With no ready projects, Projects opens the project list.
 
 Project browser URLs use the local repository name, for example
@@ -199,6 +199,13 @@ GitHub account and Git identity. Billing, ticket instructions and Git identity u
 owner-only `GET/PUT /api/settings`. Saving a tab applies its fields. Instructions accept 4,000 characters each.
 Set both Git identity fields or clear both. The public settings contract no longer
 contains inference routing, singleton Ollama configuration or OpenAI defaults.
+
+**CI providers** saves the Forge-wide `ciProvider` through the same owner-only
+settings API. The default for new and legacy settings is `{"kind":"local-act"}`.
+GitHub Actions uses `{"kind":"github-actions","repository":"owner/repository"}`.
+Forge trims the repository value and accepts only a GitHub owner and repository
+name. Saving this setting does not contact GitHub. See
+[CI provider configuration](git-and-ci.md#ci-provider-configuration).
 
 ### Disk usage
 

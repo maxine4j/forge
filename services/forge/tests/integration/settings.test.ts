@@ -46,6 +46,8 @@ test("Forge settings are owner-only, origin-protected and persist across startup
 	try {
 		await db.initialize();
 		await store.initialize();
+		const { ciProvider: _ciProvider, ...legacy } = defaultForgeSettings;
+		await db.run("INSERT INTO forge_settings (id, payload) VALUES (1, ?)", [JSON.stringify(legacy)]);
 		await service.initialize();
 		server.listen(0, "127.0.0.1");
 		await once(server, "listening");
@@ -77,21 +79,54 @@ test("Forge settings are owner-only, origin-protected and persist across startup
 		expect((await request("PUT", { ...settings, gitEmail: "" })).status).toBe(400);
 		for (const change of [{ localCurrency: "XYZ" }, { monthlyPlanLocal: -1 }, { monthlyPlanLocal: null }])
 			expect((await request("PUT", { ...settings, ...change })).status).toBe(400);
-		expect(
-			(
-				await request("PUT", {
-					...settings,
-					localCurrency: "AUD",
-					monthlyPlanLocal: 30,
-					planningInstructions: "\u0001".repeat(4000),
-					implementationInstructions: "\u0001".repeat(4000),
-				})
-			).status,
-		).toBe(200);
+		const legacySave = await request("PUT", {
+			...settings,
+			planningInstructions: "\u0001".repeat(4000),
+			implementationInstructions: "\u0001".repeat(4000),
+		});
+		expect(legacySave.status).toBe(200);
+		expect(await legacySave.json()).toMatchObject({ ciProvider: { kind: "local-act" } });
 		expect((await request("PUT", { ...settings, defaultAgentModel: "missing" })).status).toBe(400);
 		expect((await request("PUT", { ...settings, defaultAgentReasoningEffort: "low" })).status).toBe(400);
-		const configured = { ...settings, localCurrency: "EUR", monthlyPlanLocal: 45.5 };
-		expect((await request("PUT", configured)).status).toBe(200);
+		for (const repository of [
+			"https://github.com/owner/repo",
+			"owner:secret@github.com/repo",
+			"../repo",
+			"owner/..",
+			"owner/.",
+			"owner/repo/extra",
+			"owner/%2e%2e",
+			"owner/re po",
+			"owner/repo?query",
+			"",
+		]) {
+			expect(
+				(await request("PUT", { ...settings, ciProvider: { kind: "github-actions", repository } })).status,
+			).toBe(400);
+		}
+		for (const ciProvider of [
+			null,
+			{ kind: "unknown" },
+			{ kind: "github-actions" },
+			{ kind: "local-act", repository: "owner/repo" },
+			{ kind: "github-actions", repository: "owner/repo", token: "secret" },
+		]) {
+			expect((await request("PUT", { ...settings, ciProvider })).status).toBe(400);
+		}
+		const configured = {
+			...settings,
+			localCurrency: "EUR",
+			monthlyPlanLocal: 45.5,
+			ciProvider: { kind: "github-actions", repository: "forge-owner/ci.repo_1" },
+		};
+		expect((await request("PUT", configured, "other")).status).toBe(403);
+		expect(await (await request()).json()).toMatchObject({ ciProvider: { kind: "local-act" } });
+		const saved = await request("PUT", {
+			...configured,
+			ciProvider: { ...configured.ciProvider, repository: "  forge-owner/ci.repo_1  " },
+		});
+		expect(saved.status).toBe(200);
+		expect(await saved.json()).toEqual(configured);
 		expect(await (await request()).json()).toEqual(configured);
 		await db.close();
 		await reopened.initialize();
