@@ -59,7 +59,7 @@ export class AgentRouter {
 		});
 		router.get("/api/projects/:projectId/chats", async (ctx) => {
 			ctx.body = projectChatSummariesSchema.parse(
-				await this.service.list(ctx.state.actor, ctx.params["projectId"]!),
+				await this.service.list(ctx.state.actor, ctx.params["projectId"]!, ctx.query["archived"] === "true"),
 			);
 		});
 		router.post("/api/projects/:projectId/chats", async (ctx) => {
@@ -69,6 +69,11 @@ export class AgentRouter {
 				await this.service.create(ctx.state.actor, ctx.params["projectId"]!, input.data),
 			);
 			ctx.status = 201;
+		});
+		router.post("/api/projects/:projectId/chats/:id/archive", async (ctx) => {
+			if (!z.uuid().safeParse(ctx.params["id"]).success) throw new AgentError("invalid-request");
+			await this.service.archive(ctx.state.actor, ctx.params["projectId"]!, ctx.params["id"]!);
+			ctx.body = { archived: true };
 		});
 		router.param("id", (id, _ctx, next) => {
 			if (!z.uuid().safeParse(id).success) throw new AgentError("invalid-request");

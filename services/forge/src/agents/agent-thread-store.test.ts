@@ -93,6 +93,10 @@ test("persists thread identities and approvals; startup makes execution uncertai
 		};
 		expect(await store.list(id)).toEqual([record]);
 		await store.insert(standalone);
+		await store.archive(standalone.id);
+		expect(await store.archived(id)).toEqual([standalone.id]);
+		await store.touch(standalone.id, "2026-11-04T00:00:00.000Z");
+		expect(await store.interactions(id)).toEqual({ [standalone.id]: "2026-11-04T00:00:00.000Z" });
 		const pending = await notifications.read();
 		expect(pending.map(({ source }) => source)).toEqual([`agent:${id}`, `agent:${standalone.id}`]);
 		await db.close();
@@ -102,6 +106,10 @@ test("persists thread identities and approvals; startup makes execution uncertai
 		await notifications.initialize();
 		store = new AgentThreadStore(db, notifications);
 		await store.initialize();
+		expect(await store.archived(id)).toEqual([standalone.id]);
+		expect(await store.interactions(id)).toEqual({ [standalone.id]: "2026-11-04T00:00:00.000Z" });
+		await store.update(standalone);
+		expect(await store.archived(id)).toEqual([standalone.id]);
 		expect(await store.get(id)).toEqual(record);
 		expect(await notifications.read()).toEqual(pending);
 		await store.recover();

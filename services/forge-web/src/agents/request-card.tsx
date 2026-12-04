@@ -30,6 +30,14 @@ export const RequestCard = ({
 		drafts?.set(`${draftScope}:${id}`, value);
 	};
 	const formId = useId();
+	const submitAnswers = (
+		<button
+			className='agent-submit-answers'
+			disabled={busy || request.questions.some((question) => !answers[question.id]?.trim())}
+		>
+			Submit answers
+		</button>
+	);
 	return (
 		<form
 			className='agent-request'
@@ -70,46 +78,48 @@ export const RequestCard = ({
 							rows={2}
 						/>
 					)}
-					{!question.secret && (
+					{(!question.secret || (request.kind === "input" && index === request.questions.length - 1)) && (
 						<div className='agent-actions'>
-							{question.options.map((option) => (
-								<button
-									key={option}
-									type='button'
-									disabled={busy}
-									onClick={() => answer(question.id, option)}
-								>
-									{option}
-								</button>
-							))}
+							{!question.secret
+								&& question.options.map((option) => (
+									<button
+										key={option}
+										type='button'
+										disabled={busy}
+										onClick={() => answer(question.id, option)}
+									>
+										{option}
+									</button>
+								))}
+							{request.kind === "input" && index === request.questions.length - 1 && submitAnswers}
 						</div>
 					)}
 				</div>
 			))}
-			<div className='agent-actions'>
-				{request.kind === "input" ? (
-					<button disabled={busy || request.questions.some((question) => !answers[question.id]?.trim())}>
-						Submit answers
-					</button>
-				) : (
-					<>
-						<button
-							type='button'
-							disabled={busy}
-							onClick={() => reply({ requestId: request.id, decision: "accept" })}
-						>
-							Allow once
-						</button>
-						<button
-							type='button'
-							disabled={busy}
-							onClick={() => reply({ requestId: request.id, decision: "decline" })}
-						>
-							Decline
-						</button>
-					</>
-				)}
-			</div>
+			{(request.kind !== "input" || request.questions.length === 0) && (
+				<div className='agent-actions'>
+					{request.kind === "input" ? (
+						submitAnswers
+					) : (
+						<>
+							<button
+								type='button'
+								disabled={busy}
+								onClick={() => reply({ requestId: request.id, decision: "accept" })}
+							>
+								Allow once
+							</button>
+							<button
+								type='button'
+								disabled={busy}
+								onClick={() => reply({ requestId: request.id, decision: "decline" })}
+							>
+								Decline
+							</button>
+						</>
+					)}
+				</div>
+			)}
 		</form>
 	);
 };

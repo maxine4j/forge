@@ -10,6 +10,7 @@ import { modelProvidersSchema, type ModelProvider } from "@forge/contracts/model
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import { Dropdown } from "../dropdown.tsx";
 import { useErrorState, useToastAnchor, useToast } from "../toasts/toasts.tsx";
 import { AgentOptionsRevision, ExecutionSettings } from "./execution-settings.tsx";
 
@@ -353,6 +354,11 @@ export const AgentComposer = ({
 			<div className='agent-composer-footer'>
 				{project ? (
 					<ExecutionSettings
+						providerName={
+							project.boundProvider?.name
+							?? providers.find(({ id }) => id === providerId)?.name
+							?? "Provider"
+						}
 						options={options}
 						value={options ? settings : requested}
 						disabled={disabled}
@@ -365,27 +371,38 @@ export const AgentComposer = ({
 							)
 						}
 						provider={
-							<select
+							<Dropdown
+								aria-label='Provider'
 								value={providerId ?? ""}
-								aria-describedby={project.notice ? settingsNoticeId : undefined}
 								disabled={disabled || !local || providers.length === 0}
-								onChange={(event) => {
+								onChange={(id) => {
 									setCatalog(undefined);
-									project.change({ providerId: event.target.value, settings: {} });
+									project.change({ providerId: id, settings: {} });
 								}}
-							>
-								{project.boundProvider ? (
-									<option value={providerId ?? ""}>{project.boundProvider.name}</option>
-								) : providers.length ? (
-									providers.map(({ id, name }) => (
-										<option key={id} value={id}>
-											{name}
-										</option>
-									))
-								) : (
-									<option value=''>Select provider</option>
-								)}
-							</select>
+								options={
+									project.boundProvider
+										? [
+												{
+													value: providerId ?? "",
+													label: project.boundProvider.name,
+													matchingLabel: project.boundProvider.name,
+												},
+											]
+										: providers.length
+											? providers.map(({ id, name }) => ({
+													value: id,
+													label: name,
+													matchingLabel: name,
+												}))
+											: [
+													{
+														value: "",
+														label: "Select provider",
+														matchingLabel: "Select provider",
+													},
+												]
+								}
+							/>
 						}
 					/>
 				) : (

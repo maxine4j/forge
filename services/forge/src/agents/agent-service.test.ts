@@ -149,6 +149,8 @@ const setup = (
 			return () => {};
 		},
 	};
+	const archived = new Set<string>();
+	const interactions: Record<string, string> = {};
 	const store = {
 		insert: async (record: AgentThreadRecord) => {
 			records.set(record.id, structuredClone(record));
@@ -158,6 +160,14 @@ const setup = (
 		},
 		get: async (key: string) => structuredClone(records.get(key)),
 		list: async () => [...records.values()],
+		archive: async (id: string) => {
+			archived.add(id);
+		},
+		archived: async () => [...archived],
+		touch: async (id: string, at: string) => {
+			interactions[id] = at;
+		},
+		interactions: async () => interactions,
 		recover: async () => {},
 		role: vi.fn(async (_id: string): Promise<"planning" | "implementation" | undefined> => undefined),
 	};
@@ -333,6 +343,32 @@ test("first sends allocate only after admission, and saved chats retain titles a
 		configuration: { kind: "openai" },
 	});
 	await expect(f.service.send(owner, ticket.thread.id, "Forbidden")).rejects.toThrow("agent-conflict");
+	await f.service.shutdown();
+});
+
+test("archiving hides only the selected standalone chat and preserves its history", async () => {
+	const f = capacityFixture(1, true);
+	const { thread } = await f.service.create(owner, projectId, { providerId: capacityProvider, text: "Hello" });
+	await expect(f.service.archive({ username: "other" }, projectId, thread.id)).rejects.toThrow();
+	await expect(f.service.archive(owner, capacityProvider, thread.id)).rejects.toThrow("agent-not-found");
+	await f.service.archive(owner, projectId, thread.id);
+	await f.service.archive(owner, projectId, thread.id);
+	expect(await f.service.list(owner, projectId)).toEqual([]);
+	expect(await f.service.list(owner, projectId, true)).toMatchObject([{ id: thread.id }]);
+	expect((await f.service.get(owner, thread.id)).thread.id).toBe(thread.id);
+	await f.service.shutdown();
+});
+
+test("archived chats are ordered by last interaction with creation time as fallback", async () => {
+	const f = capacityFixture(2, true);
+	const first = (await f.service.create(owner, projectId, { providerId: capacityProvider, text: "First" })).thread;
+	const second = (await f.service.create(owner, projectId, { providerId: capacityProvider, text: "Second" })).thread;
+	await f.service.archive(owner, projectId, first.id);
+	await f.service.archive(owner, projectId, second.id);
+	await f.store.touch(first.id, "2026-11-05T00:00:00.000Z");
+	expect((await f.service.list(owner, projectId, true)).map(({ id }) => id)).toEqual([first.id, second.id]);
+	await f.store.touch(second.id, "2026-11-06T00:00:00.000Z");
+	expect((await f.service.list(owner, projectId, true)).map(({ id }) => id)).toEqual([second.id, first.id]);
 	await f.service.shutdown();
 });
 

@@ -27,6 +27,10 @@ export interface IAgentThreadStore {
 	update(record: AgentThreadRecord, observedAt?: string): Promise<void>;
 	get(id: string): Promise<AgentThreadRecord | undefined>;
 	list(projectId: string): Promise<AgentThreadRecord[]>;
+	archive(id: string): Promise<void>;
+	archived(projectId: string): Promise<string[]>;
+	touch(id: string, at: string): Promise<void>;
+	interactions(projectId: string): Promise<Record<string, string>>;
 	/** Startup invalidates live execution/approval handles without replaying work. */
 	recover(): Promise<void>;
 	role?(id: string): Promise<"planning" | "implementation" | undefined>;
@@ -43,6 +47,16 @@ export class AgentThreadStore implements IAgentThreadStore {
 					"CREATE TABLE IF NOT EXISTS agent_threads (id TEXT PRIMARY KEY, projectId TEXT NOT NULL REFERENCES projects(id), workspaceId TEXT NOT NULL REFERENCES workspaces(id), record TEXT NOT NULL)",
 				)
 				.then(() => {}),
+		);
+		await this.guard(() =>
+			this.database.run(
+				"CREATE TABLE IF NOT EXISTS archived_project_chats (id TEXT PRIMARY KEY REFERENCES agent_threads(id))",
+			),
+		);
+		await this.guard(() =>
+			this.database.run(
+				"CREATE TABLE IF NOT EXISTS project_chat_interactions (id TEXT PRIMARY KEY REFERENCES agent_threads(id), at TEXT NOT NULL)",
+			),
 		);
 		await this.guard(() =>
 			this.database.run(
@@ -126,6 +140,44 @@ export class AgentThreadStore implements IAgentThreadStore {
 					projectId,
 				])
 			).map((row) => this.parse(row)),
+		);
+	}
+	async archive(id: string): Promise<void> {
+		await this.guard(async () => {
+			await this.database.run("INSERT OR IGNORE INTO archived_project_chats(id) VALUES(?)", [id]);
+		});
+	}
+	async archived(projectId: string): Promise<string[]> {
+		return this.guard(async () =>
+			(
+				await this.database.all(
+					"SELECT a.id FROM archived_project_chats a JOIN agent_threads t ON t.id=a.id WHERE t.projectId=?",
+					[projectId],
+				)
+			).map((row) => z.object({ id: z.string() }).parse(row).id),
+		);
+	}
+	async touch(id: string, at: string): Promise<void> {
+		await this.guard(async () => {
+			await this.database.run(
+				"INSERT INTO project_chat_interactions(id,at) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET at=MAX(at,excluded.at)",
+				[id, at],
+			);
+		});
+	}
+	async interactions(projectId: string): Promise<Record<string, string>> {
+		return this.guard(async () =>
+			Object.fromEntries(
+				(
+					await this.database.all(
+						"SELECT a.id,a.at FROM project_chat_interactions a JOIN agent_threads t ON t.id=a.id WHERE t.projectId=?",
+						[projectId],
+					)
+				).map((row) => {
+					const value = z.object({ id: z.string(), at: z.iso.datetime() }).parse(row);
+					return [value.id, value.at];
+				}),
+			),
 		);
 	}
 	async recover(): Promise<void> {

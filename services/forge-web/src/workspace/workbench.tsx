@@ -159,11 +159,11 @@ export const Workbench = ({
 				{(
 					[
 						["Code", "code"],
+						["Chats", "chats"],
 						["Board", "board"],
 						["Backlog", "backlog"],
 						["Pipelines", "pipelines"],
 						["Terminals", "terminals"],
-						["Chats", "chats"],
 					] as const
 				).map(([name, section]) => (
 					<SectionTab
