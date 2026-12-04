@@ -91,8 +91,12 @@ Legacy Tasks and Backlog links redirect to the corresponding view. Saved ticket
 and epic links from the old Backlog resolve through their project where available.
 Every page accepts
 `ticket=TASK-n` and `tab=details|chat|history|cost`, including repository sections.
-Ticket details render descriptions and plans as Markdown, initially showing ten source lines
-with independent link-style Show more and Show less controls for longer text. Editing a description
+Ticket details render complete descriptions and plans as Markdown, with collapsed previews
+showing at most four complete rendered text lines. Wrapped text and lines in separate Markdown
+blocks count toward the limit. Blank source lines and spacing between blocks add no lines.
+Each preview offers its own Show more control when the rendered text exceeds four lines at the
+current width. Show less restores the collapsed preview. Visible links remain usable and clipped
+links are skipped during keyboard navigation. Editing a description
 opens its complete saved Markdown source as plain text; archived descriptions remain read-only.
 Copy plan copies the complete plan, even when its preview is collapsed, and reports success
 or failure through a toast. It is available for archived tickets too. See the

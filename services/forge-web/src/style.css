@@ -1851,6 +1851,12 @@
 .ticket-description-preview .ticket-plan-markdown {
 	cursor: text;
 }
+.ticket-text-preview {
+	overflow: clip;
+}
+.ticket-text-preview > div {
+	display: flow-root;
+}
 .ticket-text-disclosure {
 	clear: both;
 	text-align: left;

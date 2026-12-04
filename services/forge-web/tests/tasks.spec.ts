@@ -3865,38 +3865,92 @@ test("mobile touch drag and read-only status work without widening the page", as
 
 test("ticket details preview Markdown, edit source and copy the full plan", async ({ page }) => {
 	const f = await setup(page, false, true);
-	const description = [
-		"# Scope heading",
-		"",
-		"**Bold scope**",
-		...Array.from({ length: 8 }, (_, i) => `Scope line ${i + 1}`),
-	].join("\n");
+	const description = "Review the behavior and document the outcome for each supported workflow. ".repeat(3).trim();
 	const plan = [
-		"# Plan heading",
+		"- **First step**",
 		"",
-		"- First step",
-		...Array.from({ length: 8 }, (_, i) => `Plan line ${i + 1}`),
+		"[Visible link](#visible)  ",
+		"Third line",
+		"",
+		"# Fourth line",
+		"",
+		"[Clipped link](#clipped)",
 	].join("\n");
 	f.tickets()[0]!.description = description;
 	f.tickets()[0]!.status = "backlog";
 	f.setWorkflow({ plan: { revision: 1, text: plan } });
 	await page.goto(`${boardPath}?ticket=TASK-1&tab=details`);
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	const descriptionGroup = dialog.getByRole("group", { name: "Description", exact: true });
 	const planGroup = dialog.getByRole("group", { name: "Plan", exact: true });
-	await expect(dialog.getByRole("heading", { name: "Scope heading" })).toBeVisible();
-	await expect(dialog.locator("strong", { hasText: "Bold scope" })).toBeVisible();
-	await expect(planGroup.getByRole("heading", { name: "Plan heading" })).toBeVisible();
+	const descriptionMore = descriptionGroup.getByRole("button", { name: "Show more" });
+	const planMore = planGroup.getByRole("button", { name: "Show more" });
+	const clippedLink = planGroup.getByRole("link", { name: "Clipped link" });
+	const expectLines = async (group: Locator, visible: number | "all", total?: number) => {
+		await expect
+			.poll(() =>
+				group.locator(".ticket-text-preview").evaluate((preview, visible) => {
+					const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
+					const range = document.createRange();
+					const fragments: DOMRect[] = [];
+					while (walker.nextNode()) {
+						if (!walker.currentNode.textContent?.trim()) continue;
+						range.selectNodeContents(walker.currentNode);
+						for (const rect of range.getClientRects()) {
+							if (rect.width && rect.height) fragments.push(rect);
+						}
+					}
+					const bottom = preview.getBoundingClientRect().bottom;
+					const bottoms = new Set(fragments.map((rect) => rect.bottom));
+					const fullyVisible = [...bottoms].filter((line) => line <= bottom + 0.02).length;
+					return {
+						partial: fragments.some((rect) => rect.top < bottom && rect.bottom > bottom + 0.02),
+						visible: fullyVisible === bottoms.size && visible === "all" ? "all" : fullyVisible,
+						total: bottoms.size,
+					};
+				}, visible),
+			)
+			.toMatchObject({ visible, partial: false, ...(total === undefined ? {} : { total }) });
+	};
+	await expect(planGroup.getByRole("heading", { name: "Fourth line" })).toBeVisible();
 	await expect(planGroup.getByRole("listitem")).toContainText("First step");
-	await expect(dialog.getByText("Scope line 8")).toHaveCount(0);
-	await expect(planGroup.getByText("Plan line 8")).toHaveCount(0);
-	const disclosures = dialog.getByRole("button", { name: "Show more" });
-	await disclosures.first().click();
-	await expect(dialog.getByText("Scope line 8")).toBeVisible();
-	await expect(planGroup.getByText("Plan line 8")).toHaveCount(0);
-	await dialog.getByRole("button", { name: "Show less" }).click();
-	await planGroup.getByRole("button", { name: "Show more" }).click();
-	await expect(planGroup.getByText("Plan line 8")).toBeVisible();
+	await expectLines(planGroup, 4, 5);
+	await expectLines(descriptionGroup, 4, 4);
+	await expect(descriptionMore).toHaveCount(0);
+	await expect(planMore).toHaveAttribute("aria-expanded", "false");
+	await expect(clippedLink).toHaveJSProperty("inert", true);
+	await planGroup.getByRole("link", { name: "Visible link" }).focus();
+	await page.keyboard.press("Tab");
+	await expect(planMore).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expect(planGroup.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+	await expectLines(planGroup, 5, 5);
+	await planGroup.getByRole("link", { name: "Visible link" }).focus();
+	await page.keyboard.press("Tab");
+	await expect(clippedLink).toBeFocused();
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(descriptionMore).toBeVisible();
+	await expectLines(descriptionGroup, 4);
+	await expectLines(planGroup, 5, 5);
 	await planGroup.getByRole("button", { name: "Show less" }).click();
+	await expectLines(planGroup, 4, 5);
+	await planGroup.getByRole("link", { name: "Visible link" }).focus();
+	await page.keyboard.press("Tab");
+	await expect(planMore).toBeFocused();
+	await descriptionMore.click();
+	const descriptionLess = descriptionGroup.getByRole("button", { name: "Show less" });
+	await expect(descriptionLess).toHaveAttribute("aria-expanded", "true");
+	await expectLines(descriptionGroup, "all");
+	await expectLines(planGroup, 4, 5);
+	await descriptionLess.click();
+	await expectLines(descriptionGroup, 4);
+	await dialog.getByRole("button", { name: "Edit description" }).click();
+	await expect(dialog.getByLabel("Description", { exact: true })).toHaveValue(description);
+	await dialog.getByRole("button", { name: "Discard description changes" }).click();
+	await expect(descriptionMore).toBeVisible();
+	await page.setViewportSize({ width: 1280, height: 900 });
+	await expect(descriptionMore).toHaveCount(0);
+	await expectLines(descriptionGroup, 4, 4);
 	await page.evaluate(() =>
 		Object.defineProperty(navigator, "clipboard", {
 			configurable: true,
@@ -3911,8 +3965,6 @@ test("ticket details preview Markdown, edit source and copy the full plan", asyn
 	await planGroup.getByRole("button", { name: "Copy plan" }).click();
 	expect(await page.evaluate(() => (window as unknown as { copied: string }).copied)).toBe(plan);
 	await expect(page.getByText("Plan copied.")).toBeVisible();
-	await dialog.getByRole("button", { name: "Edit description" }).click();
-	await expect(dialog.getByLabel("Description", { exact: true })).toHaveValue(description);
 });
 
 test("archived ticket plans remain copyable and report clipboard failure", async ({ page }) => {
