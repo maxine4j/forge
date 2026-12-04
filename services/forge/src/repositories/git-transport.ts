@@ -10,6 +10,7 @@ export class GitError extends Error {
 	constructor(
 		options?: ErrorOptions,
 		readonly exitCode?: number,
+		readonly leaseRejected = false,
 	) {
 		super("Git operation failed", options);
 		this.name = "GitError";
@@ -17,7 +18,7 @@ export class GitError extends Error {
 }
 export interface IGitTransport {
 	/** Noninteractive system Git, 120s deadline, optional UTF-8 stdin, 1 MiB input/output bounds; throws GitError. */
-	run(arguments_: string[], input?: string): Promise<string>;
+	run(arguments_: string[], input?: string, signal?: AbortSignal): Promise<string>;
 }
 export interface IGitBinaryTransport extends IGitTransport {
 	/** Same process/time/output bounds; preserves bytes for binary-aware callers. */
@@ -34,16 +35,16 @@ export class GitTransport implements IGitRuntime {
 		private readonly pause: ISleep = sleep,
 		private readonly config: GitTransportConfiguration = {},
 	) {}
-	async run(arguments_: string[], input?: string): Promise<string> {
+	async run(arguments_: string[], input?: string, signal?: AbortSignal): Promise<string> {
 		try {
-			return new TextDecoder("utf-8", { fatal: true }).decode(await this.runBytes(arguments_, input));
+			return new TextDecoder("utf-8", { fatal: true }).decode(await this.runBytes(arguments_, input, signal));
 		} catch (cause) {
 			if (cause instanceof GitError) throw cause;
 			throw new GitError({ cause });
 		}
 	}
-	async runBytes(arguments_: string[], input?: string): Promise<Buffer> {
-		if (this.closing) throw new GitError();
+	async runBytes(arguments_: string[], input?: string, signal?: AbortSignal): Promise<Buffer> {
+		if (this.closing || signal?.aborted) throw new GitError();
 		if (input !== undefined && Buffer.byteLength(input) > 1048576) throw new GitError();
 		let child;
 		try {
@@ -169,6 +170,8 @@ export class GitTransport implements IGitRuntime {
 			return stopping;
 		};
 		this.active.add(stop);
+		const cancel = () => void stop();
+		signal?.addEventListener("abort", cancel, { once: true });
 		void this.pause(this.config.deadlineMs ?? 120_000, deadline.signal).then(
 			() => {
 				failure = new Error("Git command deadline exceeded");
@@ -178,9 +181,15 @@ export class GitTransport implements IGitRuntime {
 		);
 		try {
 			await done;
-			if (failure) throw new GitError({ cause: failure }, exitCode);
+			if (failure) {
+				const leaseRejected = /^!\t[^\t\n]+\t\[rejected\] \(stale info\)$/mu.test(
+					Buffer.concat(stdout).toString("utf8"),
+				);
+				throw new GitError({ cause: failure }, exitCode, leaseRejected);
+			}
 			return Buffer.concat(stdout);
 		} finally {
+			signal?.removeEventListener("abort", cancel);
 			this.active.delete(stop);
 		}
 	}

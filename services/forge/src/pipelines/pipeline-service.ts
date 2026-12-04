@@ -15,7 +15,7 @@ import { ProjectUnavailableError } from "../projects/errors.ts";
 import type { IProjectService } from "../projects/project-service.ts";
 import { PipelineError } from "./errors.ts";
 import type { IWorkflowDiscovery } from "./git-snapshot-client.ts";
-import type { IGithubActionsAccess } from "./github-actions-access.ts";
+import type { GithubActionsProvider, RemoteRun } from "./github-actions-provider.ts";
 import type { IPipelineProvider } from "./pipeline-provider.ts";
 import type { IPipelineStore } from "./pipeline-store.ts";
 import type { DiscoveredWorkflow } from "./workflow.ts";
@@ -45,7 +45,7 @@ export class PipelineService implements IPipelineService {
 		private readonly deadlineMs = 60 * 60 * 1000,
 		private readonly ci?: {
 			provider: () => ForgeSettings["ciProvider"];
-			github: IGithubActionsAccess;
+			github: Pick<GithubActionsProvider, "check" | "execute" | "buildLogs" | "purgeLogs">;
 		},
 	) {}
 	private async authorize(actor: Actor, projectId: string): Promise<void> {
@@ -60,7 +60,12 @@ export class PipelineService implements IPipelineService {
 				commit,
 				workflows: workflows.map((workflow) => {
 					const { path, name, events } = workflow;
-					return { path, name, events, messages: remote ? [] : this.provider.validate(workflow).messages };
+					return {
+						path,
+						name,
+						events: remote ? events.filter((event) => event === "push") : events,
+						messages: remote ? [] : this.provider.validate(workflow).messages,
+					};
 				}),
 			};
 		} catch {
@@ -96,38 +101,53 @@ export class PipelineService implements IPipelineService {
 					"pipeline-invalid",
 					"Workflow or event changed. Refresh the pipeline selection.",
 				);
-			if (this.ci && ciProvider?.kind === "github-actions") {
-				await this.ci.github.check(ciProvider.repository);
-				throw new PipelineError("github-actions-unavailable", "GitHub Actions execution is pending.");
+			const target = ciProvider?.kind === "github-actions" ? ciProvider.repository : undefined;
+			let jobs: PipelineRun["jobs"] = [];
+			if (target !== undefined) {
+				if (input.event !== "push")
+					throw new PipelineError("pipeline-invalid", "GitHub Actions requires a workflow declaring push.");
+				await this.ci!.github.check(target);
+			} else {
+				const validation = this.provider.validate(workflow, input.event);
+				if (validation.messages.length)
+					throw new PipelineError("pipeline-invalid", validation.messages.join(" ").slice(0, 1000));
+				jobs = validation.jobs;
+				await this.provider.checkAvailability();
 			}
-			const { jobs, messages } = this.provider.validate(workflow, input.event);
-			if (messages.length) throw new PipelineError("pipeline-invalid", messages.join(" ").slice(0, 1000));
-			await this.provider.checkAvailability();
 			if (this.closing) throw new PipelineError("pipeline-unavailable");
+			const id = this.id();
+			const created = this.now();
 			const run: PipelineRun = {
 				...input,
-				id: this.id(),
+				id,
 				projectId,
 				commit: discovery.commit,
 				workflowName: workflow.name,
 				state: "pending",
-				createdAt: this.now().toISOString(),
+				createdAt: created.toISOString(),
 				startedAt: null,
 				finishedAt: null,
 				failure: null,
 				jobs: structuredClone(jobs),
+				...(target === undefined
+					? {}
+					: {
+							provider: "github-actions",
+							remoteRun: {
+								repository: target,
+								branch: `forge-ci/${id}`,
+								deadlineAt: new Date(created.getTime() + this.deadlineMs).toISOString(),
+								pushPhase: "pending",
+							},
+						}),
 			};
 			await this.store.save(run);
 			const response = structuredClone(run);
-			const abort = new AbortController();
-			const done = this.execute(run, workflow, abort)
-				.catch((err: unknown) =>
-					this.log.error({ err, runId: run.id }, "Pipeline persistence or cleanup failed"),
-				)
-				.finally(() => {
-					this.active = undefined;
-				});
-			this.active = { abort, done };
+			this.start((abort) =>
+				run.remoteRun
+					? this.ci!.github.execute({ ...run, remoteRun: run.remoteRun }, true, abort.signal)
+					: this.execute(run, workflow, abort),
+			);
 			return response;
 		} finally {
 			this.submitting = false;
@@ -150,10 +170,31 @@ export class PipelineService implements IPipelineService {
 		const job = run.jobs[build];
 		if (!job) throw new PipelineError("pipeline-not-found");
 		try {
+			if (run.provider === "github-actions") {
+				if (!this.ci) throw new PipelineError("pipeline-unavailable");
+				return await this.ci.github.buildLogs(run.id, job.githubJobId);
+			}
 			return await this.provider.buildLogs(run.id, job);
 		} catch (err) {
 			this.log.error({ err, runId: run.id }, "Pipeline diagnostics unavailable");
 			throw new PipelineError("pipeline-unavailable", "Build logs are unavailable.");
+		}
+	}
+	private start(operation: (abort: AbortController) => Promise<void>): void {
+		const abort = new AbortController();
+		const done = operation(abort)
+			.catch((err: unknown) => this.log.error({ err }, "Pipeline persistence or cleanup failed"))
+			.finally(() => {
+				this.active = undefined;
+			});
+		this.active = { abort, done };
+	}
+
+	async purgeLogs(): Promise<void> {
+		try {
+			await this.ci?.github.purgeLogs();
+		} catch (err) {
+			this.log.warn({ err }, "Expired pipeline log purge failed");
 		}
 	}
 	storageBusy(): boolean {
@@ -244,6 +285,7 @@ export class PipelineService implements IPipelineService {
 		}
 	}
 	async recover(): Promise<void> {
+		const remote: RemoteRun[] = [];
 		let afterId = "";
 		for (;;) {
 			const records = await this.store.unfinished(afterId);
@@ -251,7 +293,12 @@ export class PipelineService implements IPipelineService {
 			for (const run of records) {
 				afterId = run.id;
 				if (!["pending", "running"].includes(run.state)) {
-					await this.clean(run);
+					if (run.provider === "github-actions") await this.store.cleaned(run.id);
+					else await this.clean(run);
+					continue;
+				}
+				if (run.provider === "github-actions" && run.remoteRun && this.ci) {
+					remote.push({ ...run, remoteRun: run.remoteRun });
 					continue;
 				}
 				run.state = "interrupted";
@@ -261,6 +308,15 @@ export class PipelineService implements IPipelineService {
 				await this.store.save(run);
 				await this.clean(run);
 			}
+		}
+		if (remote.length && !this.closing) {
+			const github = this.ci!.github;
+			this.start(async ({ signal }) => {
+				for (const run of remote) {
+					if (signal.aborted) break;
+					await github.execute(run, false, signal);
+				}
+			});
 		}
 	}
 	async shutdown(): Promise<void> {

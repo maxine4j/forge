@@ -12,3 +12,12 @@ export class PipelineError extends Error {
 		super(code);
 	}
 }
+
+export class GithubReadError extends Error {
+	constructor(
+		readonly transient = false,
+		readonly retryAfterMs = 0,
+	) {
+		super("GitHub Actions request failed");
+	}
+}

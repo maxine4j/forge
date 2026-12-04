@@ -53,7 +53,8 @@ import { readRelayMetrics } from "./model-providers/ollama-relay-metrics.ts";
 import { pollOllamaRelay } from "./model-providers/ollama-relay-poller.ts";
 import { ActProcess } from "./pipelines/act-process.ts";
 import { GitSnapshotClient } from "./pipelines/git-snapshot-client.ts";
-import { GithubActionsAccess } from "./pipelines/github-actions-access.ts";
+import { GithubActionsClient } from "./pipelines/github-actions-client.ts";
+import { GithubActionsProvider } from "./pipelines/github-actions-provider.ts";
 import { LocalActProvider } from "./pipelines/local-act-provider.ts";
 import { PipelineRouter } from "./pipelines/pipeline-router.ts";
 import { PipelineService } from "./pipelines/pipeline-service.ts";
@@ -239,12 +240,26 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		identity,
 		githubConfigDirectory: join(config.dataDirectory, "github"),
 	});
+	let recovery = Promise.resolve();
+	lifecycle.register(async () => {
+		await Promise.all([git.close(), githubGit.close()]);
+		await recovery.catch(() => {});
+	});
 	const differences = new GitDiffClient(git);
 	const repositories = new RepositoryClient(config.dataDirectory, config.importHosts, files, git);
 	const projects = new ProjectService(store, repositories, access, randomUUID, () => new Date());
 	const pipelineStore = new PipelineStore(database);
 	await pipelineStore.initialize();
 	const snapshots = new GitSnapshotClient(config.dataDirectory, git, files, repositories);
+	const now = () => new Date();
+	const githubActions = new GithubActionsProvider(
+		config.dataDirectory,
+		githubGit,
+		new GithubActionsClient(processes, fetch, sleep, now),
+		pipelineStore,
+		now,
+		sleep,
+	);
 	const localAct = new LocalActProvider(
 		snapshots,
 		new ActProcess(dockerCommand, files, sleep, process.env["PATH"] ?? ""),
@@ -259,10 +274,19 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		() => new Date(),
 		sleep,
 		undefined,
-		{ provider: () => settings.current().ciProvider, github: new GithubActionsAccess(processes, sleep) },
+		{ provider: () => settings.current().ciProvider, github: githubActions },
 	);
-	lifecycle.register(() => pipelines.shutdown());
-	await pipelines.recover();
+	const purgeAbort = new AbortController();
+	const purge = (async () => {
+		while (!purgeAbort.signal.aborted) {
+			await pipelines.purgeLogs();
+			await sleep(60 * 60 * 1000, purgeAbort.signal).catch(() => {});
+		}
+	})();
+	lifecycle.register(async () => {
+		purgeAbort.abort();
+		await Promise.all([pipelines.shutdown(), purge]);
+	});
 	const docker = new DockerService(
 		dockerClient,
 		access,
@@ -270,11 +294,6 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		() => new Date(),
 		(work) => pipelines.withStorageMaintenance(work),
 	);
-	let recovery = Promise.resolve();
-	lifecycle.register(async () => {
-		await Promise.all([git.close(), githubGit.close()]);
-		await recovery.catch(() => {});
-	});
 	recovery = projects.recover();
 	await recovery;
 	if (!lifecycle.isOpen()) return;
@@ -333,6 +352,8 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	} catch (err) {
 		log.warn({ err }, "Account credential homes unavailable");
 	}
+	if (!lifecycle.isOpen()) return;
+	await pipelines.recover();
 	if (!lifecycle.isOpen()) return;
 	const quotas = new QuotaStore(database, costStore);
 	await quotas.initialize();

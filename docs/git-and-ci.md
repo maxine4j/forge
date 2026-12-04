@@ -40,9 +40,20 @@ source. The linked account needs permission to push and to read GitHub Actions.
 Settings saves validate the repository name locally. With GitHub Actions
 selected, pipeline submission uses the linked account to read the destination
 repository and list its Actions runs. An inaccessible repository or missing
-Actions read access returns a specific HTTP 503 error. Remote execution is
-pending, so a successful access check also returns HTTP 503 with that status.
-GitHub Actions submissions create no run record and push no source.
+Actions read access returns a specific HTTP 503 error before Forge creates a
+run or pushes source.
+
+GitHub Actions submissions require a workflow declaring `push`. Forge captures
+the repository and selected commit once, then creates a `forge-ci/<run ID>`
+branch with a lease requiring an absent ref. GitHub evaluates the original YAML,
+including push branch and path filters. Forge leaves the branch on GitHub.
+
+Forge polls every ten seconds within the original 60-minute deadline, allowing
+longer waits for rate limits and transient failures. It pins the run and attempt
+only after matching the destination repository, workflow path, event, generated
+branch and commit. Restart resumes observation from the saved intent without
+repeating the push. If no matching run appears, the saved failure reports that
+the deadline expired without a match.
 
 Pipeline run and history responses include a provider. Legacy records default to
 `local-act`. The store can checkpoint the remote repository, branch, original
@@ -54,7 +65,10 @@ and is scoped to the project.
 The remote log store keeps one bounded plain-text payload per Forge run and GitHub
 job. Repeat writes preserve the first payload and its expiry. Reads report
 `available: false` starting exactly 30 days after that write. The store can purge
-expired payloads while preserving run metadata. Remote log responses use the
+expired payloads at startup and hourly while preserving run metadata. Forge
+downloads completed job logs via the authenticated API and follows the download
+URL over HTTPS without the linked account credential. Log retrieval failures
+preserve the GitHub conclusion. Remote log responses use the
 [same message limits as local builds](#manual-local-pipelines).
 
 ## Manual local pipelines
