@@ -1,4 +1,5 @@
 import type { PipelineRun } from "@forge/contracts/pipelines";
+import { defaultForgeSettings, type ForgeSettings } from "@forge/contracts/settings";
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 
@@ -12,14 +13,19 @@ async function openRunDialog(page: Page): Promise<Locator> {
 	await expect(dialog).toBeVisible();
 	return dialog;
 }
-async function setup(page: Page) {
+const remoteRepository = "example/pipelines";
+const githubRunUrl = `https://github.com/${remoteRepository}/actions/runs/12345`;
+async function setup(page: Page, provider: ForgeSettings["ciProvider"] = { kind: "local-act" }) {
 	let run: PipelineRun | undefined;
 	let reads = 0;
 	let failure = false;
+	let logsExpired = false;
+	const remote = provider.kind === "github-actions";
+	const runId = "123e4567-e89b-42d3-a456-426614174001";
 	const source = {
 		path: ".github/workflows/ci.yml",
 		name: "CI",
-		events: ["push", "workflow_dispatch"],
+		events: remote ? ["push"] : ["push", "workflow_dispatch"],
 		messages: [],
 	};
 	await page.route(
@@ -29,6 +35,8 @@ async function setup(page: Page) {
 			const path = url.pathname;
 			if (path === "/api/projects")
 				return route.fulfill({ json: [{ id: projectId, name: "Forge", status: "ready", createdAt }] });
+			if (path === "/api/settings")
+				return route.fulfill({ json: { ...defaultForgeSettings, ciProvider: provider } });
 			if (path === "/api/accounts")
 				return route.fulfill({
 					json: {
@@ -58,7 +66,7 @@ async function setup(page: Page) {
 													...source,
 													path: ".github/workflows/review.yml",
 													name: "Review",
-													events: ["pull_request"],
+													events: remote ? [] : ["pull_request"],
 												},
 											],
 					},
@@ -69,7 +77,7 @@ async function setup(page: Page) {
 					if (failure) return route.fulfill({ status: 503, json: { error: "docker-unavailable" } });
 					run = {
 						...route.request().postDataJSON(),
-						id: "123e4567-e89b-42d3-a456-426614174001",
+						id: runId,
 						projectId,
 						workflowName: "CI",
 						commit: "a".repeat(40),
@@ -78,6 +86,15 @@ async function setup(page: Page) {
 						startedAt: createdAt,
 						finishedAt: null,
 						failure: null,
+						...(remote && {
+							provider: provider.kind,
+							remoteRun: {
+								repository: provider.repository,
+								branch: `forge-ci/${runId}`,
+								deadlineAt: "2026-11-12T01:00:00.000Z",
+								pushPhase: "pushed",
+							},
+						}),
 						jobs: [
 							{
 								id: "test",
@@ -91,7 +108,7 @@ async function setup(page: Page) {
 										id: "first",
 										name: "Check source",
 										order: 0,
-										phase: "Main",
+										phase: remote ? "" : "Main",
 										state: "running",
 										startedAt: createdAt,
 										finishedAt: null,
@@ -108,9 +125,17 @@ async function setup(page: Page) {
 			if (path.endsWith("/logs"))
 				return route.fulfill({
 					json: {
-						available: true,
+						available: !logsExpired,
 						truncated: false,
-						lines: [{ stepId: "first", phase: "Main", text: "Checks complete" }],
+						lines: logsExpired
+							? []
+							: [
+									{
+										stepId: remote ? null : "first",
+										phase: remote ? "" : "Main",
+										text: "Checks complete",
+									},
+								],
 					},
 				});
 			if (path.includes("/pipeline-runs/")) {
@@ -122,6 +147,10 @@ async function setup(page: Page) {
 	);
 	return {
 		reads: () => reads,
+		run: () => run,
+		expireLogs: () => {
+			logsExpired = true;
+		},
 		fail: () => {
 			failure = true;
 		},
@@ -130,7 +159,8 @@ async function setup(page: Page) {
 			run.state = "succeeded";
 			run.finishedAt = createdAt;
 			run.jobs[0]!.state = "succeeded";
-			run.jobs[0]!.steps[0]!.state = "failed";
+			run.jobs[0]!.steps[0]!.state = remote ? "succeeded" : "failed";
+			if (run.remoteRun) Object.assign(run.remoteRun, { runId: 12345, attempt: 1 });
 			if (includePackage)
 				run.jobs.unshift({
 					...run.jobs[0]!,
@@ -197,6 +227,7 @@ test("branch-dependent workflows, default events, submission, live states, histo
 	const state = await setup(page);
 	await page.goto(`/projects/${projectId}/pipelines`);
 	const dialog = await openRunDialog(page);
+	await expect(dialog.getByText("Provider: Local act")).toBeVisible();
 	await expectDropdownValue(page.getByRole("combobox", { name: "Event", exact: true }), "workflow_dispatch");
 	await chooseDropdown(page.getByRole("combobox", { name: "Pipeline", exact: true }), ".github/workflows/review.yml");
 	await expectDropdownValue(page.getByRole("combobox", { name: "Event", exact: true }), "pull_request");
@@ -210,6 +241,7 @@ test("branch-dependent workflows, default events, submission, live states, histo
 		.getByRole("region", { name: "Pipeline graph" })
 		.getByRole("button", { name: /Tests.*running/u })
 		.click();
+	expect(state.run()).toMatchObject({ branch: "feature", event: "pull_request" });
 	await expect(page.getByRole("region", { name: "Selected pipeline run" })).toContainText("Check source");
 	state.complete();
 	await expect(page.getByRole("region", { name: "Selected pipeline run" })).toContainText("succeeded", {
@@ -225,6 +257,44 @@ test("branch-dependent workflows, default events, submission, live states, histo
 	const navigated = state.reads();
 	await page.waitForTimeout(2200);
 	expect(state.reads()).toBe(navigated);
+});
+test("runs GitHub Actions with push and keeps results visible after logs expire", async ({ page }) => {
+	const state = await setup(page, { kind: "github-actions", repository: remoteRepository });
+	await page.goto(`/projects/${projectId}/pipelines`);
+	const dialog = await openRunDialog(page);
+	await expect(dialog.getByText(/Provider: GitHub Actions/u)).toContainText(remoteRepository);
+	const event = dialog.getByRole("combobox", { name: "Event", exact: true });
+	await expect(event).toHaveText("push");
+	await expect(event).toBeDisabled();
+	await expect(dialog.getByText(/filters against the generated branch.*other eligible workflows/u)).toBeVisible();
+	const workflow = dialog.getByRole("combobox", { name: "Pipeline" });
+	const submit = dialog.getByRole("button", { name: "Run", exact: true });
+	await chooseDropdown(workflow, ".github/workflows/review.yml");
+	await expect(dialog.getByText("This workflow does not declare push.")).toBeVisible();
+	await expect(submit).toBeDisabled();
+	await chooseDropdown(workflow, ".github/workflows/ci.yml");
+	await submit.click();
+	const selected = page.getByRole("region", { name: "Selected pipeline run" });
+	await expect(selected.getByRole("img", { name: "running" })).toBeVisible();
+	expect(state.run()).toMatchObject({ branch: "main", workflowPath: ".github/workflows/ci.yml", event: "push" });
+	await expect(selected.getByRole("link", { name: "View GitHub run" })).toHaveCount(0);
+	state.complete();
+	await expect(selected.getByRole("img", { name: "succeeded" })).toBeVisible();
+	await expect(selected.getByRole("link", { name: "View GitHub run" })).toHaveAttribute("href", githubRunUrl);
+	await selected.getByRole("button", { name: /Tests.*succeeded/u }).click();
+	const details = selected.getByRole("region", { name: "Build details" });
+	await details.getByText("Build output", { exact: true }).click();
+	await expect(details.getByText("Checks complete")).toBeVisible();
+	state.expireLogs();
+	await page.reload();
+	await selected.getByRole("button", { name: /Tests.*succeeded/u }).click();
+	await expect(details.getByRole("status")).toHaveText("Build logs are unavailable.");
+	await expect(details.getByText("succeeded · Check source")).toBeVisible();
+	await page.getByRole("link", { name: "All runs" }).click();
+	const history = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "CI", exact: true }) });
+	await expect(history).toContainText("GitHub Actions");
+	await expect(history).toContainText(`Remote branch forge-ci/${state.run()!.id}`);
+	await expect(history.getByRole("link", { name: "View GitHub run" })).toHaveAttribute("href", githubRunUrl);
 });
 test("empty, invalid and unavailable Docker states", async ({ page }) => {
 	const state = await setup(page);

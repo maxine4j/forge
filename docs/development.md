@@ -232,16 +232,61 @@ homes as part of an upgrade. Use an isolated data directory for throwaway tests.
 See [architecture](architecture.md#persistence-and-recovery) and
 [the board schema](tickets.md#agentic-ticket-board).
 
-## Local pipeline verification
+## Pipeline verification
+
+### Automated checks
+
+Run these commands from the repository root with the pinned Node.js version.
+
+```sh
+nvm use && pnpm check && pnpm build && pnpm test:browser tests/settings.spec.ts tests/pipelines.spec.ts
+pnpm image
+pnpm test:image
+```
 
 The image bundles checksum-verified act v0.2.97 for amd64/arm64 alongside the
 existing Docker supervisor and nonroot application. Pipelines use digest-pinned
 Ubuntu runner images on the internal daemon. Downloads require network access
-but no live account credentials. See [the runtime limitations and APIs](git-and-ci.md#manual-local-pipelines).
+but no live account credentials. See [the runtime limitations](git-and-ci.md#manual-local-pipelines).
 Unit, real Git/SQLite integration and controlled browser tests cover discovery,
 pinning, lifecycle, persistence, authorization, status parsing and polling.
 The privileged image smoke also exercises real act workflows and runner Docker
 commands against the internal socket, failed execution and recovery.
+
+Controlled tests cover GitHub submission preflight, leased branch creation,
+correlation to a run and attempt, restart recovery, rate limits, job results
+and [log retention](git-and-ci.md#github-actions-log-retention). Browser fixtures
+cover provider selection in settings, local and remote run forms, the matched
+GitHub run link, polled results and unavailable logs.
+
+### Disposable GitHub repository live check
+
+Use an isolated Forge data directory and a private disposable GitHub repository
+with Actions enabled. Link a GitHub account with the
+[required permissions](git-and-ci.md#ci-provider-configuration) and select the
+disposable destination in **Settings → CI providers**. Seed the Forge project
+with a committed push workflow that includes `forge-ci/**` in its branch filters
+and emits a distinctive log line. Submit it from Pipelines and check that the
+generated branch points to the selected commit, the matched GitHub run is for
+that branch and commit, and Forge shows the terminal run, job and step results
+and the expected log line.
+
+To verify [recovery](git-and-ci.md#github-actions-dispatch-and-recovery), restart
+Forge after the generated branch appears and before the run settles. Confirm the
+original deadline and one matching run for the generated branch after recovery.
+Record the live result separately from the automated checks, including the run
+identity, outcome and any gaps. Remove the disposable repository when finished
+using an account authorized to delete it.
+
+Live result (2026-12-04): An isolated Forge instance used the production HTTP
+API, SQLite and linked GitHub account to run a synthetic workflow in the private
+disposable repository `maxine4j/forge-pipeline-smoke-20261204-401ba`. Forge
+restarted after the push, recovered with the original deadline, and matched
+one GitHub run (`47275668111`, attempt 1) at the expected branch and commit
+(`576a3f021fa2147183dfe66a36b93664cbe155c7`). The run, job and smoke step
+succeeded, and the build logs contained `forge-live-smoke-ok`. Browser behavior
+and retention expiry were checked separately in controlled tests. The private
+repository remains because the linked credential lacks the `delete_repo` scope.
 
 ## Cost settings
 

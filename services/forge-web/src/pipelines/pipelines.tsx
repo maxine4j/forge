@@ -45,6 +45,27 @@ function RunStatus({ state }: { state: PipelineRunSummary["state"] }) {
 	);
 }
 
+function RunProvider({ run }: { run: PipelineRunSummary }) {
+	const remote = run.remoteRun;
+	return (
+		<>
+			<span>{run.provider === "github-actions" ? "GitHub Actions" : "Local act"}</span>
+			{remote && (
+				<span>
+					{" · Remote branch "}
+					<code>{remote.branch}</code>
+				</span>
+			)}
+			{remote?.runId && (
+				<span>
+					{" · "}
+					<a href={`https://github.com/${remote.repository}/actions/runs/${remote.runId}`}>View GitHub run</a>
+				</span>
+			)}
+		</>
+	);
+}
+
 function RunHistory({ api, base, projectSlug }: { api: IWorkspaceApi; base: string; projectSlug: string }) {
 	const [offset, setOffset] = useState(0);
 	const [result, setResult] = useState<{ runs: PipelineRunSummary[]; hasMore: boolean }>();
@@ -95,6 +116,9 @@ function RunHistory({ api, base, projectSlug }: { api: IWorkspaceApi; base: stri
 										<Link to={pipelineRunPath(projectSlug, run.id)}>{run.workflowName}</Link>
 										<div>
 											{run.event} · <code>{run.commit.slice(0, 7)}</code>
+										</div>
+										<div>
+											<RunProvider run={run} />
 										</div>
 									</div>
 									<code className='pipeline-branch'>{run.branch}</code>
@@ -175,6 +199,7 @@ function RunPage({
 							Commit <code>{run.commit}</code>
 						</span>
 						<span className={`pipeline-state state-${run.state}`}>{run.state}</span>
+						<RunProvider run={run} />
 					</p>
 					<PipelineBuilds run={run} api={api} base={base} />
 				</section>

@@ -139,6 +139,11 @@ DTOs and excludes archived tickets and abandoned/superseded attempts. See
   and [upgrades](development.md#named-provider-upgrades).
 - SQLite stores projects, project foreign keys on globally keyed tickets and epics, plan revisions, PRs, reviews, jobs, execution
   state, Codex identifiers, pipeline runs/jobs/steps, and durable application events.
+- Pipeline records in `pipeline_runs` retain provider, remote dispatch intent and
+  matched GitHub run and attempt. SQLite stores bounded GitHub job logs separately
+  with a 30-day expiry. Scheduled and startup deletion of expired log payloads
+  preserves run history. See [log retention](git-and-ci.md#github-actions-log-retention)
+  and [dispatch recovery](git-and-ci.md#github-actions-dispatch-and-recovery).
 - Codex owns its conversation history and execution state in its persistent home;
   SQLite stores the identifiers and normalized state needed by Forge. Do not
   invent a second authoritative conversation store.
@@ -250,17 +255,23 @@ create repository -> board ticket -> select repositories -> ready ticket -> revi
 
 See the [ticket workflow](tickets.md#agentic-ticket-board) for the board and
 automatic merge queue. The [Git and CI contract](git-and-ci.md) describes the
-manual local pipeline workflow.
+manual pipeline providers.
 
 The pipeline service authorizes requests, resolves the immutable commit through
 Git workflow discovery, and coordinates the global execution lock, deadlines and
 SQLite writes. Startup injects the local act provider, which validates workflows,
 checks Docker availability, reads build logs, and manages disposable snapshots and
 act processes. The provider returns normalized job progress and a terminal outcome.
-Startup initializes storage, interrupts unfinished
-runs and reconciles disposable resources; shutdown stops owned process groups.
-Run metadata/jobs/steps live in `pipeline_runs`; disposable source and bounded
-diagnostics live under `artifacts/<runId>`. See [the pipeline contract](git-and-ci.md#manual-local-pipelines).
+Local recovery interrupts unfinished runs and reconciles disposable resources.
+Shutdown stops owned process groups. Disposable source and bounded act
+diagnostics live under `artifacts/<runId>`.
+
+The injected GitHub Actions provider uses the linked account for Git transport
+and GitHub API calls. It pushes the captured commit to a generated branch and
+returns job and step results through the same pipeline service. On restart it
+resumes observation with the persisted identity and deadline. See
+[dispatch and recovery](git-and-ci.md#github-actions-dispatch-and-recovery) and
+[verification](development.md#pipeline-verification).
 
 Automated tests must not require live ChatGPT or GitHub credentials. Separately
 report manual verification of real login, Codex execution, remote CI, and credential

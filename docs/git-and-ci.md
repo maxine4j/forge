@@ -1,4 +1,4 @@
-# Git hosting and local pipelines
+# Git hosting and CI
 
 - Support project/repository creation and import; authenticated HTTPS clone,
   fetch, and push; file browsing with syntax highlighting; commit and branch
@@ -11,8 +11,8 @@
   fast-forward update with expected-main compare-and-swap after implementation.
   If main has diverged, the implementer rebases and Forge retries. Manual pipelines
   do not change this behavior or gate merges.
-- Forge is authoritative for Git and PRs. Local GitHub Actions execution through
-  bundled act is the CI direction; a GitHub execution mirror is not required.
+- Forge is authoritative for Git and PRs. Manual pipelines can use bundled act
+  or a configured GitHub Actions repository.
 
 Use the local `~/repo/forgejo` source as a behavioural reference, especially Git
 hosting, bounded diff responses, expected-head validation, and merge concurrency.
@@ -35,18 +35,28 @@ Use [Settings → CI providers](foundation.md#forge-settings) to save the
 Forge-wide provider selection. Local act is the default. GitHub Actions uses
 the account linked under Settings → Git. The destination repository's visibility
 determines who can see pushed source. Use a private repository for private
-source. The linked account needs permission to push and to read GitHub Actions.
+source. The [linked account](foundation.md#account-login-and-application-access)
+needs read and write access to the destination repository, permission to create
+the generated branch and push workflow files (GitHub CLI login requests the
+`workflow` scope), and read access to Actions runs, jobs and logs. Enable
+Actions on the destination and allow generated branches under its repository rules.
 
 Settings saves validate the repository name locally. With GitHub Actions
 selected, pipeline submission uses the linked account to read the destination
 repository and list its Actions runs. An inaccessible repository or missing
 Actions read access returns a specific HTTP 503 error before Forge creates a
-run or pushes source.
+run or pushes source. GitHub enforces push permissions and repository rules
+when Forge creates the branch. See [the Pipelines UI](workspaces.md#pipelines)
+and [verification](development.md#pipeline-verification).
+
+### GitHub Actions dispatch and recovery
 
 GitHub Actions submissions require a workflow declaring `push`. Forge captures
 the repository and selected commit once, then creates a `forge-ci/<run ID>`
 branch with a lease requiring an absent ref. GitHub evaluates the original YAML,
-including push branch and path filters. Forge leaves the branch on GitHub.
+including push branch and path filters. Branch filters evaluate the generated
+branch name. GitHub may start other eligible workflows for the same push. Forge
+tracks the selected workflow and leaves the branch on GitHub.
 
 Forge polls every ten seconds within the original 60-minute deadline, allowing
 longer waits for rate limits and transient failures. It pins the run and attempt
@@ -55,16 +65,18 @@ branch and commit. Restart resumes observation from the saved intent without
 repeating the push. If no matching run appears, the saved failure reports that
 the deadline expired without a match.
 
-Pipeline run and history responses include a provider. Legacy records default to
+Pipeline run and history responses include a provider and saved remote identity. Legacy records default to
 `local-act`. The store can checkpoint the remote repository, branch, original
 deadline and push phase before a remote operation, and the matched run ID and
 attempt before reading jobs and logs. Ticket lookup for a managed workspace
 branch uses the durable association described in [ticket history](tickets.md#ticket-history)
-and is scoped to the project.
+and is scoped to the project. See [SQLite persistence and recovery](architecture.md#persistence-and-recovery).
 
-The remote log store keeps one bounded plain-text payload per Forge run and GitHub
+### GitHub Actions log retention
+
+The SQLite log store keeps one bounded plain-text payload per Forge run and GitHub
 job. Repeat writes preserve the first payload and its expiry. Reads report
-`available: false` starting exactly 30 days after that write. The store can purge
+`available: false` starting exactly 30 days after that write. Forge purges
 expired payloads at startup and hourly while preserving run metadata. Forge
 downloads completed job logs via the authenticated API and follows the download
 URL over HTTPS without the linked account credential. Log retrieval failures
@@ -125,17 +137,19 @@ image caches and act's shared tool cache may remain. Repository and account data
 are preserved. [Settings disk cleanup](foundation.md#disk-usage) can remove old run
 files and orphaned pipeline directories. Board Docker cleanup may terminate a pipeline and act's failure
 settles that run. See [storage](architecture.md#persistence-and-recovery),
-[verification](development.md#local-pipeline-verification) and
+[verification](development.md#pipeline-verification) and
 [workspace UI](workspaces.md#pipelines).
+
+## Pipeline API
 
 Owner-authorized browser-safe contracts live in `@forge/contracts/pipelines`:
 
 | Route                                                           | Behavior                                                                     |
 | --------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `GET /api/projects/:id/pipelines?branch=main`                   | Commit, workflow files/names/events and validation messages                  |
+| `GET /api/projects/:id/pipelines?branch=main`                   | Commit, workflows, provider-eligible events and validation messages          |
 | `POST /api/projects/:id/pipeline-runs`                          | `{branch, workflowPath, event}`; 202 persisted run; matching origin required |
-| `GET /api/projects/:id/pipeline-runs?offset=0`                  | 20 recent runs and `hasMore`, offset pagination                              |
-| `GET /api/projects/:id/pipeline-runs/:runId`                    | Project-scoped metadata and job/step states                                  |
+| `GET /api/projects/:id/pipeline-runs?offset=0`                  | 20 recent runs with provider and remote identity, plus `hasMore`             |
+| `GET /api/projects/:id/pipeline-runs/:runId`                    | Project-scoped provider, remote identity, and job/step states                |
 | `GET /api/projects/:id/pipeline-runs/:runId/builds/:build/logs` | Retained messages for the zero-based build index, scoped to job and matrix   |
 
 Build logs are read after completion from retained diagnostics. Records are

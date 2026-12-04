@@ -153,13 +153,12 @@ function BuildDetails({
 		else output.set(key, [line.text]);
 	}
 	const jobOutput = output.get(stepKey(null, ""));
+	const unavailable = failed || logs?.available === false;
 	const emptyLog = active
 		? "Logs are available after the run finishes."
-		: failed || logs?.available === false
-			? "Build logs are unavailable."
-			: logs
-				? "No output recorded."
-				: "Loading logs…";
+		: logs
+			? "No output recorded."
+			: "Loading logs…";
 	return (
 		<section aria-label='Build details' className='pipeline-build-details'>
 			<h4>{job.name}</h4>
@@ -172,7 +171,8 @@ function BuildDetails({
 				</details>
 			)}
 			{steps.length === 0 && <p>No steps recorded.</p>}
-			{!steps.length && !jobOutput && <p>{emptyLog}</p>}
+			{unavailable && <p role='status'>Build logs are unavailable.</p>}
+			{!unavailable && !steps.length && !jobOutput && <p>{emptyLog}</p>}
 			<ol>
 				{steps.map((step) => (
 					<li key={stepKey(step.id, step.phase)}>
@@ -181,9 +181,11 @@ function BuildDetails({
 								<span className={`pipeline-state state-${step.state}`}>{step.state}</span>
 								{" · "}
 								{step.name}
-								{step.phase !== "Main" && ` · ${step.phase}`}
+								{step.phase && step.phase !== "Main" && ` · ${step.phase}`}
 							</summary>
-							<pre>{output.get(stepKey(step.id, step.phase))?.join("\n") ?? emptyLog}</pre>
+							{!unavailable && (
+								<pre>{output.get(stepKey(step.id, step.phase))?.join("\n") ?? emptyLog}</pre>
+							)}
 						</details>
 					</li>
 				))}

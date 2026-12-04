@@ -246,8 +246,7 @@ that would discard uncommitted code is guarded.
 Projects opens the project list, also Forge's home page. Create project opens the
 [creation and import dialog](foundation.md#repositories-and-imports). Ready cards
 link to `/projects/:projectId/code`. Projects offer Code, Terminals, Pipelines, Board and Backlog.
-Code is the default section. Pipelines provides
-[local workflows](git-and-ci.md#manual-local-pipelines).
+Code is the default section. [Pipelines](#pipelines) runs committed workflows.
 Tab navigation stays usable on narrow screens without widening the page.
 Project tabs share the Backlog tab styling and pair each label with an icon.
 Both bars use shared frontend section/tab primitives with an explicit 42px minimum
@@ -499,16 +498,25 @@ behavior is verified separately in Linux integration and the real image smoke.
 
 ## Pipelines
 
-The project Pipelines tab runs committed workflows from disposable clones, separate
-from editor and ticket worktrees. Recent run history lists statuses, branches,
-events, commits and timings. The Run button opens the branch, pipeline and event
-selectors in a dialog. Selecting or starting a run opens
+The project Pipelines tab runs workflows at a committed revision with the
+[configured CI provider](git-and-ci.md#ci-provider-configuration). The Run dialog
+shows the active provider when discovering workflows on the selected branch.
+Local act offers the workflow's declared events. GitHub Actions uses `push`.
+GitHub evaluates push filters against the generated branch and may start other
+eligible workflows. Forge tracks the selected workflow.
+
+Recent history shows the provider, source branch, event, commit, status and
+timings. Remote runs also show the generated branch and link to the matched
+GitHub run once identified. Selecting or starting a run opens
 `/projects/:projectId/pipelines/runs/:runId`, which shows the immutable commit and a graph
 with dependencies and statuses for each build, including matrix variants. Open a
 build to see its ordered steps and expandable logs alongside a flat build list
-in dependency order. Logs are available after the run finishes. Active runs poll
-every two seconds and leaving the tab stops polling. See [the manual pipeline contract](git-and-ci.md#manual-local-pipelines)
-and [verification](development.md#local-pipeline-verification).
+in dependency order. Logs are available after completion while retained.
+Unavailable or [expired logs](git-and-ci.md#github-actions-log-retention) leave
+build and step results visible. Active runs poll every two seconds and leaving
+the tab stops polling. Failures use [shared notifications](foundation.md#shared-notifications).
+See [the pipeline API](git-and-ci.md#pipeline-api) and
+[verification](development.md#pipeline-verification).
 
 ## Integrated agent workspace
 

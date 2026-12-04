@@ -204,8 +204,11 @@ contains inference routing, singleton Ollama configuration or OpenAI defaults.
 settings API. The default for new and legacy settings is `{"kind":"local-act"}`.
 GitHub Actions uses `{"kind":"github-actions","repository":"owner/repository"}`.
 Forge trims the repository value and accepts only a GitHub owner and repository
-name. Saving this setting does not contact GitHub. See
-[CI provider configuration](git-and-ci.md#ci-provider-configuration).
+name. Saving validates the name locally. Forge checks access when starting a
+remote pipeline. Link the account under **Git** and grant the
+[repository and Actions permissions](git-and-ci.md#ci-provider-configuration).
+See [dispatch and recovery](git-and-ci.md#github-actions-dispatch-and-recovery)
+and [the run dialog](workspaces.md#pipelines).
 
 ### Disk usage
 
@@ -220,7 +223,9 @@ Each destructive action requires confirmation. **Delete all unused** covers
 eligible pipeline directories and worktrees. **Delete orphaned** restricts that
 action to directories with no associated record. Both recheck eligibility before
 removal. Pipeline file removal includes diagnostics and retains run history.
-Pending/running pipelines are protected. Ready worktrees require archiving first.
+Pending/running pipelines are protected. GitHub job logs expire separately under
+the [SQLite log retention policy](git-and-ci.md#github-actions-log-retention).
+Ready worktrees require archiving first.
 Active agents, terminals and unfinished tickets protect their checkouts.
 Running Docker bind mounts protect affected paths. File cleanup pauses when
 Forge's internal daemon is configured and its mounts cannot be verified.

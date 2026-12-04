@@ -1,5 +1,6 @@
 import { repositoryBranchesSchema } from "@forge/contracts";
 import { pipelineDiscoverySchema, pipelineRunSchema, type PipelineDiscovery } from "@forge/contracts/pipelines";
+import { forgeSettingsSchema, type ForgeSettings } from "@forge/contracts/settings";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -27,17 +28,27 @@ export function PipelineRunDialog({
 	const [busy, setBusy] = useState(false);
 	const [branch, setBranch] = useState("main");
 	const [branches, setBranches] = useState<string[]>([]);
+	const [provider, setProvider] = useState<ForgeSettings["ciProvider"]>();
 	const [discovery, setDiscovery] = useState<PipelineDiscovery>();
 	const [path, setPath] = useState("");
 	const [event, setEvent] = useState("");
 	const [, setError] = useErrorState();
 	const workflow = discovery?.workflows.find((workflow) => workflow.path === path);
+	const remote = provider?.kind === "github-actions";
 	useFailureToast(open ? workflow?.messages.join(" ") : undefined);
 	useEffect(() => () => submission.current?.abort(), []);
 
 	useEffect(() => {
 		if (!open) return;
 		const abort = new AbortController();
+		void api
+			.read("settings", forgeSettingsSchema, "GET", undefined, abort.signal)
+			.then(({ ciProvider }) => {
+				if (!abort.signal.aborted) setProvider(ciProvider);
+			})
+			.catch((error: Error) => {
+				if (!abort.signal.aborted) setError(error.message);
+			});
 		void api
 			.read(`${base}/repository/branches`, repositoryBranchesSchema, "GET", undefined, abort.signal)
 			.then((values) => {
@@ -73,8 +84,10 @@ export function PipelineRunDialog({
 	}, [api, base, branch, open, setError]);
 
 	const unavailable =
-		!workflow
+		!provider
+		|| !workflow
 		|| !event
+		|| (remote && event !== "push")
 		|| workflow.messages.some(
 			(message) => event === "workflow_dispatch" || !message.startsWith("workflow_dispatch requires"),
 		);
@@ -110,6 +123,7 @@ export function PipelineRunDialog({
 				aria-haspopup='dialog'
 				onClick={() => {
 					setBranch("main");
+					setProvider(undefined);
 					setDiscovery(undefined);
 					setPath("");
 					setEvent("");
@@ -135,6 +149,17 @@ export function PipelineRunDialog({
 						void submit();
 					}}
 				>
+					<p>
+						{remote ? (
+							<>
+								Provider: GitHub Actions · <code>{provider.repository}</code>
+							</>
+						) : provider ? (
+							"Provider: Local act"
+						) : (
+							"Loading CI provider…"
+						)}
+					</p>
 					<label>
 						Branch
 						<Dropdown
@@ -185,15 +210,26 @@ export function PipelineRunDialog({
 						Event
 						<Dropdown
 							aria-label='Event'
-							value={event}
-							disabled={busy || !workflow?.events.length}
+							value={remote ? "push" : event}
+							disabled={busy || remote || !workflow?.events.length}
 							onChange={setEvent}
 						>
-							{workflow?.events.map((value) => (
+							{(remote ? ["push"] : workflow?.events)?.map((value) => (
 								<DropdownOption key={value}>{value}</DropdownOption>
 							))}
 						</Dropdown>
 					</label>
+					{remote && (
+						<>
+							<p>
+								GitHub evaluates push filters against the generated branch and may start other eligible
+								workflows.
+							</p>
+							{workflow && !workflow.events.includes("push") && (
+								<p>This workflow does not declare push.</p>
+							)}
+						</>
+					)}
 					{discovery?.workflows.length === 0 && <p>No workflows found on this branch.</p>}
 					<div className='ticket-dialog-actions'>
 						<button type='button' disabled={busy} onClick={() => dialog.current?.close()}>
