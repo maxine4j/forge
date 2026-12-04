@@ -546,7 +546,7 @@ for (const width of [1280, 390]) {
 		const f = await setup(page);
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
-		await dialog.getByRole("button", { name: "Edit description", exact: true }).click();
+		await dialog.getByRole("group", { name: "Edit description", exact: true }).click();
 		await dialog.getByLabel("Description", { exact: true }).fill("Unsaved description");
 		const actions = dialog.getByRole("button", { name: "Ticket actions" });
 		const before = page.url();
@@ -2202,7 +2202,7 @@ test("inline ticket title saves independently and supports keyboard save and but
 	await expect(planner).toBeVisible();
 	await expect(repositories).toBeVisible();
 	expect((await repositories.boundingBox())!.y).toBeGreaterThan((await planner.boundingBox())!.y);
-	await details.getByRole("button", { name: "Edit description" }).click();
+	await details.getByRole("group", { name: "Edit description" }).click();
 	await description.fill("Unsaved scope");
 	await edit.click();
 	await expect(title).toBeFocused();
@@ -2265,8 +2265,9 @@ test("backlog creation and scope saves retain failed drafts and share changes wi
 	await dialog.getByLabel("Title", { exact: true }).fill("Updated task");
 	await dialog.getByLabel("Title", { exact: true }).press("Enter");
 	await expect(dialog.getByRole("button", { name: /^Edit title:/ })).toHaveText("Updated task");
-	const editDescription = dialog.getByRole("button", { name: "Edit description" });
-	await editDescription.click();
+	const editDescription = dialog.getByRole("group", { name: "Edit description" });
+	await expect(dialog.getByRole("button", { name: "Edit description", exact: true })).toHaveCount(0);
+	await editDescription.getByText("Plain text", { exact: false }).click();
 	await expect(dialog.getByLabel("Description", { exact: true })).toBeFocused();
 	await dialog.getByLabel("Description", { exact: true }).fill("Updated scope");
 	await expect(dialog.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
@@ -2280,7 +2281,7 @@ test("backlog creation and scope saves retain failed drafts and share changes wi
 	await dialog.getByRole("button", { name: "Save description", exact: true }).click();
 	await expect.poll(() => f.tickets().find(({ id }) => id === "TASK-3")?.description).toBe("Updated scope");
 	await expect(editDescription).toBeFocused();
-	await editDescription.click();
+	await page.keyboard.press("Enter");
 	await dialog.getByLabel("Description", { exact: true }).fill("Discard this scope");
 	await dialog.getByRole("button", { name: "Discard description changes" }).click();
 	await expect(dialog.getByText("Updated scope", { exact: true })).toBeVisible();
@@ -3983,7 +3984,7 @@ test("ticket details preview Markdown, edit source and copy the full plan", asyn
 	await expect(planGroup.getByRole("heading", { name: "Fourth line" })).toBeVisible();
 	await expect(planGroup.getByRole("listitem")).toContainText("First step");
 	await expectLines(planGroup, 4, 5);
-	await expectLines(descriptionGroup, 4, 4);
+	await expectLines(descriptionGroup, "all");
 	await expect(descriptionMore).toHaveCount(0);
 	await expect(planMore).toHaveAttribute("aria-expanded", "false");
 	await expect(clippedLink).toHaveJSProperty("inert", true);
@@ -4012,13 +4013,13 @@ test("ticket details preview Markdown, edit source and copy the full plan", asyn
 	await expectLines(planGroup, 4, 5);
 	await descriptionLess.click();
 	await expectLines(descriptionGroup, 4);
-	await dialog.getByRole("button", { name: "Edit description" }).click();
+	await descriptionGroup.getByRole("group", { name: "Edit description" }).click();
 	await expect(dialog.getByLabel("Description", { exact: true })).toHaveValue(description);
 	await dialog.getByRole("button", { name: "Discard description changes" }).click();
 	await expect(descriptionMore).toBeVisible();
 	await page.setViewportSize({ width: 1280, height: 900 });
 	await expect(descriptionMore).toHaveCount(0);
-	await expectLines(descriptionGroup, 4, 4);
+	await expectLines(descriptionGroup, "all");
 	await page.evaluate(() =>
 		Object.defineProperty(navigator, "clipboard", {
 			configurable: true,
@@ -4040,7 +4041,7 @@ test("archived ticket plans remain copyable and report clipboard failure", async
 	f.tickets()[0]!.archivedAt = createdAt;
 	await page.goto(`${boardPath}?ticket=TASK-1&tab=details`);
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
-	await expect(dialog.getByRole("button", { name: "Edit description" })).toHaveCount(0);
+	await expect(dialog.getByRole("group", { name: "Edit description" })).toHaveCount(0);
 	await page.evaluate(() =>
 		Object.defineProperty(navigator, "clipboard", {
 			configurable: true,
@@ -4198,7 +4199,7 @@ test("docked ticket switching guards drafts, retains one owner and restores the 
 	await first.click();
 	const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await expect(ticket).toBeVisible();
-	await ticket.getByRole("button", { name: "Edit description" }).click();
+	await ticket.getByRole("group", { name: "Edit description" }).click();
 	await ticket.getByRole("textbox", { name: "Description", exact: true }).fill("Keep draft");
 	await second.click();
 	const guard = page.getByRole("dialog", { name: "Unsaved changes" });
@@ -4353,7 +4354,7 @@ test("confirmations and their toast host remain above tickets across responsive 
 				.evaluate((element) => element.closest("dialog") === null),
 		)
 		.toBe(true);
-	await ticket.getByRole("button", { name: "Edit description" }).click();
+	await ticket.getByRole("group", { name: "Edit description" }).click();
 	await ticket.getByRole("textbox", { name: "Description", exact: true }).fill("Keep responsive draft");
 	await ticket.getByRole("button", { name: "Close ticket", exact: true }).click();
 	const guard = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
@@ -4479,7 +4480,7 @@ for (const archived of [false, true]) {
 			await expect(modal.getByText("Archived · Read only")).toBeVisible();
 			await expect(modal.getByRole("button", { name: /^Edit title:/ })).toHaveCount(0);
 			await expect(modal.getByRole("group", { name: "Description" }).getByText("Linked scope")).toBeVisible();
-			await expect(modal.getByRole("button", { name: "Edit description" })).toHaveCount(0);
+			await expect(modal.getByRole("group", { name: "Edit description" })).toHaveCount(0);
 			await expect(modal.getByRole("combobox", { name: "Status", exact: true })).toHaveCount(0);
 			await expect(modal.getByRole("button", { name: "Ticket actions" })).toBeDisabled();
 			await expect(modal.getByText("Utilities are available for unarchived tickets in progress.")).toHaveCount(0);

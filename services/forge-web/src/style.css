@@ -1977,10 +1977,7 @@
 .ticket-description-edit {
 	position: relative;
 }
-.ticket-description-preview > button {
-	float: right;
-}
-.ticket-description-preview .ticket-plan-markdown {
+.ticket-description-editor .ticket-plan-markdown[tabindex="0"] {
 	cursor: text;
 }
 .ticket-text-preview {

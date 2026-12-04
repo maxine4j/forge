@@ -99,8 +99,9 @@ showing at most four complete rendered text lines. Wrapped text and lines in sep
 blocks count toward the limit. Blank source lines and spacing between blocks add no lines.
 Each preview offers its own Show more control when the rendered text exceeds four lines at the
 current width. Show less restores the collapsed preview. Visible links remain usable and clipped
-links are skipped during keyboard navigation. Editing a description
-opens its complete saved Markdown source as plain text; archived descriptions remain read-only.
+links are skipped during keyboard navigation. Click the description text or focus the preview
+and press Enter or Space to edit its complete saved Markdown source as plain text.
+Archived descriptions remain read-only.
 Copy plan copies the complete plan, even when its preview is collapsed, and reports success
 or failure through a toast. It is available for archived tickets too. See the
 [development checks](development.md#development-checks).

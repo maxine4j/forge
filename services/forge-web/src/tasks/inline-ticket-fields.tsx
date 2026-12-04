@@ -2,12 +2,12 @@ import { useId, type Ref } from "react";
 
 import { TicketTextPreview } from "./ticket-text-preview.tsx";
 
-type InlineFieldProps<Element> = {
+type InlineFieldProps<Element, Trigger = HTMLButtonElement> = {
 	value: string;
 	draft: string | undefined;
 	editable: boolean;
 	busy: boolean;
-	trigger: Ref<HTMLButtonElement>;
+	trigger: Ref<Trigger>;
 	input: Ref<Element>;
 	change: (value: string) => void;
 	save: () => void;
@@ -91,8 +91,10 @@ export const InlineTicketDescription = ({
 	change,
 	save,
 	discard,
-	markdown = false,
-}: InlineFieldProps<HTMLTextAreaElement> & { markdown?: boolean }) => {
+	markdown,
+}:
+	| (InlineFieldProps<HTMLTextAreaElement, HTMLDivElement> & { markdown: true })
+	| (InlineFieldProps<HTMLTextAreaElement> & { markdown?: false })) => {
 	const label = useId();
 	const editing = editable && draft !== undefined;
 	return (
@@ -124,20 +126,29 @@ export const InlineTicketDescription = ({
 				) : markdown ? (
 					<TicketTextPreview text={value || (editable ? "Add a description" : "No description")}>
 						{(content) => (
-							<div className='ticket-description-preview'>
-								{editable && (
-									<button ref={trigger} type='button' disabled={busy} onClick={() => change(value)}>
-										Edit description
-									</button>
-								)}
-								<div
-									className='ticket-plan-markdown'
-									onClick={(event) => {
-										if (editable && !busy && !(event.target as Element).closest("a")) change(value);
-									}}
-								>
-									{content}
-								</div>
+							<div
+								ref={editable ? trigger : undefined}
+								className='ticket-plan-markdown'
+								role={editable ? "group" : undefined}
+								aria-label={editable ? "Edit description" : undefined}
+								aria-keyshortcuts={editable ? "Enter Space" : undefined}
+								tabIndex={editable && !busy ? 0 : undefined}
+								onClick={(event) => {
+									if (editable && !busy && !(event.target as Element).closest("a")) change(value);
+								}}
+								onKeyDown={(event) => {
+									if (
+										editable
+										&& !busy
+										&& event.target === event.currentTarget
+										&& (event.key === "Enter" || event.key === " ")
+									) {
+										event.preventDefault();
+										change(value);
+									}
+								}}
+							>
+								{content}
 							</div>
 						)}
 					</TicketTextPreview>

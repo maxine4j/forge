@@ -149,7 +149,7 @@ export const TicketDetails = ({
 	}, [navigation.modal?.owner]);
 	const [pendingProject, setPendingProject] = useState<string>();
 	const [, setScopeError] = useErrorState();
-	const editDescription = useRef<HTMLButtonElement>(null);
+	const editDescription = useRef<HTMLDivElement>(null);
 	const descriptionInput = useRef<HTMLTextAreaElement>(null);
 	const restoreDescriptionFocus = useRef(false);
 	const resetting = ticket.resetting || job?.state === "resetting";
