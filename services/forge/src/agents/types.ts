@@ -5,6 +5,7 @@ export interface AgentThreadRecord extends AgentThread {
 	requests: AgentRequest[];
 	managed?: boolean;
 	managedRole?: "planning" | "implementation";
+	upstreamRecovery?: true;
 	abandoned?: boolean;
 	contextWindow?: AgentContextWindow;
 	provider?: InferenceProvider;

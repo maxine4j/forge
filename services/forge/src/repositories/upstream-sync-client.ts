@@ -1,10 +1,11 @@
 import { join } from "node:path";
 
+import type * as files from "@forge/backend-infrastructure/file";
 import { branchNameSchema, gitShaSchema } from "@forge/contracts";
 
 import { GitError, type IGitTransport } from "./git-transport.ts";
 import type { IRepositoryClient } from "./repository-client.ts";
-import type { UpstreamSyncDrift, UpstreamSyncResult } from "./types.ts";
+import type { UpstreamRecoveryTarget, UpstreamSyncDrift, UpstreamSyncResult } from "./types.ts";
 
 export interface IUpstreamSyncClient {
 	/** Compares upstream's default branch. Throws if either ref or the remote is unavailable. */
@@ -19,6 +20,7 @@ export class UpstreamSyncClient implements IUpstreamSyncClient {
 		private readonly repositories: IRepositoryClient,
 		private readonly git: IGitTransport,
 		private readonly remote: IGitTransport,
+		private readonly hookFiles: Pick<typeof files, "mkdtemp" | "writeFile" | "chmod" | "rm">,
 	) {}
 	async status(id: string): Promise<UpstreamSyncDrift> {
 		const { directory, branch, localHead, remoteHead } = await this.capture(id, false);
@@ -37,7 +39,14 @@ export class UpstreamSyncClient implements IUpstreamSyncClient {
 			if (ahead === 0) head = remoteHead;
 			else {
 				const merged = await this.merge(directory, branch, localHead, remoteHead);
-				if (merged === undefined) return { outcome: "conflict" };
+				if (merged === "unrelated") return { outcome: "conflict" };
+				if (merged === "conflict") {
+					const sharedDefault = await this.defaultBranch(directory).catch(() => undefined);
+					return {
+						outcome: "conflict",
+						...(sharedDefault === branch && { target: { url, branch, localHead, remoteHead } }),
+					};
+				}
 				head = merged;
 			}
 		}
@@ -45,20 +54,85 @@ export class UpstreamSyncClient implements IUpstreamSyncClient {
 		if (!(await this.updateBranch(directory, ref, localHead, head))) return { outcome: "changed" };
 		if (ahead > 0) {
 			try {
-				await this.remote.run([
-					"-C",
-					directory,
-					"push",
-					"--no-follow-tags",
-					"--recurse-submodules=no",
-					url,
-					`${head}:${ref}`,
-				]);
+				await this.push(directory, url, head, ref);
 			} catch {
 				return { outcome: "push-failed", head, localUpdated };
 			}
 		}
 		return { outcome: "synced", head, branch };
+	}
+	async matches(id: string, target: UpstreamRecoveryTarget): Promise<boolean> {
+		try {
+			const current = await this.capture(id, false);
+			return (
+				current.url === target.url
+				&& current.branch === target.branch
+				&& current.localHead === target.localHead
+				&& current.remoteHead === target.remoteHead
+				&& (await this.defaultBranch(current.directory)) === target.branch
+			);
+		} catch {
+			return false;
+		}
+	}
+	async publish(
+		id: string,
+		target: UpstreamRecoveryTarget,
+		path: string,
+		assertIdle: () => Promise<void>,
+		beginPublication: () => Promise<void>,
+	): Promise<UpstreamSyncResult> {
+		const { branch, localHead, remoteHead, url } = target;
+		const directory = join(this.dataDirectory, "repositories", `${id}.git`);
+		const ref = `refs/heads/${branch}`;
+		if (!(await this.matches(id, target))) return { outcome: "changed" };
+		await assertIdle();
+		const head = await this.branchHead(path, "HEAD");
+		await this.git.run(["-C", directory, "merge-base", "--is-ancestor", remoteHead, head]);
+		if (
+			await this.git.run([
+				"-C",
+				path,
+				"status",
+				"--porcelain=v1",
+				"--untracked-files=all",
+				"--ignore-submodules=none",
+			])
+		)
+			throw new GitError();
+		const hooks = await this.hookFiles.mkdtemp(join(this.dataDirectory, ".upstream-push-"));
+		try {
+			// A normal push can otherwise fast-forward even if upstream rewound after our last read.
+			const hook = join(hooks, "pre-push");
+			await this.hookFiles.writeFile(
+				hook,
+				`#!/bin/sh\nread local_ref local_sha remote_ref remote_sha || exit 1\n[ "$local_sha" = "${head}" ] && [ "$remote_sha" = "${gitShaSchema.parse(remoteHead)}" ]\n`,
+			);
+			await this.hookFiles.chmod(hook, 0o700);
+			await beginPublication();
+			if (!(await this.updateBranch(directory, ref, localHead, head))) return { outcome: "changed" };
+			try {
+				if (!(await this.matches(id, { ...target, localHead: head }))) throw new GitError();
+				await this.push(directory, url, head, ref, hooks);
+			} catch {
+				return { outcome: "push-failed", head, localUpdated: head !== localHead };
+			}
+			return { outcome: "synced", branch, head };
+		} finally {
+			await this.hookFiles.rm(hooks, { recursive: true, force: true }).catch(() => {});
+		}
+	}
+	private async push(directory: string, url: string, head: string, ref: string, hooks?: string): Promise<void> {
+		await this.remote.run([
+			"-C",
+			directory,
+			...(hooks ? ["-c", `core.hooksPath=${hooks}`] : []),
+			"push",
+			"--no-follow-tags",
+			"--recurse-submodules=no",
+			url,
+			`${head}:${ref}`,
+		]);
 	}
 	private async capture(id: string, force: boolean) {
 		await this.repositories.verify(id);
@@ -126,20 +200,20 @@ export class UpstreamSyncClient implements IUpstreamSyncClient {
 			(await this.git.run(["-C", directory, "rev-parse", "--verify", `${ref}^{commit}`])).trim(),
 		);
 	}
-	private async merge(
-		directory: string,
-		branch: string,
-		localHead: string,
-		remoteHead: string,
-	): Promise<string | undefined> {
-		let tree: string;
+	private async merge(directory: string, branch: string, localHead: string, remoteHead: string): Promise<string> {
 		try {
 			await this.git.run(["-C", directory, "merge-base", localHead, remoteHead]);
+		} catch (error) {
+			if (error instanceof GitError && error.exitCode === 1) return "unrelated";
+			throw error;
+		}
+		let tree: string;
+		try {
 			tree = gitShaSchema.parse(
 				(await this.git.run(["-C", directory, "merge-tree", "--write-tree", localHead, remoteHead])).trim(),
 			);
 		} catch (error) {
-			if (error instanceof GitError && error.exitCode === 1) return undefined;
+			if (error instanceof GitError && error.exitCode === 1) return "conflict";
 			throw error;
 		}
 		return gitShaSchema.parse(

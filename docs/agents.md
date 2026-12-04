@@ -603,6 +603,23 @@ Managed Implementer work, including rebase and owner-guided turns, requires a si
 
 Forge reads the completed turn's marked final answer. If Codex supplies no marked answer, Forge checks the terminal item of that same turn when it is a completed assistant message. The report validator accepts a single JSON object, a reply consisting of one JSON code fence, or a standalone JSON object on the last nonblank line. Forge can request one report-only clarification when headroom permits. See [ticket completion and handover](tickets.md#implementer-completion-and-handover) and [implementation context handover](tickets.md#implementation-context-handover).
 
+### Upstream conflict recovery turns
+
+[Upstream conflict recovery](git-and-ci.md#upstream-conflict-recovery) pins a
+named Agent and dispatches one managed rebase turn in a
+[dedicated workspace](workspaces.md#upstream-conflict-recovery-checkouts).
+The Code dialog follows the turn through the existing conversation transcript.
+Recovery threads stay out of chat lists and ticket scheduling. The dialog
+provides no composer or follow-up actions. It shows tool progress without
+raw command arguments or output.
+
+Forge reads the final answer for the dispatched turn after it completes
+successfully. The final nonblank line must be a standalone
+`{"status":"complete"}` object to proceed to Git verification. The Agent can
+report `{"status":"incomplete"}` when it cannot finish. A failed, interrupted
+or malformed turn leaves the checkout available for diagnosis. Forge handles
+all publication.
+
 # Agent usage overview
 
 The Model providers tab shows provider usage from the Costs API for the last seven days. Input totals include cached tokens, and the cards flag incomplete records. See [provider overview](foundation.md#provider-overview) and [ticket scheduler metrics](tickets.md#agent-scheduler-metrics).

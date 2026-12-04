@@ -130,6 +130,27 @@ export const upstreamSyncStatusSchema = z.discriminatedUnion("state", [
 	}),
 ]);
 export const upstreamSyncResultSchema = z.strictObject({ head: gitShaSchema, branch: branchNameSchema });
+export const upstreamRecoveryStartSchema = z.strictObject({ recoveryId: z.uuid(), agentId: z.uuid() });
+export const upstreamRecoveryStatusSchema = z
+	.strictObject({
+		id: z.uuid(),
+		branch: branchNameSchema,
+		phase: z.enum([
+			"offered",
+			"starting",
+			"running",
+			"publishing",
+			"synced",
+			"failed",
+			"stale",
+			"partial",
+			"interrupted",
+			"publication-uncertain",
+		]),
+		threadId: z.uuid().optional(),
+	})
+	.nullable();
+export type UpstreamRecoveryStatus = NonNullable<z.infer<typeof upstreamRecoveryStatusSchema>>;
 export type UpstreamSyncStatus = z.infer<typeof upstreamSyncStatusSchema>;
 export type RepositoryCommit = z.infer<typeof repositoryCommitSchema>;
 export type RepositoryBranch = z.infer<typeof repositoryBranchesSchema>[number];

@@ -81,16 +81,18 @@ export class WorkspaceClient implements IWorkspaceClient {
 				await this.verify(record);
 				return this.base(record);
 			}
-			let main = (
-				await this.git.run([
-					"-C",
-					this.repository(record),
-					"for-each-ref",
-					"--format=%(objectname)",
-					"refs/heads/main",
-				])
-			).trim();
-			if (!main) {
+			let startingCommit =
+				record.baseSha
+				?? (
+					await this.git.run([
+						"-C",
+						this.repository(record),
+						"for-each-ref",
+						"--format=%(objectname)",
+						"refs/heads/main",
+					])
+				).trim();
+			if (!startingCommit) {
 				const branches = await this.git.run([
 					"-C",
 					this.repository(record),
@@ -102,7 +104,7 @@ export class WorkspaceClient implements IWorkspaceClient {
 				const tree = (
 					await this.git.run(["-C", this.repository(record), "hash-object", "-w", "-t", "tree", "/dev/null"])
 				).trim();
-				main = (
+				startingCommit = (
 					await this.git.run([
 						"-C",
 						this.repository(record),
@@ -116,18 +118,18 @@ export class WorkspaceClient implements IWorkspaceClient {
 						"Initialize project",
 					])
 				).trim();
-				gitShaSchema.parse(main);
+				gitShaSchema.parse(startingCommit);
 				await this.git.run([
 					"-C",
 					this.repository(record),
 					"update-ref",
 					"refs/heads/main",
-					main,
+					startingCommit,
 					"0".repeat(40),
 				]);
 			}
-			gitShaSchema.parse(main);
-			await this.files.createFileIfMissing(this.baseMarker(record), main);
+			gitShaSchema.parse(startingCommit);
+			await this.files.createFileIfMissing(this.baseMarker(record), startingCommit);
 			const base = await this.base(record);
 			const existing = (
 				await this.git.run([
@@ -184,7 +186,15 @@ export class WorkspaceClient implements IWorkspaceClient {
 	}
 	async assertGitIdle(path: string): Promise<void> {
 		const gitDir = (await this.git.run(["-C", path, "rev-parse", "--absolute-git-dir"])).trim();
-		const markers = ["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer"];
+		const markers = [
+			"MERGE_HEAD",
+			"rebase-merge",
+			"rebase-apply",
+			"CHERRY_PICK_HEAD",
+			"REVERT_HEAD",
+			"sequencer",
+			"BISECT_START",
+		];
 		if (
 			(await Promise.all(markers.map((marker) => this.exists(join(gitDir, marker))))).some(Boolean)
 			|| (await this.git.run(["-C", path, "ls-files", "--unmerged", "-z"]))

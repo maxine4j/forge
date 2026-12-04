@@ -131,6 +131,10 @@
 	min-height: 0;
 	flex: 1;
 }
+.upstream-recovery-dialog .agent-conversation {
+	padding: 0;
+	height: min(44vh, 420px);
+}
 .agent-conversation > :not(.agent-history),
 .agent-sidebar > :not(nav) {
 	flex-shrink: 0;

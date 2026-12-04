@@ -4,6 +4,7 @@ import { join } from "node:path";
 import * as files from "@forge/backend-infrastructure/file";
 import { afterEach, expect, test } from "vitest";
 
+import { WorkspaceClient } from "../workspaces/workspace-client.ts";
 import { GitTransport } from "./git-transport.ts";
 import { RepositoryClient } from "./repository-client.ts";
 import { UpstreamSyncClient } from "./upstream-sync-client.ts";
@@ -68,8 +69,23 @@ const setup = async (branch = "main") => {
 			return output;
 		},
 	};
-	const client = new UpstreamSyncClient(root, repositories, localGit, remoteGit);
-	return { client, first, run, commit, push, local, remote, readRef, hooks, git, remoteCommands, repositories };
+	const client = new UpstreamSyncClient(root, repositories, localGit, remoteGit, files);
+	const workspaces = new WorkspaceClient(root, files, git, repositories);
+	return {
+		client,
+		first,
+		run,
+		commit,
+		push,
+		local,
+		remote,
+		readRef,
+		hooks,
+		git,
+		remoteCommands,
+		repositories,
+		workspaces,
+	};
 };
 
 test.each(["main", "master", "release/stable"])(
@@ -102,7 +118,10 @@ test.each([false, true])("handles divergent histories (conflict: %s)", async (co
 	await push(remote);
 	expect(await client.status(id)).toEqual({ branch: "main", ahead: 1, behind: 1 });
 	if (conflict) {
-		expect(await client.sync(id)).toEqual({ outcome: "conflict" });
+		expect(await client.sync(id)).toEqual({
+			outcome: "conflict",
+			target: { url: remoteUrl, branch: "main", localHead, remoteHead },
+		});
 		expect(await readRef(local)).toBe(localHead);
 		expect(await readRef(remote)).toBe(remoteHead);
 	} else {
@@ -240,9 +259,15 @@ test.each(["refs/tags/v1", "refs/heads/../invalid", "refs/heads/-invalid"])(
 	"rejects invalid symbolic HEAD %s",
 	async (ref) => {
 		const { first, local, git, repositories, readRef } = await setup();
-		const client = new UpstreamSyncClient(join(local, "../.."), repositories, git, {
-			run: async () => `ref: ${ref}\tHEAD\n${first}\tHEAD\n`,
-		});
+		const client = new UpstreamSyncClient(
+			join(local, "../.."),
+			repositories,
+			git,
+			{
+				run: async () => `ref: ${ref}\tHEAD\n${first}\tHEAD\n`,
+			},
+			files,
+		);
 		await expect(client.status(id)).rejects.toThrow();
 		await expect(client.sync(id)).rejects.toThrow();
 		expect(await readRef(local)).toBe(first);
@@ -258,4 +283,113 @@ test("rejects unrelated histories before updating either main ref", async () => 
 	expect(await client.sync(id)).toEqual({ outcome: "conflict" });
 	expect(await readRef(local)).toBe(first);
 	expect(await readRef(remote)).toBe(remoteHead);
+});
+
+test("related conflicts on a branch that is not Forge's default have no recovery offer", async () => {
+	const { client, first, run, commit, push, local, remote, git, readRef } = await setup();
+	const localHead = await commit("base", "local");
+	await push(local);
+	await run(["reset", "--hard", first]);
+	const remoteHead = await commit("base", "upstream");
+	await push(remote);
+	await git.run(["-C", local, "symbolic-ref", "HEAD", "refs/heads/other"]);
+	expect(await client.sync(id)).toEqual({ outcome: "conflict" });
+	expect(await readRef(local)).toBe(localHead);
+	expect(await readRef(remote)).toBe(remoteHead);
+});
+
+test.each([
+	"success",
+	"dirty",
+	"unresolved",
+	"rebase",
+	"non-descendant",
+	"local-moved",
+	"upstream-moved",
+	"rejected",
+	"rewound-at-push",
+])("verifies and publishes real rebased commits (%s)", async (scenario) => {
+	const { client, first, run, commit, push, local, remote, git, readRef, workspaces, hooks, remoteCommands } =
+		await setup();
+	await commit("base", "local edit");
+	const localHead = await commit("additional", "second local commit");
+	await push(local);
+	await run(["reset", "--hard", first]);
+	const remoteHead = await commit("base", "upstream edit");
+	await push(remote);
+	const sync = await client.sync(id);
+	if (sync.outcome !== "conflict" || !sync.target) throw new Error("Expected recoverable conflict");
+	const workspaceId = "123e4567-e89b-42d3-a456-426614174001";
+	const workspace = {
+		id: workspaceId,
+		projectId: id,
+		branch: `forge/workspace/${workspaceId}`,
+		name: "Recovery",
+		createdAt: "2026-12-01T00:00:00.000Z",
+		status: "ready" as const,
+		baseSha: localHead,
+	};
+	await workspaces.prepare(workspace);
+	const path = await workspaces.location(workspace);
+	const inWorktree = (...args: string[]) =>
+		git.run([
+			"-C",
+			path,
+			"-c",
+			"user.name=Forge",
+			"-c",
+			"user.email=forge@localhost",
+			"-c",
+			"core.editor=true",
+			...args,
+		]);
+	expect((await inWorktree("rev-parse", "HEAD")).trim()).toBe(localHead);
+	if (scenario !== "non-descendant") await expect(inWorktree("rebase", remoteHead)).rejects.toThrow();
+	if (scenario !== "non-descendant" && scenario !== "unresolved") {
+		await files.writeFile(join(path, "base"), "upstream edit and local edit\n");
+		await inWorktree("add", "base");
+		if (scenario !== "rebase") await inWorktree("rebase", "--continue");
+	}
+	if (scenario === "dirty") await files.writeFile(join(path, "untracked"), "pending");
+	const candidate = (await inWorktree("rev-parse", "HEAD")).trim();
+	if (scenario === "local-moved") await git.run(["-C", local, "update-ref", "refs/heads/main", first, localHead]);
+	if (scenario === "upstream-moved")
+		await git.run(["-C", remote, "update-ref", "refs/heads/main", first, remoteHead]);
+	if (scenario === "rejected")
+		hooks.beforePush = async () => {
+			throw new Error("Push denied");
+		};
+	if (scenario === "rewound-at-push")
+		hooks.beforePush = async () => {
+			await git.run(["-C", remote, "update-ref", "refs/heads/main", first, remoteHead]);
+		};
+	const publish = client.publish(
+		id,
+		sync.target,
+		path,
+		() => workspaces.assertGitIdle(path),
+		async () => {},
+	);
+	if (["dirty", "unresolved", "rebase", "non-descendant"].includes(scenario)) {
+		await expect(publish).rejects.toThrow();
+	} else if (["local-moved", "upstream-moved"].includes(scenario)) {
+		expect(await publish).toEqual({ outcome: "changed" });
+	} else {
+		expect(await publish).toEqual(
+			scenario === "success"
+				? { outcome: "synced", branch: "main", head: candidate }
+				: { outcome: "push-failed", localUpdated: true, head: candidate },
+		);
+		expect(await readRef(local)).toBe(candidate);
+		expect(await inWorktree("rev-list", "--count", `${remoteHead}..HEAD`)).toBe("2\n");
+		expect(await readRef(remote)).toBe(
+			scenario === "success" ? candidate : scenario === "rejected" ? remoteHead : first,
+		);
+		const pushes = remoteCommands.filter((args) => args.includes("push"));
+		expect(pushes).toHaveLength(1);
+		expect(pushes[0]?.some((arg) => arg.includes("force"))).toBe(false);
+		return;
+	}
+	expect(await readRef(local)).toBe(scenario === "local-moved" ? first : localHead);
+	expect(remoteCommands.some((args) => args.includes("push"))).toBe(false);
 });

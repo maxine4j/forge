@@ -72,6 +72,8 @@ import { RepositoryBrowserClient } from "./repositories/repository-browser-clien
 import { RepositoryBrowserRouter } from "./repositories/repository-browser-router.ts";
 import { RepositoryBrowserService } from "./repositories/repository-browser-service.ts";
 import { RepositoryClient } from "./repositories/repository-client.ts";
+import { UpstreamRecoveryService } from "./repositories/upstream-recovery-service.ts";
+import { UpstreamRecoveryStore } from "./repositories/upstream-recovery-store.ts";
 import { UpstreamSyncClient } from "./repositories/upstream-sync-client.ts";
 import { UpstreamSyncRouter } from "./repositories/upstream-sync-router.ts";
 import { UpstreamSyncService } from "./repositories/upstream-sync-service.ts";
@@ -469,11 +471,28 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	const notifications = new NotificationService(notificationStore, tickets, epicStore, agentStore, access);
 	await notifications.initialize();
 	const actor = { username: config.owner };
+	const upstreamSyncClient = new UpstreamSyncClient(config.dataDirectory, repositories, git, githubGit, files);
+	const upstreamRecoveryStore = new UpstreamRecoveryStore(database);
+	await upstreamRecoveryStore.initialize();
+	const upstreamRecovery = new UpstreamRecoveryService(
+		upstreamRecoveryStore,
+		upstreamSyncClient,
+		workspaces,
+		agents,
+		taskAgents,
+		randomUUID,
+		sleep,
+	);
 	await agents.seed(actor);
 	const startupRecovery = (async () => {
+		await upstreamRecovery.recover(actor);
 		await agents.recover(actor);
 		await workflow.recover(actor);
 	})();
+	lifecycle.register(async () => {
+		await upstreamRecovery.close();
+		await startupRecovery;
+	});
 	const workflowAbort = new AbortController();
 	const workflowLoop = (async () => {
 		await startupRecovery;
@@ -571,12 +590,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 			new CostRouter(cost),
 			new WorkspaceRouter(workspaces),
 			new UpstreamSyncRouter(
-				new UpstreamSyncService(
-					new UpstreamSyncClient(config.dataDirectory, repositories, git, githubGit),
-					store,
-					access,
-					repositories,
-				),
+				new UpstreamSyncService(upstreamSyncClient, store, access, repositories, upstreamRecovery),
 			),
 			new RepositoryBrowserRouter(
 				new RepositoryBrowserService(

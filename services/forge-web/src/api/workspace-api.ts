@@ -32,6 +32,16 @@ export class WorkspaceApi implements IWorkspaceApi {
 		const value: unknown = await response.json().catch(() => undefined);
 		if (!response.ok) {
 			const error = typeof value === "object" && value !== null && "error" in value ? value.error : undefined;
+			if (
+				response.status === 409
+				&& error === "upstream-sync-conflict"
+				&& value
+				&& typeof value === "object"
+				&& "recoveryId" in value
+			) {
+				const recoveryId = upstreamRecoveryStartSchema.shape.recoveryId.safeParse(value.recoveryId);
+				if (recoveryId.success) throw new UpstreamConflictError(recoveryId.data);
+			}
 			const messages: Record<string, string> = {
 				"provider-required": "Select an available agent in ticket settings before continuing.",
 				"provider-retired": "This model provider was removed. Select an active provider and retry.",
@@ -87,6 +97,10 @@ export class WorkspaceApi implements IWorkspaceApi {
 					"Could not sync with upstream. Check that the target branches exist and the remote is readable, then try again.",
 				"upstream-sync-busy": "Upstream sync is already running. Try again when it finishes.",
 				"upstream-sync-conflict": "Forge and upstream cannot be merged automatically.",
+				"upstream-recovery-missing": "Run Sync again to get a new conflict recovery offer.",
+				"upstream-recovery-stale": "The recovery offer expired. Run Sync again.",
+				"upstream-recovery-busy": "Sync is already running. Try again when it finishes.",
+				"upstream-recovery-agent-unavailable": "The selected agent is unavailable. Choose another agent.",
 				"upstream-sync-changed": "The local branch changed during sync. Review the branch and try again.",
 				"upstream-sync-push-failed":
 					"Could not push to upstream. Check the repository access and authentication.",
@@ -125,5 +139,12 @@ export class WorkspaceApi implements IWorkspaceApi {
 		} catch {
 			throw new Error("Unexpected server response. Refresh and try again.");
 		}
+	}
+}
+import { upstreamRecoveryStartSchema } from "@forge/contracts";
+
+export class UpstreamConflictError extends Error {
+	constructor(readonly recoveryId: string) {
+		super("Forge and upstream cannot be merged automatically.");
 	}
 }

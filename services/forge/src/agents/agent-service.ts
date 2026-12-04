@@ -97,6 +97,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	private readonly identities = new Map<string, string>();
 	private readonly abandoning = new Set<string>();
 	private readonly ticketThreads = new Set<string>();
+	private readonly recoveryHistoryNeeded = new Set<string>();
 	private readonly listeners = new Map<string, Set<() => void>>();
 	private readonly historyStates = new Map<string, string>();
 	private readonly unsubscribe: () => void;
@@ -130,7 +131,8 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			void this.serialize(id, async () => {
 				const record = await this.require(id);
 				await this.sync(record, observedAt);
-				if (schedulingUpdate && record.managed && !record.abandoned) this.wakeScheduler();
+				if (schedulingUpdate && record.managed && !record.upstreamRecovery && !record.abandoned)
+					this.wakeScheduler();
 				for (const listener of this.listeners.get(id) ?? []) listener();
 			}).catch((err: unknown) => this.log.error({ err }, "Could not persist agent activity"));
 		});
@@ -149,6 +151,52 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		role?: "planning" | "implementation",
 	): Promise<AgentView> {
 		return this.createThread(actor, projectId, title, true, workspaceId, allocated, snapshot, role);
+	}
+	async createRecoveryThread(
+		actor: Actor,
+		projectId: string,
+		workspaceId: string,
+		snapshot: ModelProviderSnapshot,
+	): Promise<string> {
+		const view = await this.createThread(
+			actor,
+			projectId,
+			"Resolve upstream conflicts",
+			true,
+			workspaceId,
+			undefined,
+			snapshot,
+			undefined,
+			true,
+		);
+		return view.thread.id;
+	}
+	async dispatchRecovery(actor: Actor, id: string, text: string, snapshot: ModelProviderSnapshot) {
+		const { model, reasoningEffort } = snapshot;
+		let turnId: string | undefined;
+		await this.execute(actor, id, text, { model, reasoningEffort }, undefined, undefined, true, (id) => {
+			turnId = id;
+		});
+		return turnId;
+	}
+	async recoveryTurn(actor: Actor, id: string) {
+		this.authorize(actor);
+		return this.serialize(id, async () => {
+			const record = await this.require(id);
+			if (!record.upstreamRecovery) throw new AgentError("agent-conflict");
+			return { status: record.status, turnId: record.turnId };
+		});
+	}
+	async interruptRecovery(actor: Actor, id: string): Promise<void> {
+		this.authorize(actor);
+		await this.serialize(id, async () => {
+			const record = await this.require(id);
+			if (!record.upstreamRecovery) throw new AgentError("agent-conflict");
+			if (["creating", "running", "waiting", "uncertain"].includes(record.status)) {
+				const result = await this.reconcile(actor, record);
+				if (result.state === "active") await this.client.interrupt(record.codexId!, result.turnId);
+			}
+		});
 	}
 	async list(actor: Actor, projectId: string): Promise<AgentThread[]> {
 		this.authorize(actor);
@@ -217,6 +265,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				record.abandoned
 				|| this.abandoning.has(id)
 				|| !record.managed
+				|| record.upstreamRecovery
 				|| !record.codexId
 				|| record.turnId !== turnId
 				|| record.status !== "running"
@@ -268,6 +317,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		ticket?: TicketUsageScope,
 		allowed?: () => boolean,
 		pinned = false,
+		recovery?: (turnId: string | undefined) => void,
 	): Promise<AgentView> {
 		this.authorize(actor);
 		const input = z.object({ text: z.string().trim().min(1).max(64000) }).safeParse({ text });
@@ -275,6 +325,8 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		const revision = this.stopRevision;
 		const view = await this.serialize(id, async () => {
 			const record = await this.require(id);
+			if (Boolean(record.upstreamRecovery) !== Boolean(recovery) || (recovery && record.status !== "idle"))
+				throw new AgentError("agent-conflict");
 			if (record.abandoned || this.abandoning.has(id)) throw new AgentError("agent-conflict");
 			if (this.stopping || revision !== this.stopRevision) {
 				this.tracker.observe(id, record.status);
@@ -356,6 +408,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 							? undefined
 							: { projectId: record.projectId, providerId: record.providerId, phase: "chat" },
 				);
+				if (recovery) recovery(this.client.read(record.codexId).turnId);
 				return await this.sync(record);
 			} catch (cause) {
 				if (!contactedRuntime) {
@@ -379,6 +432,14 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				if (record.status === "idle") return this.view(record);
 				throw new AgentError("agent-conflict");
 			}
+			if (record.upstreamRecovery) {
+				if (this.recoveryHistoryNeeded.has(id) || !this.identities.has(record.codexId)) {
+					await this.client.loadHistory(record.codexId);
+					this.recoveryHistoryNeeded.delete(id);
+					this.identities.set(record.codexId, id);
+				}
+				return this.view(record);
+			}
 			if (record.managed && (await this.workspaces.get(actor, record.workspaceId)).status === "archived") {
 				await this.client.loadHistory(record.codexId);
 				this.identities.set(record.codexId, id);
@@ -394,7 +455,12 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		this.authorize(actor);
 		return this.serialize(id, async () => {
 			const record = await this.require(id);
-			if (!record.codexId || !record.turnId || !["running", "waiting"].includes(record.status))
+			if (
+				record.upstreamRecovery
+				|| !record.codexId
+				|| !record.turnId
+				|| !["running", "waiting"].includes(record.status)
+			)
 				throw new AgentError("agent-conflict");
 			await this.client.interrupt(record.codexId, record.turnId);
 			return this.sync(record);
@@ -463,7 +529,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			ids.map((id) =>
 				this.serialize(id, async () => {
 					let record = await this.require(id);
-					if (!record.managed) throw new AgentError("agent-conflict");
+					if (!record.managed || record.upstreamRecovery) throw new AgentError("agent-conflict");
 					this.abandoning.add(id);
 					if (!record.abandoned) {
 						record = { ...record, abandoned: true, requests: [] };
@@ -488,7 +554,13 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		this.authorize(actor);
 		return this.serialize(id, async () => {
 			const record = await this.require(id);
-			if (record.abandoned || this.abandoning.has(id) || !record.codexId || record.status !== "waiting")
+			if (
+				record.upstreamRecovery
+				|| record.abandoned
+				|| this.abandoning.has(id)
+				|| !record.codexId
+				|| record.status !== "waiting"
+			)
 				throw new AgentError("agent-conflict");
 			await this.workspaces.resolve(actor, record.workspaceId);
 			if (this.abandoning.has(id)) throw new AgentError("agent-conflict");
@@ -523,7 +595,8 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		for (const record of records) {
 			if (this.ticketOnly && !record.managed) continue;
 			this.tracker.observe(record.id, record.status);
-			if (record.managed) this.ticketThreads.add(record.id);
+			if (record.managed && !record.upstreamRecovery) this.ticketThreads.add(record.id);
+			if (record.upstreamRecovery && record.codexId) this.recoveryHistoryNeeded.add(record.id);
 		}
 	}
 	/** Background reconciliation never replays a turn; unavailable executions remain tracked. */
@@ -533,7 +606,8 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			await Promise.all((await this.projects.list(actor)).map((project) => this.store.list(project.id)))
 		).flat();
 		for (const record of records) {
-			if (record.status !== "uncertain" || (this.ticketOnly && !record.managed)) continue;
+			if (record.upstreamRecovery || record.status !== "uncertain" || (this.ticketOnly && !record.managed))
+				continue;
 			try {
 				await this.serialize(record.id, async () => this.reconcile(actor, await this.require(record.id)));
 			} catch (err) {
@@ -567,6 +641,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		allocated?: (workspaceId: string) => Promise<void>,
 		snapshot?: ModelProviderSnapshot,
 		role?: "planning" | "implementation",
+		upstreamRecovery?: true,
 	): Promise<AgentView> {
 		this.authorize(actor);
 		if (this.ticketOnly && !snapshot) throw new ModelProviderError("provider-required");
@@ -590,12 +665,13 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				requests: [],
 				managed,
 				managedRole: role,
+				upstreamRecovery,
 				provider: snapshot?.configuration ?? this.provider(),
 				providerId: snapshot?.providerId,
 				providerName: snapshot?.providerName,
 			};
 			await this.store.insert(record);
-			if (managed) this.ticketThreads.add(id);
+			if (managed && !upstreamRecovery) this.ticketThreads.add(id);
 			return this.view(record);
 		});
 	}
@@ -606,7 +682,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	private async require(id: string): Promise<AgentThreadRecord> {
 		const record = await this.store.get(id);
 		if (!record || (this.ticketOnly && !record.managed)) throw new AgentError("agent-not-found");
-		if (record.managed && !record.managedRole) {
+		if (record.managed && !record.managedRole && !record.upstreamRecovery) {
 			const role = await this.store.role?.(id);
 			if (role) {
 				record.managedRole = role;
@@ -625,13 +701,14 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			codexId: _codexId,
 			managed: _managed,
 			managedRole: _role,
+			upstreamRecovery: _upstreamRecovery,
 			provider: _provider,
 			abandoned: _abandoned,
 			requests: _requests,
 			contextWindow: _contextWindow,
 			...thread
 		} = record;
-		return thread;
+		return record.upstreamRecovery ? { ...thread, turnId: undefined } : thread;
 	}
 	private async view(record: AgentThreadRecord): Promise<AgentView> {
 		let runtime;
@@ -648,8 +725,21 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				providerName:
 					thread.providerName ?? (record.provider?.kind === "ollama" ? "Ollama (legacy)" : "OpenAI (legacy)"),
 			},
-			items: runtime?.items ?? [],
-			requests: runtime?.requests ?? record.requests,
+			items: record.upstreamRecovery
+				? (runtime?.items ?? []).map((item, index) => {
+						// Raw tool output can contain configuration, absolute paths or credentials.
+						if (item.role === "activity")
+							return { ...item, id: String(index), title: "Tool activity", text: item.status ?? "" };
+						let text = item.text
+							.replace(/\b(?:https?|ssh|file):\/\/[^\s`"'<>]+/gu, "[private URL]")
+							.replace(/(^|[\s`"'(=])\/(?!\/)[^\s`"'<>),]+/gu, "$1[private path]");
+						for (const identifier of [record.codexId, record.turnId]) {
+							if (identifier) text = text.replaceAll(identifier, "[private ID]");
+						}
+						return { ...item, id: String(index), text };
+					})
+				: (runtime?.items ?? []),
+			requests: record.upstreamRecovery ? [] : (runtime?.requests ?? record.requests),
 			truncated: runtime?.truncated ?? false,
 			...(contextWindow && { contextWindow }),
 			...(record.provider?.compactionThresholdTokens !== undefined && {
@@ -685,7 +775,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		return this.view(record);
 	}
 	private async recordHistory(record: AgentThreadRecord, failure?: AgentTurnFailure): Promise<void> {
-		if (!this.history || !record.managed || record.abandoned) return;
+		if (!this.history || !record.managed || record.upstreamRecovery || record.abandoned) return;
 		const state = JSON.stringify([record.turnId, record.status, failure]);
 		if (this.historyStates.get(record.id) === state) return;
 		await this.history.observe(record, failure);

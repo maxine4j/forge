@@ -217,6 +217,18 @@ keeps the worktree and branch until ticket execution has settled. Cleanup checks
 reachability, the exact ticket branch tip, and the checkout for local changes
 before removal. Later commits and local files keep the checkout available.
 
+### Upstream conflict recovery checkouts
+
+The [sync recovery service](git-and-ci.md#upstream-conflict-recovery) creates
+an owned linked worktree at the local default-branch commit captured by the
+conflict offer. The normal workspace creation API continues to start from
+`main`. The [managed recovery turn](agents.md#upstream-conflict-recovery-turns)
+rebases the workspace branch onto the captured upstream commit. Before
+publication Forge verifies worktree ownership, the checked-out branch, the
+absence of in-progress Git operations and unresolved entries, and a clean
+committed tip. Recovery keeps the workspace and conversation available after
+settlement.
+
 ## Ticket abandonment cleanup
 
 The dedicated injected abandonment cleanup interface is separate from merged

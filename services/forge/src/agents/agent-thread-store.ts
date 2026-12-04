@@ -57,7 +57,9 @@ export class AgentThreadStore implements IAgentThreadStore {
 			]);
 			await this.notifications?.sync(
 				`agent:${value.id}`,
-				value.managed && !value.abandoned ? value.requests.map((request) => request.id) : [],
+				value.managed && !value.upstreamRecovery && !value.abandoned
+					? value.requests.map((request) => request.id)
+					: [],
 			);
 		});
 	}
@@ -73,7 +75,9 @@ export class AgentThreadStore implements IAgentThreadStore {
 				throw new AgentError("agent-not-found");
 			await this.notifications?.sync(
 				`agent:${value.id}`,
-				value.managed && !value.abandoned ? value.requests.map((request) => request.id) : [],
+				value.managed && !value.upstreamRecovery && !value.abandoned
+					? value.requests.map((request) => request.id)
+					: [],
 				observedAt,
 			);
 		});
@@ -129,6 +133,7 @@ export class AgentThreadStore implements IAgentThreadStore {
 const recordSchema = agentThreadSchema.extend({
 	managed: z.boolean().optional(),
 	managedRole: z.enum(["planning", "implementation"]).optional(),
+	upstreamRecovery: z.literal(true).optional(),
 	abandoned: z.boolean().optional(),
 	codexId: z.string().min(1).max(256).optional(),
 	requests: z.array(agentRequestSchema).max(32),

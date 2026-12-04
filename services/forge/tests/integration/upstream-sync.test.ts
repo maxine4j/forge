@@ -14,10 +14,19 @@ import { UpstreamSyncService } from "../../src/repositories/upstream-sync-servic
 test("upstream sync HTTP enforces the owner and origin and reports safe outcomes", async () => {
 	const id = "123e4567-e89b-42d3-a456-426614174000";
 	const origin = "https://forge.example";
+	const recoveryId = "123e4567-e89b-42d3-a456-426614174001";
+	const agentId = "123e4567-e89b-42d3-a456-426614174002";
+	const threadId = "123e4567-e89b-42d3-a456-426614174003";
 	const access = new AccessService({ owner: "owner", origin });
 	const client = {
 		status: vi.fn().mockResolvedValue({ branch: "main", ahead: 1, behind: 2 }),
 		sync: vi.fn<(projectId: string, force?: boolean) => Promise<UpstreamSyncResult>>(),
+	};
+	const recovery = {
+		beforeSync: vi.fn().mockResolvedValue(true),
+		offer: vi.fn().mockResolvedValue(recoveryId),
+		status: vi.fn().mockResolvedValue(null),
+		start: vi.fn().mockResolvedValue("missing"),
 	};
 	const service = new UpstreamSyncService(
 		client,
@@ -32,6 +41,7 @@ test("upstream sync HTTP enforces the owner and origin and reports safe outcomes
 		},
 		access,
 		{ hasUpstream: async () => true },
+		recovery,
 	);
 	const application = new HttpApplication({ create: () => new Router<{ actor: Actor }>() }, access);
 	const server = createServer(application.create([new UpstreamSyncRouter(service)]).callback());
@@ -43,6 +53,9 @@ test("upstream sync HTTP enforces the owner and origin and reports safe outcomes
 		const url = `http://127.0.0.1:${address.port}/api/projects/${id}/repository/upstream-sync`;
 		const headers = { "x-webauth-user": "owner", origin, "content-type": "application/json" };
 		const post = (body = "{}") => fetch(url, { method: "POST", headers, body });
+		const recoveryUrl = `${url}/recovery`;
+		const start = (requestHeaders = headers, body = JSON.stringify({ recoveryId, agentId })) =>
+			fetch(recoveryUrl, { method: "POST", headers: requestHeaders, body });
 		expect((await fetch(url)).status).toBe(403);
 		expect(
 			(await fetch(url, { method: "POST", headers: { ...headers, origin: "https://other.example" } })).status,
@@ -69,6 +82,38 @@ test("upstream sync HTTP enforces the owner and origin and reports safe outcomes
 		expect(await conflict.json()).toEqual({ error: "upstream-sync-conflict" });
 
 		const head = "a".repeat(40);
+		expect((await fetch(recoveryUrl)).status).toBe(403);
+		expect((await start({ ...headers, "x-webauth-user": "other" })).status).toBe(403);
+		expect((await start({ ...headers, origin: "https://other.example" })).status).toBe(403);
+		expect((await start(headers, '{"recoveryId":"bad"}')).status).toBe(400);
+		expect(recovery.start).not.toHaveBeenCalled();
+		expect(await (await fetch(recoveryUrl, { headers })).json()).toBeNull();
+		const missing = await start();
+		expect(missing.status).toBe(409);
+		expect(await missing.json()).toEqual({ error: "upstream-recovery-missing" });
+		client.sync.mockResolvedValueOnce({
+			outcome: "conflict",
+			target: {
+				url: "https://github.com/example/private",
+				branch: "main",
+				localHead: head,
+				remoteHead: "b".repeat(40),
+			},
+		});
+		expect(await (await post()).json()).toEqual({ error: "upstream-sync-conflict", recoveryId });
+		const active = { id: recoveryId, branch: "main", phase: "running", threadId };
+		recovery.start.mockResolvedValueOnce(active);
+		recovery.status.mockResolvedValueOnce(active);
+		expect(await (await start()).json()).toEqual(active);
+		expect(recovery.start).toHaveBeenLastCalledWith(
+			{ username: "owner" },
+			id,
+			recoveryId,
+			agentId,
+			expect.any(Function),
+		);
+		expect(await (await fetch(recoveryUrl, { headers })).json()).toEqual(active);
+
 		client.sync.mockResolvedValueOnce({ outcome: "push-failed", head, localUpdated: true });
 		const failed = await post();
 		expect(failed.status).toBe(502);

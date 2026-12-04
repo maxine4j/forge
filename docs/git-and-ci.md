@@ -211,3 +211,35 @@ unconfigured projects (404). Push failure has a distinct error code when
 the local branch was updated. Error codes use the `upstream-sync-` prefix:
 `unconfigured`, `unavailable`, `busy`, `conflict`, `changed`, `push-failed`, and
 `push-failed-local-updated`. There is no GitHub-specific sync API.
+
+### Upstream conflict recovery
+
+A content conflict between related histories on the same local and upstream
+default branch adds an opaque `recoveryId` to the existing conflict response.
+The offer captures the configured upstream identity, branch and both heads.
+Unrelated histories and different default branches still return the ordinary
+conflict response. Dismissing the Code confirmation leaves both refs untouched.
+
+Owner-only `GET /api/projects/:id/repository/upstream-sync/recovery` returns the
+latest recovery state or JSON `null`. The state contains the offer ID, branch,
+phase and the Forge chat ID once allocated. `POST` at the same path takes
+`{recoveryId, agentId}` and requires the configured browser origin. Forge
+revalidates the offer, pins the selected named Agent and claims one recovery
+per repository. Duplicate starts for the active offer return the same recovery.
+Both sync modes are blocked for that repository during recovery. Ordinary sync
+on other repositories still uses the global sync lock.
+
+The Code dialog can be closed and reopened through **Resolving conflicts**.
+Forge accepts only a valid complete report from the
+[assigned turn](agents.md#upstream-conflict-recovery-turns). It verifies a
+[clean owned checkout](workspaces.md#upstream-conflict-recovery-checkouts),
+upstream ancestry, the saved heads and the shared default branch. Forge updates
+the local ref with its expected head, then pushes the verified SHA through the
+authenticated transport. The non-force push checks the advertised upstream head,
+including when upstream has moved backward. Success appears after the push.
+A rejection after the local update retains the local tip and reports partial
+publication.
+
+After a restart Forge reconciles the turn, retains its conversation and checkout,
+and reports interruption or uncertain publication. It never replays the push.
+A new recovery requires a fresh conflict from **Sync**.

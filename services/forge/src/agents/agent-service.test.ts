@@ -474,6 +474,46 @@ test("settings persist per chat and discovery always resolves the owned worktree
 	await expect(service.files(owner, thread.id, "x".repeat(501))).rejects.toThrow("invalid-request");
 	await service.shutdown();
 });
+
+test("upstream recovery threads dispatch one pinned turn and restore a private transcript", async () => {
+	const f = setup();
+	const snapshot = {
+		providerId: "123e4567-e89b-42d3-a456-426614174001",
+		providerName: "OpenAI",
+		configuration: { kind: "openai" as const },
+		model: "test-model",
+		reasoningEffort: "high",
+	};
+	const workspaceId = "123e4567-e89b-42d3-a456-426614174002";
+	const id = await f.service.createRecoveryThread(owner, projectId, workspaceId, snapshot);
+	expect(await f.service.list(owner, projectId)).toEqual([]);
+	await expect(f.service.dispatch(owner, id, "Ticket dispatch")).rejects.toThrow("agent-conflict");
+	expect(await f.service.dispatchRecovery(owner, id, "Rebase", snapshot)).toBe("turn");
+	const codexId = f.records.get(id)!.codexId!;
+	expect(f.client.send).toHaveBeenCalledWith(
+		codexId,
+		`/data/worktrees/${workspaceId}`,
+		"Rebase",
+		{ model: "test-model", reasoningEffort: "high", permissions: undefined },
+		undefined,
+	);
+	const active = await f.service.get(owner, id);
+	expect(active.thread.turnId).toBeUndefined();
+	expect(active.thread).not.toHaveProperty("codexId");
+	await expect(f.service.send(owner, id, "Follow up")).rejects.toThrow("agent-conflict");
+	await expect(f.service.steer(owner, id, "turn", "Steer")).rejects.toThrow("agent-conflict");
+	await expect(f.service.dispatchRecovery(owner, id, "Another turn", snapshot)).rejects.toThrow("agent-conflict");
+	expect(f.client.send).toHaveBeenCalledTimes(1);
+	await f.service.seed(owner);
+	await f.service.interruptRecovery(owner, id);
+	expect(f.client.interrupt).toHaveBeenCalledWith(codexId, "turn");
+	expect((await f.service.resume(owner, id)).items).toEqual([{ id: "0", role: "assistant", text: "Completed work" }]);
+	expect(f.client.loadHistory).toHaveBeenCalledWith(codexId);
+	expect(f.client.resume).not.toHaveBeenCalled();
+	expect(f.history.observe).not.toHaveBeenCalled();
+	expect(f.wakeScheduler).not.toHaveBeenCalled();
+});
+
 test("stop all interrupts both chat and ticket turns and reports individual failures", async () => {
 	const { service, client, views } = setup();
 	const chat = await service.create(owner, projectId, "Chat");

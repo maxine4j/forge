@@ -32,6 +32,7 @@ export const Conversation = ({
 	messagePath,
 	blocked = false,
 	readOnly = false,
+	transcriptOnly = false,
 	drafts,
 	workflowChanged,
 	draftKey = id,
@@ -55,6 +56,7 @@ export const Conversation = ({
 	messagePath?: string;
 	blocked?: boolean;
 	readOnly?: boolean;
+	transcriptOnly?: boolean;
 	drafts?: Map<string, string>;
 	workflowChanged?: (job: TicketWorkflow) => void;
 	draftKey?: string;
@@ -464,7 +466,7 @@ export const Conversation = ({
 						</svg>
 					</button>
 				)}
-				{view && (
+				{view && !transcriptOnly && (
 					<div className='agent-history-footer'>
 						{selected && (
 							<AgentChanges
@@ -477,7 +479,7 @@ export const Conversation = ({
 					</div>
 				)}
 			</div>
-			{view && (
+			{view && !transcriptOnly && (
 				<AgentComposer
 					id={id}
 					api={api}

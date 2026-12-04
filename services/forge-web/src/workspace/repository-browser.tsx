@@ -1,12 +1,14 @@
 import {
 	upstreamSyncResultSchema,
 	upstreamSyncStatusSchema,
+	upstreamRecoveryStatusSchema,
 	repositoryBranchesSchema,
 	repositoryTreeSchema,
 	repositoryFileSchema,
 	repositoryHistorySchema,
 	repositoryCommitResultSchema,
 	type UpstreamSyncStatus,
+	type UpstreamRecoveryStatus,
 	type RepositoryBranch,
 	type RepositoryTree,
 	type RepositoryFile,
@@ -15,7 +17,7 @@ import {
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
-import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import { UpstreamConflictError, type IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown, DropdownOption, DropdownSurface } from "../dropdown.tsx";
 import { resolveRoute } from "../navigation/routes.ts";
 import { useErrorState, useToast, useFailureToast } from "../toasts/toasts.tsx";
@@ -24,6 +26,7 @@ import { CommitView } from "./commit-view.tsx";
 import { Editor } from "./editor.tsx";
 import { FileIcon } from "./file-icon.tsx";
 import { RepositoryFileTree } from "./repository-file-tree.tsx";
+import { recoveryActive, recoveryOutcome, UpstreamRecoveryDialog } from "./upstream-recovery-dialog.tsx";
 
 const ChangedAt = ({ date }: { date?: string }) =>
 	date ? (
@@ -123,6 +126,11 @@ const BranchBrowser = ({
 	const { notify } = useToast();
 	const [syncStatus, setSyncStatus] = useState<UpstreamSyncStatus>();
 	const [syncing, setSyncing] = useState(false);
+	const [recovery, setRecovery] = useState<UpstreamRecoveryStatus | null>(null);
+	const [recoveryOpen, setRecoveryOpen] = useState(false);
+	const [confirmingRecovery, setConfirmingRecovery] = useState(false);
+	const reportedRecovery = useRef<string>(undefined);
+	const syncButton = useRef<HTMLButtonElement>(null);
 	const forceSyncDialog = useRef<HTMLDialogElement>(null);
 	const closeFileDialog = useRef<HTMLDialogElement>(null);
 	const closedActiveFile = useRef("");
@@ -132,8 +140,10 @@ const BranchBrowser = ({
 	const [seenRefresh, setSeenRefresh] = useState(refreshVersion);
 	if (seenRefresh !== refreshVersion) {
 		setSeenRefresh(refreshVersion);
-		setDrafts({});
-		setBaseHead("");
+		if (!Object.values(drafts).some((draft) => draft.original !== draft.content)) {
+			setDrafts({});
+			setBaseHead("");
+		}
 		setRevision((value) => value + 1);
 	}
 	const reportError = useCallback(
@@ -147,6 +157,7 @@ const BranchBrowser = ({
 	const dirty = changed.length > 0;
 	const disabled = busy || loading || syncing || syncInProgress;
 	const syncDisabled = disabled || dirty || syncBlocked;
+	const resolving = confirmingRecovery || recoveryActive(recovery);
 	const draft = drafts[active];
 	const breadcrumbPath = active && !showingHistory ? active.split("/").slice(0, -1).join("/") : path;
 	const entries = [...(tree?.entries ?? [])].sort((a, b) =>
@@ -170,6 +181,42 @@ const BranchBrowser = ({
 	useEffect(() => {
 		dirtyChange(branch, dirty);
 	}, [dirtyChange, branch, dirty]);
+	useEffect(() => {
+		if (!syncVisible || syncing || confirmingRecovery) return;
+		const request = new AbortController();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const check = async () => {
+			try {
+				const status = await api.read(
+					`${root}/upstream-sync/recovery`,
+					upstreamRecoveryStatusSchema,
+					"GET",
+					undefined,
+					request.signal,
+				);
+				if (!request.signal.aborted) setRecovery(status);
+			} catch {
+				// Keep the last observed state when a status read fails.
+			} finally {
+				if (!request.signal.aborted) timer = setTimeout(() => void check(), resolving ? 500 : 3000);
+			}
+		};
+		void check();
+		return () => {
+			request.abort();
+			clearTimeout(timer);
+		};
+	}, [api, root, syncVisible, syncing, confirmingRecovery, resolving]);
+	useEffect(() => {
+		if (!syncVisible || !recovery || reportedRecovery.current === recovery.id) return;
+		const outcome = recoveryOutcome(recovery);
+		if (!outcome || (recovery.phase === "stale" && !recovery.threadId)) return;
+		reportedRecovery.current = recovery.id;
+		if (!recoveryOpen) notify(outcome, recovery.phase === "synced" ? "success" : undefined);
+		if (["synced", "partial", "publication-uncertain", "stale"].includes(recovery.phase)) {
+			onSynced(recovery.branch);
+		}
+	}, [recovery, recoveryOpen, syncVisible, notify, onSynced]);
 	useEffect(() => {
 		if (!syncVisible || syncing) return;
 		let cancelled = false;
@@ -207,7 +254,7 @@ const BranchBrowser = ({
 			clearTimeout(timer);
 			document.removeEventListener("visibilitychange", onVisibility);
 		};
-	}, [api, root, revision, syncing, syncVisible, notify]);
+	}, [api, root, revision, syncing, syncVisible, notify, recovery?.phase]);
 	useEffect(() => {
 		let cancelled = false;
 		void loadTree(path)
@@ -363,13 +410,34 @@ const BranchBrowser = ({
 			targetBranch = result.branch;
 			notify(force ? `${result.branch} reset to upstream.` : `${result.branch} synced with upstream.`, "success");
 		} catch (failure) {
-			notify(failure instanceof Error ? failure.message : "Could not sync with upstream.");
+			if (!force && failure instanceof UpstreamConflictError) {
+				setRecovery({ id: failure.recoveryId, branch: targetBranch ?? branch, phase: "offered" });
+				setRecoveryOpen(true);
+				targetBranch = undefined;
+			} else {
+				notify(failure instanceof Error ? failure.message : "Could not sync with upstream.");
+			}
 		} finally {
 			// Failed pushes can still update the target branch locally.
 			if (targetBranch) onSynced(targetBranch);
 			setRevision((value) => value + 1);
 			setSyncing(false);
 			onSyncingChange(false);
+		}
+	};
+	const startRecovery = async (agentId: string) => {
+		if (!recovery || confirmingRecovery) return;
+		setConfirmingRecovery(true);
+		try {
+			const status = await api.read(`${root}/upstream-sync/recovery`, upstreamRecoveryStatusSchema, "POST", {
+				recoveryId: recovery.id,
+				agentId,
+			});
+			if (status) setRecovery(status);
+		} catch (failure) {
+			notify(failure instanceof Error ? failure.message : "Could not start conflict recovery.");
+		} finally {
+			setConfirmingRecovery(false);
 		}
 	};
 	const historyButton = (
@@ -422,35 +490,51 @@ const BranchBrowser = ({
 						{active && <span> / {active.split("/").at(-1)}</span>}
 					</nav>
 				)}
-				{syncVisible && syncStatus?.state !== "unconfigured" && (
+				{syncVisible && (syncStatus?.state !== "unconfigured" || resolving || recovery?.threadId) && (
 					<div className='repository-sync-actions'>
 						<DropdownSurface
 							label='Upstream sync options'
 							trigger='⋯'
 							showChevron={false}
 							size='toolbar'
-							disabled={syncDisabled}
+							disabled={syncDisabled && !recovery?.threadId}
 						>
 							{(close) => (
-								<button
-									className='dropdown-option'
-									type='button'
-									onClick={() => {
-										close(true);
-										forceSyncDialog.current?.showModal();
-									}}
-								>
-									Force sync
-								</button>
+								<>
+									<button
+										className='dropdown-option'
+										type='button'
+										disabled={syncDisabled || resolving}
+										onClick={() => {
+											close(true);
+											forceSyncDialog.current?.showModal();
+										}}
+									>
+										Force sync
+									</button>
+									{recovery?.threadId && (
+										<button
+											className='dropdown-option'
+											type='button'
+											onClick={() => {
+												close();
+												setRecoveryOpen(true);
+											}}
+										>
+											View conflict recovery
+										</button>
+									)}
+								</>
 							)}
 						</DropdownSurface>
 						<ToolbarButton
 							className={`repository-sync-button${readyDrift && (readyDrift.ahead > 0 || readyDrift.behind > 0) ? " primary" : ""}`}
 							type='button'
-							disabled={syncDisabled}
-							aria-busy={syncing}
+							ref={syncButton}
+							disabled={syncDisabled && !resolving}
+							aria-busy={syncing || resolving}
 							title={dirty || syncBlocked ? "Commit or discard drafts before syncing." : undefined}
-							onClick={() => void syncUpstream()}
+							onClick={() => (resolving ? setRecoveryOpen(true) : void syncUpstream())}
 						>
 							{!!readyDrift?.ahead && (
 								<>
@@ -462,8 +546,8 @@ const BranchBrowser = ({
 									<span aria-label={`${readyDrift.behind} behind`}>↓{readyDrift.behind}</span>{" "}
 								</>
 							)}
-							{syncing && <span className='repository-sync-spinner' aria-hidden='true' />}
-							{syncing ? "Syncing…" : "Sync"}
+							{(syncing || resolving) && <span className='repository-sync-spinner' aria-hidden='true' />}
+							{resolving ? "Resolving conflicts" : syncing ? "Syncing…" : "Sync"}
 							{readyDrift && <span aria-label='Target branch'> {readyDrift.branch}</span>}
 						</ToolbarButton>
 						<dialog
@@ -484,7 +568,7 @@ const BranchBrowser = ({
 								<button
 									type='button'
 									className='danger'
-									disabled={syncDisabled}
+									disabled={syncDisabled || resolving}
 									onClick={() => {
 										forceSyncDialog.current?.close();
 										void syncUpstream(true);
@@ -494,6 +578,19 @@ const BranchBrowser = ({
 								</button>
 							</div>
 						</dialog>
+						{recoveryOpen && recovery && (
+							<UpstreamRecoveryDialog
+								key={recovery.id}
+								api={api}
+								state={recovery}
+								starting={confirmingRecovery}
+								start={(agentId) => void startRecovery(agentId)}
+								close={() => {
+									setRecoveryOpen(false);
+									syncButton.current?.focus();
+								}}
+							/>
+						)}
 					</div>
 				)}
 			</div>

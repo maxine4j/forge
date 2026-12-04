@@ -92,6 +92,7 @@ export class WorkspaceService implements IWorkspaceService, IMergedWorkspaceClea
 		projectId: string,
 		input: CreateWorkspace,
 		allocated?: (workspaceId: string) => Promise<void>,
+		baseSha?: string,
 	): Promise<Workspace> {
 		this.access.assertOwner(actor);
 		const data = createWorkspaceSchema.safeParse(input);
@@ -107,11 +108,26 @@ export class WorkspaceService implements IWorkspaceService, IMergedWorkspaceClea
 				branch: `forge/workspace/${id}`,
 				createdAt: this.now().toISOString(),
 				status: "creating",
+				...(baseSha && { baseSha }),
 			};
 			// Persist the caller's ownership reference before metadata or filesystem allocation.
 			await allocated?.(id);
 			await this.store.insert(record);
 			return this.prepare(record);
+		});
+	}
+	async withRecoveryCheckout<T>(
+		actor: Actor,
+		id: string,
+		action: (path: string, assertIdle: () => Promise<void>) => Promise<T>,
+	): Promise<T> {
+		this.access.assertOwner(actor);
+		return this.serialize(async () => {
+			const record = await this.ready(id);
+			const path = await this.client.location(record, true);
+			return action(path, async () => {
+				await this.client.location(record, true);
+			});
 		});
 	}
 	async list(actor: Actor, projectId: string): Promise<Workspace[]> {

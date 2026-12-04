@@ -25,8 +25,14 @@ export interface UpstreamSyncDrift {
 	ahead: number;
 	behind: number;
 }
+export interface UpstreamRecoveryTarget {
+	url: string;
+	branch: string;
+	localHead: string;
+	remoteHead: string;
+}
 export type UpstreamSyncResult =
 	| { outcome: "synced"; head: string; branch: string }
-	| { outcome: "conflict" }
+	| { outcome: "conflict"; target?: UpstreamRecoveryTarget }
 	| { outcome: "changed" }
 	| { outcome: "push-failed"; head: string; localUpdated: boolean };

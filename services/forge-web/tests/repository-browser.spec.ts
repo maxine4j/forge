@@ -66,6 +66,7 @@ test.beforeEach(async ({ page }) => {
 					hasMore: false,
 				});
 			if (path.endsWith("/upstream-sync")) return json({ state: "ready", branch: "main", ahead: 0, behind: 0 });
+			if (path.endsWith("/upstream-sync/recovery")) return json(null);
 			if (path.endsWith("/tree")) {
 				const dir = url.searchParams.get("path") ?? "";
 				const values = dir
@@ -372,6 +373,125 @@ test("Code shows main drift, refreshes after sync, and reports merge conflicts",
 	await expect(spinner).toHaveCount(0);
 	await expect(page.getByRole("textbox", { name: "File editor" })).toHaveText("updated after failed push");
 });
+
+for (const outcome of ["synced", "partial"] as const) {
+	test(`Code recovery retains the same transcript through dismissal and reload (${outcome})`, async ({ page }) => {
+		const recoveryId = "123e4567-e89b-42d3-a456-426614174002";
+		const agentId = "123e4567-e89b-42d3-a456-426614174003";
+		const threadId = "123e4567-e89b-42d3-a456-426614174004";
+		let phase = "";
+		let posts = 0;
+		let transcript = "Inspecting the local commits.";
+		const state = () =>
+			phase
+				? {
+						id: recoveryId,
+						phase,
+						branch: "main",
+						...(phase !== "offered" && { threadId }),
+					}
+				: null;
+		await page.route("**/repository/upstream-sync", (route) => {
+			if (route.request().method() === "GET")
+				return route.fulfill({
+					json: {
+						state: "ready",
+						branch: "main",
+						ahead: phase === "synced" ? 0 : 2,
+						behind: phase === "synced" ? 0 : 1,
+					},
+				});
+			phase = "offered";
+			return route.fulfill({ status: 409, json: { error: "upstream-sync-conflict", recoveryId } });
+		});
+		await page.route("**/repository/upstream-sync/recovery", (route) => {
+			if (route.request().method() === "POST") {
+				expect(route.request().postDataJSON()).toEqual({ recoveryId, agentId });
+				posts++;
+				phase = "running";
+			}
+			return route.fulfill({ json: state() });
+		});
+		await page.route("**/api/model-providers", (route) =>
+			route.fulfill({ json: [{ id, name: "OpenAI", kind: "openai", retired: false }] }),
+		);
+		await page.route("**/api/task-agents", (route) =>
+			route.fulfill({
+				json: [
+					{ id: agentId, name: "Rebase Agent", retired: false, models: [{ providerId: id, model: "gpt" }] },
+				],
+			}),
+		);
+		await page.route(new RegExp(`/api/agents/${threadId}(?:/resume)?$`, "u"), (route) =>
+			route.fulfill({
+				json: {
+					thread: {
+						id: threadId,
+						projectId,
+						workspaceId: id,
+						title: "Resolve upstream conflicts",
+						createdAt: date,
+						status: ["synced", "partial"].includes(phase) ? "completed" : "running",
+					},
+					items: [{ id: "1", role: "assistant", text: transcript }],
+					requests: [],
+					truncated: false,
+				},
+			}),
+		);
+		await page.route(`**/api/agents/${threadId}/events`, (route) =>
+			route.fulfill({ contentType: "text/event-stream", body: "retry: 100\ndata: changed\n\n" }),
+		);
+		await page.reload();
+		const sync = page.getByRole("button", { name: /Sync/ });
+		await sync.click();
+		const dialog = page.getByRole("dialog", { name: "Resolve upstream conflicts" });
+		await expect(
+			dialog.getByText(
+				"Forge couldn’t merge the local and upstream changes automatically. Choose an agent to resolve the conflicts and finish syncing.",
+			),
+		).toBeVisible();
+		const picker = dialog.getByRole("combobox", { name: "Agent" });
+		const confirm = dialog.getByRole("button", { name: "Resolve Conflicts and Sync", exact: true });
+		await expect(confirm).toBeDisabled();
+		expect((await picker.boundingBox())!.y).toBeLessThan((await confirm.boundingBox())!.y);
+		await dialog.getByRole("button", { name: "Cancel" }).click();
+		await expect(dialog).toBeHidden();
+		await expect(sync).toBeFocused();
+		expect(posts).toBe(0);
+		await sync.click();
+		await chooseDropdown(picker, agentId);
+		await confirm.click();
+		await expect(dialog.getByText(transcript)).toBeVisible();
+		await expect(dialog.getByRole("textbox")).toHaveCount(0);
+		transcript = "Resolved the conflicting edits.";
+		await expect(dialog.getByText(transcript)).toBeVisible();
+		const resolving = page.getByRole("button", { name: /Resolving conflicts/ });
+		await dialog.getByRole("button", { name: "Close" }).click();
+		await expect(resolving).toBeFocused();
+		await resolving.click();
+		await expect(dialog.getByText(transcript)).toBeVisible();
+		await page.reload();
+		await expect(dialog).toBeHidden();
+		await resolving.click();
+		await expect(dialog.getByText(transcript)).toBeVisible();
+		phase = "publishing";
+		await expect(dialog.getByText("Publishing rebased commits…")).toBeVisible();
+		await expect(dialog.getByText("main synced with upstream.")).toBeHidden();
+		phase = outcome;
+		await expect(
+			dialog.getByText(
+				outcome === "synced"
+					? "main synced with upstream."
+					: "The local branch advanced, but the push to upstream failed.",
+			),
+		).toBeVisible();
+		await dialog.getByRole("button", { name: "Close" }).click();
+		await expect(sync).toBeEnabled();
+		await expect(sync).toBeFocused();
+		expect(posts).toBe(1);
+	});
+}
 
 test("drafts on any branch block sync until committed or discarded", async ({ page }) => {
 	await page.route("**/repository/upstream-sync", (route) =>

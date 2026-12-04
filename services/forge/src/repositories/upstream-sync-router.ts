@@ -1,4 +1,9 @@
-import { upstreamSyncResultSchema, upstreamSyncStatusSchema } from "@forge/contracts";
+import {
+	upstreamRecoveryStartSchema,
+	upstreamRecoveryStatusSchema,
+	upstreamSyncResultSchema,
+	upstreamSyncStatusSchema,
+} from "@forge/contracts";
 import Router from "@koa/router";
 import { z } from "zod";
 
@@ -24,6 +29,29 @@ export class UpstreamSyncRouter implements IHttpRouter {
 		router.get("/", async (ctx) => {
 			ctx.body = upstreamSyncStatusSchema.parse(await this.sync.status(ctx.state.actor, ctx.params["id"]!));
 		});
+		router.get("/recovery", async (ctx) => {
+			const status = upstreamRecoveryStatusSchema.parse(
+				await this.sync.recoveryStatus(ctx.state.actor, ctx.params["id"]!),
+			);
+			ctx.body = status ?? "null";
+			if (status === null) ctx.type = "application/json";
+		});
+		router.post("/recovery", async (ctx) => {
+			const input = upstreamRecoveryStartSchema.safeParse(ctx.request.body);
+			if (!input.success) throw new InvalidProjectError();
+			const result = await this.sync.startRecovery(
+				ctx.state.actor,
+				ctx.params["id"]!,
+				input.data.recoveryId,
+				input.data.agentId,
+			);
+			if (typeof result === "string") {
+				ctx.status = result === "agent-unavailable" ? 400 : 409;
+				ctx.body = { error: `upstream-recovery-${result}` };
+			} else {
+				ctx.body = upstreamRecoveryStatusSchema.parse(result);
+			}
+		});
 		router.post("/", async (ctx) => {
 			const body = syncBody.safeParse(ctx.request.body);
 			if (!body.success) throw new InvalidProjectError();
@@ -35,6 +63,7 @@ export class UpstreamSyncRouter implements IHttpRouter {
 			const { status, error } = errors[result.outcome];
 			ctx.status = status;
 			ctx.body = {
+				...(result.outcome === "conflict" && result.recoveryId && { recoveryId: result.recoveryId }),
 				error:
 					result.outcome === "push-failed" && result.localUpdated
 						? "upstream-sync-push-failed-local-updated"
