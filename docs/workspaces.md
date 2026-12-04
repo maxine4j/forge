@@ -535,6 +535,12 @@ Local act offers the workflow's declared events. GitHub Actions uses `push`.
 GitHub evaluates push filters against the generated branch and may start other
 eligible workflows. Forge tracks the selected workflow.
 
+Automatic [required merge checks](git-and-ci.md#required-github-actions-checks)
+appear in the same history with their ticket IDs. Failed and successful attempts
+remain available after the ticket worktree and local branch are cleaned up.
+The owner can use the [manual fast-forward action](git-and-ci.md#manual-ticket-fast-forward)
+to recover work whose automatic merge is blocked.
+
 Recent history shows the provider, source branch, event, commit, status and
 timings. Remote runs also show the generated branch and link to the matched
 GitHub run once identified. Selecting or starting a run opens

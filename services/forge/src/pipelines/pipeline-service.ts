@@ -14,7 +14,7 @@ import type { Actor } from "../auth/types.ts";
 import { ProjectUnavailableError } from "../projects/errors.ts";
 import type { IProjectService } from "../projects/project-service.ts";
 import { PipelineError } from "./errors.ts";
-import type { IWorkflowDiscovery } from "./git-snapshot-client.ts";
+import type { GitSnapshotClient, IWorkflowDiscovery } from "./git-snapshot-client.ts";
 import type { GithubActionsProvider, RemoteRun } from "./github-actions-provider.ts";
 import type { IPipelineProvider } from "./pipeline-provider.ts";
 import type { IPipelineStore } from "./pipeline-store.ts";
@@ -27,6 +27,17 @@ export interface IPipelineService {
 	get(actor: Actor, projectId: string, runId: string): Promise<PipelineRun>;
 	logs(actor: Actor, projectId: string, runId: string, build: number): Promise<PipelineBuildLogs>;
 }
+
+export interface RequiredPipelineInput {
+	id: string;
+	ticketId: string;
+	projectId: string;
+	commit: string;
+	workflowPath: string;
+	repository: string;
+	policyRevision: string;
+}
+
 export class PipelineService implements IPipelineService {
 	private active: { abort: AbortController; done: Promise<void> } | undefined;
 	private submitting = false;
@@ -46,10 +57,122 @@ export class PipelineService implements IPipelineService {
 		private readonly ci?: {
 			provider: () => ForgeSettings["ciProvider"];
 			github: Pick<GithubActionsProvider, "check" | "execute" | "buildLogs" | "purgeLogs">;
+			snapshots: Pick<GitSnapshotClient, "readWorkflow">;
 		},
 	) {}
 	private async authorize(actor: Actor, projectId: string): Promise<void> {
 		if ((await this.projects.get(actor, projectId)).status !== "ready") throw new ProjectUnavailableError();
+	}
+	async requiredWorkflows(actor: Actor, projectId: string) {
+		if ((await this.projects.get(actor, projectId)).status !== "ready")
+			return { workflows: [], unavailableReason: "The project repository is unavailable." };
+		if (this.ci?.provider().kind !== "github-actions")
+			return { workflows: [], unavailableReason: "Configure a GitHub Actions destination in Forge settings." };
+		try {
+			const { workflows } = await this.workflows.discover(projectId, "main");
+			return {
+				workflows: workflows
+					.filter(({ events }) => events.includes("push"))
+					.map(({ path, name }) => ({ path, name })),
+				unavailableReason: null,
+			};
+		} catch {
+			return { workflows: [], unavailableReason: "Workflow discovery on local main is unavailable." };
+		}
+	}
+
+	requiredRun(id: string): Promise<PipelineRun | undefined> {
+		return this.store.get(id);
+	}
+
+	async submitRequired(input: RequiredPipelineInput): Promise<PipelineRun | undefined> {
+		const existing = await this.store.get(input.id);
+		if (existing) return existing;
+		if (this.storageBusy() || this.closing) return undefined;
+		this.submitting = true;
+		let submitted!: () => void;
+		this.submission = new Promise<void>((resolve) => {
+			submitted = resolve;
+		});
+		try {
+			const current = await this.store.get(input.id);
+			if (current) return current;
+			if (!this.ci) throw new PipelineError("github-actions-unavailable");
+			const { id, ticketId, projectId, commit, workflowPath, repository, policyRevision } = input;
+			const created = this.now();
+			const run: RemoteRun = {
+				id,
+				ticketId,
+				projectId,
+				commit,
+				workflowPath,
+				branch: `forge-ci/${id}`,
+				event: "push",
+				workflowName: workflowPath.split("/").at(-1)!,
+				provider: "github-actions",
+				requiredCheck: { policyRevision },
+				state: "pending",
+				createdAt: created.toISOString(),
+				startedAt: null,
+				finishedAt: null,
+				failure: null,
+				jobs: [],
+				remoteRun: {
+					repository,
+					branch: `forge-ci/${id}`,
+					deadlineAt: new Date(created.getTime() + this.deadlineMs).toISOString(),
+					pushPhase: "pending",
+				},
+			};
+			await this.store.save(run);
+			const response = structuredClone(run);
+			this.start(({ signal }) => this.executeRequired(run, signal));
+			return response;
+		} finally {
+			this.submitting = false;
+			submitted();
+		}
+	}
+
+	async requiredDiagnostics(run: PipelineRun): Promise<string> {
+		const diagnostics = [];
+		for (const job of run.jobs.filter(({ state }) => state === "failed").slice(0, 3)) {
+			const logs = await this.ci?.github.buildLogs(run.id, job.githubJobId);
+			diagnostics.push({
+				job: job.name.slice(0, 200),
+				steps: job.steps
+					.filter(({ state }) => state === "failed")
+					.slice(0, 5)
+					.map(({ name }) => name.slice(0, 200)),
+				log: logs?.lines.slice(-10).map(({ text }) => text.slice(0, 200)),
+			});
+		}
+		return JSON.stringify(diagnostics).slice(0, 2500);
+	}
+
+	private async executeRequired(run: RemoteRun, signal: AbortSignal): Promise<void> {
+		const { github, snapshots } = this.ci!;
+		if (run.remoteRun.pushPhase !== "pending" || Date.parse(run.remoteRun.deadlineAt) <= this.now().getTime())
+			return github.execute(run, false, signal);
+		let failure: string | undefined;
+		try {
+			const workflow = await snapshots.readWorkflow(run.projectId, run.commit, run.workflowPath);
+			if (!workflow?.events.includes("push"))
+				failure = "The required workflow does not declare push at the candidate commit.";
+			else {
+				run.workflowName = workflow.name;
+				await github.check(run.remoteRun.repository);
+			}
+		} catch {
+			failure = "The candidate workflow or GitHub Actions destination could not be accessed.";
+		}
+		if (signal.aborted) return;
+		if (failure) {
+			await this.store.save({ ...run, state: "failed", failure, finishedAt: this.now().toISOString() });
+			await this.store.cleaned(run.id);
+			return;
+		}
+		await github.execute(run, true, signal);
 	}
 	async discover(actor: Actor, projectId: string, branch: string): Promise<PipelineDiscovery> {
 		await this.authorize(actor, projectId);
@@ -314,7 +437,8 @@ export class PipelineService implements IPipelineService {
 			this.start(async ({ signal }) => {
 				for (const run of remote) {
 					if (signal.aborted) break;
-					await github.execute(run, false, signal);
+					if (run.requiredCheck) await this.executeRequired(run, signal);
+					else await github.execute(run, false, signal);
 				}
 			});
 		}

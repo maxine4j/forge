@@ -4,11 +4,13 @@ import { expect, test, vi } from "vitest";
 
 import type { IProjectService } from "../projects/project-service.ts";
 import type { IActProcess } from "./act-process.ts";
+import type { IGithubActionsClient } from "./github-actions-client.ts";
+import { GithubActionsProvider } from "./github-actions-provider.ts";
 import { LocalActProvider } from "./local-act-provider.ts";
 import { PipelineService } from "./pipeline-service.ts";
 import { parseWorkflow } from "./workflow.ts";
 
-function setup(deadlineMs = 1000) {
+function setup(deadlineMs = 1000, ci?: ConstructorParameters<typeof PipelineService>[8]) {
 	const saved = new Map<string, PipelineRun>();
 	const run: PipelineRun = {
 		id: "123e4567-e89b-42d3-a456-426614174000",
@@ -66,9 +68,12 @@ function setup(deadlineMs = 1000) {
 	const projects = { get: vi.fn().mockResolvedValue({ status: "ready" }) } as unknown as IProjectService;
 	const now = () => new Date(run.createdAt);
 	const provider = new LocalActProvider(snapshots, process, now);
-	const service = new PipelineService(projects, store, snapshots, provider, () => run.id, now, sleep, deadlineMs);
+	const makeService = () =>
+		new PipelineService(projects, store, snapshots, provider, () => run.id, now, sleep, deadlineMs, ci);
+	const service = makeService();
 	return {
 		service,
+		makeService,
 		saved,
 		store,
 		snapshots,
@@ -80,6 +85,162 @@ function setup(deadlineMs = 1000) {
 	};
 }
 const input = { branch: "main", workflowPath: ".github/workflows/ci.yml", event: "push" };
+
+test("discovers only push workflows and queues required checks in the shared slot with an immutable source", async () => {
+	let settings: "local-act" | "github-actions" = "local-act";
+	const github = {
+		check: vi.fn(async () => {}),
+		execute: vi.fn<NonNullable<ConstructorParameters<typeof PipelineService>[8]>["github"]["execute"]>(
+			async (_run, _dispatch, signal) => sleep(60_000, signal).catch(() => {}),
+		),
+		buildLogs: vi.fn(),
+		purgeLogs: vi.fn(),
+	};
+	const workflow = parseWorkflow("name: Pinned CI\non: {push: {branches: [main]}}", input.workflowPath);
+	const readWorkflow = vi.fn(async () => workflow);
+	const f = setup(1000, {
+		provider: () => (settings === "local-act" ? { kind: settings } : { kind: settings, repository: "owner/ci" }),
+		github,
+		snapshots: { readWorkflow },
+	});
+	const { projectId } = f.run;
+	const owner = { username: "owner" };
+	const required = {
+		id: "123e4567-e89b-42d3-a456-426614174002",
+		projectId,
+		ticketId: "TASK-118",
+		commit: "b".repeat(40),
+		workflowPath: input.workflowPath,
+		repository: "owner/ci",
+		policyRevision: "1:2",
+	};
+	const local = await f.service.submit(owner, projectId, input);
+	settings = "github-actions";
+	f.snapshots.discover.mockResolvedValueOnce({
+		commit: f.run.commit,
+		workflows: [workflow, parseWorkflow("on: pull_request", ".github/workflows/review.yml")],
+	});
+	expect(await f.service.requiredWorkflows(owner, projectId)).toEqual({
+		workflows: [{ path: input.workflowPath, name: "Pinned CI" }],
+		unavailableReason: null,
+	});
+	expect(await f.service.submitRequired(required)).toBeUndefined();
+	expect(await f.store.get(required.id)).toBeUndefined();
+	f.finish(0);
+	await vi.waitFor(() => expect(f.service.storageBusy()).toBe(false));
+	const first = await f.service.submitRequired(required);
+	expect(await f.service.submitRequired(required)).toEqual(first);
+	await vi.waitFor(() => expect(github.execute).toHaveBeenCalledTimes(1));
+	expect(readWorkflow).toHaveBeenCalledWith(projectId, required.commit, required.workflowPath);
+	expect(github.execute).toHaveBeenCalledWith(
+		expect.objectContaining({
+			id: required.id,
+			ticketId: required.ticketId,
+			commit: required.commit,
+			workflowName: "Pinned CI",
+			requiredCheck: { policyRevision: required.policyRevision },
+		}),
+		true,
+		expect.any(AbortSignal),
+	);
+	await expect(f.service.submit(owner, projectId, input)).rejects.toMatchObject({ code: "pipeline-busy" });
+	await f.service.shutdown();
+	const pending = (await f.store.get(required.id))!;
+	await f.store.save({
+		...pending,
+		remoteRun: { ...pending.remoteRun!, pushPhase: "pushing", runId: 12, attempt: 1 },
+	});
+	const restarted = f.makeService();
+	await restarted.recover();
+	expect(github.execute).toHaveBeenLastCalledWith(
+		expect.objectContaining({
+			remoteRun: expect.objectContaining({
+				repository: "owner/ci",
+				runId: 12,
+				attempt: 1,
+				deadlineAt: pending.remoteRun?.deadlineAt,
+			}),
+		}),
+		false,
+		expect.any(AbortSignal),
+	);
+	expect((await restarted.history(owner, projectId, 0)).runs.map(({ id }) => id)).toEqual([local.id, required.id]);
+	await restarted.shutdown();
+});
+
+test("a required run persists the GitHub cancellation without retrying its push", async () => {
+	const f = setup();
+	const { id, projectId, commit, workflowPath } = f.run;
+	const branch = `forge-ci/${id}`;
+	const repository = "owner/ci";
+	const push = vi.fn(async () => `*\t${commit}:refs/heads/${branch}\t[new branch]\n`);
+	const peer: IGithubActionsClient = {
+		check: vi.fn(async () => {}),
+		read: async (path, schema) =>
+			schema.parse(
+				path.includes("/jobs")
+					? { total_count: 0, jobs: [] }
+					: {
+							total_count: 1,
+							workflow_runs: [
+								{
+									id: 1,
+									run_attempt: 1,
+									path: workflowPath,
+									event: "push",
+									head_branch: branch,
+									head_sha: commit,
+									repository: { full_name: repository },
+									status: "completed",
+									conclusion: "cancelled",
+								},
+							],
+						},
+			),
+		jobLog: vi.fn(),
+	};
+	const now = () => new Date(f.run.createdAt);
+	const provider = new GithubActionsProvider(
+		"/data",
+		{ run: push },
+		peer,
+		{
+			...f.store,
+			getRemoteLog: vi.fn(),
+			saveRemoteLog: vi.fn(),
+			purgeRemoteLogs: vi.fn(),
+		},
+		now,
+		sleep,
+	);
+	const service = new PipelineService(
+		{ get: vi.fn().mockResolvedValue({ status: "ready" }) },
+		f.store,
+		f.snapshots,
+		f.provider,
+		() => id,
+		now,
+		sleep,
+		1000,
+		{
+			provider: () => ({ kind: "github-actions", repository }),
+			github: provider,
+			snapshots: { readWorkflow: async () => parseWorkflow("on: push", workflowPath) },
+		},
+	);
+	const required = { id, projectId, ticketId: "TASK-118", commit, workflowPath, repository, policyRevision: "1:1" };
+	await service.submitRequired(required);
+	await vi.waitFor(async () =>
+		expect(await service.requiredRun(id)).toMatchObject({
+			state: "cancelled",
+			remoteRun: { conclusion: "cancelled", runId: 1 },
+		}),
+	);
+	await service.submitRequired(required);
+	expect(push).toHaveBeenCalledTimes(1);
+	await service.shutdown();
+});
+
 test("exposes only the requested matrix build logs after project authorization", async () => {
 	const { service, saved, snapshots, provider, run } = setup();
 	const actor = { username: "owner" };

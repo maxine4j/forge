@@ -993,6 +993,8 @@ const setup = async (
 				if (method === "PATCH") boardSettings = { ...boardSettings, ...route.request().postDataJSON() };
 				return route.fulfill({ json: boardSettings });
 			}
+			if (path.endsWith("/board/settings"))
+				return route.fulfill({ json: { requiredWorkflowPath: null, workflows: [], unavailableReason: null } });
 			if (path === "/api/board/settings/stop") {
 				stopRequests++;
 				boardSettings = { ...boardSettings, dispatch: "stopped" };
@@ -2823,6 +2825,61 @@ test("board settings control pause, stop and resume without a board-wide limit",
 	await expect(modal.getByText("Ready tickets start when agent and provider capacity opens.")).toBeVisible();
 });
 
+test("project board settings select and clear a required check, including a saved unavailable workflow", async ({
+	page,
+}) => {
+	await setup(page);
+	const workflow = { path: ".github/workflows/ci.yml", name: "Continuous integration" };
+	let requiredWorkflowPath: string | null = null;
+	let unavailable = false;
+	await page.route(`**/api/projects/${projectId}/board/settings`, (route) => {
+		if (route.request().method() === "PATCH")
+			requiredWorkflowPath = route.request().postDataJSON().requiredWorkflowPath as string | null;
+		return route.fulfill({
+			json: {
+				requiredWorkflowPath,
+				workflows: unavailable ? [] : [workflow],
+				unavailableReason: unavailable && requiredWorkflowPath ? "The saved workflow is missing." : null,
+			},
+		});
+	});
+	const button = page.getByRole("button", { name: "Board settings", exact: true });
+	await button.click();
+	const selector = page.getByLabel("Required merge check");
+	await expect(selector).toBeEnabled();
+	await expect(selector).toHaveValue("");
+	await selector.selectOption({ label: "Continuous integration (ci.yml)" });
+	await expect(selector).toHaveValue(workflow.path);
+	await page.getByRole("button", { name: "Close board settings" }).click();
+	unavailable = true;
+	await button.click();
+	await expect(selector).toHaveValue(workflow.path);
+	await expect(page.getByRole("option", { name: "ci.yml (unavailable)" })).toHaveAttribute("disabled", "");
+	await expect(page.getByText("The saved workflow is missing.")).toBeVisible();
+	await selector.selectOption({ label: "None" });
+	await expect(selector).toHaveValue("");
+});
+
+test("ticket details display a blocked required check and the retry action", async ({ page }) => {
+	const f = await setup(page);
+	f.setAgentStatus();
+	f.setWorkflow({
+		phase: "implementation",
+		state: "failed",
+		resultSha: "a".repeat(40),
+		mergeRetryEligible: true,
+		mergeCheck: {
+			state: "blocked",
+			runId: projectId,
+			reason: "No matching GitHub Actions run appeared before the deadline.",
+		},
+	});
+	await page.locator('[data-ticket-id="TASK-1"] .ticket-open').click();
+	await expect(page.getByText("Required merge check blocked")).toBeVisible();
+	await expect(page.getByRole("alert")).toContainText("No matching GitHub Actions run");
+	await expect(page.getByRole("button", { name: "Queue merge" })).toBeVisible();
+});
+
 test("Docker statistics, cleanup progress and retries stay independent of agent controls", async ({ page }) => {
 	const fixture = await setup(page);
 	const id = "a".repeat(64);
@@ -2868,14 +2925,14 @@ test("Docker statistics, cleanup progress and retries stay independent of agent 
 	await expect(page.getByRole("alert")).toContainText("Remove volume named");
 	await expect(section.getByText("image: shared (shared)", { exact: true })).toBeVisible();
 	await section.getByRole("button", { name: "Retry Docker cleanup" }).click();
-	expect(fixture.dockerCleanups).toEqual([id, id]);
+	await expect.poll(() => fixture.dockerCleanups).toEqual([id, id]);
 	fixture.setDocker({ operation: { ...operation, status: "completed", failures: [] }, statisticsStale: true });
 	await section.getByRole("button", { name: "Refresh Docker" }).click();
 	await expect(section.getByText("Statistics are stale or unavailable.")).toBeVisible();
 	await expect(section.getByText(/No running containers/)).toBeVisible();
 	await expect(section.getByRole("button", { name: "Kill all and clean Docker" })).toBeEnabled();
 	await section.getByRole("button", { name: "Kill all and clean Docker" }).click();
-	expect(fixture.dockerCleanups.at(-1)).toBe("all");
+	await expect.poll(() => fixture.dockerCleanups.at(-1)).toBe("all");
 	expect(fixture.stopRequests()).toBe(0);
 });
 

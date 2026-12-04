@@ -4,18 +4,60 @@ import {
 	type BoardSettings,
 	type BoardSettingsUpdate,
 	type BoardStop,
+	projectBoardSettingsSchema,
 } from "@forge/contracts/tickets";
 
 import type { IAgentStop } from "../agents/agent-service.ts";
 import type { IAccessService } from "../auth/access-service.ts";
 import type { Actor } from "../auth/types.ts";
-import type { IBoardSettingsStore } from "./board-settings-store.ts";
+import type { PipelineService } from "../pipelines/pipeline-service.ts";
+import type { BoardSettingsStore, IBoardSettingsStore } from "./board-settings-store.ts";
 import { TicketError } from "./errors.ts";
 
 export interface IBoardSettingsService {
 	get(actor: Actor): BoardSettings;
 	update(actor: Actor, input: BoardSettingsUpdate): Promise<BoardSettings>;
 	stop(actor: Actor): Promise<BoardStop>;
+}
+
+export class ProjectBoardSettingsService {
+	constructor(
+		private readonly store: Pick<BoardSettingsStore, "loadProject" | "saveProject">,
+		private readonly pipelines: Pick<PipelineService, "requiredWorkflows">,
+		private readonly access: IAccessService,
+		private readonly serialize: <T>(operation: () => Promise<T>) => Promise<T>,
+		private readonly wake: () => void,
+	) {}
+	async get(actor: Actor, projectId: string) {
+		this.access.assertOwner(actor);
+		return this.serialize(async () => {
+			const discovery = await this.pipelines.requiredWorkflows(actor, projectId);
+			const { requiredWorkflowPath } = await this.store.loadProject(projectId);
+			return this.view(requiredWorkflowPath, discovery);
+		});
+	}
+	async update(actor: Actor, projectId: string, path: string | null) {
+		this.access.assertOwner(actor);
+		return this.serialize(async () => {
+			const discovery = await this.pipelines.requiredWorkflows(actor, projectId);
+			if (path !== null && !discovery.workflows.some((workflow) => workflow.path === path))
+				throw new TicketError("invalid-request");
+			await this.store.saveProject(projectId, path);
+			this.wake();
+			return this.view(path, discovery);
+		});
+	}
+	private view(path: string | null, discovery: Awaited<ReturnType<PipelineService["requiredWorkflows"]>>) {
+		return projectBoardSettingsSchema.parse({
+			...discovery,
+			requiredWorkflowPath: path,
+			unavailableReason:
+				discovery.unavailableReason
+				?? (path && !discovery.workflows.some((workflow) => workflow.path === path)
+					? "The saved workflow no longer declares push on local main or is missing."
+					: null),
+		});
+	}
 }
 
 export class BoardSettingsService implements IBoardSettingsService {

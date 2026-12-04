@@ -93,6 +93,8 @@ test("defaults legacy run rows and history to local act and recovers remote chec
 	expect(await store.get(remote.id)).toEqual(pushing);
 	const matched: PipelineRun = {
 		...remote,
+		ticketId: "TASK-118",
+		requiredCheck: { policyRevision: "2:3" },
 		remoteRun: { ...remote.remoteRun, pushPhase: "pushed", runId: 123, attempt: 2 },
 	};
 	await store.save(matched);

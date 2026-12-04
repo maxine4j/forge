@@ -31,18 +31,29 @@ export interface ISettingsService {
 export class SettingsService implements ISettingsService {
 	private settings: ForgeSettings = { ...defaultForgeSettings };
 	private pending: Promise<unknown> = Promise.resolve();
+	private ciRevision = 0;
 
 	constructor(
 		private readonly store: ISettingsStore,
 		private readonly git: IGitSystemConfig | undefined,
 		private readonly access: IAccessService,
 		private readonly catalog?: () => Promise<AgentOptions>,
+		private readonly serializeCi?: <T>(operation: () => Promise<T>) => Promise<T>,
 	) {}
 
 	async initialize(): Promise<void> {
 		const settings = await this.store.load();
 		await this.git?.publish(this.identity(settings));
 		this.settings = settings;
+		this.ciRevision = (await this.store.loadCiRevision?.()) ?? 0;
+	}
+
+	ciDestination() {
+		const provider = this.settings.ciProvider;
+		return {
+			repository: provider.kind === "github-actions" ? provider.repository : null,
+			revision: this.ciRevision,
+		};
 	}
 
 	current(): ForgeSettings {
@@ -73,7 +84,7 @@ export class SettingsService implements ISettingsService {
 		const parsed = forgeSettingsSchema.safeParse(input);
 		if (!parsed.success) throw new SettingsError("invalid-request");
 		const saved = this.pending.then(async () => {
-			return this.apply(parsed.data);
+			return this.serializeCi ? this.serializeCi(() => this.apply(parsed.data)) : this.apply(parsed.data);
 		});
 		this.pending = saved.catch(() => {});
 		return saved;
@@ -81,13 +92,18 @@ export class SettingsService implements ISettingsService {
 
 	private async apply(settings: ForgeSettings): Promise<ForgeSettings> {
 		const previous = this.settings;
+		const oldRevision = this.ciRevision;
+		const nextRevision =
+			oldRevision + Number(JSON.stringify(previous.ciProvider) !== JSON.stringify(settings.ciProvider));
+		const save = (value: ForgeSettings, revision: number) =>
+			revision ? this.store.save(value, revision) : this.store.save(value);
 		try {
-			await this.store.save(settings);
+			await save(settings, nextRevision);
 			if (previous.gitName !== settings.gitName || previous.gitEmail !== settings.gitEmail) {
 				try {
 					await this.git?.publish(this.identity(settings));
 				} catch (publicationFailure) {
-					await this.store.save(previous).catch((rollbackFailure: unknown) => {
+					await save(previous, oldRevision).catch((rollbackFailure: unknown) => {
 						throw new AggregateError(
 							[publicationFailure, rollbackFailure],
 							"Forge settings rollback failed",
@@ -97,6 +113,7 @@ export class SettingsService implements ISettingsService {
 				}
 			}
 			this.settings = settings;
+			this.ciRevision = nextRevision;
 			return this.current();
 		} catch (cause) {
 			throw new SettingsError("settings-unavailable", { cause });

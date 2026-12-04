@@ -2,9 +2,9 @@ import { join } from "node:path";
 
 import type * as Files from "@forge/backend-infrastructure/file";
 import { stringifyYaml } from "@forge/backend-infrastructure/yaml";
-import { projectIdSchema } from "@forge/contracts";
+import { gitShaSchema, projectIdSchema } from "@forge/contracts";
 import { branchNameSchema } from "@forge/contracts";
-import type { PipelineInput } from "@forge/contracts/pipelines";
+import { workflowPathSchema, type PipelineInput } from "@forge/contracts/pipelines";
 
 import type { IGitTransport } from "../repositories/git-transport.ts";
 import type { IRepositoryClient } from "../repositories/repository-client.ts";
@@ -49,12 +49,22 @@ export class GitSnapshotClient implements IWorkflowDiscovery, IActSnapshots {
 		const workflows: DiscoveredWorkflow[] = [];
 		for (const entry of entries) {
 			const match = /^(100644|100755) blob ([a-f0-9]{40})\t(\.github\/workflows\/[^/]+\.ya?ml)$/u.exec(entry);
-			if (!match) continue;
+			if (!match || !workflowPathSchema.safeParse(match[3]).success) continue;
 			if (workflows.length >= 100) throw new Error("Too many workflow files");
 			const source = await this.git.run(["-C", repository, "cat-file", "blob", match[2]!]);
 			workflows.push(parseWorkflow(source, match[3]!));
 		}
 		return { commit, workflows };
+	}
+	async readWorkflow(projectId: string, commit: string, path: string): Promise<DiscoveredWorkflow | undefined> {
+		gitShaSchema.parse(commit);
+		workflowPathSchema.parse(path);
+		await this.repositories.verify(projectId);
+		const repository = this.repository(projectId);
+		const entry = await this.git.run(["-C", repository, "ls-tree", commit, "--", `:(literal)${path}`]);
+		const blob = /^(?:100644|100755) blob ([a-f0-9]{40})\t/u.exec(entry)?.[1];
+		if (!blob) return undefined;
+		return parseWorkflow(await this.git.run(["-C", repository, "cat-file", "blob", blob]), path);
 	}
 	private root(runId: string): string {
 		return join(this.data, "artifacts", projectIdSchema.parse(runId));

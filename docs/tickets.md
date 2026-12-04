@@ -436,6 +436,33 @@ diverged, Forge asks the implementer to rebase onto local main and retries with
 the verified rebased commit. Up to three automatic rebase turns are allowed.
 Forge recognizes candidates already reachable from main when resuming a merge.
 
+### Required merge check
+
+The owner can select one required GitHub Actions workflow per project in Board
+settings. Existing boards default to **None**. Discovery reads workflow files
+declaring `push` from local `main`. A saved workflow that becomes unavailable
+remains selected and can be cleared. Global dispatch controls continue to use
+`/api/board/settings`.
+
+| Method and path                          | Contract                                                                                                                                     |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/projects/:id/board/settings`   | Owner-only read of `requiredWorkflowPath`, eligible `workflows` with paths and names, and `unavailableReason`.                               |
+| `PATCH /api/projects/:id/board/settings` | Owner-only, origin-checked update accepts `{requiredWorkflowPath}` with an eligible workflow path or `null`. The update wakes the scheduler. |
+
+Scheduler merges and queued merge retries wait for a successful
+[required pipeline](git-and-ci.md#required-github-actions-checks) on the exact
+verified commit. A rebase produces a new candidate that needs its own check.
+Ticket details show waiting, running, or blocked status, with a run ID in the
+workflow API when allocated. A confirmed workflow failure can start a
+[managed repair turn](agents.md#required-check-repair-turns). Forge allows up to
+three automatic CI repairs per implementation attempt, independently of the
+rebase budget. An unchanged repair commit, exhausted repairs, or an infrastructure
+failure leaves the ticket blocked. The owner can send follow-up guidance or use
+the merge retry action where eligible. A retry after infrastructure failure can
+check the same verified commit. **Ticket actions → Merge** is the owner override.
+
+### Merge persistence and cleanup
+
 Board moves and workflow changes are transactional. Dispatch intent is durable and
 ambiguous turns are reconciled against Codex history without replaying input.
 Setup failures can be retried explicitly. Failed agent turns accept owner feedback

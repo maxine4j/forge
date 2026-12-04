@@ -128,6 +128,7 @@ export class GithubActionsProvider {
 				await this.sleep(Math.max(0, Math.min(wait, remaining())), signal).catch(() => {});
 			}
 			if (shutdown.aborted && !conclusion) return;
+			run.remoteRun.conclusion = conclusion?.conclusion ?? undefined;
 			run.state = conclusion ? state(conclusion) : "failed";
 			run.startedAt ??= conclusion?.run_started_at ?? null;
 			run.finishedAt = conclusion?.updated_at ?? this.now().toISOString();

@@ -213,6 +213,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 					|| finishAfterInvalid
 					|| (!thread.completionScenario && prompt.startsWith("Assess the full assignment"))
 					|| prompt.includes("Recover legacy work")
+					|| prompt.includes("TASK118_REQUIRED_CHECK")
+					|| prompt.startsWith("The required GitHub Actions workflow failed for commit ")
 					|| (thread.completionScenario && prompt === "Finish the integration")
 					|| prompt.includes("TASK84_CONTROLLED")))
 		) {
@@ -254,6 +256,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 						git("add", "partial.txt");
 					}
 					if (prompt.includes("TASK94_CHECKPOINT_DIRTY")) git("add", "handover.txt");
+					if (prompt.startsWith("The required GitHub Actions workflow failed for commit ")) {
+						writeFileSync(join(thread.cwd, "required-check.txt"), "passing\n");
+						git("add", "required-check.txt");
+					}
 					git("commit", "--allow-empty", "-m", `Controlled implementation ${sequence}`);
 				}
 			}

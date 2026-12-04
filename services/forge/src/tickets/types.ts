@@ -1,3 +1,4 @@
+import { workflowPathSchema } from "@forge/contracts/pipelines";
 import { ticketWorkflowSchema, type TicketHistoryEvent, type TicketWorkflow } from "@forge/contracts/tickets";
 import { z } from "zod";
 
@@ -39,6 +40,18 @@ export const ticketWorkflowRecordSchema = ticketWorkflowSchema.extend({
 	workspaceCleaned: z.literal(true).optional(),
 	cleanupFailed: z.literal(true).optional(),
 	manualMergeSha: ticketWorkflowSchema.shape.resultSha,
+	automaticMergeSha: ticketWorkflowSchema.shape.resultSha,
+	checkPolicy: z
+		.object({
+			projectId: z.uuid(),
+			commit: ticketWorkflowSchema.shape.resultSha.unwrap(),
+			workflowPath: workflowPathSchema,
+			repository: z.string().nullable(),
+			revision: z.string(),
+		})
+		.optional(),
+	ciRepairAttempts: z.int().min(0).max(3).optional(),
+	ciRepairPrompt: z.string().max(8000).optional(),
 	manualCleanupThreads: z.array(z.uuid()).optional(),
 	abandonment: z
 		.object({
@@ -62,6 +75,10 @@ export function ticketWorkflowSummary({
 	workspaceCleaned: _cleaned,
 	cleanupFailed: _cleanupFailed,
 	manualMergeSha: _manualMergeSha,
+	automaticMergeSha: _automaticMergeSha,
+	checkPolicy: _checkPolicy,
+	ciRepairAttempts: _ciRepairAttempts,
+	ciRepairPrompt: _ciRepairPrompt,
 	manualCleanupThreads,
 	abandonment: _abandonment,
 	planningProviderSnapshot,

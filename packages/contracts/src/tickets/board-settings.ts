@@ -1,5 +1,16 @@
 import { z } from "zod";
 
+import { workflowPathSchema } from "../pipelines/index.ts";
+
+export const projectBoardSettingsUpdateSchema = z.strictObject({
+	requiredWorkflowPath: workflowPathSchema.nullable(),
+});
+export const projectBoardSettingsSchema = projectBoardSettingsUpdateSchema.extend({
+	workflows: z.array(z.object({ path: workflowPathSchema, name: z.string() })),
+	unavailableReason: z.string().nullable(),
+});
+export type ProjectBoardSettings = z.infer<typeof projectBoardSettingsSchema>;
+
 export const boardSettingsSchema = z.strictObject({
 	dispatch: z.enum(["running", "paused", "stopped"]),
 });

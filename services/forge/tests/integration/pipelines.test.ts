@@ -77,6 +77,11 @@ test("snapshot workflow and source remain pinned despite branch movement; cleanu
 	await git.run(["-C", repository, "-c", "protocol.file.allow=always", "fetch", authoring, "+main:main"]);
 	const id = randomUUID();
 	const input = { branch: "main", workflowPath: ".github/workflows/ci.yaml", event: "push" };
+	expect(await snapshots.readWorkflow(project.id, discovered.commit, input.workflowPath)).toMatchObject({
+		name: "CI",
+		events: ["push", "workflow_dispatch"],
+	});
+	expect((await snapshots.discover(project.id, "main")).workflows[0]?.events).toEqual([]);
 	const execution = await snapshots.create(id, project.id, discovered.commit, input, discovered.workflows[0]!);
 	expect(await files.readFile(join(execution.source, "source.txt"))).toBe("original");
 	expect(await files.readFile(join(execution.source, input.workflowPath))).toContain("name: CI");
@@ -155,7 +160,7 @@ test("owner HTTP, origin, project scoping, durable execution and restart recover
 		now,
 		sleep,
 		undefined,
-		{ provider: () => settings.current().ciProvider, github },
+		{ provider: () => settings.current().ciProvider, github, snapshots },
 	);
 	cleanup.push(() => service.shutdown());
 	const server = createServer(
@@ -339,6 +344,7 @@ test("GitHub dispatch creates only the exact ref and resumes the pinned attempt 
 	const makeService = () =>
 		new PipelineService(projects, store, snapshots, local, () => id, now, sleep, undefined, {
 			provider: selected,
+			snapshots,
 			github: new GithubActionsProvider(
 				root,
 				{ run: push },
@@ -450,6 +456,8 @@ test("remote recovery honors retry headers and backoff within the saved deadline
 	const run = {
 		id,
 		projectId: project.id,
+		ticketId: "TASK-118",
+		requiredCheck: { policyRevision: "1:1" },
 		provider: "github-actions" as const,
 		branch: "main",
 		workflowPath: ".github/workflows/ci.yaml",

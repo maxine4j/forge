@@ -15,7 +15,11 @@ async function openRunDialog(page: Page): Promise<Locator> {
 }
 const remoteRepository = "example/pipelines";
 const githubRunUrl = `https://github.com/${remoteRepository}/actions/runs/12345`;
-async function setup(page: Page, provider: ForgeSettings["ciProvider"] = { kind: "local-act" }) {
+async function setup(
+	page: Page,
+	provider: ForgeSettings["ciProvider"] = { kind: "local-act" },
+	initial: PipelineRun[] = [],
+) {
 	let run: PipelineRun | undefined;
 	let reads = 0;
 	let failure = false;
@@ -120,7 +124,12 @@ async function setup(page: Page, provider: ForgeSettings["ciProvider"] = { kind:
 					return route.fulfill({ status: 202, json: run });
 				}
 				const summary = run ? (({ jobs: _jobs, ...summary }) => summary)(run) : undefined;
-				return route.fulfill({ json: { runs: summary ? [summary] : [], hasMore: false } });
+				return route.fulfill({
+					json: {
+						runs: [...(summary ? [summary] : []), ...initial.map(({ jobs: _jobs, ...entry }) => entry)],
+						hasMore: false,
+					},
+				});
 			}
 			if (path.endsWith("/logs"))
 				return route.fulfill({
@@ -140,7 +149,7 @@ async function setup(page: Page, provider: ForgeSettings["ciProvider"] = { kind:
 				});
 			if (path.includes("/pipeline-runs/")) {
 				reads++;
-				return route.fulfill({ json: run });
+				return route.fulfill({ json: initial.find(({ id }) => path.endsWith(`/${id}`)) ?? run });
 			}
 			return route.fulfill({ status: 404, json: {} });
 		},
@@ -295,6 +304,61 @@ test("runs GitHub Actions with push and keeps results visible after logs expire"
 	await expect(history).toContainText("GitHub Actions");
 	await expect(history).toContainText(`Remote branch forge-ci/${state.run()!.id}`);
 	await expect(history.getByRole("link", { name: "View GitHub run" })).toHaveAttribute("href", githubRunUrl);
+});
+
+test("failed and repaired required workflows remain in pipeline history with job details", async ({ page }) => {
+	const provider = { kind: "github-actions", repository: remoteRepository } as const;
+	const attempts = (["succeeded", "failed"] as const).map((state, index): PipelineRun => {
+		const id = `123e4567-e89b-42d3-a456-42661417400${index + 1}`;
+		return {
+			id,
+			projectId,
+			state,
+			provider: provider.kind,
+			event: "push",
+			commit: String(index + 1).repeat(40),
+			workflowName: "CI",
+			workflowPath: ".github/workflows/ci.yml",
+			ticketId: "TASK-118",
+			requiredCheck: { policyRevision: "1:1" },
+			branch: `forge-ci/${id}`,
+			createdAt,
+			startedAt: createdAt,
+			finishedAt: createdAt,
+			failure: null,
+			jobs: [
+				{
+					id: "verify",
+					name: "Verify",
+					state,
+					matrix: {},
+					startedAt: createdAt,
+					finishedAt: createdAt,
+					steps: [
+						{
+							id: "check",
+							name: "Check patch",
+							order: 1,
+							phase: "",
+							state,
+							startedAt: createdAt,
+							finishedAt: createdAt,
+						},
+					],
+				},
+			],
+		};
+	});
+	await setup(page, provider, attempts);
+	await page.goto(`/projects/${projectId}/pipelines`);
+	for (const { state } of attempts) {
+		const row = page.getByRole("listitem").filter({ has: page.getByRole("img", { name: state, exact: true }) });
+		await expect(row).toContainText("Required merge check · TASK-118");
+		await row.getByRole("link", { name: "CI" }).click();
+		await page.getByRole("button", { name: new RegExp(`Verify.*${state}`, "u") }).click();
+		await expect(page.getByRole("region", { name: "Build details" })).toContainText(`${state} · Check patch`);
+		await page.getByRole("link", { name: "All runs" }).click();
+	}
 });
 test("empty, invalid and unavailable Docker states", async ({ page }) => {
 	const state = await setup(page);

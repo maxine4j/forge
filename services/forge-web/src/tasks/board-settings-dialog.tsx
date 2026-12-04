@@ -1,6 +1,8 @@
 import {
 	boardSettingsSchema,
 	boardStopSchema,
+	projectBoardSettingsSchema,
+	type ProjectBoardSettings,
 	type BoardSettings,
 	type BoardSettingsUpdate,
 } from "@forge/contracts/tickets";
@@ -80,10 +82,12 @@ export const useBoardSettings = (api: IWorkspaceApi, visible: boolean) => {
 
 export const BoardSettingsDialog = ({
 	api,
+	projectId,
 	close,
 	board,
 }: {
 	api: IWorkspaceApi;
+	projectId?: string;
 	close: () => void;
 	board: ReturnType<typeof useBoardSettings>;
 }) => {
@@ -126,8 +130,76 @@ export const BoardSettingsDialog = ({
 			) : (
 				<p role='status'>Loading board settings…</p>
 			)}
+			{projectId && <RequiredMergeCheck key={projectId} api={api} projectId={projectId} />}
 			<DockerSettings api={api} />
 			{notice && <p role='status'>{notice}</p>}
 		</dialog>
 	);
 };
+
+function RequiredMergeCheck({ api, projectId }: { api: IWorkspaceApi; projectId: string }) {
+	const [settings, setSettings] = useState<ProjectBoardSettings>();
+	const [saving, setSaving] = useState(false);
+	const [error, setError] = useErrorState();
+	const endpoint = `projects/${projectId}/board/settings`;
+	useEffect(() => {
+		let current = true;
+		void api.read(endpoint, projectBoardSettingsSchema).then(
+			(value) => {
+				if (current) setSettings(value);
+			},
+			(failure: unknown) => {
+				if (current)
+					setError(failure instanceof Error ? failure.message : "Cannot load the required merge check.");
+			},
+		);
+		return () => {
+			current = false;
+		};
+	}, [api, endpoint, setError]);
+	const save = async (path: string) => {
+		setSaving(true);
+		setError("");
+		try {
+			setSettings(
+				await api.read(endpoint, projectBoardSettingsSchema, "PATCH", { requiredWorkflowPath: path || null }),
+			);
+		} catch (failure) {
+			setError(failure instanceof Error ? failure.message : "Cannot save the required merge check.");
+		} finally {
+			setSaving(false);
+		}
+	};
+	const saved = settings?.requiredWorkflowPath;
+	const missing = saved && !settings?.workflows.some(({ path }) => path === saved);
+	return (
+		<div>
+			<label>
+				Required merge check
+				<select
+					disabled={!settings || saving}
+					value={saved ?? ""}
+					onChange={(event) => void save(event.target.value)}
+				>
+					<option value=''>None</option>
+					{missing && (
+						<option value={saved} disabled>
+							{saved.split("/").at(-1)} (unavailable)
+						</option>
+					)}
+					{settings?.workflows.map(({ path, name }) => (
+						<option key={path} value={path}>
+							{name} ({path.split("/").at(-1)})
+						</option>
+					))}
+				</select>
+			</label>
+			<p className='board-settings-help'>
+				GitHub evaluates branch and path filters against the <code>forge-ci/&lt;run ID&gt;</code> push. These
+				filters determine whether the workflow starts.
+			</p>
+			{settings?.unavailableReason && <p role='status'>{settings.unavailableReason}</p>}
+			{!settings && !error && <p role='status'>Loading merge check…</p>}
+		</div>
+	);
+}

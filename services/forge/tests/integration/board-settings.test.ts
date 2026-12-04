@@ -11,8 +11,9 @@ import { AccessService } from "../../src/auth/access-service.ts";
 import type { Actor } from "../../src/auth/types.ts";
 import { SqliteDatabase } from "../../src/database/sqlite-database.ts";
 import { HttpApplication } from "../../src/http/http-application.ts";
+import { ProjectStore } from "../../src/projects/project-store.ts";
 import { BoardSettingsRouter } from "../../src/tickets/board-settings-router.ts";
-import { BoardSettingsService } from "../../src/tickets/board-settings-service.ts";
+import { BoardSettingsService, ProjectBoardSettingsService } from "../../src/tickets/board-settings-service.ts";
 import { BoardSettingsStore } from "../../src/tickets/board-settings-store.ts";
 
 test("owner can adjust and persist board dispatch and stop active agents", async () => {
@@ -22,29 +23,54 @@ test("owner can adjust and persist board dispatch and stop active agents", async
 	const access = new AccessService({ owner: "owner", origin: "https://forge.example" });
 	const agents = { stopAll: vi.fn(async () => ({ requested: 2, recovered: 1, failed: 1 })) };
 	const wake = vi.fn();
+	const projectId = "123e4567-e89b-42d3-a456-426614174000";
+	const secondProject = "123e4567-e89b-42d3-a456-426614174001";
+	const workflow = { path: ".github/workflows/ci.yml", name: "CI" };
+	let available = true;
 	const settingsService = async () => {
 		await db.initialize();
+		const projects = new ProjectStore(db);
+		await projects.initialize();
+		for (const [index, id] of [projectId, secondProject].entries()) {
+			if (!(await projects.get(id)))
+				await projects.insert({
+					id,
+					name: `Project ${index}`,
+					status: "ready",
+					createdAt: new Date().toISOString(),
+				});
+		}
 		const store = new BoardSettingsStore(db);
 		await store.initialize();
 		const service = new BoardSettingsService(store, agents, access, wake);
 		await service.initialize();
-		return service;
+		const projectSettings = new ProjectBoardSettingsService(
+			store,
+			{ requiredWorkflows: async () => ({ workflows: available ? [workflow] : [], unavailableReason: null }) },
+			access,
+			(operation) => operation(),
+			wake,
+		);
+		return new BoardSettingsRouter(service, projectSettings);
 	};
 	const servers: ReturnType<typeof createServer>[] = [];
-	const listen = async (service: BoardSettingsService) => {
+	const listen = async (router: BoardSettingsRouter) => {
 		const app = new HttpApplication({ create: () => new Router<{ actor: Actor }>() }, access);
-		const server = createServer(app.create([new BoardSettingsRouter(service)]).callback());
+		const server = createServer(app.create([router]).callback());
 		servers.push(server);
 		server.listen(0, "127.0.0.1");
 		await once(server, "listening");
 		const address = server.address();
 		if (!address || typeof address === "string") throw new Error("No listener");
 		return (suffix = "", method = "GET", body?: unknown, origin = "https://forge.example", user = "owner") =>
-			fetch(`http://127.0.0.1:${address.port}/api/board/settings${suffix}`, {
-				method,
-				headers: { "x-webauth-user": user, origin, "content-type": "application/json" },
-				...(body === undefined ? {} : { body: JSON.stringify(body) }),
-			});
+			fetch(
+				`http://127.0.0.1:${address.port}/api${suffix.startsWith("/projects/") ? suffix : `/board/settings${suffix}`}`,
+				{
+					method,
+					headers: { "x-webauth-user": user, origin, "content-type": "application/json" },
+					...(body === undefined ? {} : { body: JSON.stringify(body) }),
+				},
+			);
 	};
 	try {
 		const request = await listen(await settingsService());
@@ -67,12 +93,40 @@ test("owner can adjust and persist board dispatch and stop active agents", async
 			failed: 1,
 		});
 		expect(agents.stopAll).toHaveBeenCalledWith({ username: "owner" });
+		const projectPath = `/projects/${projectId}/board/settings`;
+		const otherPath = `/projects/${secondProject}/board/settings`;
+		const selection = { requiredWorkflowPath: workflow.path };
+		expect(await (await request(projectPath)).json()).toEqual({
+			requiredWorkflowPath: null,
+			workflows: [workflow],
+			unavailableReason: null,
+		});
+		expect((await request(projectPath, "GET", undefined, undefined, "guest")).status).toBe(403);
+		expect((await request(projectPath, "PATCH", selection, "https://elsewhere.example")).status).toBe(403);
+		expect(
+			(await request(projectPath, "PATCH", { requiredWorkflowPath: ".github/workflows/review.yml" })).status,
+		).toBe(400);
+		expect((await request(projectPath, "PATCH", selection)).status).toBe(200);
+		expect(await (await request(otherPath)).json()).toMatchObject({ requiredWorkflowPath: null });
 
 		// Reopen the old schema with a persisted dispatch choice.
 		await db.run("ALTER TABLE board_settings ADD COLUMN maxAgents INTEGER NOT NULL DEFAULT 3");
 		await db.close();
 		db = new SqliteDatabase(path);
 		const afterRestart = await listen(await settingsService());
+		expect(await (await afterRestart(projectPath)).json()).toMatchObject(selection);
+		available = false;
+		expect((await afterRestart(projectPath, "PATCH", selection)).status).toBe(400);
+		expect(await (await afterRestart(projectPath)).json()).toMatchObject({
+			...selection,
+			workflows: [],
+			unavailableReason: expect.stringContaining("saved workflow"),
+		});
+		expect(await (await afterRestart(projectPath, "PATCH", { requiredWorkflowPath: null })).json()).toEqual({
+			requiredWorkflowPath: null,
+			workflows: [],
+			unavailableReason: null,
+		});
 		expect(await (await afterRestart()).json()).toEqual({ dispatch: "stopped" });
 		expect(await db.all("SELECT name FROM pragma_table_info('board_settings')")).toEqual([
 			{ name: "id" },

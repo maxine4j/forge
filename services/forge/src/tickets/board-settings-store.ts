@@ -20,6 +20,26 @@ export class BoardSettingsStore implements IBoardSettingsStore {
 			.parse(await this.database.all("PRAGMA table_info(board_settings)"));
 		if (columns.some(({ name }) => name === "maxAgents"))
 			await this.database.run("ALTER TABLE board_settings DROP COLUMN maxAgents");
+		await this.database.run(
+			"CREATE TABLE IF NOT EXISTS project_board_settings (projectId TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, requiredWorkflowPath TEXT, revision INTEGER NOT NULL)",
+		);
+	}
+	async loadProject(projectId: string) {
+		const [row] = await this.database.all(
+			"SELECT requiredWorkflowPath, revision FROM project_board_settings WHERE projectId=?",
+			[projectId],
+		);
+		return row
+			? z.object({ requiredWorkflowPath: z.string().nullable(), revision: z.int().positive() }).parse(row)
+			: { requiredWorkflowPath: null, revision: 0 };
+	}
+	async saveProject(projectId: string, path: string | null): Promise<void> {
+		await this.database.run(
+			`INSERT INTO project_board_settings(projectId,requiredWorkflowPath,revision) VALUES(?,?,1)
+			 ON CONFLICT(projectId) DO UPDATE SET requiredWorkflowPath=excluded.requiredWorkflowPath,revision=revision+1
+			 WHERE project_board_settings.requiredWorkflowPath IS NOT excluded.requiredWorkflowPath`,
+			[projectId, path],
+		);
 	}
 	async load(): Promise<BoardSettings> {
 		const rows = await this.database.all("SELECT dispatch FROM board_settings WHERE id=1");

@@ -411,7 +411,9 @@ export const Tasks = ({
 					/>
 				)}
 			</div>
-			{showSettings && <BoardSettingsDialog api={api} board={board} close={navigation.dismiss} />}
+			{showSettings && (
+				<BoardSettingsDialog api={api} board={board} projectId={projectId} close={navigation.dismiss} />
+			)}
 			{creating && (
 				<TicketEditor
 					epics={epics}

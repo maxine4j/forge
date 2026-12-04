@@ -26,6 +26,12 @@ import { EpicStore } from "../../src/epics/epic-store.ts";
 import { HttpApplication } from "../../src/http/http-application.ts";
 import { ModelProviderService } from "../../src/model-providers/model-provider-service.ts";
 import { ModelProviderStore } from "../../src/model-providers/model-provider-store.ts";
+import { GitSnapshotClient } from "../../src/pipelines/git-snapshot-client.ts";
+import { GithubActionsClient, type IGithubActionsClient } from "../../src/pipelines/github-actions-client.ts";
+import { GithubActionsProvider } from "../../src/pipelines/github-actions-provider.ts";
+import { LocalActProvider } from "../../src/pipelines/local-act-provider.ts";
+import { PipelineService } from "../../src/pipelines/pipeline-service.ts";
+import { PipelineStore } from "../../src/pipelines/pipeline-store.ts";
 import { ProjectRouter } from "../../src/projects/project-router.ts";
 import { ProjectService } from "../../src/projects/project-service.ts";
 import { ProjectStore } from "../../src/projects/project-store.ts";
@@ -34,6 +40,7 @@ import { GitTransport } from "../../src/repositories/git-transport.ts";
 import { RepositoryClient } from "../../src/repositories/repository-client.ts";
 import { TaskAgentService } from "../../src/task-agents/task-agent-service.ts";
 import { TaskAgentStore } from "../../src/task-agents/task-agent-store.ts";
+import { BoardSettingsStore } from "../../src/tickets/board-settings-store.ts";
 import { completionReportRequirements } from "../../src/tickets/completion-report.ts";
 import { TicketHistoryService } from "../../src/tickets/ticket-history-service.ts";
 import { TicketHistoryStore } from "../../src/tickets/ticket-history-store.ts";
@@ -77,8 +84,16 @@ const retryReminder =
 	"The previous run may have left partial work in this worktree. Inspect the current changes and commits before continuing.";
 const input = (text: string) => [{ type: "text", text, text_elements: [] }];
 const reportOnly = ticketFinalizationPrompt(completionReportRequirements());
+const linkedCI = process.env["FORGE_LINKED_CI_TEST_REPOSITORY"];
+const lifecycleTimeout = linkedCI ? 300_000 : 60_000;
 
-test("real Git, SQLite and controlled app-server execute the ticket lifecycle and recover a committed merge", async () => {
+test(
+	"real Git, SQLite and controlled app-server execute the ticket lifecycle and recover a committed merge",
+	runTicketLifecycle,
+	lifecycleTimeout,
+);
+
+async function runTicketLifecycle() {
 	const root = await files.mkdtemp(join(tmpdir(), "forge-workflow-"));
 	const db = new SqliteDatabase(join(root, "forge.sqlite"));
 	const git = new GitTransport();
@@ -102,6 +117,8 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 	);
 	let agents: AgentService | undefined;
 	let usage: CodexUsageClient | undefined;
+	let pipelines: PipelineService | undefined;
+	let githubGit: GitTransport | undefined;
 	try {
 		await db.initialize();
 		const access = new AccessService({ owner: "owner", origin: "https://forge.example" });
@@ -183,6 +200,11 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 		});
 		const executionSettings = { plannerAgentId: agent.id, implementerAgentId: agent.id };
 		const merges = new WorkspaceMergeClient(workspaces, git);
+		const board = new BoardSettingsStore(db);
+		await board.initialize();
+		const pipelineStore = new PipelineStore(db);
+		await pipelineStore.initialize();
+		const destination = linkedCI ?? "owner/ticket-ci";
 		let dispatch: "running" | "paused" | "stopped" = "running";
 		const workflowService = (service: AgentService) =>
 			new TicketWorkflowService(
@@ -198,6 +220,19 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 				workspaces,
 				providers,
 				taskAgents,
+				undefined,
+				undefined,
+				undefined,
+				{
+					board,
+					pipelines: {
+						requiredRun: (id) => pipelines!.requiredRun(id),
+						submitRequired: (input) => pipelines!.submitRequired(input),
+						requiredDiagnostics: (run) => pipelines!.requiredDiagnostics(run),
+					},
+					destination: () => ({ repository: destination, revision: 1 }),
+					id: randomUUID,
+				},
 			);
 		let workflow = workflowService(agents);
 		let tickets = new TicketService(
@@ -905,7 +940,10 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 		await agents!.reply(owner, ordered.implementerId!, { requestId: pending.id, decision: "accept" });
 		await expect.poll(() => pollJob(orderedId)).toMatchObject({ state: "failed", contextFailure: "headroom" });
 		expect(turns(steeringOffset).map(([method]) => method)).toEqual(["turn/steer", "turn/steer"]);
-		expect(turns(steeringOffset)[1]![1]).toMatchObject({ threadId: orderedThread, expectedTurnId: ordered.turnId });
+		expect(turns(steeringOffset)[1]![1]).toMatchObject({
+			threadId: orderedThread,
+			expectedTurnId: ordered.turnId,
+		});
 		await assertQuiet();
 		const orderedRetryOffset = rpc.mock.calls.length;
 		await workflow.message(owner, orderedTicket, `  Recover ordered work\n\n${reportBlock(true)}  `);
@@ -1023,7 +1061,192 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 				code: "ENOENT",
 			});
 		}
+		const workflowPath = ".github/workflows/forge-required-check.yml";
+		const seed = join(root, "ci-seed");
+		await git.run(["-C", repository, "worktree", "add", "--detach", seed, "main"]);
+		await files.mkdir(join(seed, ".github/workflows"), { recursive: true });
+		await files.writeFile(
+			join(seed, workflowPath),
+			[
+				"name: Forge required check",
+				"on:",
+				"  push:",
+				"    branches: ['forge-ci/**']",
+				"permissions:",
+				"  contents: read",
+				"jobs:",
+				"  verify:",
+				"    runs-on: ubuntu-latest",
+				"    steps:",
+				"      - uses: actions/checkout@v4",
+				"      - name: Verify repair",
+				"        run: grep -qx passing required-check.txt",
+				"",
+			].join("\n"),
+		);
+		await git.run(["-C", seed, "add", workflowPath]);
+		await git.run([
+			"-C",
+			seed,
+			"-c",
+			"user.name=Test",
+			"-c",
+			"user.email=test@example.test",
+			"commit",
+			"-m",
+			"Add required workflow",
+		]);
+		const seedSha = (await git.run(["-C", seed, "rev-parse", "HEAD"])).trim();
+		await git.run(["-C", repository, "update-ref", "refs/heads/main", seedSha]);
+		await git.run(["-C", repository, "worktree", "remove", seed]);
+		const mainSha = () => git.run(["-C", repository, "rev-parse", "main"]).then((sha) => sha.trim());
+		await board.saveProject(project.id, workflowPath);
+		const snapshots = new GitSnapshotClient(root, git, files, repositories);
+		const pushes: Array<{ branch: string; commit: string }> = [];
+		const peer: IGithubActionsClient = {
+			check: async () => {},
+			read: async (path, schema) => {
+				const url = new URL(path, "https://api.github.com/");
+				const index = Number(/\/runs\/(\d+)/u.exec(url.pathname)?.[1] ?? pushes.length);
+				const pushed = pushes[index - 1]!;
+				const conclusion = index === 1 ? "failure" : "success";
+				const status = { status: "completed", conclusion };
+				const observed = {
+					...status,
+					id: index,
+					run_attempt: 1,
+					path: workflowPath,
+					event: "push",
+					head_branch: pushed.branch,
+					head_sha: pushed.commit,
+					repository: { full_name: destination },
+				};
+				return schema.parse(
+					url.pathname.endsWith("/jobs")
+						? {
+								total_count: 1,
+								jobs: [
+									{
+										...status,
+										id: index,
+										name: "verify",
+										steps: [{ ...status, name: "Verify repair", number: 1 }],
+									},
+								],
+							}
+						: { total_count: 1, workflow_runs: [observed] },
+				);
+			},
+			jobLog: async () => "Controlled GitHub job output",
+		};
+		const linkedDirectory = process.env["FORGE_LINKED_CI_DATA_DIRECTORY"] ?? "/data";
+		const processes = new AccountProcess(
+			{
+				dataDirectory: linkedDirectory,
+				path: process.env["PATH"] ?? "",
+				codexExecutable: executable,
+				githubExecutable: "gh",
+			},
+			sleep,
+		);
+		if (linkedCI) {
+			await processes.initialize();
+			githubGit = new GitTransport(sleep, { githubConfigDirectory: join(linkedDirectory, "github") });
+		}
+		const now = () => new Date();
+		const github = new GithubActionsProvider(
+			root,
+			githubGit ?? {
+				run: async (args) => {
+					const [commit, ref] = args.at(-1)!.split(":") as [string, string];
+					pushes.push({ commit, branch: ref.slice("refs/heads/".length) });
+					return `*\t${commit}:${ref}\t[new branch]\n`;
+				},
+			},
+			linkedCI ? new GithubActionsClient(processes, fetch, sleep, now) : peer,
+			pipelineStore,
+			now,
+			sleep,
+		);
+		pipelines = new PipelineService(
+			projects,
+			pipelineStore,
+			snapshots,
+			new LocalActProvider(
+				snapshots,
+				{
+					available: async () => {
+						throw new Error("Unexpected local pipeline");
+					},
+					run: async () => {
+						throw new Error("Unexpected local pipeline");
+					},
+					cleanup: async () => {},
+				},
+				now,
+			),
+			randomUUID,
+			now,
+			sleep,
+			linkedCI ? 120_000 : undefined,
+			{
+				provider: () => ({ kind: "github-actions", repository: destination }),
+				github,
+				snapshots,
+			},
+		);
+		const checkTicket = await startTicket("TASK118_REQUIRED_CHECK", "one-shot");
+		await expect
+			.poll(() => pollJob(checkTicket))
+			.toMatchObject({ state: "merge-queued", resultSha: expect.any(String) });
+		const firstCandidate = (await jobs.get(checkTicket))!.resultSha;
+		expect(await mainSha()).toBe(seedSha);
+		await expect
+			.poll(() => pollJob(checkTicket), { timeout: linkedCI ? 120_000 : 5000 })
+			.toMatchObject({
+				state: "queued",
+				ciRepairAttempts: 1,
+			});
+		const failedRunId = (await jobs.get(checkTicket))!.mergeCheck!.runId!;
+		expect(await mainSha()).toBe(seedSha);
+		const initialRepair = turns().length;
+		await restart();
+		expect(turns()).toHaveLength(initialRepair);
+		await expect
+			.poll(
+				async () => {
+					await pollJob(checkTicket);
+					return (await ticketStore.get(checkTicket))?.status;
+				},
+				{ timeout: linkedCI ? 120_000 : 5000 },
+			)
+			.toBe("done");
+		expect(turns()).toHaveLength(initialRepair + 1);
+		expect(turnText(turns().at(-1)![1])).toContain(failedRunId);
+		const finalSha = await mainSha();
+		expect(finalSha).not.toBe(firstCandidate);
+		expect(await git.run(["-C", repository, "show", "main:required-check.txt"])).toBe("passing\n");
+		const historyRuns = (await pipelines.history(owner, project.id, 0)).runs;
+		expect(historyRuns).toMatchObject([
+			{ ticketId: checkTicket, commit: finalSha, state: "succeeded", remoteRun: { conclusion: "success" } },
+			{
+				ticketId: checkTicket,
+				commit: firstCandidate,
+				state: "failed",
+				remoteRun: { conclusion: "failure" },
+			},
+		]);
+		expect((await pipelines.get(owner, project.id, failedRunId)).jobs.some(({ state }) => state === "failed")).toBe(
+			true,
+		);
+		if (linkedCI)
+			console.info(
+				"Linked GitHub attempts",
+				historyRuns.map((run) => run.remoteRun?.runId),
+			);
 	} finally {
+		await pipelines?.shutdown();
+		await githubGit?.close();
 		await agents?.shutdown();
 		await usage?.close();
 		await connection.close();
@@ -1031,7 +1254,7 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 		await db.close();
 		await files.rm(root, { recursive: true, force: true });
 	}
-}, 60_000);
+}
 
 test("owner recovery uses real Git and SQLite without the agent runtime", async () => {
 	const root = await files.mkdtemp(join(tmpdir(), "forge-ticket-recovery-"));

@@ -175,6 +175,13 @@ export const ticketWorkflowSchema = z.strictObject({
 	contextFailure: z.enum(["telemetry", "headroom", "checkpoint", "report", "no-progress"]).optional(),
 	completionFailure: z.enum(["incomplete", "invalid-report"]).optional(),
 	mergeRetryEligible: z.literal(true).optional(),
+	mergeCheck: z
+		.strictObject({
+			state: z.enum(["waiting", "running", "blocked"]),
+			runId: z.uuid().optional(),
+			reason: z.string().optional(),
+		})
+		.optional(),
 	cleanupPending: z.literal(true).optional(),
 	ticketId: ticketIdSchema,
 	executionRepositoryId: z.uuid().optional(),

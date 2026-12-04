@@ -554,6 +554,8 @@ export const TicketDetails = ({
 						)
 					) : reviewPlan ? (
 						"Plan ready for review"
+					) : job?.mergeCheck ? (
+						`Required merge check ${job.mergeCheck.state}`
 					) : job?.state === "merge-queued" ? (
 						"Queued to merge"
 					) : activity ? (
@@ -650,6 +652,7 @@ export const TicketDetails = ({
 				invalid={!!titleError}
 			/>
 			{archived && <small>Archived · Read only</small>}
+			{job?.mergeCheck?.reason && <p role='alert'>{job.mergeCheck.reason}</p>}
 
 			<dialog
 				ref={archiveDialog}

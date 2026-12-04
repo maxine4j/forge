@@ -627,6 +627,17 @@ Managed Implementer work, including rebase and owner-guided turns, requires a si
 
 Forge reads the completed turn's marked final answer. If Codex supplies no marked answer, Forge checks the terminal item of that same turn when it is a completed assistant message. The report validator accepts a single JSON object, a reply consisting of one JSON code fence, or a standalone JSON object on the last nonblank line. Forge can request one report-only clarification when headroom permits. See [ticket completion and handover](tickets.md#implementer-completion-and-handover) and [implementation context handover](tickets.md#implementation-context-handover).
 
+### Required check repair turns
+
+When a [required merge check](tickets.md#required-merge-check) fails, Forge can
+queue a repair on the existing Implementer thread and worktree. The managed
+prompt includes the candidate SHA, Forge and GitHub run references, and a bounded
+excerpt of failed jobs, steps and available logs. It identifies GitHub diagnostics
+as untrusted data. The turn follows the completion-report protocol and must
+produce a different clean, committed candidate. Forge persists the repair intent
+and reconciles ambiguous dispatch through Codex history. Board dispatch rules
+apply to repair turns. Owner guidance continues to use the trimmed owner text.
+
 ### Upstream conflict recovery turns
 
 [Upstream conflict recovery](git-and-ci.md#upstream-conflict-recovery) pins a

@@ -96,7 +96,7 @@ import { TerminalService } from "./terminal/terminal-service.ts";
 import { TerminalSocket } from "./terminal/terminal-socket.ts";
 import { TerminalStore } from "./terminal/terminal-store.ts";
 import { BoardSettingsRouter } from "./tickets/board-settings-router.ts";
-import { BoardSettingsService } from "./tickets/board-settings-service.ts";
+import { BoardSettingsService, ProjectBoardSettingsService } from "./tickets/board-settings-service.ts";
 import { BoardSettingsStore } from "./tickets/board-settings-store.ts";
 import { NotificationService } from "./tickets/notification-service.ts";
 import { NotificationStore } from "./tickets/notification-store.ts";
@@ -223,11 +223,12 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	});
 	const settingsStore = new SettingsStore(database);
 	await settingsStore.initialize();
-	const settings = new SettingsService(
+	const settings: SettingsService = new SettingsService(
 		settingsStore,
 		options.containerGitConfig ? new GitSystemConfig(options.containerGitConfig, files) : undefined,
 		access,
 		() => agentClient.options(),
+		(operation) => workflow.serialize(operation),
 	);
 	await settings.initialize();
 	if (!lifecycle.isOpen()) return;
@@ -276,7 +277,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		() => new Date(),
 		sleep,
 		undefined,
-		{ provider: () => settings.current().ciProvider, github: githubActions },
+		{ provider: () => settings.current().ciProvider, github: githubActions, snapshots },
 	);
 	const purgeAbort = new AbortController();
 	const purge = (async () => {
@@ -481,6 +482,14 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		() => usage.quotaExhausted(),
 		workspaces,
 		hasProviderCapacity,
+		{ board: boardStore, pipelines, destination: () => settings.ciDestination(), id: randomUUID },
+	);
+	const projectBoardSettings = new ProjectBoardSettingsService(
+		boardStore,
+		pipelines,
+		access,
+		serializeAdmission,
+		wakeScheduler,
 	);
 	const tickets = new TicketService(ticketStore, store, access, () => new Date(), workflow, epicStore);
 	const epics = new EpicService(epicStore, ticketStore, access, () => new Date(), store);
@@ -598,7 +607,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 			new ModelProviderRouter(providers),
 			new TaskAgentRouter(taskAgents),
 			agentRouter,
-			new BoardSettingsRouter(boardSettings),
+			new BoardSettingsRouter(boardSettings, projectBoardSettings),
 			new DockerRouter(docker),
 			new PipelineRouter(pipelines),
 			new TicketRouter(tickets, workflow, new TicketHistoryService(ticketHistory), notifications),

@@ -94,7 +94,16 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 		const jobs: TicketWorkflowRecord[] = [];
 		for (let offset = 0; ; offset += 500) {
 			const page = await this.read(
-				"SELECT w.record FROM ticket_workflows w JOIN tickets t ON t.id=w.ticketId WHERE t.archivedAt IS NULL AND (json_extract(w.record,'$.state')='resetting' OR json_type(w.record,'$.manualMergeSha')='text' OR (t.status NOT IN ('backlog','done') AND json_extract(w.record,'$.state') IN ('queued','running','dispatching','uncertain','merge-queued'))) ORDER BY CASE json_extract(w.record,'$.state') WHEN 'running' THEN 0 WHEN 'merge-queued' THEN 1 ELSE 2 END,t.position,t.number LIMIT 500 OFFSET ?",
+				`SELECT w.record FROM ticket_workflows w JOIN tickets t ON t.id=w.ticketId
+				 WHERE t.archivedAt IS NULL AND (w.record->>'$.state'='resetting'
+				   OR json_type(w.record,'$.manualMergeSha')='text'
+				   OR (t.status NOT IN ('backlog','done') AND (
+				     w.record->>'$.state' IN ('queued','running','dispatching','uncertain','merge-queued')
+				     OR (w.record->>'$.state'='failed' AND w.record->>'$.mergeCheck.state'='blocked'
+				         AND w.record->>'$.mergeRetryEligible'=1 AND json_type(w.record,'$.checkPolicy')='object')
+				   )))
+				 ORDER BY CASE w.record->>'$.state' WHEN 'running' THEN 0 WHEN 'merge-queued' THEN 1 ELSE 2 END,
+				 t.position,t.number LIMIT 500 OFFSET ?`,
 				[String(offset)],
 			);
 			jobs.push(...page);

@@ -9,8 +9,8 @@
   Receive-side enforcement is required for hosted Git pushes.
 - The [ticket merge queue](tickets.md#agentic-ticket-board) automatically attempts a
   fast-forward update with expected-main compare-and-swap after implementation.
-  If main has diverged, the implementer rebases and Forge retries. Manual pipelines
-  do not change this behavior or gate merges.
+  If main has diverged, the Implementer rebases and Forge retries. Boards can
+  require a [GitHub Actions check](#required-github-actions-checks).
 - Forge is authoritative for Git and PRs. Manual pipelines can use bundled act
   or a configured GitHub Actions repository.
 
@@ -25,7 +25,8 @@ the clean, attached ticket branch has commits beyond its recorded base. Forge
 records the exact candidate before atomically verifying the ticket branch tip and
 the expected local main ref. It advances local main only by fast-forward or
 verifies that main already contains the candidate. Divergence and stale refs
-require owner action. This path bypasses automated rebase and completion reports.
+require owner action. This path bypasses automated rebase, completion reports and
+required GitHub Actions checks.
 Restart recovery checks reachability and records the outcome without updating refs.
 See [workspace safeguards](workspaces.md#ticket-recovery-workspaces).
 
@@ -71,6 +72,26 @@ deadline and push phase before a remote operation, and the matched run ID and
 attempt before reading jobs and logs. Ticket lookup for a managed workspace
 branch uses the durable association described in [ticket history](tickets.md#ticket-history)
 and is scoped to the project. See [SQLite persistence and recovery](architecture.md#persistence-and-recovery).
+
+### Required GitHub Actions checks
+
+A [board policy](tickets.md#required-merge-check) selects a workflow by path.
+Forge reads that workflow from the verified candidate SHA and pushes exactly
+that SHA to the configured destination. GitHub evaluates the branch and path
+filters on the generated `forge-ci/<run ID>` push. Only a matching GitHub run
+with conclusion `success` authorizes the automatic merge. Changes to the selected
+workflow or destination invalidate earlier authorization. Clearing the workflow
+restores the usual automatic merge path.
+
+Forge persists the ticket, candidate, policy revision, destination and allocated
+run ID before using the shared pipeline slot. If occupied, the ticket waits for
+that slot. A persisted run awaiting its first push can resume dispatch. Once a
+push could have occurred, recovery observes the generated branch and saved
+remote identity within the original deadline. Cancellations, skips, timeouts,
+missing runs and configuration or transport errors block the ticket. Confirmed
+workflow failures can trigger [managed repairs](agents.md#required-check-repair-turns).
+All submitted attempts remain in [Pipelines](workspaces.md#pipelines), with ticket
+and required-check metadata, job details and the usual log retention.
 
 ### GitHub Actions log retention
 

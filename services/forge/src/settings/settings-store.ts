@@ -5,7 +5,8 @@ import type { IDatabase } from "../database/sqlite-database.ts";
 
 export interface ISettingsStore {
 	load(): Promise<ForgeSettings>;
-	save(settings: ForgeSettings): Promise<void>;
+	save(settings: ForgeSettings, ciRevision?: number): Promise<void>;
+	loadCiRevision?(): Promise<number>;
 }
 
 export class SettingsStore implements ISettingsStore {
@@ -28,15 +29,23 @@ export class SettingsStore implements ISettingsStore {
 			ollamaModel: _model,
 			defaultAgentModel: _defaultModel,
 			defaultAgentReasoningEffort: _effort,
+			ciRevision: _ciRevision,
 			...settings
 		} = stored as Record<string, unknown>;
 		return forgeSettingsSchema.parse(settings);
 	}
 
-	async save(settings: ForgeSettings): Promise<void> {
+	async loadCiRevision(): Promise<number> {
+		const [row] = await this.database.all(
+			"SELECT COALESCE(payload->>'$.ciRevision',0) AS revision FROM forge_settings WHERE id=1",
+		);
+		return row ? z.object({ revision: z.int().nonnegative() }).parse(row).revision : 0;
+	}
+
+	async save(settings: ForgeSettings, ciRevision = 0): Promise<void> {
 		await this.database.run(
 			"INSERT INTO forge_settings(id,payload) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
-			[JSON.stringify(settings)],
+			[JSON.stringify({ ...settings, ciRevision })],
 		);
 	}
 }

@@ -3,6 +3,9 @@ import { z } from "zod";
 import { branchNameSchema } from "../repository.ts";
 import { ciProviderSchema } from "../settings/index.ts";
 
+// eslint-disable-next-line no-control-regex
+export const workflowPathSchema = z.string().regex(/^\.github\/workflows\/[^/\\\x00-\x1f]+\.ya?ml$/u);
+
 export const pipelineStateSchema = z.enum([
 	"pending",
 	"running",
@@ -14,8 +17,7 @@ export const pipelineStateSchema = z.enum([
 ]);
 export const pipelineInputSchema = z.strictObject({
 	branch: branchNameSchema,
-	// eslint-disable-next-line no-control-regex
-	workflowPath: z.string().regex(/^\.github\/workflows\/[^/\\\x00-\x1f]+\.ya?ml$/u),
+	workflowPath: workflowPathSchema,
 	event: z.string().regex(/^[a-z][a-z0-9_]{0,99}$/u),
 });
 export const pipelineStepSchema = z.object({
@@ -51,6 +53,7 @@ export const pipelineRemoteRunSchema = z
 		pushPhase: z.enum(["pending", "pushing", "pushed"]),
 		runId: z.int().positive().optional(),
 		attempt: z.int().positive().optional(),
+		conclusion: z.string().optional(),
 	})
 	.refine(({ runId, attempt }) => (runId === undefined) === (attempt === undefined), {
 		message: "GitHub run ID and attempt must be recorded together.",
@@ -67,6 +70,11 @@ export const pipelineRunSchema = pipelineInputSchema.extend({
 	failure: z.string().nullable(),
 	provider: z.enum(["local-act", "github-actions"]).default("local-act"),
 	remoteRun: pipelineRemoteRunSchema.optional(),
+	ticketId: z
+		.string()
+		.regex(/^TASK-\d+$/u)
+		.optional(),
+	requiredCheck: z.object({ policyRevision: z.string() }).optional(),
 	jobs: z.array(pipelineJobSchema),
 });
 export const pipelineDiscoverySchema = z.object({

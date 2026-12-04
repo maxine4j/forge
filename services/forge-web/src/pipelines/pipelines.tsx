@@ -119,6 +119,7 @@ function RunHistory({ api, base, projectSlug }: { api: IWorkspaceApi; base: stri
 										</div>
 										<div>
 											<RunProvider run={run} />
+											{run.requiredCheck && <> · Required merge check · {run.ticketId}</>}
 										</div>
 									</div>
 									<code className='pipeline-branch'>{run.branch}</code>
@@ -200,6 +201,7 @@ function RunPage({
 						</span>
 						<span className={`pipeline-state state-${run.state}`}>{run.state}</span>
 						<RunProvider run={run} />
+						{run.requiredCheck && <span>Required merge check · {run.ticketId}</span>}
 					</p>
 					<PipelineBuilds run={run} api={api} base={base} />
 				</section>

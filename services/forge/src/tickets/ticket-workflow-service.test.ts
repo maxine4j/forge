@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { sleep } from "@forge/backend-infrastructure/sleep";
 import type { AgentView } from "@forge/contracts/agents";
 import type { ModelProvider, ModelProviderHealth } from "@forge/contracts/model-providers";
+import type { PipelineRun } from "@forge/contracts/pipelines";
 import type { TaskAgent, TaskAgentModel } from "@forge/contracts/task-agents";
 import type { Ticket } from "@forge/contracts/tickets";
 import { expect, test, vi } from "vitest";
@@ -15,6 +16,7 @@ import { AccessService } from "../auth/access-service.ts";
 import type { AgentRuntimeView } from "../codex/types.ts";
 import { modelProviderHealth } from "../model-providers/model-provider-health.ts";
 import { ModelProviderService, type IModelProviderService } from "../model-providers/model-provider-service.ts";
+import type { RequiredPipelineInput } from "../pipelines/pipeline-service.ts";
 import { TaskAgentService, type ITaskAgents } from "../task-agents/task-agent-service.ts";
 import { TicketPrompts, ticketCompletionInstructions } from "./ticket-prompts.ts";
 import { TicketWorkflowService } from "./ticket-workflow-service.ts";
@@ -1261,7 +1263,9 @@ const fixture = (
 	const merges = {
 		isMerged: vi.fn(async () => false),
 		candidate: vi.fn(async () => "b".repeat(40)),
-		merge: vi.fn(async (): Promise<"merged" | "rebase"> => "merged"),
+		merge: vi.fn<import("../workspaces/workspace-merge-client.ts").ITicketMergeClient["merge"]>(
+			async () => "merged",
+		),
 		base: vi.fn(async () => "a".repeat(40)),
 	};
 	const wake = vi.fn();
@@ -1295,7 +1299,7 @@ const fixture = (
 	};
 	const cleanup = vi.fn(async (_actor: typeof actor, _workspaceId: string, _candidate: string) => {});
 	const cleanupAbandoned = vi.fn(async (_actor: typeof actor, _workspaceId: string) => {});
-	const makeService = () =>
+	const makeService = (checks?: ConstructorParameters<typeof TicketWorkflowService>[15]) =>
 		new TicketWorkflowService(
 			store,
 			ticketStore,
@@ -1312,6 +1316,7 @@ const fixture = (
 			quotaExhausted,
 			recoveryWorkspaces,
 			countClaims ? providerCapacityCheck(store, { countClaims }) : undefined,
+			checks,
 		);
 	const service = makeService();
 	const create = (id = "TASK-1") => {
@@ -1356,6 +1361,218 @@ const fixture = (
 		projectId,
 	};
 };
+
+function requiredCheckFixture() {
+	const f = fixture();
+	const runs = new Map<string, PipelineRun>();
+	let sequence = 0;
+	const policy = { requiredWorkflowPath: ".github/workflows/ci.yml" as string | null, revision: 1 };
+	const destination = { repository: "owner/test" as string | null, revision: 1 };
+	const submitRequired = vi.fn(async (input: RequiredPipelineInput) => {
+		expect(f.jobs.get(input.ticketId)?.mergeCheck?.runId).toBe(input.id);
+		const run: PipelineRun = {
+			id: input.id,
+			projectId: input.projectId,
+			ticketId: input.ticketId,
+			commit: input.commit,
+			workflowPath: input.workflowPath,
+			requiredCheck: { policyRevision: input.policyRevision },
+			provider: "github-actions",
+			event: "push",
+			branch: `forge-ci/${input.id}`,
+			workflowName: "CI",
+			state: "running",
+			createdAt: "2026-11-03T00:00:00.000Z",
+			startedAt: null,
+			finishedAt: null,
+			failure: null,
+			jobs: [],
+			remoteRun: {
+				repository: input.repository,
+				branch: `forge-ci/${input.id}`,
+				deadlineAt: "2026-11-03T01:00:00.000Z",
+				pushPhase: "pushed",
+				runId: sequence,
+				attempt: 1,
+			},
+		};
+		runs.set(input.id, run);
+		return run;
+	});
+	const restart = () =>
+		f.makeService({
+			board: { loadProject: async () => ({ ...policy }) },
+			destination: () => ({ ...destination }),
+			id: () => `123e4567-e89b-42d3-a456-42661417400${++sequence}`,
+			pipelines: {
+				submitRequired,
+				requiredRun: async (id) => runs.get(id),
+				requiredDiagnostics: async () => '["test failure"]',
+			},
+		});
+	const finish = (conclusion: "success" | "failure" | "cancelled") => {
+		const run = [...runs.values()].at(-1)!;
+		run.state = conclusion === "success" ? "succeeded" : conclusion === "failure" ? "failed" : "cancelled";
+		run.remoteRun!.conclusion = conclusion;
+	};
+	const start = async () => {
+		const ticket = f.create();
+		const service = restart();
+		await service.settings(actor, ticket, { skipPlanning: true });
+		await service.move(actor, ticket, { status: "todo" });
+		await service.tick(actor);
+		const implementer = f.jobs.get(ticket.id)!.implementerId!;
+		f.complete(implementer);
+		await service.tick(actor);
+		return { ticket, service, implementer };
+	};
+	return { ...f, restart, runs, policy, destination, finish, start, submitRequired };
+}
+
+test("reuses waiting and running check intents across restarts and repairs a failed commit on its existing thread", async () => {
+	const f = requiredCheckFixture();
+	const { ticket, implementer, service } = await f.start();
+	f.submitRequired.mockImplementationOnce(async () => undefined!);
+	await service.tick(actor);
+	const queued = f.jobs.get(ticket.id)?.mergeCheck;
+	expect(queued).toMatchObject({ state: "waiting", runId: expect.any(String) });
+	const restarted = f.restart();
+	await restarted.tick(actor);
+	await restarted.tick(actor);
+	expect(f.jobs.get(ticket.id)?.mergeCheck).toEqual({ ...queued, state: "running" });
+	expect(f.runs.size).toBe(1);
+	expect(f.merges.merge).not.toHaveBeenCalled();
+	f.finish("failure");
+	await restarted.tick(actor);
+	const visit = f.restart();
+	await visit.recover(actor);
+	await visit.tick(actor);
+	expect(f.agents.dispatch.mock.lastCall?.[1]).toBe(implementer);
+	expect(f.agents.dispatch.mock.lastCall?.[2]).toContain("test failure");
+	expect(f.agents.dispatch.mock.lastCall?.[2]).toContain("untrusted");
+	f.merges.candidate.mockResolvedValue("c".repeat(40));
+	f.complete(implementer);
+	await visit.tick(actor);
+	await visit.tick(actor);
+	expect(f.merges.merge).not.toHaveBeenCalled();
+	f.finish("success");
+	await visit.tick(actor);
+	expect(f.merges.merge.mock.calls[0]?.[2]).toBe("c".repeat(40));
+	expect(f.tickets.get(ticket.id)?.status).toBe("done");
+	expect([...f.runs.values()].map(({ state }) => state)).toEqual(["failed", "succeeded"]);
+});
+
+test("rejects obsolete successes after policy, destination and rebase changes", async () => {
+	const f = requiredCheckFixture();
+	const { ticket, implementer, service } = await f.start();
+	await service.tick(actor);
+	f.finish("success");
+	f.policy.revision++;
+	await service.tick(actor);
+	f.finish("success");
+	f.destination.repository = "owner/other";
+	f.destination.revision++;
+	await service.tick(actor);
+	expect(f.merges.merge).not.toHaveBeenCalled();
+	expect(f.runs.size).toBe(3);
+	f.merges.merge.mockResolvedValueOnce("rebase");
+	f.finish("success");
+	await service.tick(actor);
+	await service.tick(actor);
+	f.merges.candidate.mockResolvedValue("c".repeat(40));
+	f.complete(implementer);
+	await service.tick(actor);
+	await service.tick(actor);
+	expect(f.runs.size).toBe(4);
+	expect(f.merges.merge).toHaveBeenCalledTimes(1);
+	f.finish("success");
+	await service.tick(actor);
+	expect(f.tickets.get(ticket.id)?.status).toBe("done");
+});
+
+test.each([true, false])(
+	"blocks CI when a repair returns no progress (%s) or exhausts its budget",
+	async (unchanged) => {
+		const f = requiredCheckFixture();
+		const { ticket, implementer, service } = await f.start();
+		for (let index = 0; index < (unchanged ? 1 : 3); index++) {
+			await service.tick(actor);
+			f.finish("failure");
+			await service.tick(actor);
+			await service.tick(actor);
+			if (!unchanged) f.merges.candidate.mockResolvedValue(String(index + 1).repeat(40));
+			f.complete(implementer);
+			await service.tick(actor);
+		}
+		if (!unchanged) {
+			await service.tick(actor);
+			f.finish("failure");
+			await service.tick(actor);
+		}
+		expect(f.jobs.get(ticket.id)).toMatchObject({
+			state: "failed",
+			ciRepairAttempts: unchanged ? 1 : 3,
+			mergeCheck: { state: "blocked", reason: expect.stringContaining(unchanged ? "same commit" : "three") },
+		});
+		expect(f.merges.merge).not.toHaveBeenCalled();
+	},
+);
+
+test.each(["cancelled", "unconfigured"] as const)(
+	"a %s required check blocks automatic merging and allows the manual override",
+	async (mode) => {
+		const f = requiredCheckFixture();
+		const { ticket, service } = await f.start();
+		if (mode === "unconfigured") f.destination.repository = null;
+		await service.tick(actor);
+		if (mode === "cancelled") {
+			f.finish("cancelled");
+			await service.tick(actor);
+		}
+		expect(f.jobs.get(ticket.id)).toMatchObject({ state: "failed", mergeCheck: { state: "blocked" } });
+		expect(f.merges.merge).not.toHaveBeenCalled();
+		await service.mergeIntoMain(actor, ticket.id);
+		expect(f.tickets.get(ticket.id)?.status).toBe("done");
+	},
+);
+
+test("reconciles a repair accepted before restart without dispatching its prompt twice", async () => {
+	const f = requiredCheckFixture();
+	const { ticket, service, implementer } = await f.start();
+	await service.tick(actor);
+	f.finish("failure");
+	await service.tick(actor);
+	await service.tick(actor);
+	const running = f.jobs.get(ticket.id)!;
+	// The app-server accepted the repair while the durable ticket record was still dispatching.
+	f.jobs.set(ticket.id, { ...running, state: "dispatching", turnId: undefined });
+	f.merges.candidate.mockResolvedValue("c".repeat(40));
+	f.complete(implementer);
+	const restarted = f.restart();
+	await restarted.recover(actor);
+	await restarted.tick(actor);
+	expect(f.agents.dispatch).toHaveBeenCalledTimes(2);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "merge-queued", resultSha: "c".repeat(40) });
+});
+
+test("a stale branch cannot authorize a different SHA, and a committed merge recovers across a policy change", async () => {
+	const f = requiredCheckFixture();
+	const { ticket, service } = await f.start();
+	await service.tick(actor);
+	f.finish("success");
+	f.merges.merge.mockRejectedValueOnce(new Error("Branch changed"));
+	await service.tick(actor);
+	expect(f.tickets.get(ticket.id)?.status).toBe("in-progress");
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "failed", mergeCheck: { state: "blocked" } });
+	expect(f.merges.merge.mock.calls.map(([, , sha]) => sha)).toEqual(["b".repeat(40)]);
+	// A restart can take place after the atomic Git update and before recording Done.
+	f.jobs.get(ticket.id)!.state = "merge-queued";
+	f.merges.isMerged.mockResolvedValueOnce(true);
+	f.policy.revision++;
+	await f.restart().tick(actor);
+	expect(f.tickets.get(ticket.id)?.status).toBe("done");
+	expect(f.merges.merge).toHaveBeenCalledTimes(1);
+});
 
 test.each(["running", "uncertain"] as const)("manual utilities run without runtime calls while %s", async (state) => {
 	const f = fixture(() => "stopped");
