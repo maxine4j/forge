@@ -272,7 +272,7 @@ that would discard uncommitted code is guarded.
 
 Projects opens the project list, also Forge's home page. Create project opens the
 [creation and import dialog](foundation.md#repositories-and-imports). Ready cards
-link to `/projects/:projectId/code`. Projects offer Code, Terminals, Pipelines, Board and Backlog.
+link to `/projects/:projectId/code`. Project tabs appear in this order: Code, Chats, Board, Backlog, Pipelines and Terminals.
 Code is the default section. [Pipelines](#pipelines) runs committed workflows.
 Tab navigation stays usable on narrow screens without widening the page.
 Project tabs share the Backlog tab styling and pair each label with an icon.

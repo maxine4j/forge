@@ -170,8 +170,8 @@ test("project chats share the composer, preserve drafts and follow background st
 	);
 	await page.goto("/projects/forge/code");
 	const tabs = page.getByRole("tablist", { name: "Project sections" }).getByRole("tab");
-	await expect(tabs).toHaveText(["Code", "Board", "Backlog", "Pipelines", "Terminals", "Chats"]);
-	await tabs.last().click();
+	await expect(tabs).toHaveText(["Code", "Chats", "Board", "Backlog", "Pipelines", "Terminals"]);
+	await tabs.getByText("Chats", { exact: true }).click();
 	const backgroundRow = page.getByRole("button", { name: /Review repository navigation/ });
 	await expect(backgroundRow.getByRole("img", { name: "Working" })).toBeVisible();
 	await page.getByRole("button", { name: "New chat", exact: true }).click();
