@@ -92,6 +92,8 @@ test("workflow intent and board movement are atomic, durable, and scheduled in b
 		await jobs.save({ ...job, ticketId: other.id, reservation: providerId });
 		await jobs.save({ ...job, ticketId: one.id, reservation: providerId });
 		const rows = await jobs.metricsRows();
+		expect(await jobs.reservationBlocker(providerId)).toEqual({ id: two.id, key: two.id });
+		expect(await jobs.reservationBlocker(otherProjectId)).toBeUndefined();
 		expect(rows.filter((row) => row.job?.reservation === providerId)).toHaveLength(
 			await jobs.countReservations(providerId),
 		);

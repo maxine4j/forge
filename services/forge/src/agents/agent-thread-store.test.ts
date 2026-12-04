@@ -8,7 +8,22 @@ import { SqliteDatabase } from "../database/sqlite-database.ts";
 import { ProjectStore } from "../projects/project-store.ts";
 import { NotificationStore } from "../tickets/notification-store.ts";
 import { WorkspaceStore } from "../workspaces/workspace-store.ts";
-import { AgentThreadStore } from "./agent-thread-store.ts";
+import { AgentThreadStore, legacyStandaloneProviderId } from "./agent-thread-store.ts";
+
+test("identifies legacy routing only when exactly one provider matches", () => {
+	const routing = { kind: "ollama", endpoint: "http://local/v1", model: "local" } as const;
+	const provider = {
+		id: "123e4567-e89b-42d3-a456-426614174011",
+		kind: "ollama",
+		endpoint: routing.endpoint,
+		name: "Local",
+		retired: false,
+		maxConcurrentAgents: 1,
+	} as const;
+	expect(legacyStandaloneProviderId(routing, [provider])).toBe(provider.id);
+	expect(legacyStandaloneProviderId(routing, [provider, { ...provider, retired: true, id: "old" }])).toBeUndefined();
+	expect(legacyStandaloneProviderId(undefined, [provider])).toBeUndefined();
+});
 
 test("resolves roles from current and previous workflow thread associations", async () => {
 	const root = await mkdtemp(join(tmpdir(), "forge-agent-roles-"));
@@ -70,9 +85,16 @@ test("persists thread identities and approvals; startup makes execution uncertai
 			requests: [{ id: "request", kind: "file" as const, description: "Edit", questions: [] }],
 		};
 		await store.insert(record);
+		const standalone = {
+			...record,
+			managed: false,
+			id: "123e4567-e89b-42d3-a456-426614174010",
+			capacityProviderId: "123e4567-e89b-42d3-a456-426614174011",
+		};
 		const pending = await notifications.read();
 		expect(pending).toHaveLength(1);
 		expect(await store.list(id)).toEqual([record]);
+		await store.insert(standalone);
 		await db.close();
 		db = new SqliteDatabase(path);
 		await db.initialize();
@@ -83,6 +105,11 @@ test("persists thread identities and approvals; startup makes execution uncertai
 		expect(await store.get(id)).toEqual(record);
 		expect(await notifications.read()).toEqual(pending);
 		await store.recover();
+		expect(await store.countClaims(standalone.capacityProviderId)).toBe(1);
+		expect(await store.countClaims(id)).toBe(0);
+		expect(await store.get(standalone.id)).toMatchObject({ status: "uncertain" });
+		await store.update({ ...standalone, status: "interrupted", capacityProviderId: undefined, requests: [] });
+		expect(await store.countClaims(standalone.capacityProviderId)).toBe(0);
 		expect(await notifications.read()).toEqual([]);
 		expect(await store.get(id)).toEqual({ ...record, status: "uncertain", requests: [] });
 		await store.update({ ...record, status: "completed", requests: [] });

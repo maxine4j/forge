@@ -45,7 +45,7 @@ import {
 	type ITicketPrompts,
 } from "./ticket-prompts.ts";
 import type { ITicketStore } from "./ticket-store.ts";
-import type { ITicketWorkflowStore } from "./ticket-workflow-store.ts";
+import type { ITicketWorkflowStore, ProviderCapacityCheck } from "./ticket-workflow-store.ts";
 import { ticketWorkflowSummary, type TicketWorkflowRecord } from "./types.ts";
 
 export interface ITicketWorkflowService {
@@ -230,6 +230,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		private readonly taskAgents?: ITaskAgents,
 		private readonly openAIQuotaExhausted: () => Promise<boolean> = async () => false,
 		private readonly recoveryWorkspaces?: ITicketRecoveryWorkspace,
+		private readonly hasProviderCapacity: ProviderCapacityCheck = async (id, limit) =>
+			(await store.countReservations(id)) < limit,
 	) {}
 	async update(actor: Actor, id: string, input: CreateTicket): Promise<void> {
 		this.access.assertOwner(actor);
@@ -875,7 +877,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				)
 					return undefined;
 				usable = true;
-				if ((await this.store.countReservations(option.providerId)) >= option.limit) continue;
+				if (!(await this.hasProviderCapacity(option.providerId, option.limit))) continue;
 				if (option.snapshot.configuration.kind === "openai") {
 					if (await quotaExhausted()) continue;
 				} else if (!(await healthy(option.providerId))) continue;
@@ -1301,7 +1303,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			this.log.error({ err, ticketId: job.ticketId }, "Merged ticket workspace cleanup is pending");
 		}
 	}
-	/** Orders admission-affecting configuration writes with ticket transitions. */
+	/** Orders admission-affecting configuration writes, chat claims and ticket transitions. */
 	serialize<T>(operation: () => Promise<T>): Promise<T> {
 		const result = this.tail.then(operation);
 		this.tail = result.catch(() => {});

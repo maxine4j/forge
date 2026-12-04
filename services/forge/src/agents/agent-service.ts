@@ -91,6 +91,25 @@ export interface IAgentStop {
 	/** Requests interruption for tracked executions. Reports failures individually. */
 	stopAll(actor: Actor): Promise<{ requested: number; recovered: number; failed: number }>;
 }
+export interface IStandaloneAdmission {
+	serialize<T>(operation: () => Promise<T>): Promise<T>;
+	providerId(record: AgentThreadRecord): Promise<string | undefined>;
+	check(
+		actor: Actor,
+		providerId: string,
+	): Promise<{ available: boolean; blockingTicket?: { id: string; key: string } }>;
+}
+
+export class StandaloneCapacityError extends AgentError {
+	constructor(readonly blockingTicket?: { id: string; key: string }) {
+		super("agent-conflict");
+	}
+}
+
+function isActive(status: AgentThread["status"]): boolean {
+	return ["creating", "running", "waiting", "uncertain"].includes(status);
+}
+
 export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	private readonly log = createLogger(AgentService.name);
 	private readonly queues = new Map<string, Promise<unknown>>();
@@ -119,6 +138,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		private readonly performance?: IAgentPerformance,
 		private readonly ticketOnly = false,
 		private readonly wakeScheduler: () => void = () => {},
+		private readonly standaloneAdmission?: IStandaloneAdmission,
 	) {
 		this.unsubscribePerformance = performance?.subscribe((codexId) => {
 			const id = this.identities.get(codexId);
@@ -129,7 +149,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			if (!id || this.closed) return;
 			const observedAt = this.now().toISOString();
 			void this.serialize(id, async () => {
-				const record = await this.require(id);
+				const record = await this.require(id, true);
 				await this.sync(record, observedAt);
 				if (schedulingUpdate && record.managed && !record.upstreamRecovery && !record.abandoned)
 					this.wakeScheduler();
@@ -333,8 +353,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				throw new AgentError("agent-capacity");
 			}
 			const previousStatus = record.status;
-			if (["creating", "running", "waiting", "uncertain"].includes(record.status))
-				throw new AgentError("agent-conflict");
+			if (isActive(record.status) || record.capacityProviderId) throw new AgentError("agent-conflict");
 			const selection = agentSettingsSchema.safeParse(
 				settings ?? {
 					model: record.model,
@@ -343,25 +362,31 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				},
 			);
 			if (!selection.success) throw new AgentError("invalid-request");
-			const catalog = await this.client.options(undefined, record.provider).catch((cause: unknown) => {
-				this.tracker.observe(id, previousStatus);
-				throw new AgentCatalogError(cause);
-			});
-			const resolved = resolveAgentSettings(catalog, selection.data);
-			if (!resolved.supported) {
-				this.tracker.observe(id, previousStatus);
-				throw new AgentError("unsupported-settings");
+			const admission = record.managed ? undefined : this.standaloneAdmission;
+			if (admission) {
+				await admission.serialize(async () => {
+					const providerId = await admission.providerId(record);
+					if (!providerId) throw new ModelProviderError("provider-required");
+					const capacity = await admission.check(actor, providerId);
+					if (!capacity.available) throw new StandaloneCapacityError(capacity.blockingTicket);
+					await this.store.update({ ...record, capacityProviderId: providerId, status: "creating" });
+					record.capacityProviderId = providerId;
+					record.status = "creating";
+				});
 			}
-			if (allowed && !allowed()) {
-				this.tracker.observe(id, record.status);
-				throw new AgentError("agent-capacity");
-			}
-			this.tracker.claim(id);
-			record.model = selection.data.model;
-			record.reasoningEffort = selection.data.reasoningEffort;
-			record.permissions = selection.data.permissions;
 			let contactedRuntime = false;
+			let mayHaveActiveTurn = false;
 			try {
+				const catalog = await this.client.options(undefined, record.provider).catch((cause: unknown) => {
+					throw new AgentCatalogError(cause);
+				});
+				const resolved = resolveAgentSettings(catalog, selection.data);
+				if (!resolved.supported) throw new AgentError("unsupported-settings");
+				if (allowed && !allowed()) throw new AgentError("agent-capacity");
+				if (record.managed || !this.ticketOnly) this.tracker.claim(id);
+				record.model = selection.data.model;
+				record.reasoningEffort = selection.data.reasoningEffort;
+				record.permissions = selection.data.permissions;
 				const location = await this.workspaces.resolve(actor, record.workspaceId);
 				contactedRuntime = true;
 				if (record.codexId) {
@@ -371,8 +396,10 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 						this.runtimeProvider(record),
 					);
 					this.identities.set(record.codexId, id);
-					if (["creating", "running", "waiting", "uncertain"].includes(runtime.status))
+					if (isActive(runtime.status)) {
+						mayHaveActiveTurn = true;
 						throw new AgentError("agent-conflict");
+					}
 				}
 				if (!record.codexId) {
 					record.status = "creating";
@@ -389,10 +416,11 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 					|| (allowed && !allowed())
 				) {
 					record.status = previousStatus;
-					await this.store.update(record);
+					await this.saveExecution(record, record);
 					this.tracker.observe(id, previousStatus);
 					return undefined;
 				}
+				mayHaveActiveTurn = true;
 				await this.client.send(
 					record.codexId,
 					location.path,
@@ -409,8 +437,14 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 							: { projectId: record.projectId, providerId: record.providerId, phase: "chat" },
 				);
 				if (recovery) recovery(this.client.read(record.codexId).turnId);
-				return await this.sync(record);
+				if (!admission) return await this.sync(record);
 			} catch (cause) {
+				if (record.capacityProviderId && !mayHaveActiveTurn) {
+					record.status = previousStatus;
+					await this.saveExecution(record, record);
+					this.tracker.observe(id, previousStatus);
+					throw cause;
+				}
 				if (!contactedRuntime) {
 					this.tracker.observe(id, record.status);
 					throw cause;
@@ -420,6 +454,8 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				await this.store.update(record);
 				throw cause;
 			}
+			// A view failure after settlement must not restore a released claim.
+			return this.sync(record);
 		});
 		if (!view) throw new AgentError("agent-capacity");
 		return view;
@@ -593,6 +629,10 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			await Promise.all((await this.projects.list(actor)).map((project) => this.store.list(project.id)))
 		).flat();
 		for (const record of records) {
+			if (!record.managed && !record.capacityProviderId && isActive(record.status) && this.standaloneAdmission) {
+				const providerId = await this.standaloneAdmission.providerId(record);
+				if (providerId) await this.store.update({ ...record, capacityProviderId: providerId });
+			}
 			if (this.ticketOnly && !record.managed) continue;
 			this.tracker.observe(record.id, record.status);
 			if (record.managed && !record.upstreamRecovery) this.ticketThreads.add(record.id);
@@ -606,10 +646,17 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			await Promise.all((await this.projects.list(actor)).map((project) => this.store.list(project.id)))
 		).flat();
 		for (const record of records) {
-			if (record.upstreamRecovery || record.status !== "uncertain" || (this.ticketOnly && !record.managed))
+			if (
+				record.upstreamRecovery
+				|| record.status !== "uncertain"
+				|| (this.ticketOnly && !record.managed && !record.capacityProviderId)
+			)
 				continue;
 			try {
-				await this.serialize(record.id, async () => this.reconcile(actor, await this.require(record.id)));
+				await this.serialize(record.id, async () => {
+					const current = await this.require(record.id, true);
+					if (current.status === "uncertain") await this.reconcile(actor, current);
+				});
 			} catch (err) {
 				this.log.error(
 					{ err, threadId: record.id },
@@ -620,15 +667,19 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	}
 	private async reconcile(actor: Actor, record: AgentThreadRecord) {
 		const path = record.codexId ? (await this.workspaces.resolve(actor, record.workspaceId)).path : undefined;
-		const result = await this.client.reconcile(record.codexId, path, this.runtimeProvider(record));
+		// A standalone turn cannot be dispatched before its Codex ID is persisted.
+		const result =
+			record.capacityProviderId && !record.codexId
+				? { state: "inactive" as const }
+				: await this.client.reconcile(record.codexId, path, this.runtimeProvider(record));
 		if (result.state === "unavailable") throw new AgentError("agent-unavailable");
 		if (record.codexId) this.identities.set(record.codexId, record.id);
 		const updated: AgentThreadRecord =
 			result.state === "active"
 				? { ...record, status: "running", turnId: result.turnId, requests: [] }
 				: { ...record, status: "interrupted", requests: [] };
-		await this.store.update(updated);
-		this.tracker.observe(record.id, updated.status);
+		await this.saveExecution(record, updated);
+		if (record.managed || !this.ticketOnly) this.tracker.observe(record.id, updated.status);
 		for (const listener of this.listeners.get(record.id) ?? []) listener();
 		return result;
 	}
@@ -679,9 +730,10 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		this.access.assertOwner(actor);
 		if (this.closed) throw new AgentError("agent-unavailable");
 	}
-	private async require(id: string): Promise<AgentThreadRecord> {
+	private async require(id: string, allowStandalone = false): Promise<AgentThreadRecord> {
 		const record = await this.store.get(id);
-		if (!record || (this.ticketOnly && !record.managed)) throw new AgentError("agent-not-found");
+		if (!record || (this.ticketOnly && !record.managed && !allowStandalone))
+			throw new AgentError("agent-not-found");
 		if (record.managed && !record.managedRole && !record.upstreamRecovery) {
 			const role = await this.store.role?.(id);
 			if (role) {
@@ -706,6 +758,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			abandoned: _abandoned,
 			requests: _requests,
 			contextWindow: _contextWindow,
+			capacityProviderId: _capacityProviderId,
 			...thread
 		} = record;
 		return record.upstreamRecovery ? { ...thread, turnId: undefined } : thread;
@@ -766,13 +819,17 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			};
 			await this.recordHistory(updated, runtime.turnFailure);
 			if (JSON.stringify(updated) !== JSON.stringify(record)) {
-				if (observedAt) await this.store.update(updated, observedAt);
-				else await this.store.update(updated);
+				await this.saveExecution(record, updated, observedAt);
 			}
-			this.tracker.observe(record.id, runtime.status);
+			if (record.managed || !this.ticketOnly) this.tracker.observe(record.id, runtime.status);
 			return this.view(updated);
 		}
 		return this.view(record);
+	}
+	private async saveExecution(record: AgentThreadRecord, updated: AgentThreadRecord, observedAt?: string) {
+		const released = record.capacityProviderId && !isActive(updated.status);
+		await this.store.update(released ? { ...updated, capacityProviderId: undefined } : updated, observedAt);
+		if (released) this.wakeScheduler();
 	}
 	private async recordHistory(record: AgentThreadRecord, failure?: AgentTurnFailure): Promise<void> {
 		if (!this.history || !record.managed || record.upstreamRecovery || record.abandoned) return;

@@ -1,4 +1,5 @@
 import { agentContextWindowSchema, agentThreadSchema, agentRequestSchema } from "@forge/contracts/agents";
+import type { ModelProvider } from "@forge/contracts/model-providers";
 import { inferenceProviderSchema } from "@forge/contracts/settings";
 import { z } from "zod";
 
@@ -6,6 +7,20 @@ import type { IDatabase } from "../database/sqlite-database.ts";
 import type { INotificationStore } from "../tickets/notification-store.ts";
 import { AgentError } from "./errors.ts";
 import type { AgentThreadRecord } from "./types.ts";
+
+export function legacyStandaloneProviderId(
+	routing: AgentThreadRecord["provider"],
+	providers: ModelProvider[],
+): string | undefined {
+	if (!routing) return undefined;
+	const matches = providers.filter((provider) =>
+		routing.kind === "openai"
+			? provider.kind === "openai"
+			: provider.kind === "ollama" && provider.endpoint === routing.endpoint,
+	);
+	return matches.length === 1 ? matches[0]?.id : undefined;
+}
+
 export interface IAgentThreadStore {
 	/** Stores identifiers and normalized execution/approval state, never conversation history. Throws AgentError. */
 	insert(record: AgentThreadRecord): Promise<void>;
@@ -29,6 +44,20 @@ export class AgentThreadStore implements IAgentThreadStore {
 				)
 				.then(() => {}),
 		);
+		await this.guard(() =>
+			this.database.run(
+				"CREATE INDEX IF NOT EXISTS agent_thread_capacity ON agent_threads(json_extract(record,'$.capacityProviderId')) WHERE json_extract(record,'$.capacityProviderId') IS NOT NULL",
+			),
+		);
+	}
+	async countClaims(providerId: string): Promise<number> {
+		return this.guard(async () => {
+			const rows = await this.database.all(
+				"SELECT COUNT(*) AS count FROM agent_threads WHERE json_extract(record,'$.capacityProviderId')=?",
+				[providerId],
+			);
+			return z.object({ count: z.int().nonnegative() }).parse(rows[0]).count;
+		});
 	}
 	async role(id: string): Promise<"planning" | "implementation" | undefined> {
 		if (
@@ -55,12 +84,11 @@ export class AgentThreadStore implements IAgentThreadStore {
 				value.workspaceId,
 				JSON.stringify(value),
 			]);
-			await this.notifications?.sync(
-				`agent:${value.id}`,
-				value.managed && !value.upstreamRecovery && !value.abandoned
-					? value.requests.map((request) => request.id)
-					: [],
-			);
+			if (value.managed)
+				await this.notifications?.sync(
+					`agent:${value.id}`,
+					value.upstreamRecovery || value.abandoned ? [] : value.requests.map((request) => request.id),
+				);
 		});
 	}
 	async update(record: AgentThreadRecord, observedAt?: string): Promise<void> {
@@ -73,13 +101,12 @@ export class AgentThreadStore implements IAgentThreadStore {
 				)) !== 1
 			)
 				throw new AgentError("agent-not-found");
-			await this.notifications?.sync(
-				`agent:${value.id}`,
-				value.managed && !value.upstreamRecovery && !value.abandoned
-					? value.requests.map((request) => request.id)
-					: [],
-				observedAt,
-			);
+			if (value.managed)
+				await this.notifications?.sync(
+					`agent:${value.id}`,
+					value.upstreamRecovery || value.abandoned ? [] : value.requests.map((request) => request.id),
+					observedAt,
+				);
 		});
 	}
 	async get(id: string): Promise<AgentThreadRecord | undefined> {
@@ -139,4 +166,5 @@ const recordSchema = agentThreadSchema.extend({
 	requests: z.array(agentRequestSchema).max(32),
 	contextWindow: agentContextWindowSchema.optional(),
 	provider: inferenceProviderSchema.optional(),
+	capacityProviderId: z.uuid().optional(),
 });

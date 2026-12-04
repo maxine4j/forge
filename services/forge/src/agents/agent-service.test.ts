@@ -8,7 +8,7 @@ import type { IAgentPerformance } from "../codex/performance-telemetry.ts";
 import type { AgentRuntimeView, ExecutionReconciliation } from "../codex/types.ts";
 import type { IProjectService } from "../projects/project-service.ts";
 import { AgentExecutionTracker } from "./agent-execution-tracker.ts";
-import { AgentService, type IAgentWorkspaces } from "./agent-service.ts";
+import { AgentService, type IAgentWorkspaces, type IStandaloneAdmission } from "./agent-service.ts";
 import { AgentError } from "./errors.ts";
 import type { AgentThreadRecord } from "./types.ts";
 
@@ -18,6 +18,7 @@ const setup = (
 	defaults: () => Pick<AgentOptions, "defaultModel" | "defaultReasoningEffort"> = () => ({}),
 	provider?: () => InferenceProvider,
 	performance?: IAgentPerformance,
+	admission?: (records: Map<string, AgentThreadRecord>) => IStandaloneAdmission,
 ) => {
 	let sequence = 0;
 	const records = new Map<string, AgentThreadRecord>();
@@ -177,6 +178,7 @@ const setup = (
 		performance,
 		false,
 		wakeScheduler,
+		admission?.(records),
 	);
 	return {
 		service,
@@ -191,6 +193,100 @@ const setup = (
 		changed: (key: string, schedulingUpdate?: boolean) => changed(key, schedulingUpdate),
 	};
 };
+
+const capacityProvider = "123e4567-e89b-42d3-a456-426614174099";
+function capacityFixture(limit = 1) {
+	let tail: Promise<unknown> = Promise.resolve();
+	return setup(undefined, undefined, undefined, (records) => ({
+		serialize<T>(operation: () => Promise<T>): Promise<T> {
+			const result = tail.then(operation);
+			tail = result.catch(() => {});
+			return result;
+		},
+		providerId: async (record) => record.providerId ?? capacityProvider,
+		check: async () => ({
+			available:
+				[...records.values()].filter((record) => record.capacityProviderId === capacityProvider).length < limit,
+		}),
+	}));
+}
+
+test("a chat claims the last slot before contacting Codex and releases it on settlement", async () => {
+	const f = capacityFixture();
+	const { thread: first } = await f.service.create(owner, projectId, "First");
+	const { thread: second } = await f.service.create(owner, projectId, "Second");
+	const catalog = f.client.options.getMockImplementation()!;
+	const entered = Promise.withResolvers<void>();
+	const gate = Promise.withResolvers<void>();
+	f.client.options.mockImplementationOnce(async (...args) => {
+		entered.resolve();
+		await gate.promise;
+		return catalog(...args);
+	});
+	const sending = f.service.send(owner, first.id, "Start first");
+	await entered.promise;
+	try {
+		expect(f.records.get(first.id)?.capacityProviderId).toBe(capacityProvider);
+		await expect(f.service.send(owner, second.id, "Start second")).rejects.toThrow("agent-conflict");
+		expect(f.records.get(second.id)?.status).toBe("idle");
+		expect(f.client.start).not.toHaveBeenCalled();
+	} finally {
+		gate.resolve();
+	}
+	expect((await sending).thread).not.toHaveProperty("capacityProviderId");
+	await f.service.interrupt(owner, first.id);
+	expect(f.records.get(first.id)?.capacityProviderId).toBe(capacityProvider);
+	f.views.get("codex-1")!.status = "interrupted";
+	f.changed("codex-1");
+	await f.service.get(owner, first.id);
+	expect(f.records.get(first.id)?.capacityProviderId).toBeUndefined();
+	expect(f.wakeScheduler).toHaveBeenCalledOnce();
+	await expect(f.service.send(owner, second.id, "Retry second")).resolves.toMatchObject({
+		thread: { status: "running" },
+	});
+	await f.service.shutdown();
+});
+
+test("pre-dispatch setup failures release capacity and ambiguous dispatch retains it through recovery", async () => {
+	const f = capacityFixture();
+	const { thread } = await f.service.create(owner, projectId, "Chat");
+	f.client.start.mockRejectedValueOnce(new Error("Thread setup failed"));
+	await expect(f.service.send(owner, thread.id, "First")).rejects.toThrow("Thread setup failed");
+	expect(f.records.get(thread.id)?.status).toBe("idle");
+	expect(f.records.get(thread.id)?.capacityProviderId).toBeUndefined();
+	expect(f.wakeScheduler).toHaveBeenCalledOnce();
+	f.client.send.mockRejectedValueOnce(new Error("Turn response lost"));
+	await expect(f.service.send(owner, thread.id, "Second")).rejects.toThrow("Turn response lost");
+	expect(f.records.get(thread.id)).toMatchObject({ status: "uncertain", capacityProviderId: capacityProvider });
+	f.client.reconcile.mockResolvedValueOnce({ state: "unavailable" });
+	await f.service.seed(owner);
+	await f.service.recover(owner);
+	expect(f.records.get(thread.id)?.capacityProviderId).toBe(capacityProvider);
+	await f.service.recover(owner);
+	expect(f.records.get(thread.id)?.capacityProviderId).toBeUndefined();
+	expect(f.wakeScheduler).toHaveBeenCalledTimes(2);
+	await f.service.shutdown();
+});
+
+test("startup restores identifiable legacy occupancy and settles a claim without a Codex ID", async () => {
+	const f = capacityFixture(2);
+	const { thread: legacy } = await f.service.create(owner, projectId, "Legacy");
+	const { thread: unsent } = await f.service.create(owner, projectId, "Unsent");
+	const { thread: draft } = await f.service.create(owner, projectId, "Draft");
+	Object.assign(f.records.get(legacy.id)!, { status: "uncertain", codexId: "legacy", providerId: capacityProvider });
+	Object.assign(f.records.get(unsent.id)!, { status: "uncertain", capacityProviderId: capacityProvider });
+	await f.service.seed(owner);
+	await expect(f.service.send(owner, draft.id, "Try while recovering")).rejects.toThrow("agent-conflict");
+	f.client.reconcile.mockResolvedValueOnce({ state: "active", turnId: "legacy-turn" });
+	await f.service.recover(owner);
+	expect(f.records.get(legacy.id)).toMatchObject({ status: "running", capacityProviderId: capacityProvider });
+	expect(f.records.get(unsent.id)?.capacityProviderId).toBeUndefined();
+	expect(f.client.reconcile).toHaveBeenCalledExactlyOnceWith("legacy", expect.any(String), { kind: "openai" });
+	await expect(f.service.send(owner, draft.id, "Try again")).resolves.toMatchObject({
+		thread: { status: "running" },
+	});
+	await f.service.shutdown();
+});
 
 test("reads an unmarked terminal message only for the settled managed turn", async () => {
 	const { service, views } = setup();

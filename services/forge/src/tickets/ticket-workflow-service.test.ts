@@ -14,6 +14,7 @@ import { ModelProviderService, type IModelProviderService } from "../model-provi
 import { TaskAgentService, type ITaskAgents } from "../task-agents/task-agent-service.ts";
 import { TicketPrompts, ticketCompletionInstructions } from "./ticket-prompts.ts";
 import { TicketWorkflowService } from "./ticket-workflow-service.ts";
+import { providerCapacityCheck } from "./ticket-workflow-store.ts";
 import { ticketWorkflowRecordSchema, type TicketWorkflowRecord } from "./types.ts";
 
 const actor = { username: "owner" };
@@ -127,7 +128,11 @@ test("agent metrics exclude a phase while its setup is in progress", async () =>
 	}
 });
 
-function namedFixture(dispatchMode?: Parameters<typeof fixture>[0], quotaExhausted?: () => Promise<boolean>) {
+function namedFixture(
+	dispatchMode?: Parameters<typeof fixture>[0],
+	quotaExhausted?: () => Promise<boolean>,
+	countClaims?: (id: string) => Promise<number>,
+) {
 	const planner: ModelProvider = {
 		id: "123e4567-e89b-42d3-a456-426614174001",
 		name: "OpenAI",
@@ -196,7 +201,7 @@ function namedFixture(dispatchMode?: Parameters<typeof fixture>[0], quotaExhaust
 		() => `123e4567-e89b-42d3-a456-${String(recordsById.size + 100).padStart(12, "0")}`,
 		() => 0,
 	);
-	const f = fixture(dispatchMode, providers, taskAgents, quotaExhausted);
+	const f = fixture(dispatchMode, providers, taskAgents, quotaExhausted, countClaims);
 	f.agents.catalogOptions.mockImplementation(async (_actor, id) => {
 		const call = f.agents.createTicketThread.mock.calls.find((call) => call[2] === f.views.get(id!)?.thread.title);
 		const snapshot = call?.[5];
@@ -1142,6 +1147,7 @@ const fixture = (
 	providers?: IModelProviderService,
 	taskAgents?: ITaskAgents,
 	quotaExhausted?: () => Promise<boolean>,
+	countClaims?: (id: string) => Promise<number>,
 ) => {
 	const jobs = new Map<string, TicketWorkflowRecord>();
 	const tickets = new Map<string, Ticket>();
@@ -1301,6 +1307,7 @@ const fixture = (
 			taskAgents,
 			quotaExhausted,
 			recoveryWorkspaces,
+			countClaims ? providerCapacityCheck(store, { countClaims }) : undefined,
 		);
 	const service = makeService();
 	const create = (id = "TASK-1") => {
@@ -2214,6 +2221,70 @@ const implement = async (f: ReturnType<typeof fixture>, ticket: Ticket) => {
 	await f.service.tick(actor);
 	return f.jobs.get(ticket.id)!.implementerId!;
 };
+
+test.each(["chat", "ticket"] as const)(
+	"the last provider slot goes to the %s that enters admission first",
+	async (first) => {
+		let claims = 0;
+		const entered = Promise.withResolvers<void>();
+		const gate = Promise.withResolvers<void>();
+		const countClaims = vi.fn(async () => {
+			entered.resolve();
+			await gate.promise;
+			return claims;
+		});
+		const f = namedFixture(undefined, undefined, countClaims);
+		const agent = await f.addAgent("Planner");
+		const ticket = f.create();
+		await f.ready(ticket, agent);
+		const check = providerCapacityCheck(f.store, { countClaims });
+		const chat = () =>
+			f.service.serialize(async () => {
+				if (!(await check(f.planner.id, 1))) return false;
+				claims++;
+				return true;
+			});
+		const ticketTurn = () => f.service.tick(actor);
+		const winner = (first === "chat" ? chat : ticketTurn)();
+		await entered.promise;
+		const contender = (first === "chat" ? ticketTurn : chat)();
+		gate.resolve();
+		const results = await Promise.all([winner, contender]);
+		expect(results[first === "chat" ? 0 : 1]).toBe(first === "chat");
+		expect(claims + (await f.store.countReservations(f.planner.id))).toBe(1);
+		expect(f.jobs.get(ticket.id)?.reservation).toBe(first === "ticket" ? f.planner.id : undefined);
+	},
+);
+
+test("chat claims participate in priority fallback and current provider limits after restart", async () => {
+	let claims = 1;
+	const cloud = "123e4567-e89b-42d3-a456-426614174001";
+	const f = namedFixture(undefined, undefined, async (id) => (id === cloud ? claims : 0));
+	const primary = await f.addAgent("Cloud");
+	const fallback = await f.addAgent("Fallback", [
+		...primary.models,
+		{ providerId: f.implementer.id, model: "local" },
+	]);
+	const routed = f.create("TASK-1");
+	const mixed = f.create("TASK-2");
+	const queued = f.create("TASK-3");
+	await f.ready(routed, fallback);
+	await f.ready(mixed, primary);
+	await f.ready(queued, primary);
+	await f.service.tick(actor);
+	expect(f.jobs.get(routed.id)?.reservation).toBe(f.implementer.id);
+	expect(f.jobs.get(mixed.id)?.state).toBe("queued");
+	await f.providers.update(actor, cloud, { maxConcurrentAgents: 2 });
+	const restarted = f.makeService();
+	await restarted.tick(actor);
+	expect(f.jobs.get(mixed.id)?.reservation).toBe(cloud);
+	expect(f.jobs.get(queued.id)?.state).toBe("queued");
+	await f.providers.update(actor, cloud, { maxConcurrentAgents: 1 });
+	claims = 0;
+	await restarted.tick(actor);
+	expect(f.jobs.get(mixed.id)?.reservation).toBe(cloud);
+	expect(f.jobs.get(queued.id)?.state).toBe("queued");
+});
 
 test("planning holds capacity through waits, feedback and restart, then approval releases it", async () => {
 	const f = namedFixture();

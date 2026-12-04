@@ -348,8 +348,14 @@ plan review and feedback, and releases it on approval. Implementation acquires
 its own reservation and retains it through verification, merge retries and
 rebases until Done. Pause, stop, retryable failures and restarts preserve
 reservations. Archiving or abandoning work releases capacity once execution
-settles. [Standalone chats](agents.md#interactive-agents) run independently of
-ticket reservations and dispatch controls.
+settles. [Standalone chats](agents.md#interactive-agents) share each provider's
+limit with ticket reservations. A chat claims capacity before dispatch and
+holds it while launching, running, waiting for input, or uncertain after
+dispatch. Proven setup failures and confirmed settlement release the chat's
+claim and wake the scheduler. Lowering a provider limit preserves existing
+claims and reservations and delays new work until usage falls below the limit.
+A full provider rejects a chat submission with the reserving ticket's ID and
+display key when a ticket holds a slot. See [provider admission](architecture.md#provider-admission).
 
 **Stop all agents** durably stops ticket dispatch until explicitly resumed and
 remains available while dispatch is stopped. `POST /api/board/settings/stop`

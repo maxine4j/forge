@@ -344,7 +344,7 @@ Full turn output must not be bundled into history metadata responses.
 Pending structured requests are bounded per thread. RPC deadlines remain 15 seconds
 and frames are bounded to 16 MiB, including large individual tool results and
 completion notifications; there is no automatic
-turn timeout. Standalone chats run independently of ticket provider capacity. Failed
+turn timeout. Standalone chats share [provider capacity](architecture.md#provider-admission) with tickets. Failed
 submissions preserve browser drafts for retry. SSE sends 15-second heartbeats,
 disconnects slow consumers and closes on application shutdown. Reconnection reads
 a current snapshot rather than replaying mutations.

@@ -9,6 +9,21 @@ import { historyMilestoneStatements, workflowMilestones } from "./ticket-history
 import { boardMoveStatements, ticketCompletionsTable } from "./ticket-store.ts";
 import { normalizeTicketWorkflow, ticketWorkflowRecordSchema, type TicketWorkflowRecord } from "./types.ts";
 
+const providerReservations = `FROM ticket_workflows w JOIN tickets t ON t.id=w.ticketId
+	WHERE (t.archivedAt IS NULL OR json_array_length(w.record,'$.manualCleanupThreads')>0)
+	AND json_extract(w.record,'$.reservation')=?`;
+
+/** Call under workflow serialization, including the write that consumes capacity. */
+export type ProviderCapacityCheck = (providerId: string, limit: number) => Promise<boolean>;
+
+export function providerCapacityCheck(
+	tickets: Pick<ITicketWorkflowStore, "countReservations">,
+	threads: { countClaims(providerId: string): Promise<number> },
+): ProviderCapacityCheck {
+	return async (providerId, limit) =>
+		(await tickets.countReservations(providerId)) + (await threads.countClaims(providerId)) < limit;
+}
+
 export interface ITicketWorkflowStore {
 	metricsRows(): Promise<
 		Array<{ id: string; status: string; settings?: TicketExecutionSettings; job?: TicketWorkflowRecord }>
@@ -93,13 +108,17 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 		);
 	}
 	async countReservations(providerId: string): Promise<number> {
+		const rows = await this.database.all(`SELECT COUNT(*) AS count ${providerReservations}`, [providerId]);
+		return z.object({ count: z.int().nonnegative() }).parse(rows.at(0)).count;
+	}
+	async reservationBlocker(providerId: string): Promise<{ id: string; key: string } | undefined> {
 		const rows = await this.database.all(
-			`SELECT COUNT(*) AS count FROM ticket_workflows w JOIN tickets t ON t.id=w.ticketId
-			 WHERE (t.archivedAt IS NULL OR json_array_length(w.record,'$.manualCleanupThreads')>0)
-			 AND json_extract(w.record,'$.reservation')=?`,
+			`SELECT t.id ${providerReservations} ORDER BY t.archivedAt IS NOT NULL,t.number LIMIT 1`,
 			[providerId],
 		);
-		return z.object({ count: z.int().nonnegative() }).parse(rows.at(0)).count;
+		if (!rows.length) return undefined;
+		const { id } = z.object({ id: z.string().regex(/^TASK-\d+$/) }).parse(rows[0]);
+		return { id, key: id };
 	}
 	async countAgentReservations(agentId: string): Promise<number> {
 		// Reset records use the destination phase, so identify the abandoned implementation by its thread or pin.

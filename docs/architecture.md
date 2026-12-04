@@ -61,6 +61,19 @@ HTTP / WebSocket / Git protocol adapters / background tasks
 
 ## Persistence and recovery
 
+### Provider admission
+
+Ticket admission, standalone turn claims, and provider limit changes use the
+same serialization boundary. Checks count SQLite ticket reservations and
+standalone thread claims against the current provider limit before either
+workload can claim capacity. Standalone catalog and execution RPCs run after
+the claim has been saved and the admission lock has been released.
+
+Standalone claims are optional, indexed provider IDs on thread records.
+Startup counts existing claims and restores identifiable legacy active threads
+before accepting work. Recovery never replays a turn. It retains uncertain
+claims until it can confirm settlement. See [ticket and chat capacity](tickets.md#agentic-ticket-board).
+
 ### Worktree TypeScript intelligence
 
 Forge owns a read-only stdio MCP bridge under `services/forge/src/typescript-lsp`, with separate

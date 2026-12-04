@@ -9,4 +9,5 @@ export interface AgentThreadRecord extends AgentThread {
 	abandoned?: boolean;
 	contextWindow?: AgentContextWindow;
 	provider?: InferenceProvider;
+	capacityProviderId?: string;
 }

@@ -17,7 +17,7 @@ import { GithubAccountClient } from "./accounts/github-account-client.ts";
 import { AgentExecutionTracker } from "./agents/agent-execution-tracker.ts";
 import { AgentRouter } from "./agents/agent-router.ts";
 import { AgentService } from "./agents/agent-service.ts";
-import { AgentThreadStore } from "./agents/agent-thread-store.ts";
+import { AgentThreadStore, legacyStandaloneProviderId } from "./agents/agent-thread-store.ts";
 import { AccessService } from "./auth/access-service.ts";
 import { CodexAgentClient } from "./codex/codex-agent-client.ts";
 import { CodexUsageClient } from "./codex/codex-usage-client.ts";
@@ -108,7 +108,7 @@ import { TicketRouter } from "./tickets/ticket-router.ts";
 import { TicketService } from "./tickets/ticket-service.ts";
 import { TicketStore } from "./tickets/ticket-store.ts";
 import { TicketWorkflowService } from "./tickets/ticket-workflow-service.ts";
-import { TicketWorkflowStore } from "./tickets/ticket-workflow-store.ts";
+import { TicketWorkflowStore, providerCapacityCheck } from "./tickets/ticket-workflow-store.ts";
 import type { StartOptions } from "./types.ts";
 import { AbandonedWorkspaceCleanup } from "./workspaces/abandoned-workspace-cleanup.ts";
 import { WorkspaceClient } from "./workspaces/workspace-client.ts";
@@ -377,6 +377,9 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	await agentStore.initialize();
 	const providerStore = new ModelProviderStore(database);
 	await providerStore.initialize();
+	const workflowStore = new TicketWorkflowStore(database, () => new Date(), notificationStore);
+	await workflowStore.initialize();
+	const hasProviderCapacity = providerCapacityCheck(workflowStore, agentStore);
 	const cost = new CostService(access, ticketStore, costStore, usage, () => new Date(), quotas, providerStore);
 	let wakeRequested = false;
 	let schedulerWait: AbortController | undefined;
@@ -416,14 +419,25 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		performance,
 		true,
 		wakeScheduler,
+		{
+			serialize: serializeAdmission,
+			providerId: async (thread) =>
+				thread.providerId ?? legacyStandaloneProviderId(thread.provider, await providerStore.list(true)),
+			check: async (actor, id) => {
+				const provider = await providers.require(actor, id);
+				const available = await hasProviderCapacity(id, provider.maxConcurrentAgents);
+				return {
+					available,
+					blockingTicket: available ? undefined : await workflowStore.reservationBlocker(id),
+				};
+			},
+		},
 	);
 	lifecycle.register(() => agents.shutdown());
 	const boardStore = new BoardSettingsStore(database);
 	await boardStore.initialize();
 	const boardSettings = new BoardSettingsService(boardStore, agents, access, wakeScheduler);
 	await boardSettings.initialize();
-	const workflowStore = new TicketWorkflowStore(database, () => new Date(), notificationStore);
-	await workflowStore.initialize();
 	await migrateModelProviders(database, randomUUID, !!(await codex.status()).account);
 	const taskAgentStore = new TaskAgentStore(database);
 	await taskAgentStore.initialize();
@@ -465,6 +479,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		taskAgents,
 		() => usage.quotaExhausted(),
 		workspaces,
+		hasProviderCapacity,
 	);
 	const tickets = new TicketService(ticketStore, store, access, () => new Date(), workflow, epicStore);
 	const epics = new EpicService(epicStore, ticketStore, access, () => new Date(), store);
