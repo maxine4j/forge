@@ -149,6 +149,7 @@ try {
 		gitName: "Forge Test Developer",
 		gitEmail: "forge@example.test",
 	};
+	const expectedSettings = { ...settings, ciProvider: { kind: "local-act" } };
 	const assertGitIdentity = () => {
 		for (const user of ["agent", "root"]) {
 			assert.equal(
@@ -177,7 +178,7 @@ try {
 	};
 	const savedSettings = request("/api/settings", { method: "PUT", headers, body: JSON.stringify(settings) });
 	assert.equal(savedSettings.status, 200);
-	assert.deepEqual(JSON.parse(savedSettings.body), settings);
+	assert.deepEqual(JSON.parse(savedSettings.body), expectedSettings);
 	assertGitIdentity();
 	// Match Codex's sanitized HOME/PATH and the reported Bash login-shell command.
 	execute(
@@ -485,7 +486,7 @@ try {
 	docker("rm", name);
 	docker("run", "-d", "--name", name, "--mount", `type=volume,source=${volume},target=/data`, ...env, image);
 	await waitFor(() => assert.equal(request("/health").status, 200));
-	assert.deepEqual(JSON.parse(request("/api/settings", { headers }).body), settings);
+	assert.deepEqual(JSON.parse(request("/api/settings", { headers }).body), expectedSettings);
 	assert.equal(
 		execute(
 			"import {readFile} from '@forge/backend-infrastructure/file'; console.log(await readFile('/data/codex/persistence-probe'));",
