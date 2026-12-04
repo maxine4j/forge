@@ -90,12 +90,16 @@ import {SqliteDatabase} from '/app/services/forge/dist/database/sqlite-database.
 import {PipelineStore} from '/app/services/forge/dist/pipelines/pipeline-store.js';
 import {PipelineService} from '/app/services/forge/dist/pipelines/pipeline-service.js';
 import {GitSnapshotClient} from '/app/services/forge/dist/pipelines/git-snapshot-client.js';
+import {LocalActProvider} from '/app/services/forge/dist/pipelines/local-act-provider.js';
 import {ActProcess} from '/app/services/forge/dist/pipelines/act-process.js';
 import {DockerCommand} from '/app/services/forge/dist/docker/docker-command.js';
 import {GitTransport} from '/app/services/forge/dist/repositories/git-transport.js';
 import {RepositoryClient} from '/app/services/forge/dist/repositories/repository-client.js';
 const db=new SqliteDatabase('/data/forge.sqlite',(url,path)=>new Worker(url,{workerData:{path},execArgv:[]}));await db.initialize();const store=new PipelineStore(db);const git=new GitTransport(sleep);const docker=new DockerCommand(sleep);
-const service=new PipelineService({get:async()=>({status:'ready'})},store,new GitSnapshotClient('/data',git,files,new RepositoryClient('/data',[],files,git)),new ActProcess(docker,files,sleep,process.env.PATH),randomUUID,()=>new Date(),sleep,15000);
+const snapshots=new GitSnapshotClient('/data',git,files,new RepositoryClient('/data',[],files,git));
+const now=()=>new Date();
+const provider=new LocalActProvider(snapshots,new ActProcess(docker,files,sleep,process.env.PATH),now);
+const service=new PipelineService({get:async()=>({status:'ready'})},store,snapshots,provider,randomUUID,now,sleep,15000);
 const run=await service.submit({username:'owner'},'${project.id}',{branch:'main',workflowPath:'.github/workflows/ci.yml',event:'push'});
 let result;do{await sleep(100);result=await store.get(run.id);}while(['pending','running'].includes(result.state));
 await service.shutdown();await git.close();await docker.close();await db.close();

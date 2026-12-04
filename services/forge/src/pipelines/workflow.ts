@@ -25,15 +25,17 @@ const state = { state: "pending" as const, startedAt: null, finishedAt: null };
 export function matrixKey(matrix: Record<string, unknown>): string {
 	return JSON.stringify(Object.fromEntries(Object.entries(matrix).sort(([a], [b]) => a.localeCompare(b))));
 }
-export function parseWorkflow(source: string, path: string): Workflow {
-	const result: Workflow = {
+export type DiscoveredWorkflow = Omit<Workflow, "jobs"> & { requiredInputs: string[] };
+
+export function parseWorkflow(source: string, path: string): DiscoveredWorkflow {
+	const result: DiscoveredWorkflow = {
 		path,
 		name: path.split("/").at(-1)!,
 		events: [],
 		messages: [],
 		document: {},
-		jobs: [],
 		inputs: {},
+		requiredInputs: [],
 	};
 	try {
 		const doc = object.parse(parseYaml(source, path));
@@ -55,10 +57,24 @@ export function parseWorkflow(source: string, path: string): Workflow {
 		for (const [key, value] of Object.entries(inputs)) {
 			const input = object.parse(value);
 			if (input["default"] !== undefined) result.inputs[key] = input["default"];
-			else if (input["required"] === true)
-				result.messages.push(`workflow_dispatch requires input '${key}' without a default.`);
+			else if (input["required"] === true) result.requiredInputs.push(key);
 		}
-		for (const [id, raw] of Object.entries(object.parse(doc["jobs"]))) {
+	} catch (error) {
+		result.messages.push(workflowError(error));
+	}
+	return result;
+}
+
+export function validateActWorkflow(workflow: DiscoveredWorkflow, event?: string): Workflow {
+	const { requiredInputs, ...discovery } = workflow;
+	const messages =
+		event === undefined || event === "workflow_dispatch"
+			? requiredInputs.map((key) => `workflow_dispatch requires input '${key}' without a default.`)
+			: [];
+	const result: Workflow = { ...discovery, messages: [...messages, ...discovery.messages], jobs: [] };
+	if (discovery.messages.length) return result;
+	try {
+		for (const [id, raw] of Object.entries(object.parse(workflow.document["jobs"]))) {
 			const job = object.parse(raw);
 			const needs = job["needs"];
 			const dependencies = typeof needs === "string" ? [needs] : z.array(z.string()).parse(needs ?? []);
@@ -132,11 +148,13 @@ export function parseWorkflow(source: string, path: string): Workflow {
 		}
 		if (!result.jobs.length || result.jobs.length > 256) throw new Error("Workflow requires 1–256 jobs");
 	} catch (error) {
-		result.messages.push(
-			error instanceof Error && !error.message.startsWith("[")
-				? error.message.slice(0, 500)
-				: "Invalid workflow structure or YAML.",
-		);
+		result.messages.push(workflowError(error));
 	}
 	return result;
+}
+
+function workflowError(error: unknown): string {
+	return error instanceof Error && !error.message.startsWith("[")
+		? error.message.slice(0, 500)
+		: "Invalid workflow structure or YAML.";
 }

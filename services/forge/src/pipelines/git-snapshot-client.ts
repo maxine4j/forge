@@ -8,22 +8,24 @@ import type { PipelineInput } from "@forge/contracts/pipelines";
 
 import type { IGitTransport } from "../repositories/git-transport.ts";
 import type { IRepositoryClient } from "../repositories/repository-client.ts";
-import type { ActExecution, Workflow } from "./types.ts";
-import { parseWorkflow } from "./workflow.ts";
+import type { ActExecution } from "./types.ts";
+import { parseWorkflow, type DiscoveredWorkflow } from "./workflow.ts";
 
-export interface IPipelineSnapshots {
-	discover(projectId: string, branch: string): Promise<{ commit: string; workflows: Workflow[] }>;
+export interface IWorkflowDiscovery {
+	discover(projectId: string, branch: string): Promise<{ commit: string; workflows: DiscoveredWorkflow[] }>;
+}
+export interface IActSnapshots {
 	create(
 		runId: string,
 		projectId: string,
 		commit: string,
 		input: PipelineInput,
-		workflow: Workflow,
+		workflow: DiscoveredWorkflow,
 	): Promise<ActExecution>;
 	remove(runId: string): Promise<void>;
 	readDiagnostics(runId: string): Promise<string | undefined>;
 }
-export class GitSnapshotClient implements IPipelineSnapshots {
+export class GitSnapshotClient implements IWorkflowDiscovery, IActSnapshots {
 	constructor(
 		private readonly data: string,
 		private readonly git: IGitTransport,
@@ -33,7 +35,7 @@ export class GitSnapshotClient implements IPipelineSnapshots {
 	private repository(id: string): string {
 		return join(this.data, "repositories", `${projectIdSchema.parse(id)}.git`);
 	}
-	async discover(projectId: string, branch: string): ReturnType<IPipelineSnapshots["discover"]> {
+	async discover(projectId: string, branch: string): ReturnType<IWorkflowDiscovery["discover"]> {
 		branchNameSchema.parse(branch);
 		await this.repositories.verify(projectId);
 		const repository = this.repository(projectId);
@@ -44,7 +46,7 @@ export class GitSnapshotClient implements IPipelineSnapshots {
 		const entries = (
 			await this.git.run(["-C", repository, "ls-tree", "-r", "-z", commit, "--", ".github/workflows/"])
 		).split("\0");
-		const workflows: Workflow[] = [];
+		const workflows: DiscoveredWorkflow[] = [];
 		for (const entry of entries) {
 			const match = /^(100644|100755) blob ([a-f0-9]{40})\t(\.github\/workflows\/[^/]+\.ya?ml)$/u.exec(entry);
 			if (!match) continue;
@@ -62,8 +64,8 @@ export class GitSnapshotClient implements IPipelineSnapshots {
 		projectId: string,
 		commit: string,
 		input: PipelineInput,
-		workflow: Workflow,
-	): ReturnType<IPipelineSnapshots["create"]> {
+		workflow: DiscoveredWorkflow,
+	): ReturnType<IActSnapshots["create"]> {
 		const root = this.root(runId);
 		await this.files.mkdir(root, { recursive: true, mode: 0o700 });
 		const source = join(root, "source");

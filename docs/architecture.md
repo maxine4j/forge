@@ -252,8 +252,12 @@ See the [ticket workflow](tickets.md#agentic-ticket-board) for the board and
 automatic merge queue. The [Git and CI contract](git-and-ci.md) describes the
 manual local pipeline workflow.
 
-Local pipelines use a service, SQLite store, Git snapshot client and streaming
-act adapter under `services/forge/src/pipelines`. Startup initializes storage, interrupts unfinished
+The pipeline service authorizes requests, resolves the immutable commit through
+Git workflow discovery, and coordinates the global execution lock, deadlines and
+SQLite writes. Startup injects the local act provider, which validates workflows,
+checks Docker availability, reads build logs, and manages disposable snapshots and
+act processes. The provider returns normalized job progress and a terminal outcome.
+Startup initializes storage, interrupts unfinished
 runs and reconciles disposable resources; shutdown stops owned process groups.
 Run metadata/jobs/steps live in `pipeline_runs`; disposable source and bounded
 diagnostics live under `artifacts/<runId>`. See [the pipeline contract](git-and-ci.md#manual-local-pipelines).

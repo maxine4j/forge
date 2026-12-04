@@ -104,13 +104,6 @@ export function applyStatus(run: PipelineRun, line: string, at: string): boolean
 	}
 	return true;
 }
-export function settleSteps(job: PipelineJob, state: "skipped" | "interrupted" | "cancelled", at: string): void {
-	for (const step of job.steps)
-		if (["pending", "running"].includes(step.state)) {
-			step.state = state;
-			step.finishedAt = at;
-		}
-}
 /** Byte bounded line framing; oversize records are discarded through the newline. */
 export class ActLines {
 	private buffer = Buffer.alloc(0);

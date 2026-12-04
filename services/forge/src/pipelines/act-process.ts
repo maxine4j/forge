@@ -10,7 +10,7 @@ import { ActLines } from "./status-parser.ts";
 import type { ActExecution } from "./types.ts";
 import { runnerImages } from "./workflow.ts";
 
-export interface IPipelineProcess {
+export interface IActProcess {
 	available(): Promise<void>;
 	run(
 		execution: ActExecution,
@@ -54,7 +54,7 @@ export function actArguments(execution: ActExecution, input: PipelineInput): str
 	];
 }
 /** Streaming process boundary with an allowlisted environment and a private invocation directory. */
-export class ActProcess implements IPipelineProcess {
+export class ActProcess implements IActProcess {
 	constructor(
 		private readonly docker: IDockerCommand,
 		private readonly files: Pick<typeof Files, "writeFile" | "readFile" | "readdir">,

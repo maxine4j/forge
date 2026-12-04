@@ -53,6 +53,7 @@ import { readRelayMetrics } from "./model-providers/ollama-relay-metrics.ts";
 import { pollOllamaRelay } from "./model-providers/ollama-relay-poller.ts";
 import { ActProcess } from "./pipelines/act-process.ts";
 import { GitSnapshotClient } from "./pipelines/git-snapshot-client.ts";
+import { LocalActProvider } from "./pipelines/local-act-provider.ts";
 import { PipelineRouter } from "./pipelines/pipeline-router.ts";
 import { PipelineService } from "./pipelines/pipeline-service.ts";
 import { PipelineStore } from "./pipelines/pipeline-store.ts";
@@ -242,11 +243,17 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	const projects = new ProjectService(store, repositories, access, randomUUID, () => new Date());
 	const pipelineStore = new PipelineStore(database);
 	await pipelineStore.initialize();
+	const snapshots = new GitSnapshotClient(config.dataDirectory, git, files, repositories);
+	const localAct = new LocalActProvider(
+		snapshots,
+		new ActProcess(dockerCommand, files, sleep, process.env["PATH"] ?? ""),
+		() => new Date(),
+	);
 	const pipelines = new PipelineService(
 		projects,
 		pipelineStore,
-		new GitSnapshotClient(config.dataDirectory, git, files, repositories),
-		new ActProcess(dockerCommand, files, sleep, process.env["PATH"] ?? ""),
+		snapshots,
+		localAct,
 		randomUUID,
 		() => new Date(),
 		sleep,

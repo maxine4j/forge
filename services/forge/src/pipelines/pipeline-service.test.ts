@@ -3,7 +3,8 @@ import type { PipelineRun } from "@forge/contracts/pipelines";
 import { expect, test, vi } from "vitest";
 
 import type { IProjectService } from "../projects/project-service.ts";
-import type { IPipelineProcess } from "./act-process.ts";
+import type { IActProcess } from "./act-process.ts";
+import { LocalActProvider } from "./local-act-provider.ts";
 import { PipelineService } from "./pipeline-service.ts";
 import { parseWorkflow } from "./workflow.ts";
 
@@ -49,36 +50,42 @@ function setup(deadlineMs = 1000) {
 		remove: vi.fn().mockResolvedValue(undefined),
 	};
 	let finish!: (code: number) => void;
+	let record!: (line: string) => void;
 	const execution = new Promise<number>((resolve) => {
 		finish = resolve;
 	});
-	const process: IPipelineProcess = {
+	const process: IActProcess = {
 		available: vi.fn().mockResolvedValue(undefined),
-		run: vi.fn(async (_e, _i, signal) => {
+		run: vi.fn(async (_e, _i, signal, receive) => {
+			record = receive;
 			signal.addEventListener("abort", () => finish(-1));
 			return execution;
 		}),
 		cleanup: vi.fn().mockResolvedValue(undefined),
 	};
 	const projects = { get: vi.fn().mockResolvedValue({ status: "ready" }) } as unknown as IProjectService;
-	const service = new PipelineService(
-		projects,
+	const now = () => new Date(run.createdAt);
+	const provider = new LocalActProvider(snapshots, process, now);
+	const service = new PipelineService(projects, store, snapshots, provider, () => run.id, now, sleep, deadlineMs);
+	return {
+		service,
+		saved,
 		store,
 		snapshots,
 		process,
-		() => run.id,
-		() => new Date(run.createdAt),
-		sleep,
-		deadlineMs,
-	);
-	return { service, saved, store, snapshots, process, finish, run };
+		provider,
+		finish,
+		run,
+		record: (line: object) => record(JSON.stringify(line)),
+	};
 }
 const input = { branch: "main", workflowPath: ".github/workflows/ci.yml", event: "push" };
 test("exposes only the requested matrix build logs after project authorization", async () => {
-	const { service, saved, snapshots, run } = setup();
+	const { service, saved, snapshots, provider, run } = setup();
 	const actor = { username: "owner" };
-	const job = parseWorkflow("on: push\njobs: {test: {runs-on: ubuntu-latest, steps: [{run: ok}]}}", run.workflowPath)
-		.jobs[0]!;
+	const job = provider.validate(
+		parseWorkflow("on: push\njobs: {test: {runs-on: ubuntu-latest, steps: [{run: ok}]}}", run.workflowPath),
+	).jobs[0]!;
 	run.jobs = [{ ...job, matrix: { runtime: 24 } }];
 	saved.set(run.id, run);
 	snapshots.readDiagnostics.mockResolvedValue(
@@ -140,5 +147,34 @@ test.each([0, 1, -1])("overall result follows act exit %s", async (code) => {
 	await service.submit({ username: "owner" }, run.projectId, input);
 	finish(code);
 	await vi.waitFor(() => expect(saved.get(run.id)?.state).toBe(code === 0 ? "succeeded" : "failed"));
+	await service.shutdown();
+});
+
+test("discovers workflows and applies act validation before probing Docker", async () => {
+	const { service, snapshots, run, process } = setup();
+	const workflow = parseWorkflow(
+		"on: push\njobs: {test: {runs-on: windows-latest, steps: [{run: ok}]}}",
+		run.workflowPath,
+	);
+	expect(workflow.messages).toEqual([]);
+	snapshots.discover.mockResolvedValue({ commit: run.commit, workflows: [workflow] });
+	const actor = { username: "owner" };
+	expect((await service.discover(actor, run.projectId, "main")).workflows[0]?.messages[0]).toContain(
+		"Unsupported runner",
+	);
+	await expect(service.submit(actor, run.projectId, input)).rejects.toMatchObject({ code: "pipeline-invalid" });
+	expect(process.available).not.toHaveBeenCalled();
+});
+
+test("persists normalized job progress while act is still running", async () => {
+	const { service, saved, run, process, record, finish } = setup();
+	const response = await service.submit({ username: "owner" }, run.projectId, input);
+	await vi.waitFor(() => expect(process.run).toHaveBeenCalled());
+	record({ jobID: "test", stepID: ["0"], stepResult: "success" });
+	await vi.waitFor(() => expect(saved.get(run.id)?.jobs[0]?.steps[0]?.state).toBe("succeeded"));
+	expect(saved.get(run.id)?.state).toBe("running");
+	expect(response.jobs[0]?.steps[0]?.state).toBe("pending");
+	finish(0);
+	await vi.waitFor(() => expect(saved.get(run.id)?.state).toBe("succeeded"));
 	await service.shutdown();
 });

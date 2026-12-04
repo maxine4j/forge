@@ -5,13 +5,15 @@ import type { PipelineRun } from "@forge/contracts/pipelines";
 import { expect, test } from "vitest";
 
 import { ActLines, applyStatus } from "./status-parser.ts";
-import { parseWorkflow } from "./workflow.ts";
+import { parseWorkflow, validateActWorkflow } from "./workflow.ts";
 
 test("parses captured bundled-release records, retaining continued failure in a successful job", async () => {
 	const run = fixtureRun();
-	run.jobs = parseWorkflow(
-		"on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - {name: Source, run: echo source}\n      - {name: Docker, run: docker version}\n      - {name: Continued failure, run: exit 1, continue-on-error: true}\n      - {name: Last, run: echo last}",
-		run.workflowPath,
+	run.jobs = validateActWorkflow(
+		parseWorkflow(
+			"on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - {name: Source, run: echo source}\n      - {name: Docker, run: docker version}\n      - {name: Continued failure, run: exit 1, continue-on-error: true}\n      - {name: Last, run: echo last}",
+			run.workflowPath,
+		),
 	).jobs;
 	const records = await readFile(fileURLToPath(new URL("./fixtures/act-v0.2.97.jsonl", import.meta.url)));
 	for (const line of records!.trim().split("\n")) applyStatus(run, line, run.createdAt);
@@ -32,9 +34,11 @@ export const fixtureRun = (): PipelineRun => ({
 	startedAt: null,
 	finishedAt: null,
 	failure: null,
-	jobs: parseWorkflow(
-		`on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    strategy: {matrix: {node: [22, 24]}}\n    steps:\n      - {id: first, name: Same, run: echo a}\n      - {id: second, name: Same, run: echo b}\n      - {id: skipped, run: echo skip}`,
-		".github/workflows/ci.yml",
+	jobs: validateActWorkflow(
+		parseWorkflow(
+			`on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    strategy: {matrix: {node: [22, 24]}}\n    steps:\n      - {id: first, name: Same, run: echo a}\n      - {id: second, name: Same, run: echo b}\n      - {id: skipped, run: echo skip}`,
+			".github/workflows/ci.yml",
+		),
 	).jobs,
 });
 test("release fields distinguish matrix, phase and step IDs, retaining continued failures", () => {

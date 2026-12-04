@@ -12,12 +12,11 @@ import {
 import type { Actor } from "../auth/types.ts";
 import { ProjectUnavailableError } from "../projects/errors.ts";
 import type { IProjectService } from "../projects/project-service.ts";
-import type { IPipelineProcess } from "./act-process.ts";
 import { PipelineError } from "./errors.ts";
-import type { IPipelineSnapshots } from "./git-snapshot-client.ts";
+import type { IWorkflowDiscovery } from "./git-snapshot-client.ts";
+import type { IPipelineProvider } from "./pipeline-provider.ts";
 import type { IPipelineStore } from "./pipeline-store.ts";
-import { applyStatus, buildLogs, settleSteps } from "./status-parser.ts";
-import type { Workflow } from "./types.ts";
+import type { DiscoveredWorkflow } from "./workflow.ts";
 
 export interface IPipelineService {
 	discover(actor: Actor, projectId: string, branch: string): Promise<PipelineDiscovery>;
@@ -36,8 +35,8 @@ export class PipelineService implements IPipelineService {
 	constructor(
 		private readonly projects: Pick<IProjectService, "get">,
 		private readonly store: IPipelineStore,
-		private readonly snapshots: IPipelineSnapshots,
-		private readonly process: IPipelineProcess,
+		private readonly workflows: IWorkflowDiscovery,
+		private readonly provider: IPipelineProvider,
 		private readonly id: () => string,
 		private readonly now: () => Date,
 		private readonly sleep: ISleep,
@@ -49,10 +48,13 @@ export class PipelineService implements IPipelineService {
 	async discover(actor: Actor, projectId: string, branch: string): Promise<PipelineDiscovery> {
 		await this.authorize(actor, projectId);
 		try {
-			const { commit, workflows } = await this.snapshots.discover(projectId, branch);
+			const { commit, workflows } = await this.workflows.discover(projectId, branch);
 			return {
 				commit,
-				workflows: workflows.map(({ path, name, events, messages }) => ({ path, name, events, messages })),
+				workflows: workflows.map((workflow) => {
+					const { path, name, events } = workflow;
+					return { path, name, events, messages: this.provider.validate(workflow).messages };
+				}),
 			};
 		} catch {
 			throw new PipelineError(
@@ -76,7 +78,7 @@ export class PipelineService implements IPipelineService {
 			const input = parsed.data;
 			let discovery;
 			try {
-				discovery = await this.snapshots.discover(projectId, input.branch);
+				discovery = await this.workflows.discover(projectId, input.branch);
 			} catch {
 				throw new PipelineError("pipeline-invalid", "Branch unavailable. Refresh the pipeline selection.");
 			}
@@ -86,15 +88,9 @@ export class PipelineService implements IPipelineService {
 					"pipeline-invalid",
 					"Workflow or event changed. Refresh the pipeline selection.",
 				);
-			const messages = workflow.messages.filter(
-				(message) => input.event === "workflow_dispatch" || !message.startsWith("workflow_dispatch requires"),
-			);
+			const { jobs, messages } = this.provider.validate(workflow, input.event);
 			if (messages.length) throw new PipelineError("pipeline-invalid", messages.join(" ").slice(0, 1000));
-			try {
-				await this.process.available();
-			} catch {
-				throw new PipelineError("docker-unavailable");
-			}
+			await this.provider.checkAvailability();
 			if (this.closing) throw new PipelineError("pipeline-unavailable");
 			const run: PipelineRun = {
 				...input,
@@ -107,7 +103,7 @@ export class PipelineService implements IPipelineService {
 				startedAt: null,
 				finishedAt: null,
 				failure: null,
-				jobs: structuredClone(workflow.jobs),
+				jobs: structuredClone(jobs),
 			};
 			await this.store.save(run);
 			const response = structuredClone(run);
@@ -142,7 +138,7 @@ export class PipelineService implements IPipelineService {
 		const job = run.jobs[build];
 		if (!job) throw new PipelineError("pipeline-not-found");
 		try {
-			return buildLogs(await this.snapshots.readDiagnostics(run.id), job);
+			return await this.provider.buildLogs(run.id, job);
 		} catch (err) {
 			this.log.error({ err, runId: run.id }, "Pipeline diagnostics unavailable");
 			throw new PipelineError("pipeline-unavailable", "Build logs are unavailable.");
@@ -160,12 +156,11 @@ export class PipelineService implements IPipelineService {
 			this.maintainingStorage = false;
 		}
 	}
-	private async execute(run: PipelineRun, workflow: Workflow, abort: AbortController): Promise<void> {
+	private async execute(run: PipelineRun, workflow: DiscoveredWorkflow, abort: AbortController): Promise<void> {
 		const timer = new AbortController();
 		let timedOut = false;
 		let dirty = false;
 		let writing: Promise<void> | undefined;
-		let writeError: unknown;
 		const persist = () => {
 			dirty = true;
 			writing ??= (async () => {
@@ -174,8 +169,7 @@ export class PipelineService implements IPipelineService {
 					await this.store.save(structuredClone(run));
 				}
 			})()
-				.catch((error: unknown) => {
-					writeError = error;
+				.catch(() => {
 					abort.abort();
 				})
 				.finally(() => {
@@ -193,16 +187,15 @@ export class PipelineService implements IPipelineService {
 			run.state = "running";
 			run.startedAt = this.now().toISOString();
 			await this.store.save(run);
-			const execution = await this.snapshots.create(run.id, run.projectId, run.commit, run, workflow);
-			const code = await this.process.run(execution, run, abort.signal, (line) => {
-				if (applyStatus(run, line, this.now().toISOString())) persist();
+			const outcome = await this.provider.execute(run, workflow, abort.signal, (jobs) => {
+				run.jobs = jobs;
+				persist();
 			});
-			if (writeError) throw writeError;
-			run.state = code === 0 ? "succeeded" : "failed";
-			if (code !== 0) run.failure = `act exited with code ${code}.`;
+			run.state = outcome.state;
+			run.failure = outcome.failure;
 		} catch {
 			run.state = "failed";
-			run.failure = "Pipeline execution failed before completion. Check the workflow and Docker availability.";
+			run.failure = "Pipeline execution failed before completion.";
 		} finally {
 			timer.abort();
 			await writing;
@@ -211,21 +204,28 @@ export class PipelineService implements IPipelineService {
 				run.failure = timedOut ? "Pipeline exceeded its 60-minute deadline." : "Pipeline interrupted.";
 			}
 			run.finishedAt = this.now().toISOString();
-			for (const job of run.jobs) {
-				if (["pending", "running"].includes(job.state)) {
-					job.state = run.state === "succeeded" ? "skipped" : "interrupted";
-					job.finishedAt = run.finishedAt;
-				}
-				settleSteps(job, run.state === "succeeded" ? "skipped" : "interrupted", run.finishedAt);
-			}
+			this.settleJobs(run, run.state === "succeeded" ? "skipped" : "interrupted", run.finishedAt);
 			await this.store.save(run);
 			await this.clean(run);
 		}
 	}
+	private settleJobs(run: PipelineRun, state: "skipped" | "interrupted", at: string): void {
+		for (const job of run.jobs) {
+			if (job.state === "pending" || job.state === "running") {
+				job.state = state;
+				job.finishedAt = at;
+			}
+			for (const step of job.steps) {
+				if (step.state === "pending" || step.state === "running") {
+					step.state = state;
+					step.finishedAt = at;
+				}
+			}
+		}
+	}
 	private async clean(run: PipelineRun): Promise<void> {
 		try {
-			await this.process.cleanup(run.id);
-			await this.snapshots.remove(run.id);
+			await this.provider.cleanup(run.id);
 			await this.store.cleaned(run.id);
 		} catch (err) {
 			this.log.warn({ err, runId: run.id }, "Pipeline cleanup deferred until restart");
@@ -245,13 +245,7 @@ export class PipelineService implements IPipelineService {
 				run.state = "interrupted";
 				run.failure = "Forge restarted; workflow was not replayed.";
 				run.finishedAt ??= this.now().toISOString();
-				for (const job of run.jobs) {
-					if (["pending", "running"].includes(job.state)) {
-						job.state = "interrupted";
-						job.finishedAt = run.finishedAt;
-					}
-					settleSteps(job, "interrupted", run.finishedAt);
-				}
+				this.settleJobs(run, "interrupted", run.finishedAt);
 				await this.store.save(run);
 				await this.clean(run);
 			}

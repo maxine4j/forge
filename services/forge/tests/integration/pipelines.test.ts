@@ -13,10 +13,12 @@ import { AccessService } from "../../src/auth/access-service.ts";
 import { SqliteDatabase } from "../../src/database/sqlite-database.ts";
 import { HttpApplication } from "../../src/http/http-application.ts";
 import { GitSnapshotClient } from "../../src/pipelines/git-snapshot-client.ts";
+import { LocalActProvider } from "../../src/pipelines/local-act-provider.ts";
 import { PipelineRouter } from "../../src/pipelines/pipeline-router.ts";
 import { PipelineService } from "../../src/pipelines/pipeline-service.ts";
 import { PipelineStore } from "../../src/pipelines/pipeline-store.ts";
 import type { ActExecution } from "../../src/pipelines/types.ts";
+import { validateActWorkflow } from "../../src/pipelines/workflow.ts";
 import { ProjectRouter } from "../../src/projects/project-router.ts";
 import { ProjectService } from "../../src/projects/project-service.ts";
 import { ProjectStore } from "../../src/projects/project-store.ts";
@@ -86,7 +88,7 @@ test("snapshot workflow and source remain pinned despite branch movement; cleanu
 		startedAt: null,
 		finishedAt: null,
 		failure: null,
-		jobs: discovered.workflows[0]!.jobs,
+		jobs: validateActWorkflow(discovered.workflows[0]!).jobs,
 	};
 	await store.save(run);
 	expect(await new PipelineStore(db).list(project.id, 0)).toEqual([run]);
@@ -113,7 +115,16 @@ test("owner HTTP, origin, project scoping, durable execution and restart recover
 		}),
 		cleanup: vi.fn().mockResolvedValue(undefined),
 	};
-	const service = new PipelineService(projects, store, snapshots, process, randomUUID, () => new Date(), sleep);
+	const now = () => new Date();
+	const service = new PipelineService(
+		projects,
+		store,
+		snapshots,
+		new LocalActProvider(snapshots, process, now),
+		randomUUID,
+		now,
+		sleep,
+	);
 	cleanup.push(() => service.shutdown());
 	const server = createServer(
 		new HttpApplication(new ProjectRouter(projects), access).create([new PipelineRouter(service)]).callback(),

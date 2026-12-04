@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
 
-import { parseWorkflow } from "./workflow.ts";
+import { parseWorkflow as discoverWorkflow, validateActWorkflow } from "./workflow.ts";
+
+const parseWorkflow = (source: string, path: string) => validateActWorkflow(discoverWorkflow(source, path));
 
 const path = ".github/workflows/ci.yaml";
 test("retains single and multiple job dependencies for the run graph", () => {
@@ -46,6 +48,17 @@ test("dispatch defaults, required input validation and unsupported runners", () 
 	);
 	expect(workflow.inputs).toEqual({ count: 2 });
 	expect(workflow.messages.join(" ")).toMatch(/requires input 'required'.*Unsupported runner/u);
+});
+test("required dispatch inputs without defaults do not block other events", () => {
+	const workflow = discoverWorkflow(
+		"on:\n  push:\n  workflow_dispatch:\n    inputs:\n      required: {required: true}\njobs: {test: {runs-on: ubuntu-latest, steps: [{run: ok}]}}",
+		path,
+	);
+	expect(workflow.messages).toEqual([]);
+	expect(validateActWorkflow(workflow, "push").messages).toEqual([]);
+	expect(validateActWorkflow(workflow, "workflow_dispatch").messages).toEqual([
+		"workflow_dispatch requires input 'required' without a default.",
+	]);
 });
 test("prepopulates ordered duplicate names and distinct matrix jobs", () => {
 	const workflow = parseWorkflow(
