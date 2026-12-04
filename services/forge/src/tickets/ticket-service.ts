@@ -21,6 +21,12 @@ export interface ITicketService {
 	create(actor: Actor, input: CreateTicket): Promise<Ticket>;
 	get(actor: Actor, id: string): Promise<Ticket>;
 	update(actor: Actor, id: string, input: CreateTicket): Promise<Ticket>;
+	updateInProject(
+		actor: Actor,
+		id: string,
+		projectId: string,
+		input: Pick<CreateTicket, "title" | "description" | "epicId">,
+	): Promise<Ticket>;
 	/** Hides the ticket from the board and returns its retained data. */
 	archive(actor: Actor, id: string): Promise<Ticket>;
 	/** Workflow guards apply to every move; done is scheduler-owned. */
@@ -79,15 +85,33 @@ export class TicketService implements ITicketService {
 		return { ...ticket, ...(await this.workflow.capabilities(actor, ticket)) };
 	}
 	async update(actor: Actor, id: string, input: CreateTicket): Promise<Ticket> {
+		return this.updateTicket(actor, id, input);
+	}
+	async updateInProject(
+		actor: Actor,
+		id: string,
+		projectId: string,
+		input: Pick<CreateTicket, "title" | "description" | "epicId">,
+	): Promise<Ticket> {
+		return this.updateTicket(actor, id, { ...input, projectId }, projectId);
+	}
+	private async updateTicket(actor: Actor, id: string, input: CreateTicket, projectScope?: string): Promise<Ticket> {
 		this.access.assertOwner(actor);
 		const parsed = createTicketSchema.safeParse(input);
 		if (!parsed.success || parsed.data.executionSettings !== undefined) throw new TicketError("invalid-request");
 		return this.serialize(async () => {
-			const ticket = await this.get(actor, id);
+			if (!ticketIdSchema.safeParse(id).success) throw new TicketError("invalid-request");
+			const ticket = await this.store.get(id);
+			if (!ticket || (projectScope !== undefined && ticket.projectId !== projectScope))
+				throw new TicketError("ticket-not-found");
 			if (ticket.archivedAt || ticket.status !== "backlog") throw new TicketError("ticket-conflict");
 			await this.requireProject(parsed.data.projectId);
 			const epicId = parsed.data.epicId === undefined ? ticket.epicId : parsed.data.epicId;
-			if (epicId !== ticket.epicId || parsed.data.projectId !== ticket.projectId)
+			if (
+				(projectScope !== undefined && parsed.data.epicId !== undefined)
+				|| epicId !== ticket.epicId
+				|| parsed.data.projectId !== ticket.projectId
+			)
 				await this.requireEpic(epicId, parsed.data.projectId);
 			await this.workflow.update(actor, id, parsed.data);
 			return this.get(actor, id);

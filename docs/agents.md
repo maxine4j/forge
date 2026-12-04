@@ -6,6 +6,36 @@ their parsed structure; invalid output leaves the previous revision intact for
 corrective feedback. Approval sends the complete rebuilt plan in one Implementer
 turn. See [structured Planner revisions](tickets.md#structured-planner-revisions).
 
+## Project backlog tools
+
+Forge configures the private `forge_backlog` MCP server for Planner, Implementer
+and standalone project chats on thread start, resume and recovery. The saved
+thread project determines tool scope. Forge reloads the current process-local
+credential on each start or resume, alongside the existing MCP and provider
+settings. The server is optional for Codex startup. Forge grants per-server
+approval for its four project-scoped tools through the
+[pinned Codex configuration](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/core/config.schema.json).
+
+| Tool            | Arguments                                                      |
+| --------------- | -------------------------------------------------------------- |
+| `create_ticket` | `title`, optional `description`, optional `epicId`             |
+| `update_ticket` | `ticketId`, `title`, `description`, optional nullable `epicId` |
+| `create_epic`   | `title`, optional `description`                                |
+| `update_epic`   | `epicId`, `title`, `description`                               |
+
+Success returns the saved `id`, `projectId`, `title` and `description`. Ticket
+results also return `status` and nullable `epicId`. Failed calls surface in MCP
+activity and return `isError` with a short message and a stable code.
+`invalid-request` covers invalid arguments or epic assignment. Unknown and
+other-project edit keys share `not-found`. `ticket-conflict` means the ticket
+is ineligible for editing. `unknown-tool` identifies an unregistered tool name.
+`unavailable` means Forge could not confirm the write. Forge never
+automatically replays a write after a lost response.
+
+See [backlog write rules](tickets.md#agent-backlog-writes),
+[listener lifecycle](architecture.md#private-backlog-mcp) and
+[credential-free verification](development.md#backlog-mcp-verification).
+
 ## Worktree TypeScript tools
 
 Planning and implementation threads receive the reserved

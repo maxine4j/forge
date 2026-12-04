@@ -507,6 +507,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 						record.codexId,
 						location.path,
 						this.runtimeProvider(record),
+						record.projectId,
 					);
 					this.identities.set(record.codexId, id);
 					if (!record.managed) record.title = runtime.displayTitle ?? record.title;
@@ -518,7 +519,11 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				if (!record.codexId) {
 					record.status = "creating";
 					await this.store.update(record);
-					record.codexId = await this.client.start(location.path, this.runtimeProvider(record));
+					record.codexId = await this.client.start(
+						location.path,
+						this.runtimeProvider(record),
+						record.projectId,
+					);
 					this.identities.set(record.codexId, id);
 					if (!record.managed) record.title = this.client.read(record.codexId).displayTitle ?? record.title;
 				}
@@ -602,7 +607,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				return this.view(record);
 			}
 			const location = await this.workspaces.resolve(actor, record.workspaceId);
-			await this.client.resume(record.codexId, location.path, this.runtimeProvider(record));
+			await this.client.resume(record.codexId, location.path, this.runtimeProvider(record), record.projectId);
 			this.identities.set(record.codexId, id);
 			return this.sync(record);
 		});
@@ -795,7 +800,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		const result =
 			record.capacityProviderId && !record.codexId
 				? { state: "inactive" as const }
-				: await this.client.reconcile(record.codexId, path, this.runtimeProvider(record));
+				: await this.client.reconcile(record.codexId, path, this.runtimeProvider(record), record.projectId);
 		if (result.state === "unavailable") throw new AgentError("agent-unavailable");
 		if (record.codexId) this.identities.set(record.codexId, record.id);
 		const updated: AgentThreadRecord =

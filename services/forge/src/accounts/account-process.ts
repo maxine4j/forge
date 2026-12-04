@@ -164,9 +164,10 @@ export class AccountProcess implements IAccountProcess {
 				if (codex) this.codexOwned = false;
 				if (failure) reject(new AccountProcessError({ cause: failure }));
 				else {
+					// App-server diagnostics can include private thread configuration.
 					if (code !== 0 && !expectedStop && !spec.expectedExitCodes?.includes(code ?? -1))
 						this.log.warn(
-							{ err: new Error(stderr), exitCode: code },
+							{ err: codex ? undefined : new Error(stderr), exitCode: code },
 							"Account command exited unsuccessfully",
 						);
 					resolve(code ?? -1);

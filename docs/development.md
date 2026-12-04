@@ -53,6 +53,19 @@ See [tool contract](agents.md#worktree-typescript-tools),
 [cleanup ordering](workspaces.md#language-server-release) and
 [architecture](architecture.md#worktree-typescript-intelligence).
 
+### Backlog MCP verification
+
+Run the unit and integration suites below without live provider credentials.
+The backlog tests use an SDK client, temporary SQLite, and the existing owner
+services to verify persisted writes, project isolation, body and header checks,
+workflow serialization, and listener shutdown. The pinned Codex integration
+uses local controlled inference for catalog discovery and writes before and
+after listener and app-server recovery.
+
+See [agent tools](agents.md#project-backlog-tools),
+[backlog write rules](tickets.md#agent-backlog-writes) and
+[the private listener](architecture.md#private-backlog-mcp).
+
 ### Request telemetry verification
 
 `services/forge/src/codex/request-performance.test.ts` covers deterministic request aggregation,

@@ -19,6 +19,7 @@ import { AgentRouter } from "./agents/agent-router.ts";
 import { AgentService } from "./agents/agent-service.ts";
 import { AgentThreadStore, legacyStandaloneProviderId } from "./agents/agent-thread-store.ts";
 import { AccessService } from "./auth/access-service.ts";
+import { BacklogMcpListener } from "./backlog-mcp/listener.ts";
 import { CodexAgentClient } from "./codex/codex-agent-client.ts";
 import { CodexUsageClient } from "./codex/codex-usage-client.ts";
 import { PerformanceStore } from "./codex/performance-store.ts";
@@ -217,10 +218,18 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		costStore,
 	);
 	lifecycle.register(() => usage.close());
-	const agentClient = new CodexAgentClient(connection, files.realpath, randomUUID, usage, {
-		command: process.execPath,
-		bridge: fileURLToPath(new URL("../dist/typescript-lsp/main.js", import.meta.url)),
-	});
+	let backlogMcp: BacklogMcpListener | undefined;
+	const agentClient = new CodexAgentClient(
+		connection,
+		files.realpath,
+		randomUUID,
+		usage,
+		{
+			command: process.execPath,
+			bridge: fileURLToPath(new URL("../dist/typescript-lsp/main.js", import.meta.url)),
+		},
+		(projectId) => backlogMcp?.options(projectId),
+	);
 	const settingsStore = new SettingsStore(database);
 	await settingsStore.initialize();
 	const settings: SettingsService = new SettingsService(
@@ -496,6 +505,15 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	const notifications = new NotificationService(notificationStore, tickets, epicStore, agentStore, access);
 	await notifications.initialize();
 	const actor = { username: config.owner };
+	const backlog = new BacklogMcpListener({ actor, tickets, epics }, randomUUID);
+	const backlogListening = backlog.listen();
+	lifecycle.register(async () => {
+		await backlogListening.catch(() => {});
+		await backlog.close();
+	});
+	await backlogListening;
+	if (!lifecycle.isOpen()) return;
+	backlogMcp = backlog;
 	const upstreamSyncClient = new UpstreamSyncClient(config.dataDirectory, repositories, git, githubGit, files);
 	const upstreamRecoveryStore = new UpstreamRecoveryStore(database);
 	await upstreamRecoveryStore.initialize();

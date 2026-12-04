@@ -22,6 +22,7 @@ export interface IEpicService {
 	get(actor: Actor, id: string): Promise<EpicDetail>;
 	create(actor: Actor, input: CreateEpic): Promise<EpicDetail>;
 	update(actor: Actor, id: string, input: EditEpic): Promise<EpicDetail>;
+	updateInProject(actor: Actor, id: string, projectId: string, input: EditEpic): Promise<EpicDetail>;
 }
 const summarize = (epic: Epic, children: Ticket[]): EpicSummary => {
 	const counts = { backlog: 0, todo: 0, "in-progress": 0, done: 0 };
@@ -69,10 +70,18 @@ export class EpicService implements IEpicService {
 		return this.get(actor, epic.id);
 	}
 	async update(actor: Actor, id: string, input: EditEpic): Promise<EpicDetail> {
+		return this.updateEpic(actor, id, input);
+	}
+	async updateInProject(actor: Actor, id: string, projectId: string, input: EditEpic): Promise<EpicDetail> {
+		return this.updateEpic(actor, id, input, projectId);
+	}
+	private async updateEpic(actor: Actor, id: string, input: EditEpic, projectScope?: string): Promise<EpicDetail> {
 		this.access.assertOwner(actor);
 		const parsed = editEpicSchema.safeParse(input);
-		if (!parsed.success) throw new EpicError("invalid-request");
-		await this.get(actor, id);
+		if (!parsed.success || !epicIdSchema.safeParse(id).success) throw new EpicError("invalid-request");
+		const epic = await this.store.get(id);
+		if (!epic || (projectScope !== undefined && epic.projectId !== projectScope))
+			throw new EpicError("epic-not-found");
 		await this.store.update(id, parsed.data);
 		return this.get(actor, id);
 	}

@@ -14,6 +14,7 @@ import { z } from "zod";
 import type { ICodexAgentConnection } from "../accounts/codex-connection.ts";
 import { CodexRpcError } from "../accounts/codex-connection.ts";
 import { AgentError } from "../agents/errors.ts";
+import type { BacklogMcpOptions } from "../backlog-mcp/types.ts";
 import { modelRates } from "../cost/api-pricing.ts";
 import type { UsageScope } from "../cost/types.ts";
 import type { ICodexUsageTracker } from "./codex-usage-client.ts";
@@ -32,10 +33,15 @@ function displayTitle(value?: string | null): string | undefined {
 }
 
 export interface ICodexAgentClient {
-	reconcile(id?: string, path?: string, provider?: InferenceProvider): Promise<ExecutionReconciliation>;
+	reconcile(
+		id?: string,
+		path?: string,
+		provider?: InferenceProvider,
+		projectId?: string,
+	): Promise<ExecutionReconciliation>;
 	/** Uses persistent Codex history. Failures throw AgentError; requests are never replayed. */
-	start(path: string, provider?: InferenceProvider): Promise<string>;
-	resume(id: string, path: string, provider?: InferenceProvider): Promise<AgentRuntimeView>;
+	start(path: string, provider?: InferenceProvider, projectId?: string): Promise<string>;
+	resume(id: string, path: string, provider?: InferenceProvider, projectId?: string): Promise<AgentRuntimeView>;
 	/** Loads stored history without starting or subscribing to a runtime thread. Throws AgentError. */
 	loadHistory(id: string): Promise<AgentRuntimeView>;
 	read(id: string): AgentRuntimeView;
@@ -72,29 +78,35 @@ export class CodexAgentClient implements ICodexAgentClient {
 		private readonly generateId: () => string,
 		private readonly usageTracker?: ICodexUsageTracker,
 		private readonly typescriptMcp?: { command: string; bridge: string },
+		private readonly backlogMcp?: (projectId: string) => BacklogMcpOptions | undefined,
 	) {
 		this.initialEpoch = connection.executionEpoch();
 		connection.subscribe((method, params) => this.notification(method, params));
 		connection.subscribeRequests((id, method, params) => this.serverRequest(id, method, params));
 	}
-	async start(path: string, provider?: InferenceProvider): Promise<string> {
+	async start(path: string, provider?: InferenceProvider, projectId?: string): Promise<string> {
 		return this.guard(async () => {
 			path = await this.realpath(path);
 			await this.connection.initialize();
 			const creation = {};
 			this.creations.set(creation, this.connection.executionEpoch());
 			const result = threadResponse.parse(
-				await this.runtimeRequest(path, "thread/start", this.runtimeOptions(path, provider)),
+				await this.runtimeRequest(path, "thread/start", this.runtimeOptions(path, provider, projectId)),
 			);
 			if (result.thread.cwd !== path) throw new Error("Codex workspace identity mismatch");
 			this.rememberRouting(result, provider);
 			this.creations.delete(creation);
 			this.views.set(result.thread.id, this.hydrate(result.thread));
 			return result.thread.id;
-		});
+		}, projectId !== undefined);
 	}
 	/** Execution metadata is independent of item/history pagination. Never replays input. */
-	async reconcile(id?: string, path?: string, provider?: InferenceProvider): Promise<ExecutionReconciliation> {
+	async reconcile(
+		id?: string,
+		path?: string,
+		provider?: InferenceProvider,
+		projectId?: string,
+	): Promise<ExecutionReconciliation> {
 		try {
 			await this.connection.initialize(); // also awaits cleanup of a lost process
 			if (!id)
@@ -112,7 +124,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 				const result = threadResponse.parse(
 					await this.runtimeRequest(path, "thread/resume", {
 						threadId: id,
-						...this.runtimeOptions(path, provider),
+						...this.runtimeOptions(path, provider, projectId),
 						excludeTurns: true,
 					}),
 				);
@@ -158,7 +170,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 			this.views.set(id, view);
 			return { state: "active", turnId: turn.id };
 		} catch (err) {
-			this.log.warn({ err }, "Could not establish Codex execution state");
+			this.log.warn(projectId === undefined ? { err } : {}, "Could not establish Codex execution state");
 			return { state: "unavailable" };
 		}
 	}
@@ -172,7 +184,12 @@ export class CodexAgentClient implements ICodexAgentClient {
 		this.views.set(id, view);
 		this.settled.add(id);
 	}
-	async resume(id: string, path: string, provider?: InferenceProvider): Promise<AgentRuntimeView> {
+	async resume(
+		id: string,
+		path: string,
+		provider?: InferenceProvider,
+		projectId?: string,
+	): Promise<AgentRuntimeView> {
 		this.resuming.add(id);
 		return this.guard(async () => {
 			const revision = this.revisions.get(id);
@@ -185,7 +202,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 			const result = threadResponse.parse(
 				await this.runtimeRequest(path, "thread/resume", {
 					threadId: id,
-					...this.runtimeOptions(path, provider),
+					...this.runtimeOptions(path, provider, projectId),
 					excludeTurns: true,
 				}),
 			);
@@ -231,7 +248,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 			} else if (view.requests.length) view.status = "waiting";
 			this.views.set(id, view);
 			return this.read(id);
-		}).finally(() => this.resuming.delete(id));
+		}, projectId !== undefined).finally(() => this.resuming.delete(id));
 	}
 	async loadHistory(id: string): Promise<AgentRuntimeView> {
 		return this.guard(async () => {
@@ -531,7 +548,8 @@ export class CodexAgentClient implements ICodexAgentClient {
 		if (!entry || entry.errors.length || entry.skills.length > 500) throw new Error("Skills unavailable");
 		return entry.skills.filter((skill) => skill.enabled);
 	}
-	private runtimeOptions(path: string, provider?: InferenceProvider) {
+	private runtimeOptions(path: string, provider?: InferenceProvider, projectId?: string) {
+		const backlog = projectId ? this.backlogMcp?.(projectId) : undefined;
 		return {
 			cwd: path,
 			sandbox: "danger-full-access",
@@ -539,6 +557,9 @@ export class CodexAgentClient implements ICodexAgentClient {
 			...(provider?.kind === "ollama" ? { model: provider.model, modelProvider: ollamaProviderId } : {}),
 			config: {
 				features: { multi_agent: false },
+				...(backlog
+					? { "mcp_servers.forge_backlog": { ...backlog, default_tools_approval_mode: "approve" } }
+					: {}),
 				...(provider?.compactionThresholdTokens !== undefined
 					? { model_auto_compact_token_limit: provider.compactionThresholdTokens }
 					: {}),
@@ -763,7 +784,11 @@ export class CodexAgentClient implements ICodexAgentClient {
 						.safeParse(item.result)
 				: undefined;
 		const toolFailure =
-			item.error?.message ?? (tooling?.success ? tooling.data.structuredContent.message : undefined);
+			item.error?.message
+			?? (tooling?.success ? tooling.data.structuredContent.message : undefined)
+			?? (item.type === "mcpToolCall" && item.server === "forge_backlog"
+				? backlogFailure(item.result)
+				: undefined);
 		if (item.type === "mcpToolCall" && toolFailure) item.status = "failed";
 		if (capturePlan && item.type === "plan" && item.text?.trim() && item.text.length <= 32000)
 			view.plan = item.text.trim();
@@ -1054,18 +1079,26 @@ export class CodexAgentClient implements ICodexAgentClient {
 	private notifyListeners(id: string, schedulingUpdate?: boolean): void {
 		for (const listener of this.listeners) listener(id, schedulingUpdate);
 	}
-	private async guard<T>(operation: () => Promise<T>): Promise<T> {
+	private async guard<T>(operation: () => Promise<T>, privateConfig = false): Promise<T> {
 		try {
 			return await operation();
 		} catch (cause) {
 			if (cause instanceof AgentError) throw cause;
-			this.log.warn({ err: cause }, "Codex execution unavailable");
-			throw new AgentError("agent-unavailable", { cause });
+			this.log.warn(privateConfig ? {} : { err: cause }, "Codex execution unavailable");
+			throw new AgentError("agent-unavailable", privateConfig ? undefined : { cause });
 		}
 	}
 }
 
 const turnErrorSchema = z.object({ codexErrorInfo: z.unknown().optional() }).nullish();
+const backlogError = z.object({
+	isError: z.literal(true).optional(),
+	structuredContent: z.object({ code: z.string(), message: z.string().max(120) }),
+});
+function backlogFailure(result: unknown): string | undefined {
+	const parsed = backlogError.safeParse(result);
+	return parsed.success ? parsed.data.structuredContent.message : undefined;
+}
 const turnSchema = z.object({
 	id: z.string().min(1).max(256),
 	status: z.enum(["inProgress", "completed", "interrupted", "failed"]),

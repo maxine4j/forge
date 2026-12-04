@@ -151,6 +151,24 @@ presentation. See [site-wide navigation](foundation.md#navigation).
 
 ## Agentic ticket board
 
+### Agent backlog writes
+
+The [project backlog tools](agents.md#project-backlog-tools) use the same ticket
+and epic services as the owner API. Tool-created tickets start in Backlog with
+execution settings unset and do not enqueue a job. Creates default an omitted
+description to empty. Edits use a `TASK-n` or `EPIC-n` key and replace both
+title and description. An explicit empty string clears the description.
+
+Only active Backlog tickets outside reset can be edited. Omitting `epicId`
+preserves membership, `null` clears it, and assigning a key requires an epic in
+the same project. Edits preserve status, project, execution settings and board
+position. The ticket workflow lock serializes edits with status transitions.
+Completed epics remain editable. Listing, search, transitions, ordering,
+archiving, deletion and workflow actions are outside the tool catalog.
+
+See [listener scope](architecture.md#private-backlog-mcp) and
+[verification](development.md#backlog-mcp-verification).
+
 ### Structured Planner revisions
 
 The Planner returns a complete native Markdown plan with level-two headings Goals,

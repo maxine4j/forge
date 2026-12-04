@@ -2,9 +2,14 @@ import { expect, test, vi } from "vitest";
 
 import type { ICodexAgentConnection } from "../accounts/codex-connection.ts";
 import { CodexRpcError } from "../accounts/codex-connection.ts";
+import type { BacklogMcpOptions } from "../backlog-mcp/types.ts";
 import { CodexAgentClient } from "./codex-agent-client.ts";
 
-const setup = (tracker?: { track: ReturnType<typeof vi.fn> }, typescriptMcp?: { command: string; bridge: string }) => {
+const setup = (
+	tracker?: { track: ReturnType<typeof vi.fn> },
+	typescriptMcp?: { command: string; bridge: string },
+	backlogMcp?: (projectId: string) => BacklogMcpOptions,
+) => {
 	let notify: (method: string, params: unknown) => void = () => {};
 	let request: (id: string | number, method: string, params: unknown) => boolean = () => false;
 	let sequence = 0;
@@ -79,6 +84,7 @@ const setup = (tracker?: { track: ReturnType<typeof vi.fn> }, typescriptMcp?: { 
 			() => `request-${++requestSequence}`,
 			tracker,
 			typescriptMcp,
+			backlogMcp,
 		),
 		rpc,
 		respond,
@@ -90,12 +96,24 @@ const setup = (tracker?: { track: ReturnType<typeof vi.fn> }, typescriptMcp?: { 
 	};
 };
 
-test("reserved worktree MCP options accompany start, resume and recovery", async () => {
-	const { client, rpc, notify } = setup(undefined, {
-		command: "/runtime/node",
-		bridge: "/app/dist/typescript-lsp/main.js",
-	});
+test("reserved MCP options accompany start, resume and recovery with fresh project credentials", async () => {
+	let revision = 0;
+	const backlog = vi.fn((projectId: string): BacklogMcpOptions => ({
+		url: "http://127.0.0.1:12345/mcp",
+		http_headers: { Authorization: `Bearer fixture-${projectId}-${++revision}` },
+		enabled: true,
+		required: false,
+	}));
+	const { client, rpc, notify } = setup(
+		undefined,
+		{
+			command: "/runtime/node",
+			bridge: "/app/dist/typescript-lsp/main.js",
+		},
+		backlog,
+	);
 	const path = "/data/worktrees/one";
+	const projectId = "project-one";
 	const expected = {
 		cwd: path,
 		config: expect.objectContaining({
@@ -110,14 +128,25 @@ test("reserved worktree MCP options accompany start, resume and recovery", async
 			},
 		}),
 	};
-	const id = await client.start(path);
+	const id = await client.start(path, undefined, projectId);
 	expect(rpc).toHaveBeenCalledWith("thread/start", expect.objectContaining(expected));
-	await client.resume(id, path);
+	await client.resume(id, path, undefined, projectId);
 	notify("connection/lost", {});
-	await client.reconcile(id, path);
+	await client.reconcile(id, path, undefined, projectId);
 	const resumes = rpc.mock.calls.filter(([method]) => method === "thread/resume");
 	expect(resumes).toHaveLength(2);
 	for (const [, options] of resumes) expect(options).toMatchObject(expected);
+	expect(backlog.mock.calls).toEqual([[projectId], [projectId], [projectId]]);
+	const runtimeCalls = rpc.mock.calls.filter(([method]) => ["thread/start", "thread/resume"].includes(method));
+	for (const [index, [, options]] of runtimeCalls.entries())
+		expect(options).toMatchObject({
+			config: {
+				"mcp_servers.forge_backlog": {
+					...backlog.mock.results[index]!.value,
+					default_tools_approval_mode: "approve",
+				},
+			},
+		});
 });
 
 test("MCP activity includes tool identity, completion and bounded errors", async () => {
@@ -139,6 +168,28 @@ test("MCP activity includes tool identity, completion and bounded errors", async
 			title: "forge_typescript/hover",
 			status: "failed",
 			text: "forge_typescript/hover: failed\nCompiler missing",
+		}),
+	);
+	notify("item/completed", {
+		threadId: id,
+		item: {
+			id: "backlog-rejected",
+			type: "mcpToolCall",
+			server: "forge_backlog",
+			tool: "update_ticket",
+			status: "completed",
+			result: {
+				isError: true,
+				content: [],
+				structuredContent: { code: "not-found", message: "No item in this project." },
+			},
+		},
+	});
+	expect(client.read(id).items).toContainEqual(
+		expect.objectContaining({
+			id: "backlog-rejected",
+			status: "failed",
+			text: "forge_backlog/update_ticket: failed\nNo item in this project.",
 		}),
 	);
 	notify("item/completed", {

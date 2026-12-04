@@ -118,6 +118,23 @@ test("global visibility includes other projects and board drops stay in one proj
 	);
 });
 
+test("scoped edits conceal foreign tickets and reject archived or non-Backlog tickets", async () => {
+	const { service, tickets, store } = fixture();
+	const ticket = await service.create(actor, { projectId, title: "Task", description: "" });
+	const input = { title: "Changed", description: "" };
+	const otherProject = "123e4567-e89b-42d3-a456-426614174001";
+	await expect(service.updateInProject(actor, ticket.id, otherProject, input)).rejects.toThrow("ticket-not-found");
+	await expect(service.updateInProject(actor, "TASK-2", projectId, input)).rejects.toThrow("ticket-not-found");
+	for (const status of ["todo", "in-progress", "done"] as const) {
+		tickets.get(ticket.id)!.status = status;
+		await expect(service.updateInProject(actor, ticket.id, projectId, input)).rejects.toThrow("ticket-conflict");
+	}
+	tickets.get(ticket.id)!.status = "backlog";
+	await service.archive(actor, ticket.id);
+	await expect(service.updateInProject(actor, ticket.id, projectId, input)).rejects.toThrow("ticket-conflict");
+	expect(store.update).not.toHaveBeenCalled();
+});
+
 test("archived lists require owner access and retain order without workflow indicators", async () => {
 	const { service, tickets, summary, store } = fixture();
 	const ticket = await service.create(actor, { title: "Task", description: "", projectId });

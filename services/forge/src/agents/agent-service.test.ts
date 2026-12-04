@@ -418,7 +418,12 @@ test("startup restores identifiable legacy occupancy and settles a claim without
 	await f.service.recover(owner);
 	expect(f.records.get(legacy.id)).toMatchObject({ status: "running", capacityProviderId: capacityProvider });
 	expect(f.records.get(unsent.id)?.capacityProviderId).toBeUndefined();
-	expect(f.client.reconcile).toHaveBeenCalledExactlyOnceWith("legacy", expect.any(String), { kind: "openai" });
+	expect(f.client.reconcile).toHaveBeenCalledExactlyOnceWith(
+		"legacy",
+		expect.any(String),
+		{ kind: "openai" },
+		projectId,
+	);
 	await expect(f.service.send(owner, draft.id, "Try again")).resolves.toMatchObject({
 		thread: { status: "running" },
 	});
@@ -542,7 +547,7 @@ test("pins providers before lazy creation, through active work and when recoveri
 		).rejects.toMatchObject({ code: "unsupported-settings" });
 	expect(client.start).not.toHaveBeenCalled();
 	await service.send(owner, chat.thread.id, "Hello");
-	expect(client.start).toHaveBeenLastCalledWith(`/data/worktrees/${chat.thread.workspaceId}`, local);
+	expect(client.start).toHaveBeenLastCalledWith(`/data/worktrees/${chat.thread.workspaceId}`, local, projectId);
 	expect(client.send).toHaveBeenLastCalledWith(
 		expect.any(String),
 		expect.any(String),
@@ -555,11 +560,16 @@ test("pins providers before lazy creation, through active work and when recoveri
 	expect((await service.options(owner, chat.thread.id)).defaultModel).toBe(local.model);
 	await service.send(owner, legacy.id, "Hello from the old chat");
 	const old = records.get(legacy.id)!;
-	expect(client.start).toHaveBeenLastCalledWith(`/data/worktrees/${legacy.workspaceId}`, undefined);
+	expect(client.start).toHaveBeenLastCalledWith(`/data/worktrees/${legacy.workspaceId}`, undefined, projectId);
 	old.status = "uncertain";
 	current = local;
 	await service.recover(owner);
-	expect(client.reconcile).toHaveBeenCalledWith(old.codexId, `/data/worktrees/${legacy.workspaceId}`, undefined);
+	expect(client.reconcile).toHaveBeenCalledWith(
+		old.codexId,
+		`/data/worktrees/${legacy.workspaceId}`,
+		undefined,
+		projectId,
+	);
 });
 
 test("repeated stop reconciles uncertain slots and reports acknowledgments as unresolved", async () => {
@@ -1033,12 +1043,17 @@ test("implementer threads omit the saved compaction override", async () => {
 		"implementation",
 	);
 	await f.service.dispatch(owner, thread.id, "Work");
-	expect(f.client.start).toHaveBeenCalledWith(expect.any(String), { kind: "openai" });
+	expect(f.client.start).toHaveBeenCalledWith(expect.any(String), { kind: "openai" }, projectId);
 	await f.service.resume(owner, thread.id);
-	expect(f.client.resume).toHaveBeenCalledWith(expect.any(String), expect.any(String), { kind: "openai" });
+	expect(f.client.resume).toHaveBeenCalledWith(expect.any(String), expect.any(String), { kind: "openai" }, projectId);
 	f.records.get(thread.id)!.status = "uncertain";
 	await f.service.recover(owner);
-	expect(f.client.reconcile).toHaveBeenCalledWith(expect.any(String), expect.any(String), { kind: "openai" });
+	expect(f.client.reconcile).toHaveBeenCalledWith(
+		expect.any(String),
+		expect.any(String),
+		{ kind: "openai" },
+		projectId,
+	);
 	expect((await f.service.get(owner, thread.id)).compactionThresholdTokens).toBe(8000);
 	await f.service.shutdown();
 });
@@ -1074,8 +1089,8 @@ test("planner and standalone threads pass the configured override through", asyn
 	await f.service.dispatch(owner, planner.thread.id, "Plan");
 	await f.service.send(owner, chat.thread.id, "Chat");
 	expect(f.client.start.mock.calls).toHaveLength(2);
-	expect(f.client.start).toHaveBeenNthCalledWith(1, expect.any(String), configuration);
-	expect(f.client.start).toHaveBeenNthCalledWith(2, expect.any(String), configuration);
+	expect(f.client.start).toHaveBeenNthCalledWith(1, expect.any(String), configuration, projectId);
+	expect(f.client.start).toHaveBeenNthCalledWith(2, expect.any(String), configuration, projectId);
 	await f.service.shutdown();
 });
 
@@ -1086,7 +1101,12 @@ test("legacy managed role is resolved before recovery reconciles its provider", 
 	f.records.get(thread.id)!.status = "uncertain";
 	f.store.role.mockResolvedValue("implementation");
 	await f.service.recover(owner);
-	expect(f.client.reconcile).toHaveBeenCalledWith(expect.any(String), expect.any(String), { kind: "openai" });
+	expect(f.client.reconcile).toHaveBeenCalledWith(
+		expect.any(String),
+		expect.any(String),
+		{ kind: "openai" },
+		projectId,
+	);
 	expect(f.records.get(thread.id)?.managedRole).toBe("implementation");
 });
 

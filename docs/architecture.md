@@ -89,6 +89,22 @@ symlinked into a package-manager store. See [tools and lifecycle](agents.md#work
 [workspace release](workspaces.md#language-server-release) and
 [verification/packaging](development.md#typescript-mcp-verification).
 
+### Private backlog MCP
+
+The Forge backend serves stateless Streamable HTTP at `/mcp` on a separate
+ephemeral `127.0.0.1` listener. Each authenticated request gets its own SDK
+server and transport. The listener checks Host, Origin when present, bearer
+authentication and the 64 KiB body limit before dispatch. Process-local bearer
+credentials map to one project each and expire at restart. Forge supplies the
+owner actor internally and keeps credentials out of its public API and tool
+results. This scope enforcement assumes Forge's single-owner runtime trust model.
+
+Startup opens the listener after constructing ticket and epic services and
+before agent recovery. Shutdown closes admissions and drains accepted requests
+and transports before closing SQLite. See [agent tools](agents.md#project-backlog-tools),
+[write rules](tickets.md#agent-backlog-writes) and
+[verification](development.md#backlog-mcp-verification).
+
 ### Private request telemetry
 
 Forge owns a separate ephemeral-port HTTP listener bound exclusively to
