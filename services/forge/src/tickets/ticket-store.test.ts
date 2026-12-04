@@ -8,6 +8,7 @@ import { SqliteDatabase } from "../database/sqlite-database.ts";
 import { EpicStore } from "../epics/epic-store.ts";
 import { ProjectStore } from "../projects/project-store.ts";
 import { TicketStore } from "./ticket-store.ts";
+import { TicketWorkflowStore } from "./ticket-workflow-store.ts";
 
 const projectId = "123e4567-e89b-42d3-a456-426614174000";
 const otherId = "123e4567-e89b-42d3-a456-426614174001";
@@ -15,6 +16,32 @@ const createdAt = "2026-11-03T00:00:00.000Z";
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+test("resolves historical workspace branches only in the ticket's project", async () => {
+	const db = new SqliteDatabase(":memory:");
+	cleanups.push(() => db.close());
+	await db.initialize();
+	const projects = new ProjectStore(db);
+	await projects.initialize();
+	for (const id of [projectId, otherId]) await projects.insert({ id, name: "Project", status: "ready", createdAt });
+	const tickets = new TicketStore(db);
+	await tickets.initialize();
+	const workflows = new TicketWorkflowStore(db);
+	await workflows.initialize();
+	const ticket = await tickets.insert({ projectId, title: "Task", description: "" }, createdAt);
+	const workspaceId = "123e4567-e89b-42d3-a456-426614174002";
+	const branch = `forge/workspace/${workspaceId}`;
+	const record = { ticketId: ticket.id, phase: "implementation", state: "idle", mergeAttempts: 0 } as const;
+	await workflows.save(record, { status: "in-progress" });
+	await workflows.save({ ...record, workspaceId });
+	await workflows.save(record, { status: "done" });
+	expect((await workflows.get(ticket.id))?.workspaceId).toBeUndefined();
+	expect(await tickets.findByWorkspaceBranch(projectId, branch)).toMatchObject({ id: ticket.id, status: "done" });
+	expect(await tickets.findByWorkspaceBranch(otherId, branch)).toBeUndefined();
+	expect(await tickets.findByWorkspaceBranch(projectId, `refs/heads/${branch}`)).toBeUndefined();
+	expect(await tickets.findByWorkspaceBranch(projectId, `${branch}/extra`)).toBeUndefined();
+	expect(await tickets.findByWorkspaceBranch(projectId, `forge/workspace/${otherId}`)).toBeUndefined();
 });
 
 test("migrates legacy ownership without changing ticket keys or epic membership", async () => {

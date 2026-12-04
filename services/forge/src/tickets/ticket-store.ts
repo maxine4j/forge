@@ -70,7 +70,10 @@ export interface ITicketStore {
 	update(id: string, input: CreateTicket): Promise<void>;
 	move(id: string, input: MoveTicket): Promise<void>;
 }
-export class TicketStore implements ITicketStore {
+export interface ITicketBranchLookup {
+	findByWorkspaceBranch(projectId: string, branch: string): Promise<Ticket | undefined>;
+}
+export class TicketStore implements ITicketStore, ITicketBranchLookup {
 	constructor(
 		private readonly database: IDatabase,
 		private readonly now: () => Date = () => new Date(),
@@ -123,6 +126,22 @@ export class TicketStore implements ITicketStore {
 		return this.guard(async () => {
 			const rows = await this.database.all(`SELECT ${columns} FROM tickets WHERE id=?`, [id]);
 			return rows.length ? decode(rows[0]) : undefined;
+		});
+	}
+	async findByWorkspaceBranch(projectId: string, branch: string): Promise<Ticket | undefined> {
+		const prefix = "forge/workspace/";
+		if (!branch.startsWith(prefix)) return undefined;
+		const workspaceId = z.uuid().safeParse(branch.slice(prefix.length));
+		if (!workspaceId.success) return undefined;
+		return this.guard(async () => {
+			const [row] = await this.database.all(
+				`SELECT ${columns} FROM tickets WHERE projectId=? AND id=(
+				 SELECT h.ticketId FROM ticket_history_workspaces w JOIN ticket_history h ON h.id=w.visitId
+				 WHERE w.workspaceId=?
+				)`,
+				[projectId, workspaceId.data],
+			);
+			return row === undefined ? undefined : decode(row);
 		});
 	}
 	async list(includeArchived = false): Promise<Ticket[]> {

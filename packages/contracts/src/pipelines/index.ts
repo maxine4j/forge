@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { branchNameSchema } from "../repository.ts";
+import { ciProviderSchema } from "../settings/index.ts";
 
 export const pipelineStateSchema = z.enum([
 	"pending",
@@ -28,6 +29,7 @@ export const pipelineStepSchema = z.object({
 });
 export const pipelineJobSchema = z.object({
 	id: z.string(),
+	githubJobId: z.int().positive().optional(),
 	name: z.string(),
 	needs: z.array(z.string()).optional(),
 	matrix: z.record(z.string(), z.unknown()),
@@ -41,6 +43,18 @@ export const pipelineBuildLogsSchema = z.object({
 	truncated: z.boolean(),
 	lines: z.array(z.object({ stepId: z.string().nullable(), phase: z.string(), text: z.string() })),
 });
+export const pipelineRemoteRunSchema = z
+	.object({
+		repository: ciProviderSchema.options[1].shape.repository,
+		branch: branchNameSchema,
+		deadlineAt: z.iso.datetime(),
+		pushPhase: z.enum(["pending", "pushing", "pushed"]),
+		runId: z.int().positive().optional(),
+		attempt: z.int().positive().optional(),
+	})
+	.refine(({ runId, attempt }) => (runId === undefined) === (attempt === undefined), {
+		message: "GitHub run ID and attempt must be recorded together.",
+	});
 export const pipelineRunSchema = pipelineInputSchema.extend({
 	id: z.uuid(),
 	projectId: z.uuid(),
@@ -51,6 +65,8 @@ export const pipelineRunSchema = pipelineInputSchema.extend({
 	startedAt: z.string().nullable(),
 	finishedAt: z.string().nullable(),
 	failure: z.string().nullable(),
+	provider: z.enum(["local-act", "github-actions"]).default("local-act"),
+	remoteRun: pipelineRemoteRunSchema.optional(),
 	jobs: z.array(pipelineJobSchema),
 });
 export const pipelineDiscoverySchema = z.object({
@@ -66,8 +82,9 @@ export const pipelineDiscoverySchema = z.object({
 });
 export const pipelineRunSummarySchema = pipelineRunSchema.omit({ jobs: true });
 export const pipelineHistorySchema = z.object({ runs: z.array(pipelineRunSummarySchema), hasMore: z.boolean() });
-export type PipelineRun = z.infer<typeof pipelineRunSchema>;
-export type PipelineRunSummary = z.infer<typeof pipelineRunSummarySchema>;
+// Existing local producers may omit provider; parsing always supplies it on responses.
+export type PipelineRun = z.input<typeof pipelineRunSchema>;
+export type PipelineRunSummary = z.input<typeof pipelineRunSummarySchema>;
 export type PipelineJob = z.infer<typeof pipelineJobSchema>;
 export type PipelineBuildLogs = z.infer<typeof pipelineBuildLogsSchema>;
 export type PipelineInput = z.infer<typeof pipelineInputSchema>;

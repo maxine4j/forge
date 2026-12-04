@@ -44,6 +44,19 @@ Actions read access returns a specific HTTP 503 error. Remote execution is
 pending, so a successful access check also returns HTTP 503 with that status.
 GitHub Actions submissions create no run record and push no source.
 
+Pipeline run and history responses include a provider. Legacy records default to
+`local-act`. The store can checkpoint the remote repository, branch, original
+deadline and push phase before a remote operation, and the matched run ID and
+attempt before reading jobs and logs. Ticket lookup for a managed workspace
+branch uses the durable association described in [ticket history](tickets.md#ticket-history)
+and is scoped to the project.
+
+The remote log store keeps one bounded plain-text payload per Forge run and GitHub
+job. Repeat writes preserve the first payload and its expiry. Reads report
+`available: false` starting exactly 30 days after that write. The store can purge
+expired payloads while preserving run metadata. Remote log responses use the
+[same message limits as local builds](#manual-local-pipelines).
+
 ## Manual local pipelines
 
 Discovery, validation, request and saved run failures use the application-wide
