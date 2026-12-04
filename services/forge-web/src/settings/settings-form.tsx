@@ -253,7 +253,9 @@ export const ForgeSettingsForm = ({
 							</label>
 							{draft.ciProvider.kind === "github-actions" && (
 								<>
-									<p>Pipeline runs currently use local act.</p>
+									<p>
+										GitHub Actions submissions check repository access. Remote execution is pending.
+									</p>
 									<label>
 										GitHub repository
 										<input

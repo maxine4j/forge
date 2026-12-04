@@ -13,6 +13,7 @@ import { AccessService } from "../../src/auth/access-service.ts";
 import { SqliteDatabase } from "../../src/database/sqlite-database.ts";
 import { HttpApplication } from "../../src/http/http-application.ts";
 import { GitSnapshotClient } from "../../src/pipelines/git-snapshot-client.ts";
+import { GithubActionsAccess } from "../../src/pipelines/github-actions-access.ts";
 import { LocalActProvider } from "../../src/pipelines/local-act-provider.ts";
 import { PipelineRouter } from "../../src/pipelines/pipeline-router.ts";
 import { PipelineService } from "../../src/pipelines/pipeline-service.ts";
@@ -24,6 +25,8 @@ import { ProjectService } from "../../src/projects/project-service.ts";
 import { ProjectStore } from "../../src/projects/project-store.ts";
 import { GitTransport } from "../../src/repositories/git-transport.ts";
 import { RepositoryClient } from "../../src/repositories/repository-client.ts";
+import { SettingsService } from "../../src/settings/settings-service.ts";
+import { SettingsStore } from "../../src/settings/settings-store.ts";
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -99,7 +102,19 @@ test("snapshot workflow and source remain pinned despite branch movement; cleanu
 	expect(await files.readFile(join(authoring, "source.txt"))).toBe("moved");
 });
 test("owner HTTP, origin, project scoping, durable execution and restart recovery", async () => {
-	const { projects, project, store, snapshots, access } = await setup();
+	const { db, projects, project, store, snapshots, access } = await setup();
+	const settingsStore = new SettingsStore(db);
+	await settingsStore.initialize();
+	const settings = new SettingsService(settingsStore, undefined, access);
+	await settings.initialize();
+	await settings.save(owner, {
+		...settings.current(),
+		ciProvider: { kind: "github-actions", repository: "owner/ci" },
+	});
+	const exitCodes = [1, 0, 1, 0, 0];
+	const stop = vi.fn().mockResolvedValue(undefined);
+	const spawn = vi.fn(() => ({ done: Promise.resolve(exitCodes.shift() ?? 1), write: () => {}, stop }));
+	const github = new GithubActionsAccess({ spawn }, sleep);
 	let finish!: (code: number) => void;
 	const pending = new Promise<number>((resolve) => {
 		finish = resolve;
@@ -124,6 +139,8 @@ test("owner HTTP, origin, project scoping, durable execution and restart recover
 		randomUUID,
 		now,
 		sleep,
+		undefined,
+		{ provider: () => settings.current().ciProvider, github },
 	);
 	cleanup.push(() => service.shutdown());
 	const server = createServer(
@@ -153,6 +170,32 @@ test("owner HTTP, origin, project scoping, durable execution and restart recover
 			})
 		).status,
 	).toBe(403);
+	expect(spawn).not.toHaveBeenCalled();
+	for (const message of [
+		"The linked GitHub account could not read the configured repository.",
+		"The linked GitHub account could not read Actions runs in the configured repository.",
+		"GitHub Actions execution is pending.",
+	]) {
+		const rejected = await fetch(`${base}/pipeline-runs`, { method: "POST", headers, body });
+		expect(rejected.status).toBe(503);
+		expect(await rejected.json()).toEqual({ error: "github-actions-unavailable", message });
+	}
+	const repositoryEndpoint = "repos/owner/ci";
+	const actionsEndpoint = `${repositoryEndpoint}/actions/runs?per_page=1`;
+	expect(spawn.mock.calls).toEqual(
+		[repositoryEndpoint, repositoryEndpoint, actionsEndpoint, repositoryEndpoint, actionsEndpoint].map(
+			(endpoint) => [
+				expect.objectContaining({
+					program: "github",
+					arguments: ["api", "--hostname", "github.com", "--method", "GET", "--silent", endpoint],
+				}),
+			],
+		),
+	);
+	expect(stop).toHaveBeenCalledTimes(5);
+	expect(process.run).not.toHaveBeenCalled();
+	expect(await store.list(project.id, 0)).toEqual([]);
+	await settings.save(owner, { ...settings.current(), ciProvider: { kind: "local-act" } });
 	const submitted = await fetch(`${base}/pipeline-runs`, { method: "POST", headers, body });
 	expect(submitted.status).toBe(202);
 	const run = (await submitted.json()) as { id: string };

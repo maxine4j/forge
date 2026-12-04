@@ -37,9 +37,12 @@ the account linked under Settings → Git. The destination repository's visibili
 determines who can see pushed source. Use a private repository for private
 source. The linked account needs permission to push and to read GitHub Actions.
 
-Remote execution is pending. When remote submission is available, it must check
-repository reachability and Actions read access with the linked account before
-pushing source. Settings saves validate the repository name locally.
+Settings saves validate the repository name locally. With GitHub Actions
+selected, pipeline submission uses the linked account to read the destination
+repository and list its Actions runs. An inaccessible repository or missing
+Actions read access returns a specific HTTP 503 error. Remote execution is
+pending, so a successful access check also returns HTTP 503 with that status.
+GitHub Actions submissions create no run record and push no source.
 
 ## Manual local pipelines
 

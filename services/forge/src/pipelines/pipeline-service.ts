@@ -8,12 +8,14 @@ import {
 	type PipelineDiscovery,
 	type PipelineRunSummary,
 } from "@forge/contracts/pipelines";
+import type { ForgeSettings } from "@forge/contracts/settings";
 
 import type { Actor } from "../auth/types.ts";
 import { ProjectUnavailableError } from "../projects/errors.ts";
 import type { IProjectService } from "../projects/project-service.ts";
 import { PipelineError } from "./errors.ts";
 import type { IWorkflowDiscovery } from "./git-snapshot-client.ts";
+import type { IGithubActionsAccess } from "./github-actions-access.ts";
 import type { IPipelineProvider } from "./pipeline-provider.ts";
 import type { IPipelineStore } from "./pipeline-store.ts";
 import type { DiscoveredWorkflow } from "./workflow.ts";
@@ -41,6 +43,10 @@ export class PipelineService implements IPipelineService {
 		private readonly now: () => Date,
 		private readonly sleep: ISleep,
 		private readonly deadlineMs = 60 * 60 * 1000,
+		private readonly ci?: {
+			provider: () => ForgeSettings["ciProvider"];
+			github: IGithubActionsAccess;
+		},
 	) {}
 	private async authorize(actor: Actor, projectId: string): Promise<void> {
 		if ((await this.projects.get(actor, projectId)).status !== "ready") throw new ProjectUnavailableError();
@@ -48,12 +54,13 @@ export class PipelineService implements IPipelineService {
 	async discover(actor: Actor, projectId: string, branch: string): Promise<PipelineDiscovery> {
 		await this.authorize(actor, projectId);
 		try {
+			const remote = this.ci?.provider().kind === "github-actions";
 			const { commit, workflows } = await this.workflows.discover(projectId, branch);
 			return {
 				commit,
 				workflows: workflows.map((workflow) => {
 					const { path, name, events } = workflow;
-					return { path, name, events, messages: this.provider.validate(workflow).messages };
+					return { path, name, events, messages: remote ? [] : this.provider.validate(workflow).messages };
 				}),
 			};
 		} catch {
@@ -76,6 +83,7 @@ export class PipelineService implements IPipelineService {
 		});
 		try {
 			const input = parsed.data;
+			const ciProvider = this.ci?.provider();
 			let discovery;
 			try {
 				discovery = await this.workflows.discover(projectId, input.branch);
@@ -88,6 +96,10 @@ export class PipelineService implements IPipelineService {
 					"pipeline-invalid",
 					"Workflow or event changed. Refresh the pipeline selection.",
 				);
+			if (this.ci && ciProvider?.kind === "github-actions") {
+				await this.ci.github.check(ciProvider.repository);
+				throw new PipelineError("github-actions-unavailable", "GitHub Actions execution is pending.");
+			}
 			const { jobs, messages } = this.provider.validate(workflow, input.event);
 			if (messages.length) throw new PipelineError("pipeline-invalid", messages.join(" ").slice(0, 1000));
 			await this.provider.checkAvailability();

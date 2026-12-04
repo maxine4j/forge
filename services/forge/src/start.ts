@@ -53,6 +53,7 @@ import { readRelayMetrics } from "./model-providers/ollama-relay-metrics.ts";
 import { pollOllamaRelay } from "./model-providers/ollama-relay-poller.ts";
 import { ActProcess } from "./pipelines/act-process.ts";
 import { GitSnapshotClient } from "./pipelines/git-snapshot-client.ts";
+import { GithubActionsAccess } from "./pipelines/github-actions-access.ts";
 import { LocalActProvider } from "./pipelines/local-act-provider.ts";
 import { PipelineRouter } from "./pipelines/pipeline-router.ts";
 import { PipelineService } from "./pipelines/pipeline-service.ts";
@@ -257,6 +258,8 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		randomUUID,
 		() => new Date(),
 		sleep,
+		undefined,
+		{ provider: () => settings.current().ciProvider, github: new GithubActionsAccess(processes, sleep) },
 	);
 	lifecycle.register(() => pipelines.shutdown());
 	await pipelines.recover();

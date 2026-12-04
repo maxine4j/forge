@@ -107,7 +107,7 @@ export class WorkspaceApi implements IWorkspaceApi {
 				"terminal-capacity": "Close unused shells and retry.",
 			};
 			if (
-				error === "pipeline-invalid"
+				(error === "pipeline-invalid" || error === "github-actions-unavailable")
 				&& typeof value === "object"
 				&& value !== null
 				&& "message" in value
