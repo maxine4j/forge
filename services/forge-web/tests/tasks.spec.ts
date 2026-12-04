@@ -254,9 +254,9 @@ test("background chat requests join the bell, link to chat and remain actionable
 	]);
 });
 
-test("ticket actions open and dismiss by touch within the phone viewport", async ({ browser }) => {
+test("ticket actions open and dismiss by touch within the phone viewport", async ({ browser, baseURL }) => {
 	const context = await browser.newContext({
-		baseURL: "http://127.0.0.1:5176",
+		baseURL,
 		viewport: { width: 320, height: 850 },
 		hasTouch: true,
 		isMobile: true,
