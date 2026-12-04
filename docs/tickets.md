@@ -153,7 +153,7 @@ Files, Dependencies, Expected changes, Exclusions, and Completion criteria entri
 Continuation lines are indented. The Planner supplies repository paths, symbols,
 dependencies, and test commands; Forge validates structure, not their accuracy.
 Each subtask includes its applicable decisions and verification commands so the
-Implementer can execute it independently.
+Implementer can execute it without the other subtask descriptions.
 Plans are limited to 32,000 characters.
 
 Each accepted revision stores original Markdown and parsed sections and subtasks
@@ -165,11 +165,14 @@ Invalid or missing output fails planning without replacing the prior
 revision or releasing the Planner reservation; the owner can send feedback to the
 same pinned thread or approve the prior valid revision. Planner + subtasks runs each
 structured subtask in order in a fresh Implementer conversation on the same branch.
-That assignment includes the subtask number, title and all five fields, configured
-implementation instructions, and the commit and completion report requirements.
+The prompt opens with the overall project plan as context, including its optional
+title and all five plan-wide sections. Forge then assigns only the current subtask
+and explicitly limits implementation to its scope. The assignment includes its
+number, title and all five fields, configured implementation instructions, and the
+commit and completion report requirements.
 Fresh threads receive any applicable bounded previous-subtask summary or
-handover. Plan-wide sections, ticket prose and sibling assignments stay
-out of the prompt. Review still renders the complete saved plan.
+handover. Ticket prose and sibling assignments stay out of the prompt. Review
+renders the complete saved plan.
 The Planner + implementer preset sends the entire plan to the Implementer. Text-only records use their original text.
 See [agent lifecycle](agents.md#codex-harness-and-lifecycle).
 

@@ -182,8 +182,9 @@ export class TicketPrompts implements ITicketPrompts {
 		const instructions = this.instructions?.();
 		if (job.phase === "planning")
 			return `Propose an implementation plan for ${ticket.id} ${ticket.title}${ticket.description ? `. ${ticket.description}` : "."}${this.extra(instructions?.planningInstructions)}`;
+		const plan = job.plan?.structured;
 		const task = assignedSubtask(ticket, job);
-		if (task) {
+		if (plan && task) {
 			const fields = [
 				task.files,
 				task.dependencies,
@@ -191,7 +192,13 @@ export class TicketPrompts implements ITicketPrompts {
 				task.exclusions,
 				task.completionCriteria,
 			];
-			return `Implement only subtask ${task.number}: ${task.title}. Commit your changes on this branch.${this.extra(instructions?.implementationInstructions)}\n\n${fields.map((value, i) => `- ${ticketPlanLabels[i]}: ${value}`).join("\n")}`;
+			return [
+				"The approved plan below describes the overall project. Your assigned subtask is one part of that project. Use the plan as context for your assignment.",
+				renderTicketPlan({ ...plan, subtasks: [] }),
+				"## Assigned subtask",
+				`Implement only subtask ${task.number}: ${task.title}. Keep all changes within this subtask’s scope and commit them on this branch.${this.extra(instructions?.implementationInstructions)}`,
+				fields.map((value, i) => `- ${ticketPlanLabels[i]}: ${value}`).join("\n"),
+			].join("\n\n");
 		}
 		if (job.plan)
 			return `Implement the approved plan below and commit the changes on this branch.${this.extra(instructions?.implementationInstructions)}\n\n${job.plan.structured ? renderTicketPlan(job.plan.structured) : job.plan.text}`;

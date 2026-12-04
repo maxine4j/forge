@@ -623,7 +623,10 @@ test.each(["one-shot", "planner-implementer", "planner-subtasks"] as const)(
 		expect(f.agents.dispatch.mock.lastCall![2]).toContain(prompt.split("\n\nEnd your final answer")[0]);
 		expect(f.agents.dispatch.mock.lastCall![2]).toContain(`Handover:\n${notes.slice(0, 8000).trimEnd()}\n\n`);
 		expect(f.agents.dispatch.mock.lastCall![2]).not.toContain(notes);
-		expect(f.agents.dispatch.mock.lastCall![2]).not.toContain("Plan wide title");
+		if (workflowPreset === "planner-subtasks") {
+			expect(f.agents.dispatch.mock.lastCall![2]).toContain("# Plan wide title");
+			expect(f.agents.dispatch.mock.lastCall![2]).not.toContain("## Ordered subtasks");
+		}
 		expect(f.merges.candidate).not.toHaveBeenCalled();
 		expect(f.merges.merge).not.toHaveBeenCalled();
 	},
@@ -2120,7 +2123,9 @@ test("ordered subtasks recover a bounded checkpoint completion summary and retai
 	await f.service.move(actor, ticket, { status: "todo" });
 	await f.service.tick(actor);
 	const planner = f.jobs.get(ticket.id)!.plannerId!;
-	const text = `## Goals\nGoal\n## Scope\nScope\n## Decisions\nDecision\n## Acceptance criteria\nCriteria\n## Tests\nTests\n## Ordered subtasks\n### 1. First\n- Files: a\n- Dependencies: None\n- Expected changes: First\n- Exclusions: None\n- Completion criteria: Done\n### 2. Second\n- Files: b\n- Dependencies: 1\n- Expected changes: Second\n- Exclusions: None\n- Completion criteria: Done`;
+	const overallPlan =
+		"## Goals\nGoal\n\n## Scope\nScope\n\n## Decisions\nDecision\n\n## Acceptance criteria\nCriteria\n\n## Tests\nTests";
+	const text = `${overallPlan}\n\n## Ordered subtasks\n### 1. First\n- Files: a\n- Dependencies: None\n- Expected changes: First\n- Exclusions: None\n- Completion criteria: Done\n### 2. Second\n- Files: b\n- Dependencies: 1\n- Expected changes: Second\n- Exclusions: None\n- Completion criteria: Done`;
 	f.agents.plan.mockResolvedValueOnce(text);
 	f.complete(planner, "Plan");
 	await f.service.tick(actor);
@@ -2128,7 +2133,8 @@ test("ordered subtasks recover a bounded checkpoint completion summary and retai
 	await f.service.tick(actor);
 	const first = f.jobs.get(ticket.id)!.implementerId!;
 	expect(f.agents.dispatch.mock.calls.at(-1)?.[2]).toContain("only subtask 1: First");
-	expect(f.agents.dispatch.mock.lastCall?.[2]).not.toMatch(/## Goals|Second/);
+	expect(f.agents.dispatch.mock.lastCall?.[2]).toContain(overallPlan);
+	expect(f.agents.dispatch.mock.lastCall?.[2]).not.toMatch(/## Ordered subtasks|Second/);
 	expect(f.agents.dispatch.mock.lastCall?.[2]).toContain("summary is required");
 	f.agents.contextSample.mockResolvedValue({ used: 96000, peak: 96000, max: 128000, crossed: true });
 	await f.service.tick(actor);
@@ -2157,7 +2163,8 @@ test("ordered subtasks recover a bounded checkpoint completion summary and retai
 	const initialSecond = f.jobs.get(ticket.id)!.implementerId!;
 	expect(initialSecond).not.toBe(first);
 	expect(f.agents.dispatch.mock.calls.at(-1)?.[2]).toContain("only subtask 2: Second");
-	expect(f.agents.dispatch.mock.lastCall?.[2]).not.toMatch(/## Goals|First/);
+	expect(f.agents.dispatch.mock.lastCall?.[2]).toContain(overallPlan);
+	expect(f.agents.dispatch.mock.lastCall?.[2]).not.toMatch(/## Ordered subtasks|First/);
 	expect(f.agents.dispatch.mock.lastCall?.[2]).toContain(`Previous subtask summary:\n${summary}\n\n`);
 	f.agents.contextSample.mockResolvedValue({ used: 127000, peak: 127000, max: 128000, crossed: true });
 	await f.service.tick(actor);
@@ -2172,7 +2179,17 @@ test("ordered subtasks recover a bounded checkpoint completion summary and retai
 	const second = f.jobs.get(ticket.id)!.implementerId!;
 	expect(second).not.toBe(initialSecond);
 	expect(f.agents.dispatch.mock.lastCall?.[2]).toBe(
-		`Implement only subtask 2: Second. Commit your changes on this branch.\n\n- Files: b\n- Dependencies: 1\n- Expected changes: Second\n- Exclusions: None\n- Completion criteria: Done\n\nThe previous run may have left partial work in this worktree. Inspect the current changes and commits before continuing.\n\nRecovery instruction:\nRecover the second subtask\n\nPrevious subtask summary:\n${summary}\n\n${ticketCompletionInstructions()}`,
+		[
+			"The approved plan below describes the overall project. Your assigned subtask is one part of that project. Use the plan as context for your assignment.",
+			overallPlan,
+			"## Assigned subtask",
+			"Implement only subtask 2: Second. Keep all changes within this subtask’s scope and commit them on this branch.",
+			"- Files: b\n- Dependencies: 1\n- Expected changes: Second\n- Exclusions: None\n- Completion criteria: Done",
+			"The previous run may have left partial work in this worktree. Inspect the current changes and commits before continuing.",
+			"Recovery instruction:\nRecover the second subtask",
+			`Previous subtask summary:\n${summary}`,
+			ticketCompletionInstructions(),
+		].join("\n\n"),
 	);
 	f.agents.contextSample.mockResolvedValue({ used: 1000, peak: 1000, max: 128000, crossed: false });
 	f.agents.finalAnswer.mockResolvedValueOnce('{"status":"incomplete","remaining":"Finish verification"}');

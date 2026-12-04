@@ -175,7 +175,19 @@ test("initial phase prompts include only the scope needed for that phase and fol
 			{ ...job, phase: "implementation", plan: { ...plan, structured }, subtaskIndex },
 		);
 		expect(scoped).toBe(
-			`Implement only subtask ${task.number}: ${task.title}. Commit your changes on this branch.\n\nRun focused tests.\n\n- Files: ${task.files}\n- Dependencies: ${task.dependencies}\n- Expected changes: ${task.expectedChanges}\n- Exclusions: ${task.exclusions}\n- Completion criteria: ${task.completionCriteria}`,
+			[
+				"The approved plan below describes the overall project. Your assigned subtask is one part of that project. Use the plan as context for your assignment.",
+				"# Plan title marker",
+				"## Goals\nGoals body",
+				"## Scope\nScope body",
+				"## Decisions\nDecisions body",
+				"## Acceptance criteria\nCriteria body",
+				"## Tests\nTests body",
+				"## Assigned subtask",
+				`Implement only subtask ${task.number}: ${task.title}. Keep all changes within this subtask’s scope and commit them on this branch.`,
+				"Run focused tests.",
+				`- Files: ${task.files}\n- Dependencies: ${task.dependencies}\n- Expected changes: ${task.expectedChanges}\n- Exclusions: ${task.exclusions}\n- Completion criteria: ${task.completionCriteria}`,
+			].join("\n\n"),
 		);
 	}
 	expect(configured.planning(ticket, job)).toBe(

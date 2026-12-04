@@ -113,9 +113,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 			.filter((part) => part.type === "text")
 			.map((part) => part.text)
 			.join("\n");
+		const firstSubtask = prompt.includes("\n\n## Assigned subtask\n\nImplement only subtask 1:");
+		const finalSubtask = prompt.includes("\n\n## Assigned subtask\n\nImplement only subtask 2:");
 		const lowHeadroom =
-			(prompt.includes("TASK94_LOW") || prompt.startsWith("Implement only subtask 2:"))
-			&& !prompt.includes("Recovery instruction:");
+			(prompt.includes("TASK94_LOW") || finalSubtask) && !prompt.includes("Recovery instruction:");
 		const checkpointMode = !prompt.includes("Handover:")
 			? prompt.match(/TASK94_CHECKPOINT_(REPORT|UNKNOWN|DIRTY|NO_PROGRESS|AMBIGUOUS)/)?.[1]
 			: undefined;
@@ -193,8 +194,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 			thread.invalidScenario
 			|| prompt === "Verify the rebase"
 			|| (thread.completionScenario && thread.turns.length === 1);
-		const firstSubtask = prompt.startsWith("Implement only subtask 1:");
-		const finalSubtask = prompt.startsWith("Implement only subtask 2:");
 		const planOnly =
 			"# Search plan\n\n## Goals\nSearch "
 			+ thread.turns.length

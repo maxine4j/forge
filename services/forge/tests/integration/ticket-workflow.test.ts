@@ -865,11 +865,17 @@ test("real Git, SQLite and controlled app-server execute the ticket lifecycle an
 		const ordered = (await jobs.get(orderedId))!;
 		const orderedThread = await codexId(ordered.implementerId!);
 		const firstScope = turnText(turns(orderedOffset)[0]![1]);
-		expect(firstScope).toMatch(/^Implement only subtask 1: Search\./);
+		expect(firstScope).toContain("## Assigned subtask\n\nImplement only subtask 1: Search.");
 		expect(firstScope).not.toContain("Add filtering");
 		expectAssignment(firstScope, true);
 		const secondScope = turnText(turns(orderedOffset)[1]![1]);
-		expect(secondScope).toMatch(/^Implement only subtask 2: Filter\./);
+		expect(secondScope).toContain("## Assigned subtask\n\nImplement only subtask 2: Filter.");
+		expect(secondScope).not.toContain("Implement search revision");
+		for (const scope of [firstScope, secondScope]) {
+			expect(scope).toMatch(/^The approved plan below describes the overall project\./);
+			expect(scope).toContain("## Decisions\nUse existing search");
+			expect(scope).not.toContain("## Ordered subtasks");
+		}
 		expect(secondScope).toContain("Previous subtask summary:\nSearch checkpoint verified");
 		expectAssignment(secondScope);
 		const steeringOffset = rpc.mock.calls.length;
