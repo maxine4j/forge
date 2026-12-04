@@ -1,8 +1,10 @@
 import { costsSchema } from "@forge/contracts";
+import { agentViewSchema, projectChatSummariesSchema, type AgentView } from "@forge/contracts/agents";
+import { modelProvidersSchema } from "@forge/contracts/model-providers";
 import { defaultForgeSettings } from "@forge/contracts/settings";
 import type { TaskAgent, TaskAgentInput } from "@forge/contracts/task-agents";
 import { defaultBoardSettings } from "@forge/contracts/tickets";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { MockApi } from "../dev/mock-api.ts";
 
@@ -11,6 +13,180 @@ const ollama = "123e4567-e89b-42d3-a456-426614174001";
 const id = "123e4567-e89b-42d3-a456-426614174002";
 const unused = "123e4567-e89b-42d3-a456-426614174003";
 const clientCommit = "0123456789abcdef0123456789abcdef01234567";
+
+const mockProjectReads = (page: Page, mock: MockApi) =>
+	page.route(
+		(url) => url.pathname.startsWith("/api/"),
+		(route) => {
+			const url = new URL(route.request().url());
+			if (url.pathname.endsWith("/events"))
+				return route.fulfill({ contentType: "text/event-stream", body: "data: connected\n\n" });
+			const value = mock.read(url);
+			return value === undefined ? route.fulfill({ status: 404, json: {} }) : route.fulfill({ json: value });
+		},
+	);
+
+test("project chats share the composer, preserve drafts and follow background status", async ({ page }) => {
+	const mock = new MockApi();
+	await mockProjectReads(page, mock);
+	const base = "/projects/forge/chats";
+	const resource = `/api/projects/${openai}/chats`;
+	const [background] = projectChatSummariesSchema.parse(mock.read(new URL(resource, "http://forge.test")));
+	const savedId = "123e4567-e89b-42d3-a456-426614174099";
+	const providerName = "OpenAI";
+	const activeProviderId = modelProvidersSchema
+		.parse(mock.read(new URL("http://forge.test/api/model-providers")))
+		.find(({ name }) => name === providerName)!.id;
+	let backgroundWaiting = false;
+	let saved: AgentView | undefined;
+	let blocked = true;
+	const capacityConflict = {
+		error: "provider-capacity",
+		providerId: activeProviderId,
+		blockingTicket: { id: "TASK-12", key: "TASK-12" },
+	};
+	await page.route(`**${resource}`, async (route) => {
+		if (route.request().method() === "POST") {
+			const body = route.request().postDataJSON();
+			expect(body).toEqual({
+				providerId: activeProviderId,
+				model: "preview-model",
+				reasoningEffort: "high",
+				permissions: "approve-for-me",
+				text: "Build the first feature",
+			});
+			if (blocked) return route.fulfill({ status: 409, json: capacityConflict });
+			const { text, ...settings } = body;
+			saved = agentViewSchema.parse({
+				thread: {
+					id: savedId,
+					projectId: openai,
+					workspaceId: savedId,
+					title: "First feature",
+					status: "completed",
+					createdAt: background!.createdAt,
+					providerName,
+					...settings,
+				},
+				items: [{ id: "message-1", role: "user", text }],
+				requests: [],
+				truncated: false,
+			});
+			return route.fulfill({ status: 201, json: saved });
+		}
+		const thread = saved?.thread;
+		return route.fulfill({
+			json: [
+				{ ...background, working: !backgroundWaiting, attention: backgroundWaiting },
+				...(thread
+					? [
+							{
+								id: thread.id,
+								projectId: thread.projectId,
+								title: thread.title,
+								status: thread.status,
+								createdAt: thread.createdAt,
+								providerId: thread.providerId,
+								providerName: thread.providerName,
+								working: false,
+								attention: false,
+							},
+						]
+					: []),
+			],
+		});
+	});
+	await page.route(`**/api/agents/${savedId}{,/resume}`, (route) => route.fulfill({ json: saved }));
+	await page.route(`**/api/agents/${savedId}/messages`, (route) =>
+		route.fulfill({ status: 409, json: capacityConflict }),
+	);
+	await page.route(`**/api/agents/${savedId}/options`, (route) =>
+		route.fulfill({
+			json: mock.read(new URL(`/api/model-providers/${activeProviderId}/model-options`, "http://forge.test")),
+		}),
+	);
+	await page.goto("/projects/forge/code");
+	const tabs = page.getByRole("tablist", { name: "Project sections" }).getByRole("tab");
+	await expect(tabs).toHaveText(["Code", "Board", "Backlog", "Pipelines", "Terminals", "Chats"]);
+	await tabs.last().click();
+	const backgroundRow = page.getByRole("button", { name: /Review repository navigation/ });
+	await expect(backgroundRow.getByRole("img", { name: "Working" })).toBeVisible();
+	await page.getByRole("button", { name: "New chat", exact: true }).click();
+	const message = page.getByPlaceholder("What should we build in Forge?");
+	await message.fill("Build the first feature");
+	const providerControl = page.getByRole("combobox", { name: "Provider", exact: true });
+	const model = page.getByRole("combobox", { name: "Model", exact: true });
+	const thinking = page.getByRole("combobox", { name: "Thinking level" });
+	const approval = page.getByRole("combobox", { name: "Approval mode" });
+	await providerControl.selectOption({ label: "MacBook Pro M4" });
+	await expect(model.getByRole("option", { name: "local:latest" })).toHaveCount(1);
+	await expect(approval.getByRole("option", { name: "Approve for me" })).toHaveCount(0);
+	await expect(thinking).toBeDisabled();
+	await providerControl.selectOption({ label: "OpenAI" });
+	await expect(model.getByRole("option", { name: "Codex" })).toHaveCount(1);
+	await model.selectOption("preview-model");
+	await thinking.selectOption("high");
+	await approval.selectOption("approve-for-me");
+	backgroundWaiting = true;
+	await expect(backgroundRow.getByRole("img", { name: "Needs attention" })).toBeVisible();
+	await expect(backgroundRow.getByRole("img", { name: "Working" })).toHaveCount(0);
+	const send = page.getByRole("button", { name: "Send message" });
+	await send.click();
+	await page.getByRole("link", { name: "TASK-12", exact: true }).click();
+	await expect(page).toHaveURL(`${base}?draft=1&ticket=TASK-12`);
+	await expect(page.getByRole("dialog")).toBeVisible();
+	await page.getByRole("button", { name: "Close ticket" }).click();
+	await expect(page).toHaveURL(`${base}?draft=1`);
+	await expect(message).toHaveValue("Build the first feature");
+	await expect(thinking).toHaveValue("high");
+	await expect(approval).toHaveValue("approve-for-me");
+	blocked = false;
+	await send.click();
+	await expect(page).toHaveURL(`${base}?chat=${savedId}`);
+	await expect(page.getByText("Build the first feature", { exact: true })).toBeVisible();
+	await expect(providerControl).toBeDisabled();
+	await expect(providerControl).toHaveValue(activeProviderId);
+	await message.fill("Follow up here");
+	await send.click();
+	await page.getByRole("link", { name: "TASK-12", exact: true }).click();
+	await expect(page).toHaveURL(`${base}?chat=${savedId}&ticket=TASK-12`);
+	await page.getByRole("button", { name: "Close ticket" }).click();
+	await expect(page).toHaveURL(`${base}?chat=${savedId}`);
+	await expect(message).toHaveValue("Follow up here");
+	await backgroundRow.click();
+	await expect(page.getByText("Which scope should I use?")).toBeVisible();
+	await page.getByRole("button", { name: "First feature", exact: true }).click();
+	await expect(message).toHaveValue("Follow up here");
+	await page.reload();
+	await expect(page.getByText("Build the first feature", { exact: true })).toBeVisible();
+	await expect(thinking).toHaveValue("high");
+	await page.goto(`/projects/homelab-dashboard/chats?chat=${savedId}`);
+	await expect(page.getByText("Chat unavailable in this project.")).toBeVisible();
+});
+
+test("mobile project chats navigate back to the list and retain the draft", async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 740 });
+	await mockProjectReads(page, new MockApi());
+	await page.goto("/projects/forge/chats");
+	const newChat = page.getByRole("button", { name: "New chat", exact: true });
+	await newChat.click();
+	await expect(newChat).toBeHidden();
+	const message = page.getByPlaceholder("What should we build in Forge?");
+	await message.fill("Mobile draft");
+	await page.getByRole("button", { name: "Back to chats" }).click();
+	await expect(page).toHaveURL("/projects/forge/chats");
+	await page.getByRole("button", { name: /Review repository navigation/ }).click();
+	await expect(page.getByText("Which scope should I use?")).toBeVisible();
+	await page.reload();
+	await page.getByRole("button", { name: "Back to chats" }).click();
+	await expect(page).toHaveURL("/projects/forge/chats");
+	await newChat.click();
+	await expect(message).toHaveValue("");
+	await message.fill("Retain this draft");
+	await page.getByRole("button", { name: "Back to chats" }).click();
+	await newChat.click();
+	await expect(message).toHaveValue("Retain this draft");
+});
 
 test("Agents manages models and avatar colours and shows the assignee on tickets", async ({ page }) => {
 	let agent: TaskAgent | undefined;

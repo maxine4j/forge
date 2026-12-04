@@ -3,15 +3,15 @@ import { ticketWorkflowSchema, type TicketWorkflow } from "@forge/contracts/tick
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { ResourcePoller } from "../api/resource-poller.ts";
-import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import { ProjectChatCapacityError, type IWorkspaceApi } from "../api/workspace-api.ts";
 import { useErrorState, useFailureToast } from "../toasts/toasts.tsx";
 import { AgentActivity } from "./agent-activity.tsx";
 import { AgentChanges } from "./agent-changes.tsx";
-import { AgentComposer } from "./agent-composer.tsx";
+import { AgentComposer, type ChatExecutionSelection } from "./agent-composer.tsx";
 import { AgentPerformanceStat } from "./agent-performance.tsx";
 import { RequestCard } from "./request-card.tsx";
 
-type ConversationScroll = {
+export type ConversationScroll = {
 	top: number;
 	follow: boolean;
 	unseen?: boolean;
@@ -48,6 +48,7 @@ export const Conversation = ({
 	scrollStates,
 	navigation,
 	notices,
+	projectChat,
 }: {
 	id: string;
 	api: IWorkspaceApi;
@@ -72,9 +73,16 @@ export const Conversation = ({
 	scrollStates?: Map<string, ConversationScroll>;
 	navigation?: ReactNode;
 	notices?: ReactNode;
+	projectChat?: {
+		name: string;
+		selections: Map<string, ChatExecutionSelection>;
+		capacityNotice: (error: ProjectChatCapacityError) => ReactNode;
+	};
 }) => {
 	const [view, setView] = useState<AgentView | undefined>(() => snapshots?.get(id));
 	const [draft, setDraft] = useState(() => drafts?.get(draftKey) ?? "");
+	const [execution, setExecution] = useState(() => projectChat?.selections.get(id));
+	const [capacity, setCapacity] = useState<ProjectChatCapacityError>();
 	const messages = useRef<HTMLDivElement>(null);
 	const content = useRef<HTMLDivElement>(null);
 	const earlierContent = useRef<HTMLDivElement>(null);
@@ -265,6 +273,7 @@ export const Conversation = ({
 		if (sent && messagePath) feedbackPending?.(true);
 		setBusy(true);
 		setError("");
+		if (sent) setCapacity(undefined);
 		void poller.current
 			.mutate(async () => {
 				try {
@@ -279,6 +288,12 @@ export const Conversation = ({
 						drafts?.delete(draftKey);
 					}
 					return value;
+				} catch (error) {
+					if (projectChat && error instanceof ProjectChatCapacityError) {
+						setCapacity(error);
+						return;
+					}
+					throw error;
 				} finally {
 					// Refresh may reload history, but never replays messages or approval replies.
 					poller.current?.refresh();
@@ -294,13 +309,13 @@ export const Conversation = ({
 	const ticketChat = Boolean(messagePath);
 	const active = status === "running" || status === "waiting";
 	const sendable =
-		ticketChat
+		(ticketChat || projectChat)
 		&& status
 		&& !blocked
 		&& !readOnly
 		&& !loadingHistory
 		&& !historyFailed
-		&& (!steer || !view?.requests.length)
+		&& (!(steer || projectChat) || !view?.requests.length)
 		&& (steer ? status === "running" : !["creating", "running", "waiting", "uncertain"].includes(status));
 	const eligiblePlanAction =
 		!busy && !blocked && !loadingHistory && !historyFailed && status === "completed" && planAction;
@@ -323,7 +338,7 @@ export const Conversation = ({
 						</span>
 					</div>
 					<div className='agent-actions'>
-						{active && !readOnly && (
+						{active && !readOnly && !projectChat && (
 							<button disabled={busy || !view?.thread.turnId} onClick={() => act("interrupt", {})}>
 								Interrupt
 							</button>
@@ -487,22 +502,38 @@ export const Conversation = ({
 					disabled={busy || readOnly}
 					sendable={Boolean(sendable)}
 					interrupt={
-						ticketChat && active && !readOnly
+						(ticketChat || projectChat) && active && !readOnly
 							? { action: () => act("interrupt", {}), disabled: !view.thread.turnId }
 							: undefined
 					}
 					completions={!readOnly}
-					contextWindow={messagePath ? view.contextWindow : undefined}
+					contextWindow={messagePath || projectChat ? view.contextWindow : undefined}
 					compactionThresholdTokens={view.compactionThresholdTokens}
+					project={
+						projectChat && {
+							projectName: projectChat.name,
+							boundProvider: {
+								id: view.thread.providerId,
+								name: view.thread.providerName ?? "Session provider",
+							},
+							selection: execution ?? { settings: view.thread },
+							change: (value) => {
+								projectChat.selections.set(id, value);
+								setExecution(value);
+							},
+							notice: capacity && projectChat.capacityNotice(capacity),
+						}
+					}
 					change={(value) => {
 						setDraft(value);
 						drafts?.set(draftKey, value);
 					}}
-					send={() =>
+					send={(settings) =>
 						act(
 							"messages",
 							{
 								text: draft,
+								...(projectChat ? settings : {}),
 								...(steer && status === "running" ? { expectedTurnId: view.thread.turnId } : {}),
 							},
 							true,

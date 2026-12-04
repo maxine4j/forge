@@ -248,6 +248,8 @@ export const TicketHost = ({ projectRoutes }: { projectRoutes: ProjectRouteIndex
 	const openEpic = (id: string) => {
 		const next = new URLSearchParams(location.search);
 		next.delete("ticket");
+		next.delete("chat");
+		next.delete("draft");
 		next.delete("tab");
 		next.delete("view");
 		next.set("epic", id);

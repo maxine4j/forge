@@ -487,8 +487,23 @@ export class MockApi implements IMockApi {
 				title: "Review repository navigation",
 				createdAt: date,
 				status: "waiting",
+				providerId: openaiProvider.id,
+				providerName: openaiProvider.name,
 			};
 			this.routes.set(`${projectRoot}/agents`, () => [agent]);
+			this.routes.set(`${projectRoot}/chats`, () => [
+				{
+					id: agent.id,
+					projectId: agent.projectId,
+					title: agent.title,
+					createdAt: agent.createdAt,
+					status: agent.status,
+					providerId: agent.providerId,
+					providerName: agent.providerName,
+					working: false,
+					attention: true,
+				},
+			]);
 			const agentOptions = () => ({
 				models: [
 					{

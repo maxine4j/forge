@@ -537,6 +537,20 @@ See [the pipeline API](git-and-ci.md#pipeline-api) and
 
 ## Integrated agent workspace
 
+The project **Chats** tab follows **Terminals**. Select a saved chat at
+`/projects/:projectKey/chats?chat=<Forge chat ID>`. The list polls summaries
+while the tab is visible, and the selected chat uses the shared conversation
+stream. Pending requests take precedence over the working spinner. Switching
+sessions retains their drafts and reading positions in the current browser
+workspace.
+
+**New chat** starts a local draft. The first submission selects a provider and
+creates the chat in its own worktree. Saved sessions display their bound provider.
+The composer uses the provider catalog for model, thinking level and approval
+mode. A capacity conflict preserves the draft and settings and can open the
+blocking ticket over the same chat URL. See [interactive agents](agents.md#interactive-agents)
+and [task navigation](tickets.md#task-navigation).
+
 One screen must combine:
 
 - Agent conversation, streamed activity, approvals, sending messages, and

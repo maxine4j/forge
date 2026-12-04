@@ -1,3 +1,17 @@
+import { projectChatCapacitySchema, projectChatRecoverySchema } from "@forge/contracts/agents";
+
+export class ProjectChatCapacityError extends Error {
+	constructor(readonly conflict: ReturnType<typeof projectChatCapacitySchema.parse>) {
+		super("This provider is at capacity. Try again when a slot opens.");
+	}
+}
+
+export class ProjectChatRecoveryError extends Error {
+	constructor(readonly chatId: string) {
+		super("Could not confirm the message status. Check the saved chat before sending again.");
+	}
+}
+
 export interface IWorkspaceApi {
 	read<T>(
 		path: string,
@@ -40,6 +54,14 @@ export class WorkspaceApi implements IWorkspaceApi {
 		});
 		const value: unknown = await response.json().catch(() => undefined);
 		if (!response.ok) {
+			if (response.status === 409) {
+				const capacity = projectChatCapacitySchema.safeParse(value);
+				if (capacity.success) throw new ProjectChatCapacityError(capacity.data);
+			}
+			if (response.status === 503) {
+				const recovery = projectChatRecoverySchema.safeParse(value);
+				if (recovery.success) throw new ProjectChatRecoveryError(recovery.data.chatId);
+			}
 			const error = typeof value === "object" && value !== null && "error" in value ? value.error : undefined;
 			if (
 				response.status === 409

@@ -45,6 +45,7 @@ export const resolveRoute = (pathname: string): ForgeRoute => {
 			|| section === "pipelines"
 			|| section === "board"
 			|| section === "backlog"
+			|| section === "chats"
 			|| section === "terminals")
 	)
 		return { page: "project", projectKey, section };

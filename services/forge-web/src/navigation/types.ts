@@ -1,6 +1,6 @@
 import type { Project } from "@forge/contracts";
 
-export type ProjectSection = "code" | "pipelines" | "board" | "backlog" | "terminals";
+export type ProjectSection = "code" | "pipelines" | "board" | "backlog" | "terminals" | "chats";
 export type ProjectRouteIndex = ReadonlyMap<string, { project: Project; slug: string }>;
 
 export type ForgeRoute =

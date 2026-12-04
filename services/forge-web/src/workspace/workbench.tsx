@@ -10,6 +10,7 @@ import { SectionTabs, SectionTab } from "../section-tabs.tsx";
 import { Tasks } from "../tasks/tasks.tsx";
 import { ToastVisibility, useErrorState } from "../toasts/toasts.tsx";
 import { ToolbarButton } from "../toolbar-button.tsx";
+import { ProjectChats } from "./project-chats.tsx";
 import { RepositoryBrowser } from "./repository-browser.tsx";
 import { WorkspaceTerminal } from "./terminal.tsx";
 
@@ -133,6 +134,10 @@ export const Workbench = ({
 		if (value) filesSearch.set(key, value);
 	}
 	const codeFiles = filesSearch.size ? `${codePath}?${filesSearch}` : codePath;
+	const chatSearch = new URLSearchParams(navigation.locations["chats"]?.split("?").at(1));
+	chatSearch.delete("ticket");
+	const chatPath = projectPath(projectSlug, "chats");
+	const chatsUrl = chatPath + (chatSearch.size ? `?${chatSearch}` : "");
 	const [dirtyBranches, setDirtyBranches] = useState<Record<string, boolean>>({});
 	const dirty = Object.values(dirtyBranches).some(Boolean);
 	useEffect(() => {
@@ -158,6 +163,7 @@ export const Workbench = ({
 						["Backlog", "backlog"],
 						["Pipelines", "pipelines"],
 						["Terminals", "terminals"],
+						["Chats", "chats"],
 					] as const
 				).map(([name, section]) => (
 					<SectionTab
@@ -169,13 +175,17 @@ export const Workbench = ({
 								event.preventDefault();
 						}}
 						panel={`panel-${name}`}
-						icon={<InterfaceIcon name={section} />}
+						icon={<InterfaceIcon name={section === "chats" ? "agents" : section} />}
 						to={
 							name === "Code"
 								? codeFiles
-								: (section === "board" || section === "backlog") && tab === name
-									? url
-									: projectPath(projectSlug, section)
+								: section === "chats"
+									? tab === name
+										? url
+										: chatsUrl
+									: (section === "board" || section === "backlog") && tab === name
+										? url
+										: projectPath(projectSlug, section)
 						}
 					>
 						{name}
@@ -198,6 +208,16 @@ export const Workbench = ({
 			</section>
 			<section id='panel-Terminals' role='tabpanel' aria-labelledby='tab-Terminals' hidden={tab !== "Terminals"}>
 				{navigation.opened.includes("terminals") && <ProjectTerminal projectId={project.id} api={api} />}
+			</section>
+			<section id='panel-Chats' role='tabpanel' aria-labelledby='tab-Chats' hidden={tab !== "Chats"}>
+				{navigation.opened.includes("chats") && (
+					<ProjectChats
+						project={project}
+						api={api}
+						path={chatPath}
+						visible={tab === "Chats" && projectActive}
+					/>
+				)}
 			</section>
 			<section id='panel-Pipelines' role='tabpanel' aria-labelledby='tab-Pipelines' hidden={tab !== "Pipelines"}>
 				{tab === "Pipelines" && projectActive && (

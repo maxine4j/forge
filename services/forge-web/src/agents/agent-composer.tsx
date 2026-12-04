@@ -1,14 +1,26 @@
 import {
 	agentFilesSchema,
 	agentOptionsSchema,
+	resolveAgentSettings,
 	type AgentContextWindow,
 	type AgentOptions,
+	type AgentSettings,
 } from "@forge/contracts/agents";
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { modelProvidersSchema, type ModelProvider } from "@forge/contracts/model-providers";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { useErrorState, useToastAnchor, useToast } from "../toasts/toasts.tsx";
-import { AgentOptionsRevision } from "./execution-settings.tsx";
+import { AgentOptionsRevision, ExecutionSettings } from "./execution-settings.tsx";
+
+export type ChatExecutionSelection = { providerId?: string; settings: AgentSettings };
+export type ProjectComposerSettings = {
+	projectName: string;
+	selection: ChatExecutionSelection;
+	change: (value: ChatExecutionSelection) => void;
+	boundProvider?: { id?: string; name: string };
+	notice?: ReactNode;
+};
 
 const number = new Intl.NumberFormat("en-AU");
 
@@ -66,21 +78,24 @@ export const AgentComposer = ({
 	contextWindow,
 	compactionThresholdTokens,
 	completions = true,
+	project,
 }: {
 	id: string;
 	api: IWorkspaceApi;
 	draft: string;
 	change: (value: string) => void;
-	send: () => void;
+	send: (settings: AgentSettings, providerId?: string) => void;
 	interrupt?: { action: () => void; disabled: boolean };
 	disabled: boolean;
 	sendable: boolean;
 	contextWindow?: AgentContextWindow;
 	compactionThresholdTokens?: number;
 	completions?: boolean;
+	project?: ProjectComposerSettings;
 }) => {
 	const inputId = useId();
 	const listId = useId();
+	const settingsNoticeId = useId();
 	const textarea = useRef<HTMLTextAreaElement>(null);
 	const pendingCaret = useRef<number | undefined>(undefined);
 	useLayoutEffect(() => {
@@ -88,7 +103,8 @@ export const AgentComposer = ({
 		textarea.current?.setSelectionRange(pendingCaret.current, pendingCaret.current);
 		pendingCaret.current = undefined;
 	}, [draft]);
-	const [options, setOptions] = useState<AgentOptions>();
+	const [catalog, setCatalog] = useState<{ key: string; options: AgentOptions }>();
+	const [providers, setProviders] = useState<ModelProvider[]>([]);
 	const optionsRevision = useContext(AgentOptionsRevision);
 	const [error, setError] = useErrorState();
 	const [attempt, setAttempt] = useState(0);
@@ -97,24 +113,63 @@ export const AgentComposer = ({
 	const [selected, setSelected] = useState(0);
 	const [fileResult, setFileResult] = useState<{ query: string; files: string[]; error: string }>();
 	const { notify } = useToast();
+	const local = project !== undefined && !project.boundProvider;
+	const providerId =
+		project?.boundProvider?.id
+		?? (local ? (providers.find(({ id }) => id === project.selection.providerId) ?? providers[0])?.id : undefined);
+	const optionsPath = local
+		? providerId && `model-providers/${providerId}/model-options`
+		: (completions || project) && `agents/${id}/options`;
+	const optionsKey = `${optionsPath}/${optionsRevision}/${attempt}`;
+	const options = catalog?.key === optionsKey ? catalog.options : undefined;
+	const requested = project?.selection.settings ?? {};
+	const model = options?.models.some(({ id }) => id === requested.model) ? requested.model : undefined;
+	const modelOptions = options && resolveAgentSettings(options, { model }).model;
+	const settings: AgentSettings = {
+		model,
+		reasoningEffort: modelOptions?.supportedReasoningEfforts?.some(
+			({ reasoningEffort }) => reasoningEffort === requested.reasoningEffort,
+		)
+			? requested.reasoningEffort
+			: undefined,
+		permissions:
+			options?.supportsAutoReview === false && requested.permissions === "approve-for-me"
+				? "ask"
+				: requested.permissions,
+	};
 	useEffect(() => {
-		if (!completions) return;
-		let current = true;
+		if (!local) return;
+		const controller = new AbortController();
+		void api.read("model-providers", modelProvidersSchema, "GET", undefined, controller.signal).then(
+			(values) => {
+				if (controller.signal.aborted) return;
+				setProviders(values.filter(({ retired }) => !retired));
+				setError(values.some(({ retired }) => !retired) ? "" : "No active model providers.");
+			},
+			() => {
+				if (!controller.signal.aborted) setError("Model providers unavailable.");
+			},
+		);
+		return () => controller.abort();
+	}, [api, local, attempt, optionsRevision, setError]);
+	useEffect(() => {
+		if (!optionsPath) return;
+		const controller = new AbortController();
 		void api
-			.read(`agents/${id}/options`, agentOptionsSchema)
+			.read(optionsPath, agentOptionsSchema, "GET", undefined, controller.signal)
 			.then((value) => {
-				if (current) {
-					setOptions(value);
+				if (!controller.signal.aborted) {
+					setCatalog({ key: optionsKey, options: value });
 					setError("");
 				}
 			})
 			.catch(() => {
-				if (current) setError("Models and skills unavailable.");
+				if (!controller.signal.aborted) setError("Models and skills unavailable.");
 			});
 		return () => {
-			current = false;
+			controller.abort();
 		};
-	}, [api, id, attempt, completions, optionsRevision, setError]);
+	}, [api, optionsKey, optionsPath, setError]);
 	const match = /(?:^|\s)([$@])([^\s$@]*)$/.exec(draft.slice(0, cursor));
 	const trigger = !dismissed && completions ? match?.[1] : undefined;
 	const query = match?.[2] ?? "";
@@ -189,10 +244,11 @@ export const AgentComposer = ({
 		setDismissed(true);
 	};
 	const hasMessage = Boolean(draft.trim());
-	const stop = hasMessage ? undefined : interrupt;
+	const stop = hasMessage && !project ? undefined : interrupt;
 	const actionLabel = stop ? "Interrupt" : "Send message";
+	const canSend = sendable && (!project || (!!options && (!local || !!providerId)));
 	const submit = () => {
-		if (sendable && !disabled && hasMessage) send();
+		if (canSend && !disabled && hasMessage) send(settings, providerId);
 	};
 	return (
 		<form
@@ -247,7 +303,11 @@ export const AgentComposer = ({
 					id={inputId}
 					rows={1}
 					maxLength={8000}
-					placeholder='Ask anything, @ for files, $ for skills'
+					placeholder={
+						project
+							? `What should we build in ${project.projectName}?`
+							: "Ask anything, @ for files, $ for skills"
+					}
 					value={draft}
 					disabled={disabled}
 					aria-controls={visible ? listId : undefined}
@@ -291,7 +351,46 @@ export const AgentComposer = ({
 				/>
 			</div>
 			<div className='agent-composer-footer'>
-				<div />
+				{project ? (
+					<ExecutionSettings
+						options={options}
+						value={options ? settings : requested}
+						disabled={disabled}
+						change={(value) => project.change({ providerId, settings: value })}
+						notice={
+							project.notice && (
+								<div id={settingsNoticeId} className='chat-execution-notice'>
+									{project.notice}
+								</div>
+							)
+						}
+						provider={
+							<select
+								value={providerId ?? ""}
+								aria-describedby={project.notice ? settingsNoticeId : undefined}
+								disabled={disabled || !local || providers.length === 0}
+								onChange={(event) => {
+									setCatalog(undefined);
+									project.change({ providerId: event.target.value, settings: {} });
+								}}
+							>
+								{project.boundProvider ? (
+									<option value={providerId ?? ""}>{project.boundProvider.name}</option>
+								) : providers.length ? (
+									providers.map(({ id, name }) => (
+										<option key={id} value={id}>
+											{name}
+										</option>
+									))
+								) : (
+									<option value=''>Select provider</option>
+								)}
+							</select>
+						}
+					/>
+				) : (
+					<div />
+				)}
 				<div className='agent-composer-actions'>
 					{contextWindow && (
 						<ContextWindow {...contextWindow} compactionThresholdTokens={compactionThresholdTokens} />
@@ -302,7 +401,7 @@ export const AgentComposer = ({
 						aria-label={actionLabel}
 						title={actionLabel}
 						onClick={stop?.action}
-						disabled={disabled || (stop ? stop.disabled : !sendable || !hasMessage)}
+						disabled={disabled || (stop ? stop.disabled : !canSend || !hasMessage)}
 					>
 						<svg
 							viewBox='0 0 24 24'
