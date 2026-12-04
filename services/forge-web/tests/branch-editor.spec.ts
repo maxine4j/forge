@@ -55,10 +55,10 @@ test("cards open projects; branch drafts stay local until one atomic commit and 
 	await expect(page.getByRole("option", { name: "Working changes" })).toHaveCount(0);
 	await expect(page.getByText("Changes", { exact: true })).toHaveCount(0);
 	await expect(page.getByText("Pull requests", { exact: true })).toHaveCount(0);
+	await page.getByRole("button", { name: "index.ts", exact: true }).click();
 	await expect(
 		page.getByRole("navigation", { name: "File path" }).getByRole("button", { name: "Forge", exact: true }),
 	).toBeVisible();
-	await page.getByRole("button", { name: "index.ts", exact: true }).click();
 	const editor = page.getByRole("textbox", { name: "File editor" });
 	await editor.fill("first draft");
 	await page
@@ -67,13 +67,13 @@ test("cards open projects; branch drafts stay local until one atomic commit and 
 		.click();
 	await expect(page.getByRole("tab", { name: "README.md", exact: true })).toHaveAttribute("aria-selected", "true");
 	await editor.fill("second draft");
-	await page.getByRole("tab", { name: "index.ts *", exact: true }).click();
+	await page.getByRole("tab", { name: "index.ts*", exact: true }).click();
 	await expect(editor).toContainText("first draft");
 	await chooseDropdown(page.getByRole("combobox", { name: "Branch" }), "feature");
 	await page.getByRole("button", { name: "index.ts", exact: true }).click();
 	await expect(editor).toContainText("original");
 	await chooseDropdown(page.getByRole("combobox", { name: "Branch" }), "main");
-	await page.getByRole("tab", { name: "index.ts *", exact: true }).click();
+	await page.getByRole("tab", { name: "index.ts*", exact: true }).click();
 	await expect(editor).toContainText("first draft");
 	expect(mutations).toEqual([]);
 	await expect(page.getByRole("button", { name: "Save file" })).toHaveCount(0);

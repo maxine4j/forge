@@ -1616,27 +1616,23 @@ test("Project Backlog and the global notification bell preserve browser history"
 	await expect(page.getByRole("dialog", { name: "TASK-2", exact: true })).toBeVisible();
 });
 
-test("Backlog actions share the Filters row when the project heading needs its own row", async ({ page }) => {
+test("Backlog actions share a row with Filters at desktop and mobile widths", async ({ page }) => {
 	await setup(page);
 	await page.emulateMedia({ reducedMotion: "reduce" });
 	await page.goto(`${backlogPath}?ticket=TASK-1`);
-	const heading = page.getByRole("heading", { name: "Forge", exact: true });
 	const actions = page.getByRole("group", { name: "Backlog actions" });
 	const filters = page.getByRole("button", { name: "Filters", exact: true });
 	const createTicket = actions.getByRole("button", { name: "Create ticket", exact: true });
-	await page.setViewportSize({ width: 1440, height: 900 });
 	await expect(actions).toBeVisible();
-	const actionBoxWide = (await actions.boundingBox())!;
-	const headingBox = (await heading.boundingBox())!;
-	expect(actionBoxWide.y + actionBoxWide.height / 2).toBeCloseTo(headingBox.y + headingBox.height / 2, 0);
-	for (const width of [1165, 390]) {
+	for (const width of [1440, 1165, 390]) {
 		if (width === 390) await page.getByRole("button", { name: "Close ticket" }).click();
 		await page.setViewportSize({ width, height: 900 });
 		const actionBox = (await actions.boundingBox())!;
 		const filterBox = (await filters.boundingBox())!;
 		expect(actionBox.y).toBeCloseTo(filterBox.y, 0);
-		expect(filterBox.x + filterBox.width).toBeLessThan(actionBox.x);
 		const ticketBox = (await createTicket.boundingBox())!;
+		expect(ticketBox.y).toBeCloseTo(filterBox.y, 0);
+		expect(filterBox.x + filterBox.width).toBeLessThan(ticketBox.x);
 		expect(ticketBox.x + ticketBox.width).toBeCloseTo(actionBox.x + actionBox.width, 0);
 	}
 	await filters.click();
@@ -4310,8 +4306,10 @@ test("docked tickets leave board scrolling and keyboard navigation usable, with 
 	await expect.poll(() => columns.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
 	const boardTab = page.getByRole("tab", { name: "Board", exact: true });
 	await boardTab.focus();
-	await page.keyboard.press("Tab");
-	await expect(page.getByRole("tab", { name: "Backlog", exact: true })).toBeFocused();
+	for (const name of ["Backlog", "Pipelines", "Terminals", "Chats"]) {
+		await page.keyboard.press("Tab");
+		await expect(page.getByRole("tab", { name, exact: true })).toBeFocused();
+	}
 	await page.keyboard.press("Tab");
 	await expect(page.getByRole("button", { name: "Board settings", exact: true })).toBeFocused();
 	await ticket.getByRole("combobox", { name: "Add epic", exact: true }).click();
