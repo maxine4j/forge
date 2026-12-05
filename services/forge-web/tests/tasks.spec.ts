@@ -4596,6 +4596,48 @@ test("confirmations and their toast host remain above tickets across responsive 
 	);
 });
 
+test("closing a linked ticket restores the source ticket chat", async ({ page }) => {
+	await setup(page, false, true);
+	const threadId = "123e4567-e89b-42d3-a456-426614174010";
+	await page.route(`**/api/agents/${threadId}`, (route) =>
+		route.fulfill({
+			json: {
+				thread: {
+					id: threadId,
+					projectId,
+					workspaceId: threadId,
+					title: "Planning",
+					createdAt,
+					status: "running",
+				},
+				items: Array.from({ length: 40 }, (_, index) => ({
+					id: `message-${index}`,
+					role: "assistant",
+					text: index === 3 ? "Review TASK-2." : `Planning message ${index}`,
+				})),
+				requests: [],
+				truncated: false,
+			},
+		}),
+	);
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const source = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await source.getByRole("tab", { name: "Chat", exact: true }).click();
+	const draft = source.getByRole("textbox", { name: "Message", exact: true });
+	await draft.fill("Keep ticket chat draft");
+	const history = source.getByLabel("Conversation history");
+	await expect.poll(() => history.evaluate((element) => element.scrollTop)).toBeGreaterThan(80);
+	await history.evaluate((element) => (element.scrollTop = 40));
+	await expect(source.getByRole("button", { name: "Scroll to latest" })).toBeVisible();
+	await source.getByRole("link", { name: "TASK-2", exact: true }).click();
+	const target = page.getByRole("dialog", { name: "TASK-2", exact: true });
+	await expect(target).toBeVisible();
+	await target.getByRole("button", { name: "Close ticket" }).click();
+	await expect(source.getByRole("tab", { name: "Chat", exact: true })).toHaveAttribute("aria-selected", "true");
+	await expect(draft).toHaveValue("Keep ticket chat draft");
+	await expect.poll(() => history.evaluate((element) => element.scrollTop)).toBe(40);
+});
+
 test("resizing retains mounted ticket drafts, active section and chat reading state", async ({ page }) => {
 	await setup(page, false, true);
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();

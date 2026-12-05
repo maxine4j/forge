@@ -496,6 +496,12 @@ History, connection and workflow notices appear as centered status pills over th
 transcript. Inference speed floats along the bottom edge. The ticket header uses
 board activity icons for running and queued execution, with an error icon for failures.
 
+Standalone ticket IDs in agent Markdown open the [ticket details surface](tickets.md#task-navigation)
+by click or Enter. A ticket that cannot be opened shows the standard unavailable
+state. Existing Markdown links and code keep their original content.
+Closing the ticket returns to the source chat with its reading position and unsent
+draft preserved. The agent turn continues while the ticket is open.
+
 The rounded composer grows from one to seven visible lines, then scrolls.
 Project chat composers place approval mode beside a combined provider, model and thinking settings flyout, aligned with the send or stop action.
 When the selected thread's worktree has changes, a pill above the composer shows

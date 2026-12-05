@@ -174,7 +174,11 @@ export const useModalDialog = (ref: RefObject<HTMLDialogElement | null>, visible
 
 export const createModalNavigation = (currentLocation: () => Location, navigate: NavigateFunction) => {
 	return {
-		open: (owner: ModalOwner, url?: string, selection?: string) => {
+		open: (
+			owner: ModalOwner,
+			url?: string,
+			{ selection, nested = false }: { selection?: string; nested?: boolean } = {},
+		) => {
 			const current = currentLocation();
 			const target = url ?? current.pathname + current.search + current.hash;
 			const modal = navigationState(current).modal;
@@ -186,7 +190,7 @@ export const createModalNavigation = (currentLocation: () => Location, navigate:
 				return;
 			void navigate(target, {
 				state:
-					owner === "ticket" && modal?.owner === "ticket"
+					!nested && owner === "ticket" && modal?.owner === "ticket"
 						? advanceModal(navigationState(current))
 						: nextModal(current, owner, selection),
 			});

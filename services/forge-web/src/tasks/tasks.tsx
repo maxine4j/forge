@@ -306,7 +306,7 @@ export const Tasks = ({
 		next.delete("epic");
 		next.delete("ticket");
 		next.delete("tab");
-		navigation.open("create-ticket", `${location.pathname}?${next}`, id);
+		navigation.open("create-ticket", `${location.pathname}?${next}`, { selection: id });
 	};
 	const refresh = () => {
 		setLoading(true);

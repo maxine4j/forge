@@ -175,6 +175,67 @@ test("standalone preview resizes and replaces its viewer without remounting the 
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
+test("agent ticket references open details without interrupting the project chat", async ({ page }) => {
+	const mock = new MockApi();
+	await mockProjectReads(page, mock);
+	const chatId = "123e4567-e89b-42d3-a456-426614174005";
+	const resource = `/api/agents/${chatId}`;
+	const view = agentViewSchema.parse(mock.read(new URL(resource, "http://forge.test")));
+	const url = `/projects/forge/chats?chat=${chatId}`;
+	const items = [
+		{
+			id: "references",
+			role: "assistant",
+			text: "See (**TASK-11**), TASK-999. [TASK-12](/settings), `TASK-13`, xTASK-14 and TASK-15_suffix.\n\n```\nTASK-16\n```",
+		},
+		...Array.from({ length: 70 }, (_, index) => ({
+			id: `message-${index}`,
+			role: "user",
+			text: `Conversation message ${index}`,
+		})),
+	];
+	await page.route(`**${resource}`, (route) =>
+		route.fulfill({
+			json: { ...view, thread: { ...view.thread, status: "running", turnId: "turn" }, items, requests: [] },
+		}),
+	);
+	const mutations: string[] = [];
+	page.on("request", (request) => {
+		if (request.method() === "POST" && new URL(request.url()).pathname.startsWith(resource))
+			mutations.push(request.url());
+	});
+	await page.goto(url);
+	const history = page.getByLabel("Conversation history");
+	const links = history.getByRole("link");
+	await expect(links).toHaveText(["TASK-11", "TASK-999", "TASK-12"], { timeout: 15_000 });
+	await expect(links.last()).toHaveAttribute("href", "/settings");
+	await expect(history.locator("code")).toHaveText(["TASK-13", "TASK-16"]);
+	const input = page.getByRole("textbox", { name: "Message" });
+	await input.fill("Keep this draft");
+	await history.evaluate((element) => (element.scrollTop = 0));
+	await expect(page.getByRole("button", { name: "Scroll to latest" })).toBeVisible();
+
+	const reference = links.first();
+	await reference.focus();
+	await page.keyboard.press("Enter");
+	const ticket = page.getByRole("dialog", { name: "TASK-11", exact: true });
+	await expect(ticket.getByText("Add keyboard navigation", { exact: true })).toBeVisible();
+	await ticket.getByRole("button", { name: "Close ticket" }).click();
+	await expect(page).toHaveURL(url);
+	await expect(reference).toBeFocused();
+	await expect(input).toHaveValue("Keep this draft");
+	await expect.poll(() => history.evaluate((element) => element.scrollTop)).toBe(0);
+
+	await links.nth(1).click();
+	const unavailable = page.getByRole("dialog", { name: "Ticket", exact: true });
+	await expect(unavailable.getByRole("status")).toHaveText("Ticket unavailable.");
+	await unavailable.getByRole("button", { name: "Close ticket" }).click();
+	await expect(page).toHaveURL(url);
+	await expect(input).toHaveValue("Keep this draft");
+	await expect(page.getByRole("button", { name: "Interrupt" })).toBeEnabled();
+	expect(mutations).toEqual([]);
+});
+
 test("project chats share the composer, preserve drafts and follow background status", async ({ page }) => {
 	const mock = new MockApi();
 	await mockProjectReads(page, mock);

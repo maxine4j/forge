@@ -144,7 +144,7 @@ export function TaskAgents({
 							className='task-agent-edit'
 							aria-label={`Edit ${agent.name}`}
 							disabled={!!retiring}
-							onClick={() => navigation.open("task-agent", undefined, agent.id)}
+							onClick={() => navigation.open("task-agent", undefined, { selection: agent.id })}
 						>
 							Edit
 						</button>

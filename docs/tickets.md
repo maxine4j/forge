@@ -130,6 +130,9 @@ reload preserves this ancestry without adding entries. Selecting another ticket
 in an open panel records a selection in the same owner's history. Closing skips
 all ticket selections and sections to return to the original parent. Unsaved
 scope/title edits and busy actions also guard ticket switching.
+Opening a [ticket reference from agent chat](agents.md#following-chat-activity)
+starts a separate ticket history entry so closing it returns to the source chat,
+including when that chat is in another ticket.
 See [browser and gesture verification](development.md#android-back-verification).
 
 At viewport widths of at least 1024px, project backlogs, boards and Notifications allocate a fixed 580px

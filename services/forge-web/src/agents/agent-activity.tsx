@@ -1,11 +1,56 @@
 import type { AgentItem } from "@forge/contracts/agents";
 import { lazy, Suspense, useState, type ReactNode } from "react";
+import type { Components, ExtraProps } from "react-markdown";
+
+import { TicketLink } from "../navigation/ticket-link.tsx";
 
 const Markdown = lazy(() => import("react-markdown"));
 
-export const PlanMarkdown = ({ text }: { text: string }) => (
+type Element = NonNullable<ExtraProps["node"]>;
+
+const linkTicketReferences =
+	() => (tree: { children: readonly (Element["children"][number] | { type: "doctype" })[] }) => {
+		const visit = (element: Element) => {
+			if (["a", "code", "pre"].includes(element.tagName)) return;
+			element.children = element.children.flatMap((child): Element["children"] => {
+				if (child.type === "element") visit(child);
+				if (child.type !== "text") return [child];
+				const parts = child.value.split(/(?<![\p{L}\p{M}\p{N}_])(TASK-[1-9]\d{0,14})(?![\p{L}\p{M}\p{N}_])/u);
+				if (parts.length === 1) return [child];
+				return parts.flatMap((value, index): Element["children"] => {
+					if (!value) return [];
+					if (index % 2 === 0) return [{ type: "text", value }];
+					return [
+						{
+							type: "element",
+							tagName: "a",
+							properties: { dataForgeTicket: value },
+							children: [{ type: "text", value }],
+						},
+					];
+				});
+			});
+		};
+		for (const child of tree.children) {
+			if (child.type === "element") visit(child);
+		}
+	};
+
+const ticketComponents: Components = {
+	a: ({ node, children, ...props }) => {
+		const id = node?.properties["dataForgeTicket"];
+		return typeof id === "string" ? <TicketLink id={id}>{children}</TicketLink> : <a {...props}>{children}</a>;
+	},
+};
+
+export const PlanMarkdown = ({ text, linkTickets = false }: { text: string; linkTickets?: boolean }) => (
 	<Suspense fallback={<div>{text}</div>}>
-		<Markdown skipHtml disallowedElements={["img"]}>
+		<Markdown
+			skipHtml
+			disallowedElements={["img"]}
+			rehypePlugins={linkTickets ? [linkTicketReferences] : undefined}
+			components={linkTickets ? ticketComponents : undefined}
+		>
 			{text}
 		</Markdown>
 	</Suspense>
@@ -165,14 +210,14 @@ export const AgentActivity = ({
 				aria-label={item.role === "user" ? "You" : "Codex"}
 			>
 				{item.kind === "plan" ? (
-					<PlanMarkdown text={item === latestPlan ? (planMarkdown ?? item.text) : item.text} />
+					<PlanMarkdown text={item === latestPlan ? (planMarkdown ?? item.text) : item.text} linkTickets />
 				) : item.role === "user" ? (
 					<div>{item.text}</div>
 				) : json ? (
 					<JsonTree value={json.value} payload={json.payload} />
 				) : (
 					<div className='agent-markdown'>
-						<PlanMarkdown text={item.text} />
+						<PlanMarkdown text={item.text} linkTickets />
 					</div>
 				)}
 				{item === latestPlan && planAction}
