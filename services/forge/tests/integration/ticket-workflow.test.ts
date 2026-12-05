@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { rename } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,6 +43,7 @@ import { TaskAgentService } from "../../src/task-agents/task-agent-service.ts";
 import { TaskAgentStore } from "../../src/task-agents/task-agent-store.ts";
 import { BoardSettingsStore } from "../../src/tickets/board-settings-store.ts";
 import { completionReportRequirements } from "../../src/tickets/completion-report.ts";
+import { TicketDiffService } from "../../src/tickets/ticket-diff-service.ts";
 import { TicketHistoryService } from "../../src/tickets/ticket-history-service.ts";
 import { TicketHistoryStore } from "../../src/tickets/ticket-history-store.ts";
 import { emergencyHandoverSteer, ticketFinalizationPrompt, TicketPrompts } from "../../src/tickets/ticket-prompts.ts";
@@ -403,7 +405,105 @@ async function runTicketLifecycle() {
 			needsAttention: true,
 		});
 		const { path } = await workspaces.resolve(owner, planning.workspaceId!);
+		const diffReader = new TicketDiffService(
+			jobs,
+			workspaces,
+			git,
+			new GitDiffClient(git),
+			new WorkspaceDiffClient(workspaceClient, git, files, new GitDiffClient(git)),
+		);
+		const initialDiff = await diffReader.read(owner, ticket);
+		expect(initialDiff).toMatchObject({
+			status: "ready",
+			committed: { status: "available", files: [] },
+			staged: { status: "available", files: [] },
+			unstaged: { status: "available", files: [] },
+			untracked: { status: "available", files: [] },
+		});
+		await files.writeFile(join(path, "diff-fixture"), "staged\n");
+		await git.run(["-C", path, "add", "diff-fixture"]);
+		await files.writeFile(join(path, "diff-fixture"), "unstaged\n");
+		await files.writeFile(join(path, "diff-untracked"), "untracked\n");
+		const before = await git.run(["-C", path, "status", "--porcelain=v1"]);
+		const localDiff = await diffReader.read(owner, ticket);
+		expect(localDiff).toMatchObject({
+			status: "ready",
+			staged: { files: [{ path: "diff-fixture", status: "A" }] },
+			unstaged: { files: [{ path: "diff-fixture", status: "M" }] },
+			untracked: { files: [{ path: "diff-untracked", status: "A" }] },
+		});
+		expect(await git.run(["-C", path, "status", "--porcelain=v1"])).toBe(before);
+		await git.run(["-C", path, "reset", "--", "diff-fixture"]);
+		await files.rm(join(path, "diff-fixture"));
+		await files.rm(join(path, "diff-untracked"));
 		const main = (await git.run(["-C", path, "rev-parse", "main"])).trim();
+		await files.writeFile(join(path, "branch-only"), "branch change\n");
+		await git.run(["-C", path, "add", "branch-only"]);
+		await git.run([
+			"-C",
+			path,
+			"-c",
+			"user.name=Owner",
+			"-c",
+			"user.email=owner@example.com",
+			"commit",
+			"-m",
+			"Branch change",
+		]);
+		const branchTip = (await git.run(["-C", path, "rev-parse", "HEAD"])).trim();
+		const blob = (await git.run(["-C", path, "hash-object", "-w", "--stdin"], "main change\n")).trim();
+		const mainTree = (await git.run(["-C", path, "mktree"], `100644 blob ${blob}\tmain-only\n`)).trim();
+		const mainTip = (
+			await git.run(
+				[
+					"-C",
+					path,
+					"-c",
+					"user.name=Owner",
+					"-c",
+					"user.email=owner@example.com",
+					"commit-tree",
+					mainTree,
+					"-p",
+					main,
+				],
+				"Main change\n",
+			)
+		).trim();
+		await git.run(["-C", path, "update-ref", "refs/heads/main", mainTip, main]);
+		const refsBefore = await git.run(["-C", path, "show-ref"]);
+		const indexBefore = await git.run(["-C", path, "ls-files", "--stage"]);
+		const comparison = await diffReader.read(owner, ticket);
+		expect(comparison).toMatchObject({
+			status: "ready",
+			baseSha: main,
+			head: branchTip,
+			committed: { files: [{ path: "branch-only", status: "A" }] },
+		});
+		expect(JSON.stringify(comparison)).not.toContain("main-only");
+		expect(await git.run(["-C", path, "show-ref"])).toBe(refsBefore);
+		expect(await git.run(["-C", path, "ls-files", "--stage"])).toBe(indexBefore);
+		expect(await files.readFile(join(path, "branch-only"))).toBe("branch change\n");
+		await rename(path, `${path}-hidden`);
+		try {
+			const retained = await diffReader.read(owner, ticket);
+			expect(retained).toMatchObject({
+				status: "ready",
+				head: branchTip,
+				committed: { files: [{ path: "branch-only" }] },
+			});
+			expect(retained).not.toHaveProperty("staged");
+		} finally {
+			await rename(`${path}-hidden`, path);
+		}
+		const branchRef = (await git.run(["-C", path, "symbolic-ref", "HEAD"])).trim();
+		await git.run(["-C", path, "update-ref", "-d", branchRef, branchTip]);
+		expect(await diffReader.read(owner, ticket)).toEqual({ status: "unavailable", reason: "no-branch" });
+		await git.run(["-C", path, "update-ref", branchRef, branchTip]);
+		await git.run(["-C", path, "update-ref", "-d", "refs/heads/main", mainTip]);
+		expect(await diffReader.read(owner, ticket)).toEqual({ status: "unavailable", reason: "git-unavailable" });
+		await git.run(["-C", path, "update-ref", "refs/heads/main", main]);
+		await git.run(["-C", path, "reset", "--hard", main]);
 		const tree = (await git.run(["-C", path, "rev-parse", "main^{tree}"])).trim();
 		const advanced = (
 			await git.run(
@@ -1349,13 +1449,35 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		const historyStore = new TicketHistoryStore(db);
 		await using server = createServer(
 			new HttpApplication(new ProjectRouter(projects), access)
-				.create([new TicketRouter(tickets, workflow, new TicketHistoryService(historyStore))])
+				.create([
+					new TicketRouter(
+						tickets,
+						workflow,
+						new TicketHistoryService(historyStore),
+						undefined,
+						new TicketDiffService(
+							jobs,
+							workspaces,
+							git,
+							new GitDiffClient(git),
+							new WorkspaceDiffClient(workspaceClient, git, files, new GitDiffClient(git)),
+						),
+					),
+				])
 				.callback(),
 		);
 		server.listen(0, "127.0.0.1");
 		await once(server, "listening");
 		const address = server.address();
 		if (!address || typeof address === "string") throw new Error("No listener");
+		const getDiff = (username: string) =>
+			fetch(`http://127.0.0.1:${address.port}/api/tickets/${manual.id}/diff`, {
+				headers: { "x-webauth-user": username },
+			});
+		expect((await getDiff("intruder")).status).toBe(403);
+		const response = await getDiff("owner");
+		expect(response.headers.get("cache-control")).toBe("no-store");
+		expect(await response.json()).toMatchObject({ status: "ready", committed: { status: "available", files: [] } });
 		const post = (action: string, username = "owner", origin = "https://forge.example", body = {}) =>
 			fetch(`http://127.0.0.1:${address.port}/api/tickets/${manual.id}/${action}`, {
 				method: "POST",

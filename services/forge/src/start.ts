@@ -102,6 +102,7 @@ import { BoardSettingsStore } from "./tickets/board-settings-store.ts";
 import { NotificationService } from "./tickets/notification-service.ts";
 import { NotificationStore } from "./tickets/notification-store.ts";
 import { migrateProviderReservations } from "./tickets/provider-reservation-migration.ts";
+import { TicketDiffService } from "./tickets/ticket-diff-service.ts";
 import { TicketHistoryService } from "./tickets/ticket-history-service.ts";
 import { TicketHistoryStore } from "./tickets/ticket-history-store.ts";
 import { TicketPrompts } from "./tickets/ticket-prompts.ts";
@@ -326,6 +327,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		(path, operation) =>
 			agentClient.withWorktreeReleased(path, () => releaseWorktree(connection, path, sleep), operation),
 	);
+	const workspaceDiffs = new WorkspaceDiffClient(workspaceClient, git, files, differences);
 	const workspaces = new WorkspaceService(
 		workspaceStore,
 		workspaceClient,
@@ -333,7 +335,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		access,
 		randomUUID,
 		() => new Date(),
-		new WorkspaceDiffClient(workspaceClient, git, files, differences),
+		workspaceDiffs,
 	);
 	recovery = workspaces.recover();
 	await recovery;
@@ -656,7 +658,13 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 			new BoardSettingsRouter(boardSettings, projectBoardSettings),
 			new DockerRouter(docker),
 			new PipelineRouter(pipelines),
-			new TicketRouter(tickets, workflow, new TicketHistoryService(ticketHistory), notifications),
+			new TicketRouter(
+				tickets,
+				workflow,
+				new TicketHistoryService(ticketHistory),
+				notifications,
+				new TicketDiffService(workflowStore, workspaces, git, differences, workspaceDiffs),
+			),
 			new EpicRouter(epics),
 			new CostRouter(cost),
 			new WorkspaceRouter(workspaces),

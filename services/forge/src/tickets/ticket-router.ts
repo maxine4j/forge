@@ -15,6 +15,7 @@ import {
 	ticketManualMergeSchema,
 	ticketUtilityRequestSchema,
 	ticketAgentMetricsSchema,
+	ticketDiffSchema,
 } from "@forge/contracts/tickets";
 import { ticketNotificationsSchema } from "@forge/contracts/tickets";
 import Router from "@koa/router";
@@ -23,6 +24,7 @@ import type { Actor } from "../auth/types.ts";
 import type { IHttpRouter } from "../http/http-application.ts";
 import { TicketError } from "./errors.ts";
 import type { NotificationService } from "./notification-service.ts";
+import type { TicketDiffService } from "./ticket-diff-service.ts";
 import type { ITicketHistoryService } from "./ticket-history-service.ts";
 import type { ITicketService } from "./ticket-service.ts";
 import type { ITicketWorkflowService } from "./ticket-workflow-service.ts";
@@ -33,9 +35,16 @@ export class TicketRouter implements IHttpRouter {
 		private readonly workflow: ITicketWorkflowService,
 		private readonly history: ITicketHistoryService,
 		private readonly notifications?: NotificationService,
+		private readonly diff?: TicketDiffService,
 	) {}
 	create(): Router<{ actor: Actor }> {
 		const router = new Router<{ actor: Actor }>();
+		router.get("/api/tickets/:id/diff", async (ctx) => {
+			ctx.set("Cache-Control", "no-store");
+			const ticket = await this.service.get(ctx.state.actor, ctx.params["id"]!);
+			if (!this.diff) throw new TicketError("ticket-unavailable");
+			ctx.body = ticketDiffSchema.parse(await this.diff.read(ctx.state.actor, ticket));
+		});
 		router.get("/api/tickets/agent-metrics", async (ctx) => {
 			ctx.set("Cache-Control", "no-store");
 			ctx.body = ticketAgentMetricsSchema.parse(await this.workflow.agentMetrics(ctx.state.actor));

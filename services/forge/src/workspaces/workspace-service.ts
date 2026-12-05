@@ -238,6 +238,29 @@ export class WorkspaceService implements IWorkspaceService, IMergedWorkspaceClea
 		this.access.assertOwner(actor);
 		return this.client.repositoryLocation(await this.require(id));
 	}
+	async withTicketDiff<T>(
+		actor: Actor,
+		id: string,
+		projectId: string | null,
+		action: (
+			record: WorkspaceRecord,
+			repository: string,
+			checkout: () => Promise<string | undefined>,
+		) => Promise<T>,
+	): Promise<T> {
+		this.access.assertOwner(actor);
+		return this.serialize(async () => {
+			const record = await this.require(id);
+			if (record.projectId !== projectId) throw new Error("Workspace project mismatch");
+			const repository = await this.client.repositoryLocation(record);
+			return action(record, repository, async () => {
+				if (!this.client.checkoutExists || !this.client.ticketCheckout)
+					throw new Error("Checkout inspection unavailable");
+				if (!(await this.client.checkoutExists(record))) return undefined;
+				return this.client.ticketCheckout(record);
+			});
+		});
+	}
 	async tree(actor: Actor, id: string, path: string): Promise<WorkspaceTree> {
 		this.access.assertOwner(actor);
 		return this.serialize(async () => this.client.tree(await this.ready(id), path));

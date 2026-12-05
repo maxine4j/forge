@@ -40,6 +40,8 @@ export interface IWorkspaceClient {
 	checkpoint(record: WorkspaceRecord, message: string): Promise<TicketCheckpoint>;
 	assertGitIdle(path: string): Promise<void>;
 	repositoryLocation(record: WorkspaceRecord): Promise<string>;
+	checkoutExists?(record: WorkspaceRecord): Promise<boolean>;
+	ticketCheckout?(record: WorkspaceRecord): Promise<string>;
 }
 export class WorkspaceClient implements IWorkspaceClient {
 	constructor(
@@ -183,6 +185,16 @@ export class WorkspaceClient implements IWorkspaceClient {
 		this.validateRecord(record);
 		await this.repositories.verify(record.projectId);
 		return this.repository(record);
+	}
+	async checkoutExists(record: WorkspaceRecord): Promise<boolean> {
+		this.validateRecord(record);
+		return this.exists(this.path(record));
+	}
+	async ticketCheckout(record: WorkspaceRecord): Promise<string> {
+		const path = await this.location(record);
+		const branch = (await this.git.run(["--no-optional-locks", "-C", path, "symbolic-ref", "-q", "HEAD"])).trim();
+		if (branch !== `refs/heads/${record.branch}`) throw new Error("Worktree is not attached to its branch");
+		return path;
 	}
 	async assertGitIdle(path: string): Promise<void> {
 		const gitDir = (await this.git.run(["-C", path, "rev-parse", "--absolute-git-dir"])).trim();
