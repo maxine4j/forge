@@ -22,6 +22,8 @@ RUN node services/forge/tests/install-lsp-fixture.mjs /tmp/forge-lsp-fixture
 
 FROM manifests AS installer
 RUN --mount=type=cache,id=forge-pnpm,target=/pnpm/store pnpm install --prod --frozen-lockfile --filter @forge/forge... --store-dir /pnpm/store
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/forge-playwright
+RUN pnpm --filter @forge/forge exec playwright install chromium --only-shell && chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"
 
 FROM docker:28.5.2-dind AS docker-engine
 FROM docker/compose-bin:v2.39.4 AS docker-compose
@@ -51,7 +53,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends iptables kmod \
     libglib2.0-0t64 libnspr4 libnss3 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 \
     libdrm2 libdbus-1-3 libx11-6 libx11-xcb1 libxcb1 libxcomposite1 libxdamage1 \
     libxext6 libxfixes3 libxrandr2 libgbm1 libxkbcommon0 libasound2t64 \
-    libatspi2.0-0t64 libcairo2 libpango-1.0-0 fonts-liberation && rm -rf /var/lib/apt/lists/* && \
+    libatspi2.0-0t64 libcairo2 libpango-1.0-0 libfontconfig1 libfreetype6 fonts-liberation && rm -rf /var/lib/apt/lists/* && \
     printf '%s\n' '{"features":{"containerd-snapshotter":false}}' > /etc/forge-docker.json
 ARG BUILD_SHA=unknown
 LABEL org.opencontainers.image.revision=$BUILD_SHA
@@ -73,6 +75,8 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js "$NVM_DIR/versions/node/v24.22.
     chown -R agent:agent "$NVM_DIR"
 COPY services/forge/nvm-profile.sh /etc/profile.d/forge-nvm.sh
 ENV NODE_ENV=production
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/forge-playwright
+COPY --from=installer /opt/forge-playwright /opt/forge-playwright
 COPY --from=installer /app/package.json ./
 COPY --from=installer /app/node_modules ./node_modules
 COPY --from=installer /app/packages/backend-infrastructure/package.json packages/backend-infrastructure/package.json

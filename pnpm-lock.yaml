@@ -74,6 +74,9 @@ importers:
       pino:
         specifier: 10.4.0
         version: 10.4.0
+      playwright:
+        specifier: 1.64.1
+        version: 1.64.1
       typescript-language-server:
         specifier: 6.1.0
         version: 6.1.0
