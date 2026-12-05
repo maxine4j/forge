@@ -27,11 +27,11 @@ const setup = () => {
 				if (args.some((arg) => arg.includes("refs/heads/main"))) return base;
 				return ++state.heads > 1 && state.moving ? "c".repeat(40) : head;
 			}
-			if (args.includes("--name-only")) {
+			if (args.includes("--name-status")) {
 				if (state.namesFail) throw new Error("output bound");
 				return state.large
-					? Array.from({ length: 105 }, (_, n) => `file-${n}\0`).join("")
-					: "text\0binary\0invalid-utf8\0../secret\0";
+					? Array.from({ length: 105 }, (_, n) => `M\0file-${n}\0`).join("")
+					: "M\0text\0M\0binary\0M\0invalid-utf8\0M\0../secret\0";
 			}
 			if (args.includes("--numstat")) return args.at(-1) === "binary" ? "-\t-\tbinary" : "1\t0\ttext";
 			throw new Error("Unexpected Git command");

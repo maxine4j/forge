@@ -112,7 +112,7 @@ export class GitDiffClient implements IGitDiffClient {
 		if (detailed.status === "unavailable") return { files: [], patch: "", truncated: true };
 		return {
 			files: detailed.files.map((file) => ({ path: file.path, binary: file.preview.kind === "binary" })),
-			patch,
+			patch: patch.split("\n").length > 1000 && patch.endsWith("\n") ? patch.slice(0, -1) : patch,
 			truncated: detailed.truncated || detailed.files.some((file) => file.preview.kind === "failed"),
 		};
 	}
