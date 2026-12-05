@@ -211,6 +211,7 @@ export const ticketWorkflowSchema = z.strictObject({
 		})
 		.optional(),
 	approvedRevision: z.number().int().positive().optional(),
+	completedSubtaskCount: z.number().int().nonnegative().optional(),
 	message: z.string().max(8000).optional(),
 	baseSha: z
 		.string()

@@ -191,6 +191,11 @@ Plans are limited to 32,000 characters.
 Each accepted revision stores original Markdown and parsed sections and subtasks
 together in the workflow record. The public workflow response includes revision,
 original text, and optional structured data; legacy plans contain text alone.
+For structured plans with subtasks, the workflow response also includes
+`completedSubtaskCount`: the completed prefix of the approved revision, bounded
+by the saved list length. Planning, reset, and revision mismatch report zero;
+a recorded result SHA reports the full list as complete. The field is omitted
+for absent, legacy, and subtask-free plans.
 Structured data can also represent a five-section plan with an empty subtask list;
 rendering that form omits the Ordered subtasks section.
 Invalid or missing output fails planning without replacing the prior

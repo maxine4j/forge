@@ -1,7 +1,67 @@
 import { ticketWorkflowSchema } from "@forge/contracts/tickets";
 import { expect, test } from "vitest";
 
-import { normalizeTicketWorkflow, ticketWorkflowSummary } from "./types.ts";
+import { normalizeTicketWorkflow, ticketWorkflowRecordSchema, ticketWorkflowSummary } from "./types.ts";
+
+test("completed subtask count projects only progress for the approved plan", () => {
+	const subtask = {
+		number: 1,
+		title: "First",
+		files: "a",
+		dependencies: "None",
+		expectedChanges: "Change",
+		exclusions: "None",
+		completionCriteria: "Done",
+	};
+	const structured = {
+		title: "Plan",
+		goals: "Goals",
+		scope: "Scope",
+		decisions: "Decisions",
+		acceptanceCriteria: "Criteria",
+		tests: "Tests",
+		subtasks: [subtask, { ...subtask, number: 2 }, { ...subtask, number: 3 }],
+	};
+	const base = {
+		ticketId: "TASK-1",
+		phase: "implementation",
+		state: "queued",
+		mergeAttempts: 0,
+		plan: { revision: 2, text: "Plan", structured },
+		approvedRevision: 2,
+	};
+	for (const [changes, expected] of [
+		[{ approvedRevision: undefined }, 0],
+		[{}, 0],
+		[{ subtaskIndex: 1 }, 1],
+		[{ subtaskIndex: 2, state: "failed" }, 2],
+		[{ subtaskIndex: 2, state: "uncertain" }, 2],
+		[{ subtaskIndex: 20 }, 3],
+		[{ subtaskIndex: 2, resultSha: "a".repeat(40), state: "merge-queued" }, 3],
+		[{ subtaskIndex: 2, resultSha: "a".repeat(40), phase: "rebase" }, 3],
+		[{ subtaskIndex: 2, resultSha: "a".repeat(40), approvedRevision: 1 }, 0],
+		[{ subtaskIndex: 2, resultSha: "a".repeat(40), phase: "planning" }, 0],
+		[{ subtaskIndex: 2, resultSha: "a".repeat(40), state: "resetting" }, 0],
+	] as const) {
+		const result = ticketWorkflowSchema.parse(
+			ticketWorkflowSummary(normalizeTicketWorkflow({ ...base, ...changes })),
+		);
+		expect(result.completedSubtaskCount).toBe(expected);
+		expect(result).not.toHaveProperty("subtaskIndex");
+	}
+	for (const plan of [
+		undefined,
+		{ revision: 1, text: "Legacy" },
+		{ ...base.plan, structured: { ...structured, subtasks: [] } },
+	]) {
+		expect(ticketWorkflowSummary(normalizeTicketWorkflow({ ...base, plan }))).not.toHaveProperty(
+			"completedSubtaskCount",
+		);
+	}
+	expect(() => ticketWorkflowRecordSchema.parse({ ...base, completedSubtaskCount: 1 })).toThrow();
+	for (const count of [-1, 0.5])
+		expect(() => ticketWorkflowSchema.parse({ ...base, completedSubtaskCount: count })).toThrow();
+});
 
 test("public workflow preserves structured and legacy plans", () => {
 	const structured = {

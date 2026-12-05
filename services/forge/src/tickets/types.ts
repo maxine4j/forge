@@ -10,7 +10,7 @@ export interface TicketHistoryRecording {
 	events: TicketHistoryEvent[];
 }
 
-export const ticketWorkflowRecordSchema = ticketWorkflowSchema.extend({
+export const ticketWorkflowRecordSchema = ticketWorkflowSchema.omit({ completedSubtaskCount: true }).extend({
 	planningProviderSnapshot: providerSnapshotSchema.optional(),
 	implementationProviderSnapshot: providerSnapshotSchema.optional(),
 	reservation: z.string().min(1).optional(),
@@ -69,7 +69,7 @@ export function ticketWorkflowSummary({
 	previousTurnId: _previous,
 	reportRetrySourceTurnId: _retry,
 	incompleteRetry: _incompleteRetry,
-	subtaskIndex: _subtaskIndex,
+	subtaskIndex,
 	turnId: _turn,
 	context: _context,
 	workspaceCleaned: _cleaned,
@@ -92,8 +92,18 @@ export function ticketWorkflowSummary({
 			providerName: snapshot.providerName,
 			providerLocked: true as const,
 		};
+	const subtaskCount = workflow.plan?.structured?.subtasks.length ?? 0;
+	const completedSubtaskCount =
+		workflow.phase === "planning"
+		|| workflow.state === "resetting"
+		|| workflow.approvedRevision !== workflow.plan?.revision
+			? 0
+			: workflow.resultSha
+				? subtaskCount
+				: Math.min(subtaskIndex ?? 0, subtaskCount);
 	return {
 		...workflow,
+		...(subtaskCount > 0 && { completedSubtaskCount }),
 		...(manualCleanupThreads && !_cleaned && { cleanupPending: true as const }),
 		plan: workflow.plan && {
 			revision: workflow.plan.revision,
