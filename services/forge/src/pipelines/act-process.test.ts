@@ -6,6 +6,7 @@ import * as files from "@forge/backend-infrastructure/file";
 import { sleep } from "@forge/backend-infrastructure/sleep";
 import { expect, test, vi } from "vitest";
 
+import { DockerError } from "../docker/docker-command.ts";
 import { ActProcess, actArguments } from "./act-process.ts";
 
 test("argument arrays pin workflows and internal socket and disable automatic input files", () => {
@@ -76,4 +77,29 @@ test("cleanup removes only resources with this run's exact prefix", async () => 
 		own,
 		own,
 	]);
+});
+
+test.each([true, false])("cleanup retries a Docker removal failure, resource gone: %s", async (removed) => {
+	const id = "123e4567-e89b-42d3-a456-426614174000";
+	const name = `act-forge-${id}-test`;
+	const command = {
+		run: vi.fn(async (args: string[]) => {
+			if (args[1] === "ls") return args[0] === "container" ? name : "";
+			if (removed && command.run.mock.calls.length > 2) throw new DockerError("docker-resource-missing");
+			throw new DockerError();
+		}),
+	};
+	const delay = vi.fn(async () => {});
+	const adapter = new ActProcess(
+		command,
+		{ writeFile: vi.fn(), readFile: vi.fn(), readdir: vi.fn().mockResolvedValue([]) },
+		delay,
+		"",
+	);
+	if (removed) await expect(adapter.cleanup(id)).resolves.toBeUndefined();
+	else await expect(adapter.cleanup(id)).rejects.toThrow("docker-unavailable");
+	const removals = command.run.mock.calls.filter(([args]) => args[1] === "rm");
+	expect(removals).toHaveLength(removed ? 2 : 3);
+	expect(removals.every(([args]) => args.at(-1) === name)).toBe(true);
+	expect(delay).toHaveBeenCalledTimes(removed ? 1 : 2);
 });

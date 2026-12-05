@@ -153,8 +153,10 @@ subsequent status events continue to be consumed.
 
 Timeout/shutdown stops owned process groups and cleans attributed containers,
 networks, volumes and disposable source. Restart interrupts unfinished runs and
-reconciles cleanup without replay. Failed cleanup is retried at startup. Shared
-image caches and act's shared tool cache may remain. Repository and account data
+reconciles cleanup without replay. Resource removal tolerates resources already
+removed by act and briefly retries Docker removal failures before deferring
+cleanup to startup. Shared image caches and act's shared tool cache may remain.
+Repository and account data
 are preserved. [Settings disk cleanup](foundation.md#disk-usage) can remove old run
 files and orphaned pipeline directories. Board Docker cleanup may terminate a pipeline and act's failure
 settles that run. See [storage](architecture.md#persistence-and-recovery),

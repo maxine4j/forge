@@ -35,8 +35,8 @@ export class PlaywrightPreviewRenderer implements PreviewRenderer {
 			timeout,
 			ignoreDefaultArgs: ["--disable-popup-blocking"],
 			args: ["--block-new-web-contents"],
-				// Playwright supplies the temporary browser profile. Keep user-level stores out of Chromium.
-				env: { PATH: process.env["PATH"], HOME: "/dev/null", LANG: "C.UTF-8" },
+			// Playwright supplies the temporary browser profile. Keep user-level stores out of Chromium.
+			env: { PATH: process.env["PATH"], HOME: "/dev/null", LANG: "C.UTF-8" },
 		}).then(
 			(browser) => {
 				browser.once("disconnected", () => {

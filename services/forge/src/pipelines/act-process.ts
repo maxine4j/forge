@@ -5,7 +5,7 @@ import type * as Files from "@forge/backend-infrastructure/file";
 import type { ISleep } from "@forge/backend-infrastructure/sleep";
 import type { PipelineInput } from "@forge/contracts/pipelines";
 
-import { DOCKER_HOST, type IDockerCommand } from "../docker/docker-command.ts";
+import { DOCKER_HOST, DockerError, type IDockerCommand } from "../docker/docker-command.ts";
 import { ActLines } from "./status-parser.ts";
 import type { ActExecution } from "./types.ts";
 import { runnerImages } from "./workflow.ts";
@@ -188,13 +188,23 @@ export class ActProcess implements IActProcess {
 				])
 			).split("\n");
 			for (const name of names.filter((name) => name.startsWith(prefix) && /^[a-zA-Z0-9_.-]+$/u.test(name))) {
-				await this.docker.run([
-					kind,
-					"rm",
-					...(kind === "container" ? ["--force", "--volumes"] : []),
-					"--",
-					name,
-				]);
+				await this.removeResource(kind, name);
+			}
+		}
+	}
+
+	private async removeResource(kind: "container" | "network" | "volume", name: string): Promise<void> {
+		const args = [kind, "rm", ...(kind === "container" ? ["--force", "--volumes"] : []), "--", name];
+		for (let attempt = 1; ; attempt++) {
+			try {
+				await this.docker.run(args);
+				return;
+			} catch (error) {
+				if (!(error instanceof DockerError)) throw error;
+				if (error.code === "docker-resource-missing") return;
+				if (error.code !== "docker-unavailable" || attempt === 3) throw error;
+				// Docker can still be processing an earlier removal after act exits.
+				await this.sleep(1000);
 			}
 		}
 	}
