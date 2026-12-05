@@ -68,8 +68,9 @@ See [agent tools](agents.md#project-backlog-tools),
 
 ### Standalone web preview verification
 
-Run the [development commands](#commands) with the pinned Node version. Unit
-tests cover URL validation, chat-scoped credentials, preview state, route
+Run the [development commands](#commands) with the pinned Node version. Install
+the pinned Playwright Chromium before running the integration suite, as CI does.
+Unit tests cover URL validation, chat-scoped credentials, preview state, route
 authorization and bounded streaming. Integration tests exercise the pinned
 Codex runtime with controlled local inference and use sandboxed Chromium against
 local fixtures. Production browser tests cover viewer policy, request

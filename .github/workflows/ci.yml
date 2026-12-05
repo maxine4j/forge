@@ -32,8 +32,8 @@ jobs:
                   fi
                   grep -F -- "--worker-id must be a lowercase worker ID" "$smoke/output"
             - run: pnpm test
-            - run: pnpm test:integration
             - run: pnpm --filter @forge/forge-web exec playwright install --with-deps chromium
+            - run: pnpm test:integration
             - run: pnpm test:browser
             - name: Retain browser diagnostics
               if: always()
