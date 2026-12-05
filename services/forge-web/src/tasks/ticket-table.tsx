@@ -1,4 +1,5 @@
 import type { EpicSummary, Ticket } from "@forge/contracts/tickets";
+import type { ReactNode } from "react";
 
 import { compareBacklogTickets } from "./backlog-sort.ts";
 import { TicketIndicator } from "./ticket-indicator.tsx";
@@ -34,6 +35,39 @@ export const EpicProgress = ({ done, total }: Pick<EpicSummary, "done" | "total"
 	);
 };
 
+export const TicketListRow = ({
+	leading,
+	title,
+	indicator,
+	statusText,
+	statusClassName,
+	needsAttention,
+}: {
+	leading: ReactNode;
+	title: string;
+	indicator?: ReactNode;
+	statusText: string;
+	statusClassName: string;
+	needsAttention?: boolean;
+}) => (
+	<tr className={needsAttention ? "needs-attention" : ""}>
+		<td>{leading}</td>
+		<td className='backlog-title'>
+			<div className='backlog-title-content'>
+				<span className='backlog-title-text' title={title}>
+					{title}
+				</span>
+				{indicator}
+			</div>
+		</td>
+		<td>
+			<span className={`backlog-status ${statusClassName}`} title={statusText}>
+				{statusText}
+			</span>
+		</td>
+	</tr>
+);
+
 export const TicketTable = ({
 	tickets,
 	labelId,
@@ -42,6 +76,7 @@ export const TicketTable = ({
 	busy,
 	open,
 	emptyMessage,
+	className,
 }: {
 	tickets: Ticket[];
 	labelId: string;
@@ -50,8 +85,14 @@ export const TicketTable = ({
 	busy: boolean;
 	open: (ticket: Ticket) => void;
 	emptyMessage?: string;
+	className?: string;
 }) => (
-	<table className='backlog-table' id={id} aria-labelledby={labelId} hidden={hidden}>
+	<table
+		className={`backlog-table${className ? ` ${className}` : ""}`}
+		id={id}
+		aria-labelledby={labelId}
+		hidden={hidden}
+	>
 		<colgroup>
 			<col className='backlog-key-column' />
 			<col />
@@ -59,8 +100,14 @@ export const TicketTable = ({
 		</colgroup>
 		<tbody>
 			{tickets.toSorted(compareBacklogTickets).map((ticket) => (
-				<tr key={ticket.id} className={ticket.needsAttention ? "needs-attention" : ""}>
-					<td>
+				<TicketListRow
+					key={ticket.id}
+					needsAttention={ticket.needsAttention}
+					title={ticket.title}
+					indicator={<TicketIndicator ticket={ticket} />}
+					statusText={ticket.archivedAt ? "Archived" : ticketLabels[ticket.status]}
+					statusClassName={`ticket-status-${ticket.archivedAt ? "archived" : ticket.status}`}
+					leading={
 						<button
 							className='backlog-open'
 							disabled={busy}
@@ -76,24 +123,8 @@ export const TicketTable = ({
 							</span>
 							{ticket.id}
 						</button>
-					</td>
-					<td className='backlog-title'>
-						<div className='backlog-title-content'>
-							<span className='backlog-title-text' title={ticket.title}>
-								{ticket.title}
-							</span>
-							<TicketIndicator ticket={ticket} />
-						</div>
-					</td>
-					<td>
-						<span
-							className={`backlog-status ticket-status-${ticket.archivedAt ? "archived" : ticket.status}`}
-							title={ticket.archivedAt ? "Archived" : ticketLabels[ticket.status]}
-						>
-							{ticket.archivedAt ? "Archived" : ticketLabels[ticket.status]}
-						</span>
-					</td>
-				</tr>
+					}
+				/>
 			))}
 			{!tickets.length && emptyMessage && (
 				<tr>

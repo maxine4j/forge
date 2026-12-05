@@ -259,6 +259,7 @@ export const EpicDetails = ({
 						</button>
 					</div>
 					<TicketTable
+						className='compact-ticket-table'
 						tickets={tickets}
 						labelId='epic-children-title'
 						busy={busy}

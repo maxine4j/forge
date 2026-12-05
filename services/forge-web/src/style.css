@@ -1641,9 +1641,12 @@
 .epic-children .backlog-section-header {
 	padding: 2px 8px;
 }
-.epic-children .backlog-table td {
+.compact-ticket-table td {
 	padding-block: 4px;
 	padding-inline-start: 8px;
+}
+.backlog-number-column {
+	width: 40px;
 }
 .ticket-dialog.ticket-details {
 	position: fixed;
