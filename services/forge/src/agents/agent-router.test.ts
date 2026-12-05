@@ -7,6 +7,8 @@ import { expect, test, vi } from "vitest";
 
 import { AccessService } from "../auth/access-service.ts";
 import { HttpApplication } from "../http/http-application.ts";
+import { PreviewFrameStreams } from "../web-preview/frame-stream.ts";
+import { WebPreviewState } from "../web-preview/preview-state.ts";
 import { AgentRouter } from "./agent-router.ts";
 import { StandaloneCapacityError, StandaloneRecoveryError, type IAgentService } from "./agent-service.ts";
 import { AgentError } from "./errors.ts";
@@ -40,6 +42,15 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 	const detach = vi.fn();
 	const create = vi.fn<IAgentService["create"]>(async () => view);
 	const archive = vi.fn<IAgentService["archive"]>(async () => {});
+	const previews = new WebPreviewState();
+	const frames = new PreviewFrameStreams(
+		previews,
+		{
+			open: async () => ({ capture: async () => Buffer.from("fixture pixels"), close: async () => {} }),
+			close: async () => {},
+		},
+		() => changed(),
+	);
 	const service: IAgentService = {
 		archive,
 		options: vi.fn(async () => ({ models: [], skills: [] })),
@@ -57,6 +68,9 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 			},
 		],
 		get: async () => view,
+		assertPreview: async (_actor, chatId, revision) => {
+			if (chatId !== id || previews.view(chatId)?.revision !== revision) throw new AgentError("agent-not-found");
+		},
 		send: vi.fn(async () => view),
 		resume: async () => view,
 		interrupt: async () => {
@@ -69,7 +83,7 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 		},
 		shutdown: async () => {},
 	};
-	const router = new AgentRouter(service, sleep);
+	const router = new AgentRouter(service, sleep, frames);
 	const server = createServer(
 		new HttpApplication(
 			{ create: () => new Router() },
@@ -142,11 +156,43 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 		expect(response.headers.get("content-type")).toContain("text/event-stream");
 		const reader = response.body!.getReader();
 		expect(new TextDecoder().decode((await reader.read()).value)).toContain("data: changed");
-		changed();
+
+		const preview = `agents/${id}/preview`;
+		expect((await request(`${preview}/1/view`)).status).toBe(404);
+		previews.request(id, "http://127.0.0.1/private-fixture");
+		for (const route of ["view", "frames"]) {
+			expect((await request(`${preview}/1/${route}`, "GET", undefined, "other")).status).toBe(403);
+			expect((await request(`agents/123e4567-e89b-42d3-a456-426614174001/preview/1/${route}`)).status).toBe(404);
+		}
+		const viewer = await request(`${preview}/1/view`);
+		expect(viewer.status).toBe(200);
+		expect(viewer.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
+		const html = await viewer.text();
+		expect(html).toContain('src="frames"');
+		expect(html).not.toContain("private-fixture");
+		expect((await request(`agents/${id}`)).headers.get("content-security-policy")).toContain(
+			"frame-ancestors 'none'",
+		);
+		const stream = await request(`${preview}/1/frames`);
+		expect(stream.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+		expect(stream.headers.get("content-type")).toContain("multipart/x-mixed-replace");
+		expect(stream.headers.get("cache-control")).toBe("no-store");
+		expect(stream.headers.get("x-accel-buffering")).toBe("no");
+		const pixels = stream.body!.getReader();
+		expect(new TextDecoder().decode((await pixels.read()).value)).toContain("fixture pixels");
 		expect(new TextDecoder().decode((await reader.read()).value)).toContain("data: changed");
+		previews.request(id, "http://localhost/replacement");
+		frames.replace(id);
+		expect((await pixels.read()).done).toBe(true);
+		for (const route of ["view", "frames"]) {
+			const stale = await request(`${preview}/1/${route}`);
+			expect(stale.status).toBe(404);
+			expect(stale.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+		}
 		await reader.cancel();
 	} finally {
 		await router.close();
+		await frames.close();
 		server.closeAllConnections();
 		await new Promise<void>((resolve) => server.close(() => resolve()));
 	}

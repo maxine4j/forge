@@ -30,6 +30,7 @@ import { inferenceConfiguration, type IModelProviderService } from "../model-pro
 import type { ModelProviderSnapshot } from "../model-providers/types.ts";
 import type { IProjectService } from "../projects/project-service.ts";
 import type { ITicketAgentHistory } from "../tickets/ticket-history-store.ts";
+import type { WebPreviewState } from "../web-preview/preview-state.ts";
 import type { WorkspaceLocation } from "../workspaces/types.ts";
 import type { IAgentExecutionTracker } from "./agent-execution-tracker.ts";
 import type { IAgentThreadStore } from "./agent-thread-store.ts";
@@ -53,6 +54,7 @@ export interface IAgentService {
 	list(actor: Actor, projectId: string, archived?: boolean): Promise<ProjectChatSummary[]>;
 	archive(actor: Actor, projectId: string, id: string): Promise<void>;
 	get(actor: Actor, id: string): Promise<AgentView>;
+	assertPreview(actor: Actor, id: string, revision: number): Promise<void>;
 	send(actor: Actor, id: string, text: string, settings?: AgentSettings): Promise<AgentView>;
 	options(actor: Actor, id: string): Promise<AgentOptions>;
 	files(actor: Actor, id: string, query: string): Promise<string[]>;
@@ -157,6 +159,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		private readonly wakeScheduler: () => void = () => {},
 		private readonly standaloneAdmission?: IStandaloneAdmission,
 		private readonly chatProviders?: Pick<IModelProviderService, "require" | "options">,
+		private readonly previews?: Pick<WebPreviewState, "view">,
 	) {
 		this.unsubscribePerformance = performance?.subscribe((codexId) => {
 			const id = this.identities.get(codexId);
@@ -327,6 +330,15 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	async get(actor: Actor, id: string): Promise<AgentView> {
 		this.authorize(actor);
 		return this.serialize(id, async () => this.view(await this.require(id)));
+	}
+	async assertPreview(actor: Actor, id: string, revision: number): Promise<void> {
+		this.authorize(actor);
+		const record = await this.require(id);
+		const chatId = this.previewChatId(record);
+		if (!chatId || this.previews?.view(chatId)?.revision !== revision) throw new AgentError("agent-not-found");
+	}
+	previewChanged(id: string): void {
+		if (!this.closed) for (const listener of this.listeners.get(id) ?? []) listener();
 	}
 	async options(actor: Actor, id: string): Promise<AgentOptions> {
 		this.authorize(actor);
@@ -508,6 +520,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 						location.path,
 						this.runtimeProvider(record),
 						record.projectId,
+						this.previewChatId(record),
 					);
 					this.identities.set(record.codexId, id);
 					if (!record.managed) record.title = runtime.displayTitle ?? record.title;
@@ -523,6 +536,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 						location.path,
 						this.runtimeProvider(record),
 						record.projectId,
+						this.previewChatId(record),
 					);
 					this.identities.set(record.codexId, id);
 					if (!record.managed) record.title = this.client.read(record.codexId).displayTitle ?? record.title;
@@ -607,7 +621,13 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				return this.view(record);
 			}
 			const location = await this.workspaces.resolve(actor, record.workspaceId);
-			await this.client.resume(record.codexId, location.path, this.runtimeProvider(record), record.projectId);
+			await this.client.resume(
+				record.codexId,
+				location.path,
+				this.runtimeProvider(record),
+				record.projectId,
+				this.previewChatId(record),
+			);
 			this.identities.set(record.codexId, id);
 			return this.sync(record);
 		});
@@ -800,7 +820,13 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		const result =
 			record.capacityProviderId && !record.codexId
 				? { state: "inactive" as const }
-				: await this.client.reconcile(record.codexId, path, this.runtimeProvider(record), record.projectId);
+				: await this.client.reconcile(
+						record.codexId,
+						path,
+						this.runtimeProvider(record),
+						record.projectId,
+						this.previewChatId(record),
+					);
 		if (result.state === "unavailable") throw new AgentError("agent-unavailable");
 		if (record.codexId) this.identities.set(record.codexId, record.id);
 		const updated: AgentThreadRecord =
@@ -884,6 +910,9 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		const { compactionThresholdTokens: _threshold, ...provider } = record.provider;
 		return provider;
 	}
+	private previewChatId(record: AgentThreadRecord): string | undefined {
+		return !record.managed && record.projectId ? record.id : undefined;
+	}
 	private publicThread(record: AgentThreadRecord): AgentThread {
 		const {
 			codexId: _codexId,
@@ -908,6 +937,8 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		const contextWindow = runtime?.contextWindow ?? record.contextWindow;
 		const performance =
 			record.codexId && thread.turnId ? await this.performance?.read(record.codexId, thread.turnId) : undefined;
+		const chatId = this.previewChatId(record);
+		const preview = chatId ? this.previews?.view(chatId) : undefined;
 		return {
 			thread: {
 				...thread,
@@ -930,6 +961,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				: (runtime?.items ?? []),
 			requests: record.upstreamRecovery ? [] : (runtime?.requests ?? record.requests),
 			truncated: runtime?.truncated ?? false,
+			...(preview && { preview }),
 			...(contextWindow && { contextWindow }),
 			...(record.provider?.compactionThresholdTokens !== undefined && {
 				compactionThresholdTokens: record.provider.compactionThresholdTokens,

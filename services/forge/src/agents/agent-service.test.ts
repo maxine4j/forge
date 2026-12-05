@@ -7,6 +7,7 @@ import type { ICodexAgentClient } from "../codex/codex-agent-client.ts";
 import type { IAgentPerformance } from "../codex/performance-telemetry.ts";
 import type { AgentRuntimeView, ExecutionReconciliation } from "../codex/types.ts";
 import type { IProjectService } from "../projects/project-service.ts";
+import { WebPreviewState } from "../web-preview/preview-state.ts";
 import { AgentExecutionTracker } from "./agent-execution-tracker.ts";
 import { AgentService, type IAgentWorkspaces, type IStandaloneAdmission } from "./agent-service.ts";
 import { AgentError } from "./errors.ts";
@@ -20,6 +21,7 @@ const setup = (
 	performance?: IAgentPerformance,
 	admission?: (records: Map<string, AgentThreadRecord>) => IStandaloneAdmission,
 	ticketOnly = false,
+	previews?: WebPreviewState,
 ) => {
 	let sequence = 0;
 	const records = new Map<string, AgentThreadRecord>();
@@ -200,6 +202,7 @@ const setup = (
 			}),
 			options: async () => client.options(undefined, { kind: "openai" }),
 		},
+		previews,
 	);
 	return {
 		service,
@@ -423,6 +426,7 @@ test("startup restores identifiable legacy occupancy and settles a claim without
 		expect.any(String),
 		{ kind: "openai" },
 		projectId,
+		legacy.id,
 	);
 	await expect(f.service.send(owner, draft.id, "Try again")).resolves.toMatchObject({
 		thread: { status: "running" },
@@ -547,7 +551,12 @@ test("pins providers before lazy creation, through active work and when recoveri
 		).rejects.toMatchObject({ code: "unsupported-settings" });
 	expect(client.start).not.toHaveBeenCalled();
 	await service.send(owner, chat.thread.id, "Hello");
-	expect(client.start).toHaveBeenLastCalledWith(`/data/worktrees/${chat.thread.workspaceId}`, local, projectId);
+	expect(client.start).toHaveBeenLastCalledWith(
+		`/data/worktrees/${chat.thread.workspaceId}`,
+		local,
+		projectId,
+		chat.thread.id,
+	);
 	expect(client.send).toHaveBeenLastCalledWith(
 		expect.any(String),
 		expect.any(String),
@@ -560,7 +569,12 @@ test("pins providers before lazy creation, through active work and when recoveri
 	expect((await service.options(owner, chat.thread.id)).defaultModel).toBe(local.model);
 	await service.send(owner, legacy.id, "Hello from the old chat");
 	const old = records.get(legacy.id)!;
-	expect(client.start).toHaveBeenLastCalledWith(`/data/worktrees/${legacy.workspaceId}`, undefined, projectId);
+	expect(client.start).toHaveBeenLastCalledWith(
+		`/data/worktrees/${legacy.workspaceId}`,
+		undefined,
+		projectId,
+		old.id,
+	);
 	old.status = "uncertain";
 	current = local;
 	await service.recover(owner);
@@ -569,6 +583,7 @@ test("pins providers before lazy creation, through active work and when recoveri
 		`/data/worktrees/${legacy.workspaceId}`,
 		undefined,
 		projectId,
+		old.id,
 	);
 });
 
@@ -1031,6 +1046,38 @@ test("ticket phases retain one worktree, use separate Codex contexts and reject 
 	await service.shutdown();
 });
 
+test("preview revisions are projected and invalidated only for standalone project chats", async () => {
+	const state = new WebPreviewState();
+	const { service, client } = setup(undefined, undefined, undefined, undefined, false, state);
+	const { thread: chat } = await service.create(owner, projectId, "Chat");
+	const { thread: managed } = await service.createTicketThread(owner, projectId, "Managed");
+	const changed = vi.fn();
+	const detach = await service.subscribe(owner, chat.id, changed);
+	const url = "http://127.0.0.1/private";
+	state.request(chat.id, url);
+	state.request(managed.id, url);
+	service.previewChanged(chat.id);
+	expect(changed).toHaveBeenCalledOnce();
+	expect((await service.get(owner, chat.id)).preview).toEqual({ revision: 1, status: "requested" });
+	expect((await service.get(owner, managed.id)).preview).toBeUndefined();
+	await expect(service.assertPreview(owner, managed.id, 1)).rejects.toThrow("agent-not-found");
+	await expect(service.assertPreview(owner, chat.id, 2)).rejects.toThrow("agent-not-found");
+	await service.assertPreview(owner, chat.id, 1);
+	await service.send(owner, chat.id, "Work");
+	await service.resume(owner, chat.id);
+	expect(client.resume).toHaveBeenLastCalledWith(
+		expect.any(String),
+		expect.any(String),
+		{ kind: "openai" },
+		projectId,
+		chat.id,
+	);
+	await service.archive(owner, projectId, chat.id);
+	await service.assertPreview(owner, chat.id, 1);
+	detach();
+	await service.shutdown();
+});
+
 test("implementer threads omit the saved compaction override", async () => {
 	const f = setup(undefined, () => ({ kind: "openai", compactionThresholdTokens: 8000 }));
 	const { thread } = await f.service.createTicketThread(
@@ -1043,9 +1090,15 @@ test("implementer threads omit the saved compaction override", async () => {
 		"implementation",
 	);
 	await f.service.dispatch(owner, thread.id, "Work");
-	expect(f.client.start).toHaveBeenCalledWith(expect.any(String), { kind: "openai" }, projectId);
+	expect(f.client.start).toHaveBeenCalledWith(expect.any(String), { kind: "openai" }, projectId, undefined);
 	await f.service.resume(owner, thread.id);
-	expect(f.client.resume).toHaveBeenCalledWith(expect.any(String), expect.any(String), { kind: "openai" }, projectId);
+	expect(f.client.resume).toHaveBeenCalledWith(
+		expect.any(String),
+		expect.any(String),
+		{ kind: "openai" },
+		projectId,
+		undefined,
+	);
 	f.records.get(thread.id)!.status = "uncertain";
 	await f.service.recover(owner);
 	expect(f.client.reconcile).toHaveBeenCalledWith(
@@ -1053,6 +1106,7 @@ test("implementer threads omit the saved compaction override", async () => {
 		expect.any(String),
 		{ kind: "openai" },
 		projectId,
+		undefined,
 	);
 	expect((await f.service.get(owner, thread.id)).compactionThresholdTokens).toBe(8000);
 	await f.service.shutdown();
@@ -1089,8 +1143,8 @@ test("planner and standalone threads pass the configured override through", asyn
 	await f.service.dispatch(owner, planner.thread.id, "Plan");
 	await f.service.send(owner, chat.thread.id, "Chat");
 	expect(f.client.start.mock.calls).toHaveLength(2);
-	expect(f.client.start).toHaveBeenNthCalledWith(1, expect.any(String), configuration, projectId);
-	expect(f.client.start).toHaveBeenNthCalledWith(2, expect.any(String), configuration, projectId);
+	expect(f.client.start).toHaveBeenNthCalledWith(1, expect.any(String), configuration, projectId, undefined);
+	expect(f.client.start).toHaveBeenNthCalledWith(2, expect.any(String), configuration, projectId, chat.thread.id);
 	await f.service.shutdown();
 });
 
@@ -1106,6 +1160,7 @@ test("legacy managed role is resolved before recovery reconciles its provider", 
 		expect.any(String),
 		{ kind: "openai" },
 		projectId,
+		undefined,
 	);
 	expect(f.records.get(thread.id)?.managedRole).toBe("implementation");
 });

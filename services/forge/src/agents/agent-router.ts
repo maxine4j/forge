@@ -16,14 +16,28 @@ import Router from "@koa/router";
 import { z } from "zod";
 
 import type { Actor } from "../auth/types.ts";
+import { previewStreamContentType, type PreviewFrameStreams } from "../web-preview/frame-stream.ts";
 import { type IAgentService, StandaloneCapacityError, StandaloneRecoveryError } from "./agent-service.ts";
 import { AgentError } from "./errors.ts";
+
+const previewViewer = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Web preview</title>
+<style>
+html, body { margin: 0; width: 100%; height: 100%; background: #111; }
+img { display: block; width: 100%; height: 100%; object-fit: contain; }
+</style>
+<img src="frames" alt="Live web preview" draggable="false">
+</html>`;
+
 export class AgentRouter {
 	private readonly streams = new Map<PassThrough, () => void>();
 	private closed = false;
 	constructor(
 		private readonly service: IAgentService,
 		private readonly sleep: ISleep,
+		private readonly previews?: Pick<PreviewFrameStreams, "subscribe">,
 	) {}
 	create(): Router<{ actor: Actor }> {
 		const router = new Router<{ actor: Actor }>();
@@ -89,6 +103,41 @@ export class AgentRouter {
 		});
 		router.get("/api/agents/:id", async (ctx) => {
 			ctx.body = agentViewSchema.parse(await this.service.get(ctx.state.actor, ctx.params["id"]!));
+		});
+		router.param("revision", (value, ctx, next) => {
+			const revision = Number(value);
+			if (!Number.isSafeInteger(revision) || revision < 1 || String(revision) !== value || ctx.path.endsWith("/"))
+				throw new AgentError("agent-not-found");
+			return next();
+		});
+		const previewPath = "/api/agents/:id/preview/:revision";
+		router.get(`${previewPath}/view`, async (ctx) => {
+			await this.service.assertPreview(ctx.state.actor, ctx.params["id"]!, Number(ctx.params["revision"]));
+			if (this.closed) throw new AgentError("agent-unavailable");
+			ctx.type = "html";
+			ctx.set(
+				"Content-Security-Policy",
+				"default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'; sandbox allow-same-origin",
+			);
+			ctx.body = previewViewer;
+		});
+		router.get(`${previewPath}/frames`, async (ctx) => {
+			const id = ctx.params["id"]!;
+			const revision = Number(ctx.params["revision"]);
+			await this.service.assertPreview(ctx.state.actor, id, revision);
+			if (this.closed) throw new AgentError("agent-unavailable");
+			if (ctx.res.destroyed) return;
+			if (ctx.method === "HEAD") {
+				ctx.status = 200;
+			} else {
+				const stream = this.previews?.subscribe(id, revision);
+				if (!stream) throw new AgentError("agent-not-found");
+				// Koa destroys its body stream when the response closes.
+				ctx.body = stream;
+			}
+			ctx.type = previewStreamContentType;
+			ctx.set("Cache-Control", "no-store");
+			ctx.set("X-Accel-Buffering", "no");
 		});
 		router.get("/api/agents/:id/options", async (ctx) => {
 			ctx.body = agentOptionsSchema.parse(await this.service.options(ctx.state.actor, ctx.params["id"]!));

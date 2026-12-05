@@ -111,6 +111,10 @@ import { TicketStore } from "./tickets/ticket-store.ts";
 import { TicketWorkflowService } from "./tickets/ticket-workflow-service.ts";
 import { TicketWorkflowStore, providerCapacityCheck } from "./tickets/ticket-workflow-store.ts";
 import type { StartOptions } from "./types.ts";
+import { PreviewFrameStreams } from "./web-preview/frame-stream.ts";
+import { WebPreviewMcpListener } from "./web-preview/listener.ts";
+import { PlaywrightPreviewRenderer } from "./web-preview/playwright-renderer.ts";
+import { WebPreviewState } from "./web-preview/preview-state.ts";
 import { AbandonedWorkspaceCleanup } from "./workspaces/abandoned-workspace-cleanup.ts";
 import { WorkspaceClient } from "./workspaces/workspace-client.ts";
 import { WorkspaceDiffClient } from "./workspaces/workspace-diff-client.ts";
@@ -219,6 +223,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	);
 	lifecycle.register(() => usage.close());
 	let backlogMcp: BacklogMcpListener | undefined;
+	let previewMcp: WebPreviewMcpListener | undefined;
 	const agentClient = new CodexAgentClient(
 		connection,
 		files.realpath,
@@ -229,6 +234,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 			bridge: fileURLToPath(new URL("../dist/typescript-lsp/main.js", import.meta.url)),
 		},
 		(projectId) => backlogMcp?.options(projectId),
+		(chatId) => previewMcp?.options(chatId),
 	);
 	const settingsStore = new SettingsStore(database);
 	await settingsStore.initialize();
@@ -415,6 +421,17 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		(rows) => readRelayMetrics(config.ollamaRelayOrigin, rows, fetch),
 	);
 	const tracker = new AgentExecutionTracker(wakeScheduler);
+	const previews = new (class extends WebPreviewState {
+		override request(chatId: string, url: string): number {
+			const revision = super.request(chatId, url);
+			previewFrames.replace(chatId);
+			agents.previewChanged(chatId);
+			return revision;
+		}
+	})();
+	const previewFrames = new PreviewFrameStreams(previews, new PlaywrightPreviewRenderer(), (chatId) =>
+		agents.previewChanged(chatId),
+	);
 	const agents = new AgentService(
 		agentStore,
 		agentClient,
@@ -443,6 +460,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 			},
 		},
 		providers,
+		previews,
 	);
 	lifecycle.register(() => agents.shutdown());
 	const boardStore = new BoardSettingsStore(database);
@@ -514,6 +532,16 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	await backlogListening;
 	if (!lifecycle.isOpen()) return;
 	backlogMcp = backlog;
+	const previewListener = new WebPreviewMcpListener(previews, randomUUID);
+	const previewListening = previewListener.listen();
+	const closePreview = async () => {
+		await previewListening.catch(() => {});
+		await Promise.all([previewListener.close(), previewFrames.close()]);
+	};
+	lifecycle.register(closePreview);
+	await previewListening;
+	if (!lifecycle.isOpen()) return;
+	previewMcp = previewListener;
 	const upstreamSyncClient = new UpstreamSyncClient(config.dataDirectory, repositories, git, githubGit, files);
 	const upstreamRecoveryStore = new UpstreamRecoveryStore(database);
 	await upstreamRecoveryStore.initialize();
@@ -579,7 +607,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		relayAbort.abort();
 		await relayLoop;
 	});
-	const agentRouter = new AgentRouter(agents, sleep);
+	const agentRouter = new AgentRouter(agents, sleep, previewFrames);
 	lifecycle.register(() => agentRouter.close());
 	const diskUsage = new DiskUsageService(
 		access,
@@ -665,7 +693,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 						server.close((error) => (error ? reject(error) : resolve())),
 					);
 					server.closeIdleConnections();
-					await agentRouter.close();
+					await Promise.all([agentRouter.close(), closePreview()]);
 					await agents.shutdown();
 					await terminalSockets.close();
 					await terminals.shutdown();

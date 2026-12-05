@@ -17,6 +17,7 @@ import { AgentError } from "../agents/errors.ts";
 import type { BacklogMcpOptions } from "../backlog-mcp/types.ts";
 import { modelRates } from "../cost/api-pricing.ts";
 import type { UsageScope } from "../cost/types.ts";
+import type { PrivateMcpOptions } from "../mcp/private-http-listener.ts";
 import type { ICodexUsageTracker } from "./codex-usage-client.ts";
 import type { AgentRuntimeView as RuntimeView, ExecutionReconciliation, TurnContextSample } from "./types.ts";
 
@@ -38,10 +39,17 @@ export interface ICodexAgentClient {
 		path?: string,
 		provider?: InferenceProvider,
 		projectId?: string,
+		chatId?: string,
 	): Promise<ExecutionReconciliation>;
 	/** Uses persistent Codex history. Failures throw AgentError; requests are never replayed. */
-	start(path: string, provider?: InferenceProvider, projectId?: string): Promise<string>;
-	resume(id: string, path: string, provider?: InferenceProvider, projectId?: string): Promise<AgentRuntimeView>;
+	start(path: string, provider?: InferenceProvider, projectId?: string, chatId?: string): Promise<string>;
+	resume(
+		id: string,
+		path: string,
+		provider?: InferenceProvider,
+		projectId?: string,
+		chatId?: string,
+	): Promise<AgentRuntimeView>;
 	/** Loads stored history without starting or subscribing to a runtime thread. Throws AgentError. */
 	loadHistory(id: string): Promise<AgentRuntimeView>;
 	read(id: string): AgentRuntimeView;
@@ -79,19 +87,20 @@ export class CodexAgentClient implements ICodexAgentClient {
 		private readonly usageTracker?: ICodexUsageTracker,
 		private readonly typescriptMcp?: { command: string; bridge: string },
 		private readonly backlogMcp?: (projectId: string) => BacklogMcpOptions | undefined,
+		private readonly webPreviewMcp?: (chatId: string) => PrivateMcpOptions | undefined,
 	) {
 		this.initialEpoch = connection.executionEpoch();
 		connection.subscribe((method, params) => this.notification(method, params));
 		connection.subscribeRequests((id, method, params) => this.serverRequest(id, method, params));
 	}
-	async start(path: string, provider?: InferenceProvider, projectId?: string): Promise<string> {
+	async start(path: string, provider?: InferenceProvider, projectId?: string, chatId?: string): Promise<string> {
 		return this.guard(async () => {
 			path = await this.realpath(path);
 			await this.connection.initialize();
 			const creation = {};
 			this.creations.set(creation, this.connection.executionEpoch());
 			const result = threadResponse.parse(
-				await this.runtimeRequest(path, "thread/start", this.runtimeOptions(path, provider, projectId)),
+				await this.runtimeRequest(path, "thread/start", this.runtimeOptions(path, provider, projectId, chatId)),
 			);
 			if (result.thread.cwd !== path) throw new Error("Codex workspace identity mismatch");
 			this.rememberRouting(result, provider);
@@ -106,6 +115,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		path?: string,
 		provider?: InferenceProvider,
 		projectId?: string,
+		chatId?: string,
 	): Promise<ExecutionReconciliation> {
 		try {
 			await this.connection.initialize(); // also awaits cleanup of a lost process
@@ -124,7 +134,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 				const result = threadResponse.parse(
 					await this.runtimeRequest(path, "thread/resume", {
 						threadId: id,
-						...this.runtimeOptions(path, provider, projectId),
+						...this.runtimeOptions(path, provider, projectId, chatId),
 						excludeTurns: true,
 					}),
 				);
@@ -189,6 +199,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		path: string,
 		provider?: InferenceProvider,
 		projectId?: string,
+		chatId?: string,
 	): Promise<AgentRuntimeView> {
 		this.resuming.add(id);
 		return this.guard(async () => {
@@ -202,7 +213,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 			const result = threadResponse.parse(
 				await this.runtimeRequest(path, "thread/resume", {
 					threadId: id,
-					...this.runtimeOptions(path, provider, projectId),
+					...this.runtimeOptions(path, provider, projectId, chatId),
 					excludeTurns: true,
 				}),
 			);
@@ -548,8 +559,9 @@ export class CodexAgentClient implements ICodexAgentClient {
 		if (!entry || entry.errors.length || entry.skills.length > 500) throw new Error("Skills unavailable");
 		return entry.skills.filter((skill) => skill.enabled);
 	}
-	private runtimeOptions(path: string, provider?: InferenceProvider, projectId?: string) {
+	private runtimeOptions(path: string, provider?: InferenceProvider, projectId?: string, chatId?: string) {
 		const backlog = projectId ? this.backlogMcp?.(projectId) : undefined;
+		const preview = projectId && chatId ? this.webPreviewMcp?.(chatId) : undefined;
 		return {
 			cwd: path,
 			sandbox: "danger-full-access",
@@ -559,6 +571,9 @@ export class CodexAgentClient implements ICodexAgentClient {
 				features: { multi_agent: false },
 				...(backlog
 					? { "mcp_servers.forge_backlog": { ...backlog, default_tools_approval_mode: "approve" } }
+					: {}),
+				...(preview
+					? { "mcp_servers.forge_web_preview": { ...preview, default_tools_approval_mode: "approve" } }
 					: {}),
 				...(provider?.compactionThresholdTokens !== undefined
 					? { model_auto_compact_token_limit: provider.compactionThresholdTokens }

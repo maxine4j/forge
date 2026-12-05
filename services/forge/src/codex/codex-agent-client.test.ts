@@ -3,12 +3,14 @@ import { expect, test, vi } from "vitest";
 import type { ICodexAgentConnection } from "../accounts/codex-connection.ts";
 import { CodexRpcError } from "../accounts/codex-connection.ts";
 import type { BacklogMcpOptions } from "../backlog-mcp/types.ts";
+import type { PrivateMcpOptions } from "../mcp/private-http-listener.ts";
 import { CodexAgentClient } from "./codex-agent-client.ts";
 
 const setup = (
 	tracker?: { track: ReturnType<typeof vi.fn> },
 	typescriptMcp?: { command: string; bridge: string },
 	backlogMcp?: (projectId: string) => BacklogMcpOptions,
+	previewMcp?: (chatId: string) => PrivateMcpOptions,
 ) => {
 	let notify: (method: string, params: unknown) => void = () => {};
 	let request: (id: string | number, method: string, params: unknown) => boolean = () => false;
@@ -85,6 +87,7 @@ const setup = (
 			tracker,
 			typescriptMcp,
 			backlogMcp,
+			previewMcp,
 		),
 		rpc,
 		respond,
@@ -104,6 +107,12 @@ test("reserved MCP options accompany start, resume and recovery with fresh proje
 		enabled: true,
 		required: false,
 	}));
+	const preview = vi.fn((chatId: string): PrivateMcpOptions => ({
+		url: "http://127.0.0.1:54321/mcp",
+		http_headers: { Authorization: `Bearer fixture-${chatId}` },
+		enabled: true,
+		required: false,
+	}));
 	const { client, rpc, notify } = setup(
 		undefined,
 		{
@@ -111,6 +120,7 @@ test("reserved MCP options accompany start, resume and recovery with fresh proje
 			bridge: "/app/dist/typescript-lsp/main.js",
 		},
 		backlog,
+		preview,
 	);
 	const path = "/data/worktrees/one";
 	const projectId = "project-one";
@@ -128,11 +138,12 @@ test("reserved MCP options accompany start, resume and recovery with fresh proje
 			},
 		}),
 	};
-	const id = await client.start(path, undefined, projectId);
+	const chatId = "chat-one";
+	const id = await client.start(path, undefined, projectId, chatId);
 	expect(rpc).toHaveBeenCalledWith("thread/start", expect.objectContaining(expected));
-	await client.resume(id, path, undefined, projectId);
+	await client.resume(id, path, undefined, projectId, chatId);
 	notify("connection/lost", {});
-	await client.reconcile(id, path, undefined, projectId);
+	await client.reconcile(id, path, undefined, projectId, chatId);
 	const resumes = rpc.mock.calls.filter(([method]) => method === "thread/resume");
 	expect(resumes).toHaveLength(2);
 	for (const [, options] of resumes) expect(options).toMatchObject(expected);
@@ -145,8 +156,15 @@ test("reserved MCP options accompany start, resume and recovery with fresh proje
 					...backlog.mock.results[index]!.value,
 					default_tools_approval_mode: "approve",
 				},
+				"mcp_servers.forge_web_preview": {
+					...preview.mock.results[index]!.value,
+					default_tools_approval_mode: "approve",
+				},
 			},
 		});
+	await client.start(path, undefined, projectId);
+	expect(rpc.mock.lastCall?.[1]).not.toHaveProperty(["config", "mcp_servers.forge_web_preview"]);
+	expect(preview.mock.calls).toEqual([[chatId], [chatId], [chatId]]);
 });
 
 test("MCP activity includes tool identity, completion and bounded errors", async () => {
