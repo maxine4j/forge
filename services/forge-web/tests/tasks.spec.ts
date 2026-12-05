@@ -3226,8 +3226,18 @@ test("History appends live milestones from earlier visits and preserves reading 
 	await expect(rows.last()).toContainText("Cleanup");
 	await expect(panel.locator(".history-spinner")).toHaveCount(0);
 	await expect(panel.getByText("Agent turn failed. Review Chat and retry.")).toHaveCount(1);
-	await modal.getByRole("tab", { name: "Details", exact: true }).click();
-	await modal.getByRole("tab", { name: "History", exact: true }).click();
+	// Issue both clicks before React commits the first selection.
+	const historyLength = await page.evaluate(() => window.history.length);
+	await modal
+		.getByRole("tablist", { name: "Ticket sections" })
+		.getByRole("tab")
+		.evaluateAll((tabs) => {
+			(tabs[0] as HTMLButtonElement).click();
+			(tabs[2] as HTMLButtonElement).click();
+		});
+	await expect.poll(() => page.evaluate(() => window.history.length)).toBe(historyLength + 2);
+	await expect(modal.getByRole("tab", { name: "History", exact: true })).toHaveAttribute("aria-selected", "true");
+	await expect(page).toHaveURL(/tab=history$/);
 	expect(await panel.evaluate((element) => element.scrollTop)).toBe(scroll);
 	await modal.getByRole("button", { name: "Close ticket" }).click();
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
@@ -3318,7 +3328,9 @@ test("ticket chat context gauge refreshes after compaction", async ({ page }) =>
 	await expect(ring.locator("circle").nth(1)).toHaveAttribute("stroke-dasharray", "100 100");
 	fixture.setContext({ used: 16000, max: 128000 }, 64000);
 	await modal.getByRole("tab", { name: "Cost" }).click();
+	await expect(modal.getByRole("tabpanel", { name: "Cost" })).toBeVisible();
 	await modal.getByRole("tab", { name: "Chat", exact: true }).click();
+	await expect(ring).toBeVisible();
 	await ring.focus();
 	await expect(modal.getByRole("tooltip")).toContainText("16,000 of 64,000 tokens");
 	await expect(modal.getByRole("tooltip")).toContainText("25% used");

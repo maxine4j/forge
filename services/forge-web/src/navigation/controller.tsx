@@ -198,7 +198,7 @@ export const createModalNavigation = (currentLocation: () => Location, navigate:
 		select: (url: string, replace = false, expectedKey?: string) => {
 			const current = currentLocation();
 			if (expectedKey !== undefined && current.key !== expectedKey) return;
-			if (url === current.pathname + current.search && !replace) return;
+			if (url === current.pathname + current.search + current.hash && !replace) return;
 			const latest = navigationState(current);
 			void navigate(url, { replace, state: replace ? latest : advanceModal(latest) });
 		},

@@ -115,7 +115,6 @@ export const TicketDetails = ({
 	const [utility, setUtility] = useState<{ pending?: string; success?: string; error?: string }>({});
 	const section = tabs.find((name) => name === explicitTab);
 	const setTab = (nextTab: TicketTab) => {
-		if (tab === nextTab) return;
 		const next = new URLSearchParams(location.search);
 		next.set("tab", nextTab);
 		navigation.select(`${location.pathname}?${next}${location.hash}`);

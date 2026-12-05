@@ -149,6 +149,9 @@ of GitHub's anonymous API quota. The flag check runs the packaged gh binary.
 Real credential persistence and successful live ChatGPT/GitHub login remain
 manual checks.
 
+The GitHub-hosted image job removes the preinstalled Android and .NET SDKs
+to make room for the Buildx export, Docker image import and nested smoke workloads.
+
 `pnpm dev` builds Forge and its web GUI, then watches the backend;
 set `FORGE_OWNER`, `FORGE_ORIGIN` and an absolute writable `FORGE_DATA_DIRECTORY`
 first. This is a private proxy workload: browse through authenticated HTTPS PaaS

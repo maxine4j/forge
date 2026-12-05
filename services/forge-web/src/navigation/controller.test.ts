@@ -120,9 +120,9 @@ describe("modal history", () => {
 		const opening = router.state.location.key;
 		navigation.open("ticket", "/tasks?ticket=TASK-1&tab=details");
 		expect(router.state.location.key).toBe(opening);
-		navigation.select("/tasks?ticket=TASK-1&tab=history");
+		navigation.select("/tasks?ticket=TASK-1&tab=history#reading");
 		const key = router.state.location.key;
-		navigation.select("/tasks?ticket=TASK-1&tab=history");
+		navigation.select("/tasks?ticket=TASK-1&tab=history#reading");
 		expect(router.state.location.key).toBe(key);
 		navigation.select("/tasks?ticket=TASK-1&tab=cost");
 		navigation.open("archive");
