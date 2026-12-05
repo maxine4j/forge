@@ -88,6 +88,24 @@ const setup = async (branch = "main") => {
 	};
 };
 
+test("automatic sync requires upstream main and the candidate on local main", async () => {
+	const other = await setup("release");
+	expect(await other.client.sync(id, false, other.first)).toEqual({ outcome: "changed" });
+	expect(other.remoteCommands.some((args) => args.includes("push"))).toBe(false);
+
+	const main = await setup();
+	const candidate = await main.commit("candidate", "candidate");
+	expect(await main.client.sync(id, false, candidate)).toEqual({ outcome: "changed" });
+	expect(main.remoteCommands.some((args) => args.includes("push"))).toBe(false);
+	await main.push(main.local);
+	expect(await main.client.sync(id, false, candidate)).toEqual({
+		outcome: "synced",
+		branch: "main",
+		head: candidate,
+	});
+	expect(await main.readRef(main.remote)).toBe(candidate);
+}, 15000);
+
 test.each(["main", "master", "release/stable"])(
 	"counts live drift and fast-forwards %s in both directions",
 	async (branch) => {

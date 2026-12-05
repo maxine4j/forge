@@ -16,6 +16,25 @@ import { BoardSettingsRouter } from "../../src/tickets/board-settings-router.ts"
 import { BoardSettingsService, ProjectBoardSettingsService } from "../../src/tickets/board-settings-service.ts";
 import { BoardSettingsStore } from "../../src/tickets/board-settings-store.ts";
 
+test("upgrades legacy board settings with auto sync disabled", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-board-migration-"));
+	const db = new SqliteDatabase(join(root, "forge.sqlite"));
+	try {
+		await db.initialize();
+		await db.run(
+			"CREATE TABLE board_settings (id INTEGER PRIMARY KEY, dispatch TEXT NOT NULL, maxAgents INTEGER NOT NULL)",
+		);
+		await db.run("INSERT INTO board_settings VALUES (1, 'paused', 3)");
+		const store = new BoardSettingsStore(db);
+		await store.initialize();
+		await store.initialize();
+		expect(await store.load()).toEqual({ dispatch: "paused", autoSyncMain: false });
+	} finally {
+		await db.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
 test("owner can adjust and persist board dispatch and stop active agents", async () => {
 	const root = await mkdtemp(join(tmpdir(), "forge-board-settings-"));
 	const path = join(root, "forge.sqlite");
@@ -76,7 +95,11 @@ test("owner can adjust and persist board dispatch and stop active agents", async
 		const request = await listen(await settingsService());
 		const defaults = await request();
 		expect(defaults.status).toBe(200);
-		expect(await defaults.json()).toEqual({ dispatch: "running", maxInProgressTickets: 3 });
+		expect(await defaults.json()).toEqual({
+			dispatch: "running",
+			maxInProgressTickets: 3,
+			autoSyncMain: false,
+		});
 		expect((await request("", "GET", undefined, undefined, "guest")).status).toBe(403);
 		expect((await request("/stop", "POST", undefined, "https://elsewhere.example")).status).toBe(403);
 		expect((await request("", "PATCH", { maxAgents: 2 })).status).toBe(400);
@@ -89,14 +112,23 @@ test("owner can adjust and persist board dispatch and stop active agents", async
 			{ maxInProgressTickets: 5, unknown: 1 },
 		])
 			expect((await request("", "PATCH", body)).status).toBe(400);
+		expect((await request("", "PATCH", { autoSyncMain: "true" })).status).toBe(400);
+		expect((await request("", "PATCH", { autoSyncMain: true }, "https://elsewhere.example")).status).toBe(403);
+		expect((await request("", "PATCH", { autoSyncMain: true }, undefined, "guest")).status).toBe(403);
+		expect(await (await request("", "PATCH", { autoSyncMain: true })).json()).toEqual({
+			dispatch: "running",
+			maxInProgressTickets: 3,
+			autoSyncMain: true,
+		});
 		expect(agents.stopAll).not.toHaveBeenCalled();
 		expect(await (await request("", "PATCH", { dispatch: "paused" })).json()).toEqual({
 			dispatch: "paused",
 			maxInProgressTickets: 3,
+			autoSyncMain: true,
 		});
 		expect(wake).toHaveBeenCalledOnce();
 		expect(await (await request("/stop", "POST")).json()).toEqual({
-			settings: { dispatch: "stopped", maxInProgressTickets: 3 },
+			settings: { dispatch: "stopped", maxInProgressTickets: 3, autoSyncMain: true },
 			requested: 2,
 			recovered: 1,
 			failed: 1,
@@ -105,6 +137,7 @@ test("owner can adjust and persist board dispatch and stop active agents", async
 		expect(await (await request("", "PATCH", { maxInProgressTickets: 5 })).json()).toEqual({
 			dispatch: "stopped",
 			maxInProgressTickets: 5,
+			autoSyncMain: true,
 		});
 		const projectPath = `/projects/${projectId}/board/settings`;
 		const otherPath = `/projects/${secondProject}/board/settings`;
@@ -141,26 +174,42 @@ test("owner can adjust and persist board dispatch and stop active agents", async
 			workflows: [],
 			unavailableReason: null,
 		});
-		expect(await (await afterRestart()).json()).toEqual({ dispatch: "stopped", maxInProgressTickets: 3 });
+		expect(await (await afterRestart()).json()).toEqual({
+			dispatch: "stopped",
+			maxInProgressTickets: 3,
+			autoSyncMain: true,
+		});
 		expect(await db.all("SELECT name FROM pragma_table_info('board_settings')")).toEqual([
 			{ name: "id" },
 			{ name: "dispatch" },
 			{ name: "maxInProgressTickets" },
+			{ name: "autoSyncMain" },
 		]);
 		wake.mockClear();
 		expect(await (await afterRestart("", "PATCH", { dispatch: "running" })).json()).toEqual({
 			dispatch: "running",
 			maxInProgressTickets: 3,
+			autoSyncMain: true,
+		});
+		expect(await (await afterRestart("", "PATCH", { autoSyncMain: false })).json()).toEqual({
+			dispatch: "running",
+			maxInProgressTickets: 3,
+			autoSyncMain: false,
 		});
 		expect(wake).toHaveBeenCalledOnce();
 		expect(await (await afterRestart("", "PATCH", { maxInProgressTickets: 4 })).json()).toEqual({
 			dispatch: "running",
 			maxInProgressTickets: 4,
+			autoSyncMain: true,
 		});
 		await db.close();
 		db = new SqliteDatabase(path);
 		const persisted = await listen(await settingsService());
-		expect(await (await persisted()).json()).toEqual({ dispatch: "running", maxInProgressTickets: 4 });
+		expect(await (await persisted()).json()).toEqual({
+			dispatch: "running",
+			maxInProgressTickets: 4,
+			autoSyncMain: true,
+		});
 	} finally {
 		await Promise.all(servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
 		await db.close();

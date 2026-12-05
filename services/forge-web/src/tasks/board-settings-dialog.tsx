@@ -131,6 +131,20 @@ export const BoardSettingsDialog = ({
 						}
 					/>
 					<p className='board-settings-help'>Stop interrupts ticket agents throughout Forge.</p>
+					<label>
+						<input
+							type='checkbox'
+							checked={settings.autoSyncMain}
+							disabled={busy}
+							onChange={(event) =>
+								void update({ autoSyncMain: event.target.checked }, "Board settings saved.")
+							}
+						/>
+						Automatically sync main after ticket merges
+					</label>
+					<p className='board-settings-help'>
+						Applies across projects with a configured upstream whose default branch is main.
+					</p>
 				</>
 			) : error ? (
 				<button type='button' onClick={retry}>

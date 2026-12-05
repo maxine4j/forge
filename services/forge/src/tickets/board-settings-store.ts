@@ -24,6 +24,8 @@ export class BoardSettingsStore implements IBoardSettingsStore {
 			await this.database.run(
 				"ALTER TABLE board_settings ADD COLUMN maxInProgressTickets INTEGER NOT NULL DEFAULT 3",
 			);
+		if (!columns.some(({ name }) => name === "autoSyncMain"))
+			await this.database.run("ALTER TABLE board_settings ADD COLUMN autoSyncMain INTEGER NOT NULL DEFAULT 0");
 		await this.database.run(
 			"CREATE TABLE IF NOT EXISTS project_board_settings (projectId TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, requiredWorkflowPath TEXT, revision INTEGER NOT NULL)",
 		);
@@ -46,15 +48,20 @@ export class BoardSettingsStore implements IBoardSettingsStore {
 		);
 	}
 	async load(): Promise<BoardSettings> {
-		const rows = await this.database.all("SELECT dispatch, maxInProgressTickets FROM board_settings WHERE id=1");
-		const [row] = rows;
-		return row ? { ...defaultBoardSettings, ...boardSettingsSchema.parse(row) } : { ...defaultBoardSettings };
+		const rows = await this.database.all(
+			"SELECT dispatch, maxInProgressTickets, autoSyncMain FROM board_settings WHERE id=1",
+		);
+		if (!rows.length) return { ...defaultBoardSettings };
+		const row = z
+			.object({ dispatch: z.string(), autoSyncMain: z.union([z.literal(0), z.literal(1)]) })
+			.parse(rows[0]);
+		return boardSettingsSchema.parse({ ...row, autoSyncMain: row.autoSyncMain === 1 });
 	}
 	async save(settings: BoardSettings): Promise<void> {
 		try {
 			await this.database.run(
-				"INSERT INTO board_settings(id,dispatch,maxInProgressTickets) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET dispatch=excluded.dispatch, maxInProgressTickets=excluded.maxInProgressTickets",
-				[settings.dispatch, settings.maxInProgressTickets],
+				"INSERT INTO board_settings(id,dispatch,maxInProgressTickets,autoSyncMain) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET dispatch=excluded.dispatch, maxInProgressTickets=excluded.maxInProgressTickets, autoSyncMain=excluded.autoSyncMain",
+				[settings.dispatch, settings.maxInProgressTickets, settings.autoSyncMain ? 1 : 0],
 			);
 		} catch (cause) {
 			throw new TicketError("ticket-unavailable", { cause });

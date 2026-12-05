@@ -91,6 +91,7 @@ export class BoardSettingsService implements IBoardSettingsService {
 			const settings = {
 				dispatch: parsed.data.dispatch ?? this.settings.dispatch,
 				maxInProgressTickets: parsed.data.maxInProgressTickets ?? this.settings.maxInProgressTickets,
+				autoSyncMain: parsed.data.autoSyncMain ?? this.settings.autoSyncMain,
 			};
 			await this.apply(settings);
 			return { ...settings };

@@ -1,15 +1,88 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
+import * as files from "@forge/backend-infrastructure/file";
 import Router from "@koa/router";
 import { expect, test, vi } from "vitest";
 
 import { AccessService } from "../../src/auth/access-service.ts";
 import type { Actor } from "../../src/auth/types.ts";
 import { HttpApplication } from "../../src/http/http-application.ts";
+import { GitTransport } from "../../src/repositories/git-transport.ts";
+import { RepositoryClient } from "../../src/repositories/repository-client.ts";
 import type { UpstreamSyncResult } from "../../src/repositories/types.ts";
+import { UpstreamSyncClient } from "../../src/repositories/upstream-sync-client.ts";
 import { UpstreamSyncRouter } from "../../src/repositories/upstream-sync-router.ts";
 import { UpstreamSyncService } from "../../src/repositories/upstream-sync-service.ts";
+
+test("post-merge sync publishes the candidate to a local upstream", async () => {
+	const id = "123e4567-e89b-42d3-a456-426614174000";
+	const root = await files.mkdtemp(join(tmpdir(), "forge-auto-sync-"));
+	const git = new GitTransport();
+	try {
+		const repositories = new RepositoryClient(root, ["github.com"], files, git);
+		await repositories.prepare(id);
+		const url = "https://github.com/example/project.git";
+		await repositories.configureUpstream(id, url);
+		const local = join(root, "repositories", `${id}.git`);
+		const remote = join(root, "remote.git");
+		const checkout = join(root, "checkout");
+		await git.run(["init", "--bare", "--initial-branch=main", remote]);
+		await git.run(["init", "--initial-branch=main", checkout]);
+		const run = (args: string[]) =>
+			git.run([
+				"-C",
+				checkout,
+				"-c",
+				"user.name=Owner",
+				"-c",
+				"user.email=owner@example.com",
+				"-c",
+				"protocol.file.allow=always",
+				...args,
+			]);
+		await files.writeFile(join(checkout, "file"), "base");
+		await run(["add", "file"]);
+		await run(["commit", "-m", "base"]);
+		await run(["push", local, "HEAD:refs/heads/main"]);
+		await run(["push", remote, "HEAD:refs/heads/main"]);
+		await files.writeFile(join(checkout, "file"), "ticket");
+		await run(["commit", "-am", "ticket"]);
+		const candidate = (await run(["rev-parse", "HEAD"])).trim();
+		await run(["push", local, "HEAD:refs/heads/main"]);
+		const remoteGit = {
+			run: (args: string[]) =>
+				git.run(["-c", "protocol.file.allow=always", ...args.map((arg) => (arg === url ? remote : arg))]),
+		};
+		const client = new UpstreamSyncClient(root, repositories, git, remoteGit, files);
+		const access = new AccessService({ owner: "owner", origin: "https://forge.example" });
+		const service = new UpstreamSyncService(
+			client,
+			{
+				get: async () => ({
+					id,
+					name: "Project",
+					status: "ready",
+					createdAt: "2026-11-01T00:00:00.000Z",
+					source: url,
+				}),
+			},
+			access,
+			repositories,
+		);
+		expect(await service.afterMerge({ username: "owner" }, id, candidate)).toEqual({
+			outcome: "synced",
+			branch: "main",
+			head: candidate,
+		});
+		expect((await git.run(["-C", remote, "rev-parse", "refs/heads/main"])).trim()).toBe(candidate);
+	} finally {
+		await git.close();
+		await files.rm(root, { recursive: true, force: true });
+	}
+});
 
 test("upstream sync HTTP enforces the owner and origin and reports safe outcomes", async () => {
 	const id = "123e4567-e89b-42d3-a456-426614174000";

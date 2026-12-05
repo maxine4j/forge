@@ -497,6 +497,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		wakeScheduler,
 	);
 	collector.start();
+	let upstreamSync: UpstreamSyncService;
 	const workflow = new TicketWorkflowService(
 		workflowStore,
 		ticketStore,
@@ -515,6 +516,23 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		hasProviderCapacity,
 		{ board: boardStore, pipelines, destination: () => settings.ciDestination(), id: randomUUID },
 		boardConcurrency,
+		async (actor, ticketId, workspaceId, sha, capturedProjectId) => {
+			try {
+				if (!boardSettings.get(actor).autoSyncMain) return;
+				const projectId =
+					capturedProjectId ?? (await workspaces.resolve(actor, workspaceId)).workspace.projectId;
+				void upstreamSync
+					.afterMerge(actor, projectId, sha)
+					.then((result) => {
+						log.info({ projectId, ticketId, outcome: result.outcome }, "Post-merge upstream sync finished");
+					})
+					.catch(() =>
+						log.warn({ projectId, ticketId, outcome: "unavailable" }, "Post-merge upstream sync finished"),
+					);
+			} catch {
+				log.warn({ ticketId, outcome: "unavailable" }, "Post-merge upstream sync finished");
+			}
+		},
 	);
 	const projectBoardSettings = new ProjectBoardSettingsService(
 		boardStore,
@@ -559,6 +577,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		randomUUID,
 		sleep,
 	);
+	upstreamSync = new UpstreamSyncService(upstreamSyncClient, store, access, repositories, upstreamRecovery);
 	await agents.seed(actor);
 	const startupRecovery = (async () => {
 		await upstreamRecovery.recover(actor);
@@ -671,9 +690,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 			new EpicRouter(epics),
 			new CostRouter(cost),
 			new WorkspaceRouter(workspaces),
-			new UpstreamSyncRouter(
-				new UpstreamSyncService(upstreamSyncClient, store, access, repositories, upstreamRecovery),
-			),
+			new UpstreamSyncRouter(upstreamSync),
 			new RepositoryBrowserRouter(
 				new RepositoryBrowserService(
 					new RepositoryBrowserClient(config.dataDirectory, git, repositories),

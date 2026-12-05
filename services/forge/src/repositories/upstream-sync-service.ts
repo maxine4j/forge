@@ -32,6 +32,9 @@ export interface IUpstreamSyncService {
 export class UpstreamSyncService implements IUpstreamSyncService {
 	private readonly reads = new Map<string, Promise<UpstreamSyncStatus>>();
 	private syncing?: string;
+	private idle: Promise<void> = Promise.resolve();
+	private releaseIdle?: () => void;
+	private automaticTail: Promise<unknown> = Promise.resolve();
 
 	constructor(
 		private readonly client: IUpstreamSyncClient,
@@ -55,7 +58,7 @@ export class UpstreamSyncService implements IUpstreamSyncService {
 	async sync(actor: Actor, id: string, force = false): ReturnType<IUpstreamSyncService["sync"]> {
 		if (!(await this.eligible(actor, id))) return { outcome: "unconfigured" };
 		if (this.syncing) return { outcome: "busy" };
-		this.syncing = id;
+		this.acquire(id);
 		try {
 			if (this.recovery && !(await this.recovery.beforeSync(id))) return { outcome: "busy" };
 			const result = await this.client.sync(id, force);
@@ -67,8 +70,45 @@ export class UpstreamSyncService implements IUpstreamSyncService {
 		} catch {
 			return { outcome: "unavailable" };
 		} finally {
-			this.syncing = undefined;
+			this.release();
 		}
+	}
+	/** Serialize post-merge requests and wait for an interactive sync to finish. */
+	afterMerge(actor: Actor, id: string, candidate: string): ReturnType<IUpstreamSyncService["sync"]> {
+		const operation = this.automaticTail.then(async () => {
+			try {
+				if (!(await this.eligible(actor, id))) return { outcome: "unconfigured" as const };
+				while (this.syncing) await this.idle;
+				this.acquire(id);
+				try {
+					if (this.recovery && !(await this.recovery.beforeSync(id))) return { outcome: "busy" as const };
+					const result = await this.client.sync(id, false, candidate);
+					if (result.outcome === "conflict") {
+						const recoveryId =
+							result.target && this.recovery && (await this.recovery.offer(id, result.target));
+						return { outcome: "conflict" as const, ...(recoveryId && { recoveryId }) };
+					}
+					return result;
+				} finally {
+					this.release();
+				}
+			} catch {
+				return { outcome: "unavailable" as const };
+			}
+		});
+		this.automaticTail = operation.catch(() => {});
+		return operation;
+	}
+	private acquire(id: string): void {
+		this.syncing = id;
+		this.idle = new Promise<void>((resolve) => {
+			this.releaseIdle = resolve;
+		});
+	}
+	private release(): void {
+		this.syncing = undefined;
+		this.releaseIdle?.();
+		this.releaseIdle = undefined;
 	}
 	async recoveryStatus(actor: Actor, id: string): ReturnType<IUpstreamSyncService["recoveryStatus"]> {
 		await this.requireProject(actor, id);

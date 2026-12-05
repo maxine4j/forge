@@ -187,6 +187,12 @@ unavailable Docker and execution failures have visible messages.
 
 ## Sync with upstream
 
+The global Board settings option can request a normal sync after a ticket merge
+is recorded as Done. This applies across projects only when the configured
+`upstream` default branch is `main` and local `main` still contains the merged
+candidate. See [merge persistence and cleanup](tickets.md#merge-persistence-and-cleanup)
+for failure and restart behavior.
+
 The owner can sync any ready repository with a Git remote named `upstream`
 through its [Code page](workspaces.md#slice-2-integrated-manual-workspace-and-pr-review).
 The [project API](foundation.md#repositories-and-imports) exposes eligibility

@@ -11,7 +11,7 @@ export interface IUpstreamSyncClient {
 	/** Compares upstream's default branch. Throws if either ref or the remote is unavailable. */
 	status(id: string): Promise<UpstreamSyncDrift>;
 	/** Updates the captured branch by expected head. Force mode resets Forge's default branch and never pushes. */
-	sync(id: string, force?: boolean): Promise<UpstreamSyncResult>;
+	sync(id: string, force?: boolean, candidate?: string): Promise<UpstreamSyncResult>;
 }
 
 export class UpstreamSyncClient implements IUpstreamSyncClient {
@@ -26,8 +26,23 @@ export class UpstreamSyncClient implements IUpstreamSyncClient {
 		const { directory, branch, localHead, remoteHead } = await this.capture(id, false);
 		return { branch, ...(await this.countDrift(directory, localHead, remoteHead)) };
 	}
-	async sync(id: string, force = false): Promise<UpstreamSyncResult> {
+	async sync(id: string, force = false, candidate?: string): Promise<UpstreamSyncResult> {
 		const { directory, url, branch, ref, localHead, remoteHead } = await this.capture(id, force);
+		if (candidate !== undefined) {
+			if (force || branch !== "main") return { outcome: "changed" };
+			try {
+				await this.git.run([
+					"-C",
+					directory,
+					"merge-base",
+					"--is-ancestor",
+					gitShaSchema.parse(candidate),
+					localHead,
+				]);
+			} catch {
+				return { outcome: "changed" };
+			}
+		}
 		if (force) {
 			return (await this.updateBranch(directory, ref, localHead, remoteHead))
 				? { outcome: "synced", head: remoteHead, branch }

@@ -1433,6 +1433,17 @@ const fixture = (
 	const wake = vi.fn();
 	const checkpoint = vi.fn(async (_message: string) => ({ outcome: "committed" as const, sha: "b".repeat(40) }));
 	const recoveryWorkspaces = {
+		resolve: async (_actor: typeof actor, id: string) => ({
+			path: "/work",
+			workspace: {
+				id,
+				projectId,
+				name: "Task",
+				branch: "ticket",
+				status: "ready" as const,
+				createdAt: "2026-11-03T00:00:00.000Z",
+			},
+		}),
 		async withTicketWrite<T>(
 			_actor: typeof actor,
 			_id: string,
@@ -1464,6 +1475,7 @@ const fixture = (
 	const makeService = (
 		checks?: ConstructorParameters<typeof TicketWorkflowService>[15],
 		concurrency?: ConstructorParameters<typeof TicketWorkflowService>[16],
+		postMergeFn?: ConstructorParameters<typeof TicketWorkflowService>[17],
 	) =>
 		new TicketWorkflowService(
 			store,
@@ -1483,6 +1495,8 @@ const fixture = (
 			countClaims ? providerCapacityCheck(store, { countClaims }) : undefined,
 			checks,
 			concurrency ?? { limit: () => Number.MAX_SAFE_INTEGER, mayAdmitTicket: async () => true },
+			concurrency ?? { limit: () => Number.MAX_SAFE_INTEGER, mayAdmitTicket: async () => true },
+			postMergeFn,
 		);
 	const service = makeService();
 	const create = (id = "TASK-1") => {
@@ -1517,6 +1531,7 @@ const fixture = (
 		pool,
 		agents,
 		merges,
+		postMerge,
 		create,
 		complete,
 		wake,
@@ -1767,6 +1782,7 @@ test.each(["running", "uncertain"] as const)("manual utilities run without runti
 		sha: "b".repeat(40),
 		workflow: { state: "idle", cleanupPending: true },
 	});
+	expect(f.postMerge).toHaveBeenCalledExactlyOnceWith(actor, ticket.id, "work", "b".repeat(40), projectId);
 	for (const call of Object.values(f.agents)) expect(call).not.toHaveBeenCalled();
 	expect(ticket.status).toBe("done");
 	expect(f.jobs.get(ticket.id)?.reservation).toBe("provider");
@@ -1822,6 +1838,7 @@ test.each([false, true])("restart reconciles a manual merge intent with landed=%
 	});
 	f.merges.merge.mockRejectedValueOnce(new Error("Git response lost"));
 	await expect(f.service.mergeIntoMain(actor, ticket.id)).rejects.toThrow("Git response lost");
+	expect(f.postMerge).not.toHaveBeenCalled();
 	f.merges.isMerged.mockRejectedValueOnce(new Error("Git unavailable")).mockResolvedValue(landed);
 	const restarted = f.makeService();
 	await restarted.recover(actor);
@@ -1832,6 +1849,8 @@ test.each([false, true])("restart reconciles a manual merge intent with landed=%
 	expect(ticket.status).toBe(landed ? "done" : "in-progress");
 	expect(f.merges.merge).toHaveBeenCalledOnce();
 	expect(f.store.save.mock.calls.filter(([, move]) => move?.status === "done")).toHaveLength(landed ? 1 : 0);
+	expect(f.postMerge).toHaveBeenCalledTimes(landed ? 1 : 0);
+	if (landed) expect(f.postMerge).toHaveBeenCalledWith(actor, ticket.id, "work", "b".repeat(40), projectId);
 });
 
 test("Ready requires a first ready repository and dispatch revalidates it", async () => {
@@ -3092,6 +3111,13 @@ test("failure, stop and rebases retain implementation capacity until Done", asyn
 	await f.service.tick(actor);
 	await f.service.tick(actor);
 	expect(ticket.status).toBe("done");
+	expect(f.postMerge).toHaveBeenCalledExactlyOnceWith(
+		actor,
+		ticket.id,
+		f.jobs.get(ticket.id)!.workspaceId,
+		"c".repeat(40),
+		projectId,
+	);
 	expect(f.jobs.get(ticket.id)?.reservation).toBeUndefined();
 	expect(next.status).toBe("in-progress");
 });
@@ -3119,7 +3145,50 @@ test("cleans up after Done and retries interrupted cleanup without replaying the
 	await f.service.recover(actor);
 	expect(f.cleanup).toHaveBeenCalledTimes(2);
 	expect(f.merges.merge).toHaveBeenCalledOnce();
+	expect(f.postMerge).toHaveBeenCalledOnce();
 	expect(await f.service.get(actor, ticket.id)).toMatchObject({ state: "idle", workspaceId, resultSha });
+});
+
+test("cleans up without waiting for the post-merge handoff", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	const id = await implement(f, ticket);
+	f.postMerge.mockImplementationOnce(() => new Promise<void>(() => {}));
+	f.complete(id);
+	await f.service.tick(actor);
+	await f.service.tick(actor);
+	expect(ticket.status).toBe("done");
+	expect(f.postMerge).toHaveBeenCalledOnce();
+	expect(f.cleanup).toHaveBeenCalledOnce();
+});
+
+test("does not hand off a merge when recording Done fails", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	const id = await implement(f, ticket);
+	f.complete(id);
+	await f.service.tick(actor);
+	const save = f.store.save.getMockImplementation()!;
+	f.store.save.mockImplementation(async (job, move) => {
+		if (move?.status === "done") throw new Error("Database unavailable");
+		return save(job, move);
+	});
+	await f.service.tick(actor).catch(() => {});
+	expect(ticket.status).not.toBe("done");
+	expect(f.postMerge).not.toHaveBeenCalled();
+	expect(f.cleanup).not.toHaveBeenCalled();
+});
+
+test("cleans up after a rejected post-merge handoff", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	const id = await implement(f, ticket);
+	f.postMerge.mockRejectedValueOnce(new Error("Sync failed"));
+	f.complete(id);
+	await f.service.tick(actor);
+	await f.service.tick(actor);
+	expect(ticket.status).toBe("done");
+	expect(f.cleanup).toHaveBeenCalledOnce();
 });
 
 test("only a divergent fast-forward requests a rebase and recovery does not replay the turn", async () => {

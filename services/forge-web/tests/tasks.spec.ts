@@ -2991,7 +2991,39 @@ test("mobile agent icons reserve room for long titles and metadata", async ({ pa
 	await expect(card).toHaveCSS("background-color", "rgb(81, 43, 18)");
 });
 
-test("board settings control pause, stop, resume and the in-progress ticket limit", async ({ page }) => {
+test("board settings persist automatic sync and retain the confirmed value on failure", async ({ page }) => {
+	await setup(page);
+	const button = page.getByRole("button", { name: "Board settings", exact: true });
+	await button.click();
+	const modal = page.getByRole("dialog", { name: "Board settings" });
+	const checkbox = modal.getByRole("checkbox", { name: "Automatically sync main after ticket merges" });
+	await expect(checkbox).not.toBeChecked();
+	const enabled = page.waitForRequest(
+		(request) => request.url().endsWith("/api/board/settings") && request.method() === "PATCH",
+	);
+	await checkbox.click();
+	expect((await enabled).postDataJSON()).toEqual({ autoSyncMain: true });
+	await expect(checkbox).toBeChecked();
+	await modal.getByRole("button", { name: "Close board settings" }).click();
+	await button.click();
+	await expect(checkbox).toBeChecked();
+	const disabled = page.waitForRequest(
+		(request) => request.url().endsWith("/api/board/settings") && request.method() === "PATCH",
+	);
+	await checkbox.click();
+	expect((await disabled).postDataJSON()).toEqual({ autoSyncMain: false });
+	await expect(checkbox).not.toBeChecked();
+	await page.route("**/api/board/settings", (route) =>
+		route.request().method() === "PATCH"
+			? route.fulfill({ status: 500, json: { error: "Save failed" } })
+			: route.fallback(),
+	);
+	await checkbox.click();
+	await expect(checkbox).not.toBeChecked();
+	await expect(page.getByRole("alert")).toBeVisible();
+});
+
+test("board settings control pause, stop and resume without a board-wide limit", async ({ page }) => {
 	const fixture = await setup(page);
 	const settings = page.getByRole("button", { name: "Board settings", exact: true });
 	const toolbar = page.getByRole("group", { name: "Board actions" });

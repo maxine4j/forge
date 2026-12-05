@@ -535,6 +535,13 @@ including archived tickets. Cleanup preserves uncommitted changes and branches
 whose tip changed, and pending cleanup is retried on startup. Chat history remains
 readable through Codex.
 
+The global Board settings option **Automatically sync main after ticket merges**
+defaults off. When enabled, recording a ticket merge as Done queues an in-memory
+[upstream sync](git-and-ci.md#sync-with-upstream) for its project. Sync failures
+do not undo Done or prevent cleanup; the Code page's **Sync main** action is the
+retry path. Pending work is not persisted, so a restart can leave a landed commit
+waiting for manual sync.
+
 Browser contracts are exported from `@forge/contracts/tickets`:
 
 | Route                                                               | Contract                                                                                                                                                                            |

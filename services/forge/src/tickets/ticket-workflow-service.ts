@@ -290,6 +290,13 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			limit: () => Number.MAX_SAFE_INTEGER,
 			mayAdmitTicket: async () => true,
 		},
+		private readonly postMerge: (
+			actor: Actor,
+			ticketId: string,
+			workspaceId: string,
+			sha: string,
+			projectId?: string,
+		) => Promise<void> = async () => {},
 	) {}
 	async update(actor: Actor, id: string, input: CreateTicket): Promise<void> {
 		this.access.assertOwner(actor);
@@ -791,7 +798,12 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 							await this.clearManualMerge(intent);
 						throw cause;
 					}
-					return { workflow: this.summary(await this.completeManualMerge(intent, sha)), sha };
+					return {
+						workflow: this.summary(
+							await this.completeManualMerge(actor, intent, sha, location.workspace.projectId),
+						),
+						sha,
+					};
 				});
 			});
 		} finally {
@@ -807,7 +819,12 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				throw new TicketError("ticket-unavailable", { cause });
 			});
 		if (await this.merges.isMerged(actor, job.workspaceId, job.manualMergeSha, repository))
-			return this.completeManualMerge(job, job.manualMergeSha);
+			return this.completeManualMerge(
+				actor,
+				job,
+				job.manualMergeSha,
+				await this.workspaceProject(actor, job.workspaceId),
+			);
 		return this.clearManualMerge(job);
 	}
 	private async clearManualMerge(job: TicketWorkflowRecord): Promise<TicketWorkflowRecord> {
@@ -819,7 +836,12 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		await this.store.save(next);
 		return next;
 	}
-	private async completeManualMerge(job: TicketWorkflowRecord, sha: string): Promise<TicketWorkflowRecord> {
+	private async completeManualMerge(
+		actor: Actor,
+		job: TicketWorkflowRecord,
+		sha: string,
+		projectId?: string,
+	): Promise<TicketWorkflowRecord> {
 		const mayBeLive = !!job.reservation || ["running", "dispatching", "uncertain", "failed"].includes(job.state);
 		const done: TicketWorkflowRecord = {
 			...job,
@@ -837,8 +859,29 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				: [],
 		};
 		await this.store.save(done, { status: "done" });
+		if (job.workspaceId) this.notifyPostMerge(actor, job.ticketId, job.workspaceId, sha, projectId);
 		this.wake();
 		return done;
+	}
+	private notifyPostMerge(
+		actor: Actor,
+		ticketId: string,
+		workspaceId: string,
+		sha: string,
+		projectId?: string,
+	): void {
+		try {
+			void this.postMerge(actor, ticketId, workspaceId, sha, projectId).catch(() => {});
+		} catch {
+			// A completed merge must remain complete even if the handoff fails.
+		}
+	}
+	private async workspaceProject(actor: Actor, workspaceId: string): Promise<string | undefined> {
+		try {
+			return (await this.recoveryWorkspaces?.resolve?.(actor, workspaceId))?.workspace.projectId;
+		} catch {
+			return undefined;
+		}
 	}
 	private scheduleManualCleanup(actor: Actor, job: TicketWorkflowRecord): void {
 		const { ticketId } = job;
@@ -1374,6 +1417,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			}
 		}
 		if (alreadyMerged || (await this.merges.merge(actor, workspaceId, resultSha)) === "merged") {
+			const projectId = await this.workspaceProject(actor, workspaceId);
 			const done = {
 				...job,
 				reservation: undefined,
@@ -1385,6 +1429,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				mergeRetryEligible: undefined,
 			};
 			await this.store.save(done, { status: "done" });
+			this.notifyPostMerge(actor, job.ticketId, workspaceId, resultSha, projectId);
 			await this.cleanup(actor, done);
 			this.wake();
 		} else {

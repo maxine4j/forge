@@ -51,6 +51,7 @@ test.each([undefined, "https://github.com/maxine4j/different", "https://other.ex
 		repositories.hasUpstream.mockResolvedValue(false);
 		expect(await service.status(owner, project.id)).toEqual({ state: "unconfigured" });
 		expect(await service.sync(owner, project.id)).toEqual({ outcome: "unconfigured" });
+		expect(await service.afterMerge(owner, project.id, "a".repeat(40))).toEqual({ outcome: "unconfigured" });
 		expect(client.status).not.toHaveBeenCalled();
 		expect(client.sync).not.toHaveBeenCalled();
 	},
@@ -98,6 +99,25 @@ test("deduplicates drift reads and rejects concurrent syncs for the Forge remote
 });
 
 const recoveryId = "123e4567-e89b-42d3-a456-426614174001";
+
+test("post-merge sync waits for the shared slot and serializes candidates", async () => {
+	const { service, client } = setup();
+	const pending = Promise.withResolvers<UpstreamSyncResult>();
+	const started = Promise.withResolvers<void>();
+	client.sync.mockImplementationOnce(() => {
+		started.resolve();
+		return pending.promise;
+	});
+	const manual = service.sync(owner, project.id);
+	await started.promise;
+	const first = service.afterMerge(owner, project.id, "a".repeat(40));
+	const second = service.afterMerge(owner, project.id, "b".repeat(40));
+	expect(client.sync).toHaveBeenCalledTimes(1);
+	pending.resolve({ outcome: "synced", branch: "main", head: "a".repeat(40) });
+	await Promise.all([manual, first, second]);
+	expect(client.sync).toHaveBeenNthCalledWith(2, project.id, false, "a".repeat(40));
+	expect(client.sync).toHaveBeenNthCalledWith(3, project.id, false, "b".repeat(40));
+});
 const agentId = "123e4567-e89b-42d3-a456-426614174002";
 const workspaceId = "123e4567-e89b-42d3-a456-426614174003";
 const threadId = "123e4567-e89b-42d3-a456-426614174004";
@@ -203,6 +223,7 @@ test("duplicate starts share one checkout and turn and block both sync modes unt
 	});
 	expect(await service.sync(owner, project.id)).toEqual({ outcome: "busy" });
 	expect(await service.sync(owner, project.id, true)).toEqual({ outcome: "busy" });
+	expect(await service.afterMerge(owner, project.id, "a".repeat(40))).toEqual({ outcome: "busy" });
 	expect(await service.sync(owner, threadId)).toMatchObject({ outcome: "synced" });
 	const push = Promise.withResolvers<UpstreamSyncResult>();
 	git.publish.mockImplementationOnce(async (_id, _target, _path, _idle, begin) => {

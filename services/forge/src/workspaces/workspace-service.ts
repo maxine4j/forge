@@ -66,6 +66,7 @@ export interface IAbandonedWorkspaceCleanup {
 	cleanupAbandoned(actor: Actor, id: string): Promise<void>;
 }
 export interface ITicketRecoveryWorkspace {
+	resolve?(actor: Actor, id: string): Promise<WorkspaceLocation>;
 	withTicketWrite<T>(
 		actor: Actor,
 		id: string,
