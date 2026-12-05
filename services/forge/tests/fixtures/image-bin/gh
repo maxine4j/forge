@@ -1,0 +1,12 @@
+#!/bin/sh
+# Keep the signed-out check independent of GitHub's anonymous API quota.
+if [ "$#" -eq 5 ] && [ "$1" = api ] && [ "$2" = --include ] &&
+	[ "$3" = --hostname ] && [ "$4" = github.com ] && [ "$5" = user ]; then
+	printf 'HTTP/2.0 401 Unauthorized\r\n\r\n{"message":"Requires authentication"}\n'
+	exit 1
+fi
+
+# Exercise the shipped binary for all other commands, including the flag check.
+PATH=${PATH#/forge-smoke-bin:}
+export PATH
+exec gh "$@"

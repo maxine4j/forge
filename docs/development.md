@@ -143,10 +143,11 @@ orphan reaping, graceful signals, partial startup and listener failures. A separ
 composition test uses a controlled Git CLI peer for a hanging remote fetch:
 real HTTP/SQLite shutdown cancels its group and preserves a failed project for
 explicit retry. It does not claim a live remote import or bypass HTTPS validation.
-The gh
-signed-out check reaches GitHub's credential-free `/user` endpoint; it needs
-network connectivity. It never performs a real login. Real credential persistence
-and successful live ChatGPT/GitHub login remain manual checks.
+The image smoke supplies a controlled HTTP 401 response to the GitHub account
+probe so the signed-out and credential-directory recovery checks are independent
+of GitHub's anonymous API quota. The flag check runs the packaged gh binary.
+Real credential persistence and successful live ChatGPT/GitHub login remain
+manual checks.
 
 `pnpm dev` builds Forge and its web GUI, then watches the backend;
 set `FORGE_OWNER`, `FORGE_ORIGIN` and an absolute writable `FORGE_DATA_DIRECTORY`

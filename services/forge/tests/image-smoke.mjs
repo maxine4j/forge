@@ -47,6 +47,27 @@ const waitFor = async (probe) => {
 };
 const env = ["-e", "FORGE_OWNER=owner", "-e", "FORGE_ORIGIN=https://forge.example.test"];
 
+function startSmokeContainer() {
+	const imagePath = JSON.parse(docker("image", "inspect", "--format", "{{json .Config.Env}}", image)).find((entry) =>
+		entry.startsWith("PATH="),
+	);
+	assert.ok(imagePath, "Image must define PATH");
+	docker(
+		"run",
+		"-d",
+		"--name",
+		name,
+		"--mount",
+		`type=volume,source=${volume},target=/data`,
+		"--mount",
+		`type=bind,source=${fileURLToPath(new URL("fixtures/image-bin/gh", import.meta.url))},target=/forge-smoke-bin/gh,readonly`,
+		...env,
+		"-e",
+		`PATH=/forge-smoke-bin:${imagePath.slice("PATH=".length)}`,
+		image,
+	);
+}
+
 async function previewSmoke(projectId) {
 	const fixture = spawn(
 		"docker",
@@ -245,7 +266,7 @@ async function previewSmoke(projectId) {
 let normalLogs = "";
 try {
 	docker("volume", "create", volume);
-	docker("run", "-d", "--name", name, "--mount", `type=volume,source=${volume},target=/data`, ...env, image);
+	startSmokeContainer();
 	await waitFor(() => assert.equal(request("/health").status, 200));
 	const inspect = JSON.parse(docker("inspect", name))[0];
 	assert.equal(inspect.Config.User, "root");
@@ -607,10 +628,11 @@ try {
 	`),
 		"pty-ok",
 	);
-	// Real shipped CLI/protocol, no live login or credentials.
+	// Real Codex protocol and a controlled signed-out GitHub response.
 	const accounts = JSON.parse(request("/api/accounts", { headers }).body);
 	assert.equal(accounts.codex.connection, "available");
 	assert.equal(accounts.github.connection, "available");
+	assert.equal(accounts.github.account, undefined);
 	assert.equal(accounts.codex.account, undefined);
 	assert.match(docker("exec", name, "./node_modules/.bin/codex", "--version"), /0\.171\.0/);
 	assert.match(docker("exec", name, "gh", "auth", "login", "--help"), /--insecure-storage/);
@@ -681,7 +703,7 @@ try {
 	);
 	normalLogs = docker("logs", name);
 	docker("rm", name);
-	docker("run", "-d", "--name", name, "--mount", `type=volume,source=${volume},target=/data`, ...env, image);
+	startSmokeContainer();
 	await waitFor(() => assert.equal(request("/health").status, 200));
 	assert.deepEqual(JSON.parse(request("/api/settings", { headers }).body), expectedSettings);
 	assert.equal(
