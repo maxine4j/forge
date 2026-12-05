@@ -23,6 +23,7 @@ import {
 	money,
 } from "./cost-metrics.tsx";
 import { WeeklyBudgetChart } from "./weekly-budget.tsx";
+import { currentWeeklyWindow, weeklyRemaining } from "./weekly-limit.ts";
 
 const number = new Intl.NumberFormat("en-AU");
 const workShare = new Intl.NumberFormat("en-AU", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -197,9 +198,8 @@ const ProviderEstimate = ({ value, currency = false }: { value?: number; currenc
 );
 
 const ProviderCosts = ({ cost }: { cost: Costs }) => {
-	const weekly = cost.limits?.windows.filter((window) => window.minutes === 10080) ?? [];
-	const current = weekly.length === 1 ? weekly.at(0) : weekly.find((window) => window.bucketId === "codex");
-	const remaining = current && Math.max(0, 100 - current.usedPercent);
+	const current = currentWeeklyWindow(cost.limits);
+	const remaining = current && weeklyRemaining(current.usedPercent);
 	const calibration =
 		cost.quotaAttribution.length === 1
 			? cost.quotaAttribution.at(0)

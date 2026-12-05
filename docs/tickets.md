@@ -151,6 +151,12 @@ presentation. See [site-wide navigation](foundation.md#navigation).
 
 ## Agentic ticket board
 
+The project Board toolbar shows the account-wide OpenAI weekly allowance remaining
+to the left of Board settings. The bar shrinks as usage increases and refills when
+OpenAI reports a reset. It uses the same [weekly window as Settings Costs](agents.md#cost-and-usage),
+refreshes every five minutes while visible and on return to the tab, and shows
+Unavailable when quota data cannot be read.
+
 ### Agent backlog writes
 
 The [project backlog tools](agents.md#project-backlog-tools) use the same ticket
@@ -774,7 +780,7 @@ new selections. Retiring a provider leaves its Agents visible for editing.
 The account-wide [weekly budget capacity methodology](agents.md#weekly-budget-capacity)
 uses first-time Done timestamps recorded atomically with workflow updates. Archived
 completions count; legacy completion timestamps are left unknown. Capacity appears
-in Costs and does not constrain scheduling or add a board indicator.
+in Costs and does not constrain scheduling.
 
 The [Costs page](agents.md#cost-and-usage) attributes each turn to the
 ticket and phase at dispatch, including rebase turns on an implementation thread

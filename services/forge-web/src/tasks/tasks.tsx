@@ -24,6 +24,7 @@ import { useErrorState, useFailureToast } from "../toasts/toasts.tsx";
 import { ToolbarButton } from "../toolbar-button.tsx";
 import { backlogFiltersKey, readBacklogFilters, type BacklogFilters } from "./backlog-filters.ts";
 import { BoardSettingsDialog, useBoardSettings } from "./board-settings-dialog.tsx";
+import { BoardWeeklyLimit } from "./board-weekly-limit.tsx";
 import { EpicDetails, EpicSelection } from "./epic-details.tsx";
 import { ProjectSelection } from "./project-selection.tsx";
 import { BacklogFilterControl, TaskBacklog } from "./task-backlog.tsx";
@@ -316,6 +317,7 @@ export const Tasks = ({
 		<div className='tasks'>
 			{project && (
 				<div className={`tasks-toolbar tasks-toolbar-${view}`}>
+					{view === "board" && <BoardWeeklyLimit api={api} />}
 					<div
 						className='task-board-actions'
 						role='group'

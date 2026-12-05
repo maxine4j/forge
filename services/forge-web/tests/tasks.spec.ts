@@ -14,6 +14,53 @@ const boardPath = "/projects/forge/board";
 const backlogPath = "/projects/forge/backlog";
 const createdAt = "2026-11-03T00:00:00.000Z";
 
+test("project Board shows and refreshes the remaining OpenAI weekly allowance", async ({ page }) => {
+	await page.clock.install();
+	await setup(page);
+	let usedPercent = 25;
+	let unavailable = false;
+	await page.route("**/api/costs", (route) =>
+		unavailable
+			? route.fulfill({ status: 503 })
+			: route.fulfill({
+					json: {
+						limits: {
+							windows: [
+								{ bucketId: "codex", bucket: "Codex", minutes: 300, usedPercent: 5 },
+								{ bucketId: "other", bucket: "Other", minutes: 10080, usedPercent: 90 },
+								{ bucketId: "codex", bucket: "Codex", minutes: 10080, usedPercent },
+							],
+						},
+					},
+				}),
+	);
+	await page.goto(boardPath);
+	const bar = page.getByRole("progressbar", { name: "OpenAI weekly limit remaining" });
+	const settings = page.getByRole("button", { name: "Board settings", exact: true });
+	await expect(bar).toHaveAttribute("value", "75");
+	await expect(page.getByText("75% remaining", { exact: true })).toBeVisible();
+	const bounds = (await bar.boundingBox())!;
+	expect(bounds.x + bounds.width).toBeLessThan((await settings.boundingBox())!.x);
+
+	usedPercent = 100;
+	await page.clock.fastForward(300_000);
+	await expect(bar).toHaveAttribute("value", "0");
+	usedPercent = 0;
+	await page.clock.fastForward(300_000);
+	await expect(bar).toHaveAttribute("value", "100");
+	await page.setViewportSize({ width: 390, height: 800 });
+	await expect(bar).toBeInViewport();
+	await expect(settings).toBeInViewport();
+
+	unavailable = true;
+	await page.clock.fastForward(300_000);
+	await expect(bar).toHaveCount(0);
+	await expect(page.locator(".board-weekly-limit")).toContainText("Unavailable");
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await expect(page).toHaveURL(backlogPath);
+	await expect(page.getByText("OpenAI weekly limit", { exact: true })).toHaveCount(0);
+});
+
 const openChatPreview = async (page: Page, events = (route: Route) => route.abort()) => {
 	const fixture = await setup(page, false, true, false, false, true);
 	fixture.setAgentStatus("working");
