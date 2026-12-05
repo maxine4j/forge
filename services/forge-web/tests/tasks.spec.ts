@@ -4117,6 +4117,60 @@ test("ticket details preview Markdown, edit source and copy the full plan", asyn
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	const descriptionGroup = dialog.getByRole("group", { name: "Description", exact: true });
 	const planGroup = dialog.getByRole("group", { name: "Plan", exact: true });
+	const copyPlan = planGroup.getByRole("button", { name: "Copy plan" });
+	const checkCopyLayout = async () => {
+		const layout = await copyPlan.evaluate((button) => {
+			const box = button.closest(".ticket-plan-box")!;
+			const legend = box.querySelector("legend")!.getBoundingClientRect();
+			const preview = box.querySelector(".ticket-plan-markdown")!.getBoundingClientRect();
+			const clear = [...box.querySelectorAll("button")]
+				.find((item) => item.textContent === "Clear plan")
+				?.getBoundingClientRect();
+			const rect = button.getBoundingClientRect();
+			const outer = box.getBoundingClientRect();
+			const style = getComputedStyle(button);
+			const result = {
+				position: style.position,
+				background: style.backgroundColor,
+				border: style.borderTopWidth,
+				right: outer.right - rect.right,
+				top: rect.top - outer.top,
+				afterLegend: rect.left >= legend.right,
+				abovePreview: rect.bottom <= preview.top,
+				aboveClear: !clear || rect.bottom <= clear.top,
+				previewTop: preview.top,
+			};
+			const original = button.getAttribute("style");
+			(button as HTMLElement).style.display = "none";
+			const hiddenTop = box.querySelector(".ticket-plan-markdown")!.getBoundingClientRect().top;
+			if (original === null) button.removeAttribute("style");
+			else button.setAttribute("style", original);
+			return { ...result, hiddenTop };
+		});
+		expect(layout).toMatchObject({
+			position: "absolute",
+			background: "rgba(0, 0, 0, 0)",
+			border: "0px",
+			afterLegend: true,
+			abovePreview: true,
+			aboveClear: true,
+		});
+		expect(Math.abs(layout.right - 6)).toBeLessThanOrEqual(1);
+		expect(Math.abs(layout.top)).toBeLessThanOrEqual(1);
+		expect(Math.abs(layout.previewTop - layout.hiddenTop)).toBeLessThanOrEqual(1);
+	};
+	await page.evaluate(() =>
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: {
+				writeText: (text: string) => {
+					(window as unknown as { copied: string }).copied = text;
+					return Promise.resolve();
+				},
+			},
+		}),
+	);
+	await checkCopyLayout();
 	const descriptionMore = descriptionGroup.getByRole("button", { name: "Show more" });
 	const planMore = planGroup.getByRole("button", { name: "Show more" });
 	const clippedLink = planGroup.getByRole("link", { name: "Clipped link" });
@@ -4163,11 +4217,15 @@ test("ticket details preview Markdown, edit source and copy the full plan", asyn
 	await page.keyboard.press("Tab");
 	await expect(clippedLink).toBeFocused();
 	await page.setViewportSize({ width: 390, height: 844 });
+	await checkCopyLayout();
 	await expect(descriptionMore).toBeVisible();
 	await expectLines(descriptionGroup, 4);
 	await expectLines(planGroup, 5, 5);
 	await planGroup.getByRole("button", { name: "Show less" }).click();
 	await expectLines(planGroup, 4, 5);
+	await copyPlan.focus();
+	await page.keyboard.press("Enter");
+	expect(await page.evaluate(() => (window as unknown as { copied: string }).copied)).toBe(plan);
 	await planGroup.getByRole("link", { name: "Visible link" }).focus();
 	await page.keyboard.press("Tab");
 	await expect(planMore).toBeFocused();
@@ -4207,6 +4265,11 @@ test("archived ticket plans remain copyable and report clipboard failure", async
 	await page.goto(`${boardPath}?ticket=TASK-1&tab=details`);
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await expect(dialog.getByRole("group", { name: "Edit description" })).toHaveCount(0);
+	const planGroup = dialog.getByRole("group", { name: "Plan", exact: true });
+	await expect(planGroup.getByRole("button", { name: "Clear plan" })).toHaveCount(0);
+	const copyBox = await planGroup.getByRole("button", { name: "Copy plan" }).boundingBox();
+	const markdownBox = await planGroup.locator(".ticket-plan-markdown").boundingBox();
+	expect(copyBox!.y + copyBox!.height).toBeLessThanOrEqual(markdownBox!.y);
 	await page.evaluate(() =>
 		Object.defineProperty(navigator, "clipboard", {
 			configurable: true,

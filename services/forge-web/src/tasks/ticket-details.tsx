@@ -802,20 +802,12 @@ export const TicketDetails = ({
 					discard={finishDescriptionEdit}
 				/>
 				{plan && (
-					<fieldset className='ticket-detail-section'>
-						<legend>Plan</legend>
-						<div className='ticket-plan-toolbar'>
-							{!archived && ticket.status === "backlog" && (
-								<button
-									type='button'
-									disabled={acting || busy || !!resetting}
-									onClick={() => act("clear-plan", {})}
-								>
-									Clear plan
-								</button>
-							)}
+					<div className='ticket-plan-box'>
+						<fieldset className='ticket-detail-section ticket-plan-section'>
+							<legend>Plan</legend>
 							<button
 								type='button'
+								className='ticket-plan-copy'
 								onClick={async () => {
 									try {
 										await navigator.clipboard.writeText(planMarkdown!);
@@ -827,20 +819,31 @@ export const TicketDetails = ({
 							>
 								Copy plan
 							</button>
-						</div>
-						{job && <TicketSubtasks workflow={job} />}
-						<div className='ticket-plan-markdown'>
-							<TicketTextPreview text={planMarkdown!} />
-						</div>
-						{approvePlan && (
-							<div className='ticket-plan-actions'>
-								<button type='button' onClick={() => selectTab("chat")}>
-									Request changes
-								</button>
-								{approvePlan}
+							{!archived && ticket.status === "backlog" && (
+								<div>
+									<button
+										type='button'
+										disabled={acting || busy || !!resetting}
+										onClick={() => act("clear-plan", {})}
+									>
+										Clear plan
+									</button>
+								</div>
+							)}
+							{job && <TicketSubtasks workflow={job} />}
+							<div className='ticket-plan-markdown'>
+								<TicketTextPreview text={planMarkdown!} />
 							</div>
-						)}
-					</fieldset>
+							{approvePlan && (
+								<div className='ticket-plan-actions'>
+									<button type='button' onClick={() => selectTab("chat")}>
+										Request changes
+									</button>
+									{approvePlan}
+								</div>
+							)}
+						</fieldset>
+					</div>
 				)}
 				<fieldset className='ticket-detail-section ticket-agent-settings'>
 					<legend>Agent Settings</legend>

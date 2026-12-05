@@ -2042,14 +2042,38 @@
 .ticket-utils {
 	overflow-wrap: anywhere;
 }
-.ticket-plan-toolbar {
-	display: flex;
-	justify-content: flex-end;
-	gap: 8px;
-	flex-wrap: wrap;
+.ticket-plan-box {
+	position: relative;
+	min-width: 0;
+	margin: 0 0 10px;
 }
-.ticket-plan-toolbar > :first-child:not(:last-child) {
-	margin-right: auto;
+.ticket-detail-section.ticket-plan-section {
+	margin: 0;
+	padding: 4px 8px 8px;
+}
+.ticket-plan-copy {
+	position: absolute;
+	inset-block-start: 0;
+	inset-inline-end: 6px;
+	z-index: 1;
+	background: transparent;
+	border: 0;
+	padding: 0 4px;
+	font-size: 12px;
+	font-weight: 400;
+	line-height: 16px;
+	white-space: nowrap;
+	color: #b1bac4;
+}
+.ticket-plan-copy:hover:not(:disabled),
+.ticket-plan-copy:focus-visible {
+	background: transparent;
+	color: #58a6ff;
+	text-decoration: underline;
+}
+.ticket-plan-copy:focus-visible {
+	outline: 2px solid #58a6ff;
+	outline-offset: 1px;
 }
 .ticket-plan-markdown {
 	overflow-wrap: anywhere;

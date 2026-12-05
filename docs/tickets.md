@@ -104,7 +104,8 @@ and press Enter or Space to edit its complete saved Markdown source as plain tex
 Archived descriptions remain read-only.
 The Plan section shows saved structured subtasks in order in a read-only table above the
 complete Markdown preview. Their status and activity follow the polled workflow progress.
-Copy plan copies the complete plan, even when its preview is collapsed, and reports success
+Copy plan sits in the upper-right corner of the Plan box without taking up space above the
+preview. It copies the complete plan, even when its preview is collapsed, and reports success
 or failure through a toast. It is available for archived tickets too. See the
 [development checks](development.md#development-checks).
 The application owns ticket selection, mutations, draft/reading caches and one
