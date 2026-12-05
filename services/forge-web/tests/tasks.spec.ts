@@ -4037,6 +4037,66 @@ test("mobile touch drag and read-only status work without widening the page", as
 	await context.close();
 });
 
+test("plan subtasks follow workflow progress in Details", async ({ page, context }) => {
+	await page.setViewportSize({ width: 390, height: 800 });
+	await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+	const f = await setup(page, false, true);
+	const task = (number: number, title: string) => ({
+		number,
+		title,
+		files: "file.ts",
+		dependencies: "None",
+		expectedChanges: "Change",
+		exclusions: "None",
+		completionCriteria: "Works",
+	});
+	const structured = {
+		goals: "Goals",
+		scope: "Scope",
+		decisions: "Decisions",
+		acceptanceCriteria: "Criteria",
+		tests: "Tests",
+		subtasks: [task(1, "First"), task(2, "Second"), task(3, "Third")],
+	};
+	const plan = { revision: 1, text: "Plan", structured };
+	f.setWorkflow({ phase: "planning", state: "idle", plan });
+	await page.goto(`${boardPath}?ticket=TASK-1&tab=details`);
+	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	const table = dialog.getByRole("table", { name: "Subtasks" });
+	const rows = table.getByRole("row");
+	await expect(rows).toHaveCount(3);
+	await expect(rows.nth(0)).toHaveText(/1\s*First\s*Pending/);
+	await expect(rows.nth(1)).toHaveText(/2\s*Second\s*Pending/);
+	await expect(rows.nth(2)).toHaveText(/3\s*Third\s*Pending/);
+	await expect(table.getByRole("button")).toHaveCount(0);
+	await expect(table.getByRole("link")).toHaveCount(0);
+	await dialog.getByRole("button", { name: "Copy plan" }).click();
+	await expect
+		.poll(() => page.evaluate(() => navigator.clipboard.readText()))
+		.toContain("- Completion criteria: Works");
+	for (const [state, label, icon] of [
+		["queued", "Queued", "Agent queued"],
+		["running", "In progress", "Agent working"],
+		["failed", "Failed", "Agent failed"],
+		["uncertain", "Action required", "Action required"],
+	] as const) {
+		f.setWorkflow({ plan, approvedRevision: 1, phase: "implementation", state, completedSubtaskCount: 1 });
+		await expect(rows.nth(0)).toContainText("Done");
+		await expect(rows.nth(1)).toContainText(label);
+		await expect(rows.nth(1).getByRole("img", { name: icon })).toBeVisible();
+		await expect(rows.nth(2)).toContainText("Pending");
+	}
+	f.setWorkflow({ plan, approvedRevision: 1, phase: "rebase", state: "running", completedSubtaskCount: 3 });
+	await expect(rows.filter({ hasText: "Done" })).toHaveCount(3);
+	await expect(table.locator(".is-working")).toHaveCount(0);
+	f.setWorkflow({ plan, phase: "planning", state: "idle", completedSubtaskCount: 0 });
+	await expect(rows.filter({ hasText: "Pending" })).toHaveCount(3);
+	f.setWorkflow({ plan: { revision: 1, text: "Legacy" } });
+	await expect(table).toHaveCount(0);
+	f.setWorkflow({ plan: { ...plan, structured: { ...structured, subtasks: [] } } });
+	await expect(table).toHaveCount(0);
+});
+
 test("ticket details preview Markdown, edit source and copy the full plan", async ({ page }) => {
 	const f = await setup(page, false, true);
 	const description = "Review the behavior and document the outcome for each supported workflow. ".repeat(3).trim();

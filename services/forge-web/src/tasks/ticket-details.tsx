@@ -35,6 +35,7 @@ import { TicketHistoryTimeline } from "./ticket-history.tsx";
 import { TicketActivityIcon, type TicketActivity } from "./ticket-indicator.tsx";
 import { ticketLabels } from "./ticket-labels.ts";
 import { useTicketDialog, useDockedDismissal, type TicketPresentation } from "./ticket-presentation.tsx";
+import { TicketSubtasks } from "./ticket-subtasks.tsx";
 import { TicketTextPreview } from "./ticket-text-preview.tsx";
 
 export { ticketLabels } from "./ticket-labels.ts";
@@ -827,6 +828,7 @@ export const TicketDetails = ({
 								Copy plan
 							</button>
 						</div>
+						{job && <TicketSubtasks workflow={job} />}
 						<div className='ticket-plan-markdown'>
 							<TicketTextPreview text={planMarkdown!} />
 						</div>

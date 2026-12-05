@@ -102,6 +102,8 @@ current width. Show less restores the collapsed preview. Visible links remain us
 links are skipped during keyboard navigation. Click the description text or focus the preview
 and press Enter or Space to edit its complete saved Markdown source as plain text.
 Archived descriptions remain read-only.
+The Plan section shows saved structured subtasks in order in a read-only table above the
+complete Markdown preview. Their status and activity follow the polled workflow progress.
 Copy plan copies the complete plan, even when its preview is collapsed, and reports success
 or failure through a toast. It is available for archived tickets too. See the
 [development checks](development.md#development-checks).
