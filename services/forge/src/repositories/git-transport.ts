@@ -16,6 +16,12 @@ export class GitError extends Error {
 		this.name = "GitError";
 	}
 }
+export class GitOutputOverflowError extends GitError {
+	constructor(options?: ErrorOptions) {
+		super(options);
+		this.name = "GitOutputOverflowError";
+	}
+}
 export interface IGitTransport {
 	/** Noninteractive system Git, 120s deadline, optional UTF-8 stdin, 1 MiB input/output bounds; throws GitError. */
 	run(arguments_: string[], input?: string, signal?: AbortSignal): Promise<string>;
@@ -103,6 +109,7 @@ export class GitTransport implements IGitRuntime {
 		const stdout: Buffer[] = [];
 		let stderr = "";
 		let bytes = 0;
+		let overflow = false;
 		let exited = false;
 		const deadline = new AbortController();
 		const signalGroup = (signal: NodeJS.Signals): boolean => {
@@ -126,6 +133,7 @@ export class GitTransport implements IGitRuntime {
 				stream.on("data", (chunk: Buffer) => {
 					bytes += chunk.length;
 					if (bytes > 1024 * 1024) {
+						overflow = true;
 						failure = new Error("Git output exceeded bound");
 						signalGroup("SIGKILL");
 						return;
@@ -182,6 +190,7 @@ export class GitTransport implements IGitRuntime {
 		try {
 			await done;
 			if (failure) {
+				if (overflow) throw new GitOutputOverflowError({ cause: failure });
 				const leaseRejected = /^!\t[^\t\n]+\t\[rejected\] \(stale info\)$/mu.test(
 					Buffer.concat(stdout).toString("utf8"),
 				);

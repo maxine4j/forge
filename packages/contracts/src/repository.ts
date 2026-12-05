@@ -119,6 +119,43 @@ export const commitPatchSchema = z.strictObject({
 });
 export type CommitDetail = z.infer<typeof commitDetailSchema>;
 export type CommitPatch = z.infer<typeof commitPatchSchema>;
+const ticketDiffPreviewSchema = z.discriminatedUnion("kind", [
+	z.strictObject({ kind: z.literal("text"), hunks: commitPatchSchema.shape.hunks }),
+	z.strictObject({ kind: z.literal("binary") }),
+	z.strictObject({ kind: z.literal("empty") }),
+	z.strictObject({ kind: z.literal("truncated"), hunks: commitPatchSchema.shape.hunks }),
+	z.strictObject({ kind: z.literal("failed") }),
+]);
+export const ticketDiffSectionSchema = z.discriminatedUnion("status", [
+	z.strictObject({ status: z.literal("unavailable") }),
+	z.strictObject({
+		status: z.literal("available"),
+		files: z
+			.array(
+				z.strictObject({
+					path: filePathSchema,
+					status: z.enum(["A", "M", "D", "T", "U"]),
+					preview: ticketDiffPreviewSchema,
+				}),
+			)
+			.max(100),
+		truncated: z.boolean(),
+	}),
+]);
+export const ticketDiffSchema = z.discriminatedUnion("status", [
+	z.strictObject({ status: z.literal("unavailable"), reason: z.enum(["no-branch", "git-unavailable"]) }),
+	z.strictObject({
+		status: z.literal("ready"),
+		branch: branchNameSchema,
+		baseSha: gitShaSchema,
+		head: gitShaSchema,
+		committed: ticketDiffSectionSchema,
+		staged: ticketDiffSectionSchema.optional(),
+		unstaged: ticketDiffSectionSchema.optional(),
+		untracked: ticketDiffSectionSchema.optional(),
+	}),
+]);
+export type TicketDiff = z.infer<typeof ticketDiffSchema>;
 export const upstreamSyncStatusSchema = z.discriminatedUnion("state", [
 	z.strictObject({ state: z.literal("unconfigured") }),
 	z.strictObject({ state: z.literal("unavailable") }),

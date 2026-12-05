@@ -4,6 +4,8 @@ import { agentSettingsSchema, agentRequestSchema } from "../agents/index.ts";
 import { ticketAssigneeSchema } from "../task-agents/index.ts";
 import { gitShaSchema } from "../workspace.ts";
 import { structuredTicketPlanSchema } from "./plan.ts";
+export { ticketDiffSchema } from "../repository.ts";
+export type { TicketDiff } from "../repository.ts";
 export * from "./plan.ts";
 
 /** Aggregate scheduler activity; never includes ticket details or provider credentials. */

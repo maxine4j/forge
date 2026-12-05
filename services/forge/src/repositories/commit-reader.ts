@@ -139,36 +139,8 @@ export class CommitReader {
 		} catch {
 			return { ...result, truncated: true };
 		}
-		let old = 0,
-			next = 0,
-			count = 0,
-			bytes = 0;
-		for (const line of patch.split("\n")) {
-			bytes += Buffer.byteLength(line) + 1;
-			if (++count > 1000 || bytes > 262144) {
-				result.truncated = true;
-				break;
-			}
-			const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/u.exec(line);
-			if (header) {
-				old = Number(header[1]);
-				next = Number(header[2]);
-				result.hunks.push({ header: line, lines: [] });
-				continue;
-			}
-			const hunk = result.hunks.at(-1);
-			if (!hunk) continue;
-			if (line.startsWith("+")) {
-				hunk.lines.push({ kind: "addition", text: line.slice(1), new: next++ });
-				result.additions++;
-			} else if (line.startsWith("-")) {
-				hunk.lines.push({ kind: "deletion", text: line.slice(1), old: old++ });
-				result.deletions++;
-			} else if (line.startsWith(" "))
-				hunk.lines.push({ kind: "context", text: line.slice(1), old: old++, new: next++ });
-			else if (line.startsWith("\\")) hunk.lines.push({ kind: "marker", text: line });
-		}
-		return commitPatchSchema.parse(result);
+		const parsed = parseUnifiedHunks(patch);
+		return commitPatchSchema.parse({ ...result, ...parsed });
 	}
 	private args(sha: string, base: string | null): string[] {
 		return [
@@ -185,4 +157,43 @@ export class CommitReader {
 			...(base ? [base, sha] : ["--root", sha]),
 		];
 	}
+}
+
+export function parseUnifiedHunks(patch: string): Pick<CommitPatch, "hunks" | "truncated" | "additions" | "deletions"> {
+	const result: Pick<CommitPatch, "hunks" | "truncated" | "additions" | "deletions"> = {
+		hunks: [],
+		truncated: false,
+		additions: 0,
+		deletions: 0,
+	};
+	let old = 0,
+		next = 0,
+		count = 0,
+		bytes = 0;
+	for (const line of patch.split("\n")) {
+		bytes += Buffer.byteLength(line) + 1;
+		if (++count > 1000 || bytes > 262144) {
+			result.truncated = true;
+			break;
+		}
+		const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/u.exec(line);
+		if (header) {
+			old = Number(header[1]);
+			next = Number(header[2]);
+			result.hunks.push({ header: line, lines: [] });
+			continue;
+		}
+		const hunk = result.hunks.at(-1);
+		if (!hunk) continue;
+		if (line.startsWith("+")) {
+			hunk.lines.push({ kind: "addition", text: line.slice(1), new: next++ });
+			result.additions++;
+		} else if (line.startsWith("-")) {
+			hunk.lines.push({ kind: "deletion", text: line.slice(1), old: old++ });
+			result.deletions++;
+		} else if (line.startsWith(" "))
+			hunk.lines.push({ kind: "context", text: line.slice(1), old: old++, new: next++ });
+		else if (line.startsWith("\\")) hunk.lines.push({ kind: "marker", text: line });
+	}
+	return result;
 }

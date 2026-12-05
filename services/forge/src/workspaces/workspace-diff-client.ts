@@ -6,10 +6,12 @@ import {
 	type DiffSection,
 	type WorkspaceChangeSummary,
 	type WorkspaceDiff,
+	type TicketDiff,
 } from "@forge/contracts";
 
+import { parseUnifiedHunks } from "../repositories/commit-reader.ts";
 import type { IGitDiffClient } from "../repositories/git-diff-client.ts";
-import type { IGitBinaryTransport } from "../repositories/git-transport.ts";
+import { GitOutputOverflowError, type IGitBinaryTransport } from "../repositories/git-transport.ts";
 import { WorkspaceError } from "./errors.ts";
 import type { IWorkspaceFiles, WorkspaceRecord } from "./types.ts";
 import type { IWorkspaceClient } from "./workspace-client.ts";
@@ -20,7 +22,11 @@ export interface IWorkspaceDiffClient {
 	/** Net tracked changes since the merge base with main, plus non-ignored untracked files. */
 	changeSummary(record: WorkspaceRecord): Promise<WorkspaceChangeSummary>;
 }
-export class WorkspaceDiffClient implements IWorkspaceDiffClient {
+export interface ITicketWorkspaceDiffClient {
+	mergeBase(path: string, head: string): Promise<string>;
+	detailedUntracked(path: string): Promise<Extract<TicketDiff, { status: "ready" }>["committed"]>;
+}
+export class WorkspaceDiffClient implements IWorkspaceDiffClient, ITicketWorkspaceDiffClient {
 	constructor(
 		private readonly workspaces: IWorkspaceClient,
 		private readonly git: IGitBinaryTransport,
@@ -109,14 +115,94 @@ export class WorkspaceDiffClient implements IWorkspaceDiffClient {
 			throw new WorkspaceError("workspace-unavailable", { cause });
 		}
 	}
-	private async mergeBase(path: string, head: string): Promise<string> {
-		return gitShaSchema.parse((await this.git.run(["-C", path, "merge-base", "refs/heads/main", head])).trim());
+	async mergeBase(path: string, head: string): Promise<string> {
+		return gitShaSchema.parse(
+			(await this.git.run(["--no-optional-locks", "-C", path, "merge-base", "refs/heads/main", head])).trim(),
+		);
 	}
 	private async untrackedNames(path: string): Promise<string[]> {
-		return (await this.git.run(["-C", path, "ls-files", "--others", "--exclude-standard", "-z"]))
+		return (
+			await this.git.run([
+				"--no-optional-locks",
+				"--literal-pathspecs",
+				"-C",
+				path,
+				"ls-files",
+				"--others",
+				"--exclude-standard",
+				"-z",
+			])
+		)
 			.split("\0")
 			.filter(Boolean)
 			.sort();
+	}
+	async detailedUntracked(path: string): Promise<Extract<TicketDiff, { status: "ready" }>["committed"]> {
+		const result: Extract<Extract<TicketDiff, { status: "ready" }>["committed"], { status: "available" }> = {
+			status: "available",
+			files: [],
+			truncated: false,
+		};
+		let names: string[];
+		try {
+			names = await this.untrackedNames(path);
+		} catch (error) {
+			return error instanceof GitOutputOverflowError ? { ...result, truncated: true } : { status: "unavailable" };
+		}
+		let lines = 0;
+		let bytes = 0;
+		for (const name of names) {
+			if (!filePathSchema.safeParse(name).success) {
+				result.truncated = true;
+				continue;
+			}
+			if (result.files.length === 100) {
+				result.truncated = true;
+				break;
+			}
+			const entry: (typeof result.files)[number] = { path: name, status: "A", preview: { kind: "failed" } };
+			result.files.push(entry);
+			try {
+				const file = await this.untrackedFile(path, name);
+				if (file.truncated) {
+					result.truncated = true;
+					entry.preview = { kind: "truncated", hunks: [] };
+					continue;
+				}
+				if (file.content === undefined) {
+					entry.preview = { kind: "binary" };
+					continue;
+				}
+				if (!file.content) {
+					entry.preview = { kind: "empty" };
+					continue;
+				}
+				const parts = file.content.split("\n");
+				const terminated = file.content.endsWith("\n");
+				if (terminated) parts.pop();
+				const patch = [
+					`@@ -0,0 +1,${parts.length} @@`,
+					...parts.map((line) => `+${line}`),
+					...(!terminated ? ["\\ No newline at end of file"] : []),
+				];
+				const selected: string[] = [];
+				for (const line of patch) {
+					const size = Buffer.byteLength(line) + 1;
+					if (lines >= 1000 || bytes + size > 262144) break;
+					lines++;
+					bytes += size;
+					selected.push(line);
+				}
+				const hunks = parseUnifiedHunks(selected.join("\n")).hunks;
+				if (selected.length < patch.length) {
+					result.truncated = true;
+					entry.preview = { kind: "truncated", hunks };
+				} else entry.preview = { kind: "text", hunks };
+			} catch {
+				/* Preserve the path with a failed preview. */
+			}
+		}
+		return result;
 	}
 	private async untracked(path: string): Promise<DiffSection> {
 		const section: DiffSection = { files: [], patch: "", truncated: false };
