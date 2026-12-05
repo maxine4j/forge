@@ -84,6 +84,10 @@ The smoke client connects from the Docker host to Forge on the container bridge,
 checks the owner-authorized viewer and reads successive JPEGs from the stream.
 The smoke publishes no ports. It checks that Chromium runs as the service user
 with sandboxing and uses the browser executable installed at image build time.
+On Docker hosts that restrict unprivileged user namespaces through AppArmor,
+load a profile on the Docker host that grants `userns` to the packaged Chromium
+headless shell. The [image CI job](../.github/workflows/ci.yml) shows the profile
+for the amd64 image. Use the matching executable path on other architectures.
 
 See [agent behavior](agents.md#standalone-web-preview-tool) and
 [transport and renderer limits](architecture.md#standalone-web-preview).

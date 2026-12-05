@@ -204,7 +204,12 @@ async function previewSmoke(projectId) {
 						}
 					}
 					const chunk = await reader.read();
-					assert.ok(!chunk.done, "Preview stream ended before a complete frame");
+					if (chunk.done) {
+						const { preview } = await api(agentPath);
+						assert.fail(
+							`Preview stream ended before a complete frame (status: ${preview?.status ?? "missing"})`,
+						);
+					}
 					pending = Buffer.concat([pending, chunk.value]);
 				}
 			};

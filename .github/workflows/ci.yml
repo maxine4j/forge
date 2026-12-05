@@ -64,6 +64,16 @@ jobs:
                   --build-arg "BUILD_SHA=$GITHUB_SHA"
                   --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY"
                   --load .
+            - name: Allow the packaged Chromium to create its sandbox on Ubuntu
+              shell: bash
+              run: |
+                  sudo apparmor_parser --replace <<'EOF'
+                  abi <abi/4.0>,
+                  include <tunables/global>
+                  profile forge-image-chromium "/opt/forge-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell" flags=(unconfined) {
+                    userns,
+                  }
+                  EOF
             - run: pnpm test:image
             - name: Retain runtime diagnostics
               if: always()

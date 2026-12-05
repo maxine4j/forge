@@ -253,6 +253,7 @@ test("background chat requests join the bell, link to chat and remain actionable
 	await page.route(`**/api/projects/${projectId}/chats`, (route) =>
 		route.fulfill({ json: [{ ...thread, status: view().thread.status, working: !pending, attention: pending }] }),
 	);
+	await page.route(`**/api/projects/${projectId}/chats?archived=true`, (route) => route.fulfill({ json: [] }));
 	await page.route(`**/api/agents/${chatId}{,/resume}`, (route) => route.fulfill({ json: view() }));
 	await page.route(`**/api/agents/${chatId}/replies`, (route) => {
 		const body = route.request().postDataJSON();
@@ -4409,9 +4410,8 @@ test("docked tickets leave board scrolling and keyboard navigation usable, with 
 		element.scrollLeft = element.scrollWidth;
 	});
 	await expect.poll(() => columns.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
-	const boardTab = page.getByRole("tab", { name: "Board", exact: true });
-	await boardTab.focus();
-	for (const name of ["Backlog", "Pipelines", "Terminals", "Chats"]) {
+	await page.getByRole("tab", { name: "Code", exact: true }).focus();
+	for (const name of ["Chats", "Board", "Backlog", "Pipelines", "Terminals"]) {
 		await page.keyboard.press("Tab");
 		await expect(page.getByRole("tab", { name, exact: true })).toBeFocused();
 	}
@@ -4424,7 +4424,7 @@ test("docked tickets leave board scrolling and keyboard navigation usable, with 
 		"aria-expanded",
 		"false",
 	);
-	await boardTab.click();
+	await page.getByRole("tab", { name: "Board", exact: true }).click();
 	await expect(ticket).toBeVisible();
 	await page.keyboard.press("Escape");
 	await expect(ticket).toHaveCount(0);
