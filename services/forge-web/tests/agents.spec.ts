@@ -89,6 +89,92 @@ test("archive is available from the list and the mobile conversation heading", a
 	await expect(page.getByRole("button", { name: /Review repository navigation/ })).toHaveCount(0);
 });
 
+test("standalone preview resizes and replaces its viewer without remounting the conversation", async ({ page }) => {
+	test.setTimeout(60_000);
+	const mock = new MockApi();
+	await mockProjectReads(page, mock);
+	const chatId = "123e4567-e89b-42d3-a456-426614174005";
+	const base = "/projects/forge/chats";
+	const resource = `/api/agents/${chatId}`;
+	const view = agentViewSchema.parse(mock.read(new URL(resource, "http://forge.test")));
+	const chatsResource = `/api/projects/${openai}/chats`;
+	const [firstChat] = projectChatSummariesSchema.parse(mock.read(new URL(chatsResource, "http://forge.test")));
+	const secondChat = { ...firstChat!, id: unused, title: "Second conversation", attention: false };
+	await page.route(
+		(url) => url.pathname === chatsResource,
+		(route) =>
+			route.fulfill({
+				json: new URL(route.request().url()).searchParams.has("archived") ? [] : [firstChat, secondChat],
+			}),
+	);
+	await page.route(`**/api/agents/${secondChat.id}`, (route) =>
+		route.fulfill({ json: { ...view, thread: { ...view.thread, id: secondChat.id }, requests: [] } }),
+	);
+	const items = Array.from({ length: 70 }, (_, index) => ({
+		id: `message-${index}`,
+		role: "user",
+		text: `Conversation message ${index}`,
+	}));
+	let preview: AgentView["preview"];
+	await page.route(`**${resource}`, (route) => route.fulfill({ json: { ...view, items, preview } }));
+	await page.route(`**${resource}/preview/*/view`, (route) => route.fulfill({ body: "Viewer" }));
+	await page.goto(`${base}?chat=${chatId}`);
+	const iframe = page.locator('iframe[title="Web preview"]');
+	const divider = page.getByRole("separator", { name: "Chat width" });
+	const chat = page.getByRole("region", { name: "Chat conversation" });
+	const message = page.locator(".agent-draft textarea");
+	const history = chat.getByLabel("Conversation history");
+	await message.fill("Keep this draft");
+	await expect(iframe).toHaveCount(0);
+	await history.evaluate((element) => (element.scrollTop = 300));
+	await expect(chat.getByRole("button", { name: "Scroll to latest" })).toBeVisible();
+	preview = { revision: 1, status: "requested" };
+	await expect(iframe).toHaveAttribute("src", `${resource}/preview/1/view`);
+	await expect(iframe).toHaveAttribute("sandbox", "");
+	await expect(iframe).toHaveAttribute("referrerpolicy", "no-referrer");
+	await expect(page.getByText("Loading web preview…")).toBeVisible();
+	const equalWidths = async () => {
+		await expect(divider).toHaveAttribute("aria-valuenow", "50");
+		const chatBox = (await chat.boundingBox())!;
+		const previewBox = (await iframe.boundingBox())!;
+		expect(chatBox.width).toBeCloseTo(previewBox.width, 0);
+		expect(chatBox.y).toBe(previewBox.y);
+		expect(chatBox.x + chatBox.width).toBeLessThan(previewBox.x);
+	};
+	await equalWidths();
+	const handle = (await divider.boundingBox())!;
+	const viewer = (await iframe.boundingBox())!;
+	await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+	await page.mouse.down();
+	await expect(page.locator(".chat-preview-drag-overlay")).toBeVisible();
+	await page.mouse.move(viewer.x + viewer.width * 0.9, viewer.y + viewer.height / 2, { steps: 10 });
+	await expect(divider).toHaveAttribute("aria-valuenow", "75");
+	await page.mouse.up();
+	await divider.press("ArrowLeft");
+	await expect(divider).toHaveAttribute("aria-valuenow", "70");
+	await divider.press("ArrowRight");
+	await expect(divider).toHaveAttribute("aria-valuenow", "75");
+	preview = { revision: 2, status: "failed" };
+	await expect(iframe).toHaveAttribute("src", `${resource}/preview/2/view`);
+	await expect(page.getByText("Could not render the web preview.")).toBeVisible();
+	await expect(divider).toHaveAttribute("aria-valuenow", "75");
+	await expect(message).toHaveValue("Keep this draft");
+	await expect.poll(() => history.evaluate((element) => element.scrollTop)).toBe(300);
+	await page.getByRole("button", { name: secondChat.title, exact: true }).click();
+	await expect(page.getByRole("heading", { name: secondChat.title })).toBeVisible();
+	await expect(iframe).toHaveCount(0);
+	await page.getByRole("button", { name: "New chat", exact: true }).click();
+	await expect(iframe).toHaveCount(0);
+	await page.getByRole("button", { name: /Review repository navigation/ }).click();
+	await equalWidths();
+	await page.getByRole("tab", { name: "Code", exact: true }).click();
+	await expect(iframe).toHaveCount(0);
+	await page.setViewportSize({ width: 390, height: 740 });
+	await page.goto(`${base}?chat=${chatId}`);
+	await equalWidths();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
 test("project chats share the composer, preserve drafts and follow background status", async ({ page }) => {
 	const mock = new MockApi();
 	await mockProjectReads(page, mock);

@@ -191,6 +191,62 @@
 .project-chat-detail > p {
 	padding-inline: 16px;
 }
+.chat-preview-layout {
+	display: grid;
+	grid-template-rows: minmax(0, 1fr);
+	min-height: 0;
+	flex: 1;
+}
+.chat-preview-layout > .agent-conversation {
+	min-width: 0;
+}
+.chat-preview-layout[data-preview="true"] > .agent-conversation {
+	overflow-wrap: anywhere;
+}
+.chat-preview-layout[data-preview="true"] .agent-composer-footer {
+	flex-wrap: wrap;
+}
+.chat-preview-layout[data-preview="true"] .chat-model-trigger {
+	max-width: 100%;
+}
+.chat-preview-divider {
+	background: #292b30;
+	cursor: col-resize;
+	touch-action: none;
+}
+.chat-preview-divider:hover,
+.chat-preview-divider:focus-visible {
+	background: #6e7681;
+}
+.chat-preview-pane {
+	position: relative;
+	overflow: hidden;
+	background: #111;
+}
+.chat-preview-pane iframe {
+	display: block;
+	width: 100%;
+	height: 100%;
+	border: 0;
+	pointer-events: none;
+}
+.chat-preview-pane > p {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-content: center;
+	margin: 0;
+	padding: 8px;
+	text-align: center;
+	background: #111;
+}
+.chat-preview-drag-overlay {
+	position: fixed;
+	z-index: 10;
+	inset: 0;
+	cursor: col-resize;
+	user-select: none;
+}
 .project-chat-title {
 	margin: 0;
 	font-size: 16px;

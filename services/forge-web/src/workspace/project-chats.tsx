@@ -15,6 +15,7 @@ import { ProjectChatCapacityError, ProjectChatRecoveryError, type IWorkspaceApi 
 import { DropdownSurface } from "../dropdown.tsx";
 import { NavigationRouter, navigationState, useModalNavigation } from "../navigation/controller.tsx";
 import { ToastVisibility } from "../toasts/toasts.tsx";
+import { ChatPreview } from "./chat-preview.tsx";
 
 export const ProjectChats = ({
 	project,
@@ -323,7 +324,16 @@ export const ProjectChats = ({
 									<p role='status'>{recoveryNotices.get(selected.id)}</p>
 								)
 							}
-							projectChat={{ name: project.name, selections, capacityNotice }}
+							projectChat={{
+								name: project.name,
+								selections,
+								capacityNotice,
+								layout: (conversation, preview) => (
+									<ChatPreview chatId={selected.id} preview={preview}>
+										{conversation}
+									</ChatPreview>
+								),
+							}}
 						/>
 					)}
 					{listError && <p role='alert'>{listError}</p>}

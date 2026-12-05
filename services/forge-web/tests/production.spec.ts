@@ -1,36 +1,51 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 
 import * as files from "@forge/backend-infrastructure/file";
-import { expect, test } from "@playwright/test";
+import { sleep } from "@forge/backend-infrastructure/sleep";
+import { projectChatSummariesSchema } from "@forge/contracts/agents";
+import { chromium, expect, test } from "@playwright/test";
 import { build } from "vite";
 
+import { AgentRouter } from "../../forge/src/agents/agent-router.ts";
+import type { IAgentService } from "../../forge/src/agents/agent-service.ts";
+import { AgentError } from "../../forge/src/agents/errors.ts";
 import { AccessService } from "../../forge/src/auth/access-service.ts";
 import { HttpApplication } from "../../forge/src/http/http-application.ts";
 import { StaticAssets } from "../../forge/src/http/static-assets.ts";
 import { ProjectRouter } from "../../forge/src/projects/project-router.ts";
+import { PreviewFrameStreams } from "../../forge/src/web-preview/frame-stream.ts";
+import { PlaywrightPreviewRenderer } from "../../forge/src/web-preview/playwright-renderer.ts";
+import { WebPreviewState } from "../../forge/src/web-preview/preview-state.ts";
+import { MockApi } from "../dev/mock-api.ts";
+
+const directory = resolve("../../artifacts/forge-production-build");
+const projects = new ProjectRouter({
+	list: async () => [],
+	create: async () => {
+		throw new Error("Unused");
+	},
+	get: async () => {
+		throw new Error("Unused");
+	},
+	retry: async () => {
+		throw new Error("Unused");
+	},
+	recover: async () => {},
+});
+
+test.beforeAll(async () => {
+	test.setTimeout(90_000);
+	await build({ build: { outDir: directory, emptyOutDir: true } });
+});
 
 test("integrated production bundle styles editor/terminal on desktop/mobile and blocks inline scripts", async ({
 	page,
 }) => {
-	const directory = resolve("../../artifacts/forge-production-build");
-	await build({ build: { outDir: directory, emptyOutDir: true } });
-	const projects = {
-		list: async () => [],
-		create: async () => {
-			throw new Error("Unused");
-		},
-		get: async () => {
-			throw new Error("Unused");
-		},
-		retry: async () => {
-			throw new Error("Unused");
-		},
-		recover: async () => {},
-	};
 	const app = new HttpApplication(
-		new ProjectRouter(projects),
+		projects,
 		new AccessService({ owner: "owner", origin: "https://forge.example.com" }),
 	).create([], new StaticAssets(directory, files));
 	const server = createServer(app.callback());
@@ -289,5 +304,109 @@ test("integrated production bundle styles editor/terminal on desktop/mobile and 
 	} finally {
 		server.closeAllConnections();
 		await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+	}
+});
+
+test("the sandboxed Forge viewer displays successive frames under the production CSP", async ({ page }) => {
+	const mock = new MockApi();
+	const projectId = "123e4567-e89b-42d3-a456-426614174000";
+	const [chat] = projectChatSummariesSchema.parse(
+		mock.read(new URL(`http://forge.test/api/projects/${projectId}/chats`)),
+	);
+	const chatId = chat!.id;
+	const update = Promise.withResolvers<void>();
+	const fixture = createServer((request, response) => {
+		if (request.url === "/update") {
+			void update.promise.then(() => response.writeHead(204).end());
+			return;
+		}
+		response.writeHead(200, { "content-type": "text/html" }).end(
+			`<!doctype html><body style="background: red"><script>
+			fetch("/update").then(() => { document.body.style.background = "blue"; });
+			</script>`,
+		);
+	});
+	fixture.listen(0, "127.0.0.1");
+	await once(fixture, "listening");
+	const target = `http://127.0.0.1:${(fixture.address() as AddressInfo).port}`;
+	const state = new WebPreviewState();
+	const revision = state.request(chatId, target);
+	// This test renders a trusted fixture on the browser runner. The renderer
+	// integration and image tests cover process sandboxing.
+	const renderer = new PlaywrightPreviewRenderer((options) =>
+		chromium.launch({ ...options, chromiumSandbox: false }),
+	);
+	const frames = new PreviewFrameStreams(state, renderer, () => {});
+	const service = {
+		assertPreview: async (_actor, id, requestedRevision) => {
+			if (id !== chatId || state.view(id)?.revision !== requestedRevision)
+				throw new AgentError("agent-not-found");
+		},
+	} satisfies Pick<IAgentService, "assertPreview">;
+	const router = new AgentRouter(service as IAgentService, sleep, frames);
+	const app = new HttpApplication(
+		projects,
+		new AccessService({ owner: "owner", origin: "https://forge.test" }),
+	).create([router], new StaticAssets(directory, files));
+	const server = createServer(app.callback());
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	try {
+		const forge = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+		const viewerPath = `/api/agents/${chatId}/preview/${revision}`;
+		const requests: string[] = [];
+		page.on("request", (request) => requests.push(request.url()));
+		await page.setExtraHTTPHeaders({ "x-webauth-user": "owner" });
+		await page.route(
+			(url) => url.pathname.startsWith("/api/"),
+			(route) => {
+				const url = new URL(route.request().url());
+				if (url.pathname.startsWith(viewerPath)) return route.continue();
+				if (url.pathname.endsWith("/events"))
+					return route.fulfill({ contentType: "text/event-stream", body: "data: preview\n\n" });
+				const value = mock.read(url);
+				if (url.pathname === `/api/agents/${chatId}`)
+					return route.fulfill({ json: { ...Object(value), preview: state.view(chatId) } });
+				return value === undefined ? route.fulfill({ status: 404, json: {} }) : route.fulfill({ json: value });
+			},
+		);
+		const response = await page.goto(`${forge}/projects/forge/chats?chat=${chatId}`);
+		expect(response?.headers()["content-security-policy"]).toContain("default-src 'self'");
+		const iframe = page.locator('iframe[title="Web preview"]');
+		await expect(iframe).toHaveAttribute("src", `${viewerPath}/view`);
+		await expect(iframe).toHaveAttribute("sandbox", "");
+		const image = iframe.contentFrame().getByRole("img", { name: "Live web preview" });
+		await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1280);
+		await expect(page.getByText("Loading web preview…")).toHaveCount(0);
+		const decoder = await page.context().newPage();
+		const centerPixel = async () => {
+			const screenshot = (await iframe.screenshot()).toString("base64");
+			return decoder.evaluate(async (base64) => {
+				const image = new Image();
+				image.src = `data:image/png;base64,${base64}`;
+				await image.decode();
+				const canvas = document.createElement("canvas");
+				canvas.width = canvas.height = 1;
+				const ctx = canvas.getContext("2d")!;
+				ctx.drawImage(image, image.width / 2, image.height / 2, 1, 1, 0, 0, 1, 1);
+				const [red, , blue] = ctx.getImageData(0, 0, 1, 1).data;
+				return red! > 240 && blue! < 10 ? "red" : blue! > 240 && red! < 10 ? "blue" : "other";
+			}, screenshot);
+		};
+		await expect.poll(centerPixel).toBe("red");
+		update.resolve();
+		await expect.poll(centerPixel).toBe("blue");
+		expect(requests).toContain(`${forge}${viewerPath}/frames`);
+		expect(requests.filter((url) => new URL(url).origin !== forge)).toEqual([]);
+		await decoder.close();
+	} finally {
+		update.resolve();
+		await frames.close();
+		server.closeAllConnections();
+		fixture.closeAllConnections();
+		await Promise.all([
+			new Promise<void>((resolve) => server.close(() => resolve())),
+			new Promise<void>((resolve) => fixture.close(() => resolve())),
+		]);
 	}
 });

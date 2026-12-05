@@ -79,6 +79,7 @@ export const Conversation = ({
 		name: string;
 		selections: Map<string, ChatExecutionSelection>;
 		capacityNotice: (error: ProjectChatCapacityError) => ReactNode;
+		layout: (conversation: ReactNode, preview?: AgentView["preview"]) => ReactNode;
 	};
 }) => {
 	const [view, setView] = useState<AgentView | undefined>(() => snapshots?.get(id));
@@ -329,7 +330,7 @@ export const Conversation = ({
 				? "This turn exceeded the model's context window. Try a shorter prompt or start a new chat."
 				: "Codex could not complete this turn.";
 	useFailureToast(selected && status === "failed" ? failureNotice : undefined, view?.thread.turnId);
-	return (
+	const conversation = (
 		<section className='agent-conversation' aria-label='Chat conversation'>
 			{!ticketChat && (
 				<div className='agent-chat-heading'>
@@ -546,4 +547,5 @@ export const Conversation = ({
 			)}
 		</section>
 	);
+	return projectChat ? projectChat.layout(conversation, view?.preview) : conversation;
 };
