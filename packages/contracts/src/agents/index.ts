@@ -153,6 +153,10 @@ export const agentPerformanceSchema = z
 		(p) => p.state !== "complete" || (p.firstTokenLatencyMs !== undefined && p.generationDurationMs !== undefined),
 	)
 	.refine((p) => p.generationDurationMs === undefined || p.generationDurationMs <= p.requestDurationMs);
+export const agentPreviewSchema = z.strictObject({
+	revision: z.int().positive(),
+	status: z.enum(["requested", "streaming", "unavailable", "failed"]),
+});
 export const agentViewSchema = z
 	.strictObject({
 		thread: agentThreadSchema,
@@ -163,6 +167,7 @@ export const agentViewSchema = z
 		compactionThresholdTokens: z.int().positive().optional(),
 		turnFailure: z.enum(["provider-request", "context-window", "other"]).optional(),
 		performance: agentPerformanceSchema.optional(),
+		preview: agentPreviewSchema.optional(),
 	})
 	.refine((v) => !v.performance || v.performance.turnId === v.thread.turnId);
 export type {
@@ -173,6 +178,7 @@ export type {
 	AgentRequest,
 	AgentThread,
 	AgentView,
+	AgentPreview,
 	AgentContextWindow,
 	AgentTurnFailure,
 	AgentReply,

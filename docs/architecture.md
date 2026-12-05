@@ -105,6 +105,11 @@ and transports before closing SQLite. See [agent tools](agents.md#project-backlo
 [write rules](tickets.md#agent-backlog-writes) and
 [verification](development.md#backlog-mcp-verification).
 
+The [standalone web preview tool](agents.md#standalone-web-preview-tool) uses
+the same transport on a separate listener with credentials scoped to individual
+standalone chat IDs. Forge keeps the latest target, revision, and status per chat
+in memory. Only the current revision can receive status updates.
+
 ### Private request telemetry
 
 Forge owns a separate ephemeral-port HTTP listener bound exclusively to

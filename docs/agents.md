@@ -36,6 +36,16 @@ See [backlog write rules](tickets.md#agent-backlog-writes),
 [listener lifecycle](architecture.md#private-backlog-mcp) and
 [credential-free verification](development.md#backlog-mcp-verification).
 
+## Standalone web preview tool
+
+The private `forge_web_preview` MCP server provides `open_web_page` with a
+single required string field, `url`. It accepts absolute HTTP and HTTPS URLs
+up to 4,096 characters, including container loopback URLs, and rejects userinfo.
+Each accepted request returns a new chat-local revision, even for a repeated URL.
+Invalid requests leave the current preview intact. The optional `AgentView.preview`
+contains the revision and one of `requested`, `streaming`, `unavailable`, or
+`failed`. See [private MCP transport](architecture.md#private-backlog-mcp).
+
 ## Worktree TypeScript tools
 
 Planning and implementation threads receive the reserved

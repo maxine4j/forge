@@ -72,6 +72,10 @@ export interface AgentPerformance {
 	generationDurationMs?: number;
 	state: "complete" | "partial" | "unavailable";
 }
+export interface AgentPreview {
+	revision: number;
+	status: "requested" | "streaming" | "unavailable" | "failed";
+}
 export interface AgentView {
 	thread: AgentThread;
 	items: AgentItem[];
@@ -81,6 +85,7 @@ export interface AgentView {
 	compactionThresholdTokens?: number;
 	turnFailure?: AgentTurnFailure;
 	performance?: AgentPerformance;
+	preview?: AgentPreview;
 }
 export interface AgentReply {
 	requestId: string;
