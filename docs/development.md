@@ -70,6 +70,8 @@ See [agent tools](agents.md#project-backlog-tools),
 
 Run the [development commands](#commands) with the pinned Node version. Install
 the pinned Playwright Chromium before running the integration suite, as CI does.
+On Ubuntu runners the checks job grants user namespace access to the installed
+Chromium headless shell so the integration test can launch its sandbox.
 Unit tests cover URL validation, chat-scoped credentials, preview state, route
 authorization and bounded streaming. Integration tests exercise the pinned
 Codex runtime with controlled local inference and use sandboxed Chromium against

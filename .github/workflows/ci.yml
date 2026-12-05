@@ -33,6 +33,16 @@ jobs:
                   grep -F -- "--worker-id must be a lowercase worker ID" "$smoke/output"
             - run: pnpm test
             - run: pnpm --filter @forge/forge-web exec playwright install --with-deps chromium
+            - name: Allow Chromium to create its sandbox on Ubuntu
+              shell: bash
+              run: |
+                  sudo apparmor_parser --replace <<EOF
+                  abi <abi/4.0>,
+                  include <tunables/global>
+                  profile forge-ci-chromium "$HOME/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell" flags=(unconfined) {
+                    userns,
+                  }
+                  EOF
             - run: pnpm test:integration
             - run: pnpm test:browser
             - name: Retain browser diagnostics
