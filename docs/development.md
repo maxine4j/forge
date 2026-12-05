@@ -66,6 +66,25 @@ See [agent tools](agents.md#project-backlog-tools),
 [backlog write rules](tickets.md#agent-backlog-writes) and
 [the private listener](architecture.md#private-backlog-mcp).
 
+### Standalone web preview verification
+
+Run the [development commands](#commands) with the pinned Node version. Unit
+tests cover URL validation, chat-scoped credentials, preview state, route
+authorization and bounded streaming. Integration tests exercise the pinned
+Codex runtime with controlled local inference and use sandboxed Chromium against
+local fixtures. Production browser tests cover viewer policy, request
+destinations, replacement, pane resizing, chat switching and ticket exclusions.
+
+Image smoke starts a changing loopback fixture inside the running container and
+uses local synthetic inference to request it through the standalone MCP tool.
+The smoke client connects from the Docker host to Forge on the container bridge,
+checks the owner-authorized viewer and reads successive JPEGs from the stream.
+The smoke publishes no ports. It checks that Chromium runs as the service user
+with sandboxing and uses the browser executable installed at image build time.
+
+See [agent behavior](agents.md#standalone-web-preview-tool) and
+[transport and renderer limits](architecture.md#standalone-web-preview).
+
 ### Request telemetry verification
 
 `services/forge/src/codex/request-performance.test.ts` covers deterministic request aggregation,

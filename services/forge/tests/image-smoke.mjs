@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
@@ -45,6 +46,197 @@ const waitFor = async (probe) => {
 	throw error;
 };
 const env = ["-e", "FORGE_OWNER=owner", "-e", "FORGE_ORIGIN=https://forge.example.test"];
+
+async function previewSmoke(projectId) {
+	const fixture = spawn(
+		"docker",
+		[
+			"exec",
+			"-i",
+			"--user",
+			"agent",
+			name,
+			"node",
+			"--input-type=module",
+			"-e",
+			`
+			import { createServer } from 'node:http';
+			const update = Promise.withResolvers();
+			let sequence = 0;
+			const server = createServer(async (request, response) => {
+				switch (request.url) {
+					case '/page':
+						response.writeHead(200, {'content-type': 'text/html'}).end(
+							'<!doctype html><body style="background:red"><script>' +
+							'fetch("/update").then(() => { document.body.style.background = "blue"; });' +
+							'</script>',
+						);
+						return;
+					case '/update':
+						await update.promise;
+						response.writeHead(204).end();
+						return;
+					case '/advance':
+						update.resolve();
+						response.writeHead(204).end();
+						return;
+					case '/v1/models':
+						response.writeHead(200, {'content-type': 'application/json'}).end(
+							JSON.stringify({data: [{id: 'fixture'}]}),
+						);
+						return;
+					case '/v1/responses':
+						break;
+					default:
+						response.writeHead(404).end();
+						return;
+				}
+				let body = '';
+				for await (const chunk of request.setEncoding('utf8')) body += chunk;
+				const id = 'fixture-' + ++sequence;
+				const input = JSON.parse(body);
+				const item = input.input.some((entry) => entry.call_id === 'preview-smoke')
+					? {
+						id: 'msg-' + id,
+						type: 'message',
+						role: 'assistant',
+						content: [{type: 'output_text', text: 'Preview requested'}],
+					}
+					: {
+						id: 'fc-' + id,
+						type: 'function_call',
+						namespace: 'mcp__forge_web_preview',
+						name: 'open_web_page',
+						call_id: 'preview-smoke',
+						arguments: JSON.stringify({url: 'http://127.0.0.1:' + server.address().port + '/page'}),
+						status: 'completed',
+					};
+				response.writeHead(200, {'content-type': 'text/event-stream'});
+				for (const event of [
+					{type: 'response.created', response: {id}},
+					{type: 'response.output_item.done', output_index: 0, item},
+					{type: 'response.completed', response: {
+						id, status: 'completed', output: [item],
+						usage: {input_tokens: 1, output_tokens: 1, total_tokens: 2},
+					}},
+				]) response.write('event: ' + event.type + '\\ndata: ' + JSON.stringify(event) + '\\n\\n');
+				response.end();
+			});
+			server.listen(0, '127.0.0.1', () => console.log(server.address().port));
+			process.stdin.resume();
+			process.stdin.once('end', () => {
+				server.close();
+				server.closeAllConnections();
+			});
+		`,
+		],
+		{ stdio: ["pipe", "pipe", "inherit"] },
+	);
+	const closed = once(fixture, "close");
+	const signal = AbortSignal.timeout(45_000);
+	const lines = createInterface({ input: fixture.stdout, signal });
+	try {
+		const port = Number((await lines[Symbol.asyncIterator]().next()).value);
+		assert.ok(Number.isInteger(port) && port > 0, "Preview fixture did not start");
+		const ip = docker("inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", name);
+		assert.ok(ip, "Forge must be reachable on the Docker host's bridge");
+		await assert.rejects(fetch(`http://${ip}:${port}/page`, { signal: AbortSignal.timeout(2_000) }));
+		const forge = `http://${ip}:8080`;
+		const api = async (path, body) => {
+			const response = await fetch(forge + path, {
+				headers,
+				signal,
+				...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+			});
+			const payload = await response.json();
+			assert.equal(response.status, body ? 201 : 200, JSON.stringify(payload));
+			return payload;
+		};
+		const provider = await api("/api/model-providers", {
+			name: "Preview smoke fixture",
+			kind: "ollama",
+			endpoint: `http://127.0.0.1:${port}/v1`,
+		});
+		const chat = await api(`/api/projects/${projectId}/chats`, {
+			text: "Show the image smoke fixture.",
+			providerId: provider.id,
+			model: "fixture",
+		});
+		const agentPath = `/api/agents/${chat.thread.id}`;
+		await waitFor(async () =>
+			assert.deepEqual((await api(agentPath)).preview, { revision: 1, status: "requested" }),
+		);
+		const preview = `${agentPath}/preview/1`;
+		for (const path of ["/view", "/frames"]) {
+			const denied = await fetch(forge + preview + path, { signal });
+			assert.equal(denied.status, 403);
+			await denied.body?.cancel();
+		}
+		const viewer = await fetch(forge + preview + "/view", { headers, signal });
+		assert.equal(viewer.status, 200);
+		assert.match(viewer.headers.get("content-security-policy"), /sandbox allow-same-origin/u);
+		const html = await viewer.text();
+		const imageSource = /<img src="([^"]+)"/u.exec(html)?.[1];
+		assert.equal(imageSource, "frames");
+		assert.doesNotMatch(html, /127\.0\.0\.1|background:red/u);
+		const stream = await fetch(new URL(imageSource, viewer.url), { headers, signal });
+		assert.equal(stream.status, 200);
+		assert.match(stream.headers.get("content-type"), /^multipart\/x-mixed-replace; boundary=forge-preview-frame$/u);
+		const reader = stream.body.getReader();
+		try {
+			let pending = Buffer.alloc(0);
+			const readFrame = async () => {
+				while (true) {
+					const headerEnd = pending.indexOf("\r\n\r\n");
+					if (headerEnd !== -1) {
+						const header = pending.subarray(0, headerEnd).toString();
+						assert.match(header, /^--forge-preview-frame\r\nContent-Type: image\/jpeg\r\n/u);
+						const length = Number(/Content-Length: (\d+)$/u.exec(header)?.[1]);
+						assert.ok(Number.isInteger(length) && length > 4);
+						const end = headerEnd + 4 + length;
+						if (pending.length >= end + 2) {
+							const jpeg = pending.subarray(headerEnd + 4, end);
+							assert.equal(jpeg.readUInt16BE(0), 0xffd8);
+							assert.equal(jpeg.readUInt16BE(length - 2), 0xffd9);
+							assert.equal(pending.subarray(end, end + 2).toString(), "\r\n");
+							pending = pending.subarray(end + 2);
+							return jpeg;
+						}
+					}
+					const chunk = await reader.read();
+					assert.ok(!chunk.done, "Preview stream ended before a complete frame");
+					pending = Buffer.concat([pending, chunk.value]);
+				}
+			};
+			const first = await readFrame();
+			const processes = docker("exec", name, "ps", "-eo", "pid,uid,args");
+			const chromium = processes
+				.split("\n")
+				.filter((line) => /^\s*\d+\s+1000\s+\/opt\/forge-playwright\//u.test(line));
+			assert.ok(chromium.length > 0, "Expected the bundled Chromium running as agent");
+			assert.doesNotMatch(chromium.join("\n"), /--(?:no-sandbox|disable-seccomp-filter-sandbox)(?:\s|$)/u);
+			const renderer = chromium.find((line) => line.includes("--type=renderer"));
+			assert.ok(renderer, "Expected a Chromium renderer process");
+			const rendererPid = renderer.trim().split(/\s+/u)[0];
+			const status = docker("exec", name, "cat", `/proc/${rendererPid}/status`);
+			assert.match(status, /^NoNewPrivs:\s+1$/mu);
+			assert.match(status, /^Seccomp:\s+2$/mu);
+
+			assert.equal(execute(`console.log((await fetch('http://127.0.0.1:${port}/advance')).status)`), "204");
+			let changed = false;
+			for (let i = 0; i < 10 && !changed; i++) changed = !first.equals(await readFrame());
+			assert.ok(changed, "Expected the fixture's script to change the streamed JPEG");
+			assert.deepEqual((await api(agentPath)).preview, { revision: 1, status: "streaming" });
+		} finally {
+			await reader.cancel();
+		}
+	} finally {
+		lines.close();
+		fixture.stdin.end();
+		await closed;
+	}
+}
+
 let normalLogs = "";
 try {
 	docker("volume", "create", volume);
@@ -506,6 +698,7 @@ try {
 		"import {rm,rename} from '@forge/backend-infrastructure/file';await rm('/data/github');await rename('/data/github-backup','/data/github');",
 	);
 	assert.equal(JSON.parse(request("/api/accounts", { headers }).body).github.connection, "available");
+	await previewSmoke(project.id);
 	// Real HTTP/SQLite/lifecycle with a controlled remote-Git CLI peer; no external import or TLS bypass.
 	docker("stop", "--time", "10", name);
 	normalLogs += `\n${docker("logs", name)}`;
@@ -594,7 +787,7 @@ try {
 		(error) => error.status === 1,
 	);
 	console.log(
-		"Forge image smoke passed: private HTTP boundary, assets, Git/SQLite persistence, restricted nonroot data, nvm login-shell execution, real Codex account protocol, gh flags, tini orphan reaping, graceful signal and partial/fatal startup.",
+		"Forge image smoke passed: private HTTP boundary, assets, Git/SQLite persistence, restricted nonroot data, nvm login-shell execution, real Codex account protocol, sandboxed web preview, gh flags, tini orphan reaping, graceful signal and partial/fatal startup.",
 	);
 } catch (error) {
 	console.error(docker("logs", name));

@@ -105,10 +105,35 @@ and transports before closing SQLite. See [agent tools](agents.md#project-backlo
 [write rules](tickets.md#agent-backlog-writes) and
 [verification](development.md#backlog-mcp-verification).
 
+### Standalone web preview
+
 The [standalone web preview tool](agents.md#standalone-web-preview-tool) uses
-the same transport on a separate listener with credentials scoped to individual
-standalone chat IDs. Forge keeps the latest target, revision, and status per chat
-in memory. Only the current revision can receive status updates.
+stateless Streamable HTTP on a separate, private loopback MCP listener. Each call
+authenticates with a process-local bearer credential scoped to one standalone
+Forge chat ID. Forge keeps each chat's latest target, revision and status in
+process memory. Only the current revision can receive status updates.
+
+Owner-authorized `GET /api/agents/:id/preview/:revision/view` serves the
+sandboxed, Forge-owned viewer. The viewer loads its relative `frames` URL,
+`GET /api/agents/:id/preview/:revision/frames`, as a multipart JPEG image.
+Both routes require a standalone chat and its current revision. Target URLs
+and response bodies stay out of the API and viewer. The viewer policy permits
+images from Forge and framing by Forge. The application retains its production
+CSP.
+
+The packaged, pinned headless Chromium launches lazily with its sandbox enabled
+and uses the container network, including container loopback. A first stream
+subscriber opens a fresh nonpersistent 1280×720 context. Target scripts run
+there, with downloads, popups, permission grants, service workers and non-HTTP(S)
+navigation blocked. Contexts start without Forge cookies, credentials or a host
+browser profile.
+
+Subscribers to the same chat revision share JPEG captures at up to two frames
+per second. Forge caps active contexts at four and buffers at most one pending
+frame per subscriber. Navigation and capture each have a ten-second timeout.
+A replacement ends the old stream and releases its context. The last
+disconnect also releases the context. See [Chats behavior](agents.md#interactive-agents)
+and [packaged verification](development.md#standalone-web-preview-verification).
 
 ### Private request telemetry
 

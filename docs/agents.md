@@ -40,11 +40,19 @@ See [backlog write rules](tickets.md#agent-backlog-writes),
 
 The private `forge_web_preview` MCP server provides `open_web_page` with a
 single required string field, `url`. It accepts absolute HTTP and HTTPS URLs
-up to 4,096 characters, including container loopback URLs, and rejects userinfo.
+up to 4,096 characters and rejects userinfo. Reachability is relative to the
+Forge container, so `127.0.0.1` refers to a server inside that container.
 Each accepted request returns a new chat-local revision, even for a repeated URL.
-Invalid requests leave the current preview intact. The optional `AgentView.preview`
-contains the revision and one of `requested`, `streaming`, `unavailable`, or
-`failed`. See [private MCP transport](architecture.md#private-backlog-mcp).
+Invalid requests leave the current preview intact. Forge configures the tool on
+standalone chat start, resume and recovery. Managed ticket chats and backlog
+executions have no preview tool.
+
+The latest request survives page reloads, chat switches and Codex reconnects
+until Forge restarts. The optional `AgentView.preview` exposes only
+`{ revision, status }`. Status is `requested`, `streaming`, `unavailable` or
+`failed`. The existing chat SSE invalidation signals revision and status changes.
+See [preview transport and rendering](architecture.md#standalone-web-preview)
+and [verification](development.md#standalone-web-preview-verification).
 
 ## Worktree TypeScript tools
 
@@ -217,6 +225,20 @@ and the local `~/repo/codex-runner` source. Its short-lived setup/proxy connecti
 a reference, not the required transport lifecycle for Forge's continuous agent UI.
 
 ### Interactive agents
+
+The Chats tab displays a live, pixel-only preview when a standalone chat has
+a [web preview request](#standalone-web-preview-tool). This includes archived
+chats with an existing preview. The conversation and preview start side by side
+at equal widths. Drag the divider or use Left and Right Arrow while it is
+focused to adjust the chat width from 25% to 75%. Updates within the selected
+chat preserve the split, draft and scroll position. Draft chats and threads
+without a preview use the full detail area.
+
+Switching chats or leaving Chats disconnects the viewer. Returning connects to
+the chat's latest revision. Capacity and render failures appear beside the
+conversation, and reopening the chat or making a new tool call retries.
+The viewer displays rendered pixels without browser input, audio or automation
+controls. The user's browser connects only to Forge.
 
 Assistant messages render as Markdown with HTML and images disabled. Completed,
 untruncated final-answer messages containing a single JSON object display an
