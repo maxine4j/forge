@@ -93,7 +93,7 @@ and [metadata persistence](architecture.md#notification-metadata).
 Legacy Tasks and Backlog links redirect to the corresponding view. Saved ticket
 and epic links from the old Backlog resolve through their project where available.
 Every page accepts
-`ticket=TASK-n` and `tab=details|chat|history|cost`, including repository sections.
+`ticket=TASK-n` and `tab=details|chat|diff|history|cost`, including repository sections.
 Ticket details render complete descriptions and plans as Markdown, with collapsed previews
 showing at most four complete rendered text lines. Wrapped text and lines in separate Markdown
 blocks count toward the limit. Blank source lines and spacing between blocks add no lines.
@@ -102,6 +102,13 @@ current width. Show less restores the collapsed preview. Visible links remain us
 links are skipped during keyboard navigation. Click the description text or focus the preview
 and press Enter or Space to edit its complete saved Markdown source as plain text.
 Archived descriptions remain read-only.
+
+The read-only Diff tab loads on entry and shows changed paths and inline patches
+under Committed, Staged, Unstaged, and Untracked when present. File selection is
+local to the panel and does not add a history entry. The comparison identifies the
+ticket branch tip and its merge base with local `main`. Loading, an empty result,
+a missing branch, and an unavailable comparison have distinct states. See the
+[ticket diff contract](workspaces.md#ticket-diff-review) for checkout and output bounds.
 The Plan section shows saved structured subtasks in order in a read-only table above the
 complete Markdown preview. Their status and activity follow the polled workflow progress.
 Copy plan sits in the upper-right corner of the Plan box without taking up space above the
@@ -520,6 +527,7 @@ Browser contracts are exported from `@forge/contracts/tickets`:
 | `POST /api/tickets/:id/clear-plan`                                  | Clear plan and approval on a settled Backlog ticket; returns workflow. Idempotent.                                                                         |
 | `GET /api/tickets/:id/model-options?phase=planning\|implementation` | Optional phase selects that phase's thread, routing snapshot or configured provider. Omission uses the current phase. Independent of repository readiness. |
 | `GET /api/tickets/:id/workflow`                                     | Current plan revision, phase, execution state and Forge conversation/workspace IDs.                                                                        |
+| `GET /api/tickets/:id/diff`                                         | Owner-only, no-store ticket branch and local checkout comparison; see [ticket diff review](workspaces.md#ticket-diff-review).                              |
 | `POST /api/tickets/:id/approve`                                     | Approve the current idle plan with `{revision}`.                                                                                                           |
 | `POST /api/tickets/:id/messages`                                    | Queue feedback, or steer implementation/rebase with `{text,expectedTurnId}`.                                                                               |
 | `POST /api/tickets/:id/merge`                                       | Queue a legacy review candidate or retry a failed merge.                                                                                                   |

@@ -219,6 +219,26 @@ report an unverifiable checkout as failed without changing its stored status or
 omitting other checkouts. Startup initializes
 the workspace store and completes recovery before listening.
 
+## Ticket diff review
+
+The owner-only `GET /api/tickets/:id/diff` returns a no-store, read-only
+comparison for the [ticket Diff tab](tickets.md#task-navigation). It resolves
+the current workflow's owned workspace and recorded execution repository, falling
+back to the ticket project for legacy records. Abandoned executions are ignored.
+The committed section compares the pinned ticket branch tip with its merge base
+with local `refs/heads/main`; commits only on main do not enter the patch. A
+retained branch remains reviewable without a checkout. After branch cleanup the
+response reports no branch; other Git failures report an unavailable comparison.
+
+When the checkout is available, staged changes compare the pinned tip to the
+index, unstaged changes compare the index to the checkout, and non-ignored
+untracked files compare to an empty file. These local sections are observations
+of the live checkout during the request, not a transactional snapshot. A section
+can be unavailable independently of the committed comparison. Renames appear as
+deletion and addition. The shared diff bounds above apply per section; incomplete
+file lists and patches are marked, including patches that cannot fit. Binary and
+non-UTF-8 files retain their path and change type without a text patch.
+
 ## Ticket recovery workspaces
 
 The [ticket actions](tickets.md#recovering-ticket-work-from-ticket-actions) use the
