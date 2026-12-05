@@ -3,13 +3,16 @@ import { useState } from "react";
 
 import { FileIcon } from "./file-icon.tsx";
 
-type ChangedFile = CommitDetail["files"][number];
+type ChangedFile = Omit<CommitDetail["files"][number], "status"> & {
+	status: CommitDetail["files"][number]["status"] | "U";
+};
 type Entry = { name: string; children: Entries } | { name: string; file: ChangedFile; index: number };
 type Entries = Map<string, Entry>;
 
 const fileDiffPath =
 	"M1 1.75C1 .784 1.784 0 2.75 0h7.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16H2.75A1.75 1.75 0 0 1 1 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25V4.664a.25.25 0 0 0-.073-.177l-2.914-2.914a.25.25 0 0 0-.177-.073ZM8 3.25a.75.75 0 0 1 .75.75v1.5h1.5a.75.75 0 0 1 0 1.5h-1.5v1.5a.75.75 0 0 1-1.5 0V7h-1.5a.75.75 0 0 1 0-1.5h1.5V4A.75.75 0 0 1 8 3.25Zm-3 8a.75.75 0 0 1 .75-.75h4.5a.75.75 0 0 1 0 1.5h-4.5a.75.75 0 0 1-.75-.75Z";
 const statusIcons = {
+	U: { label: "Untracked", icon: "file-diff", path: fileDiffPath },
 	M: { label: "Modified", icon: "file-diff", path: fileDiffPath },
 	T: { label: "Type changed", icon: "file-diff", path: fileDiffPath },
 	A: {
@@ -52,15 +55,25 @@ const buildTree = (files: ChangedFile[], filter: string): Entries => {
 	return root;
 };
 
-const FileRow = ({ name, file, index, stats }: { name: string; file: ChangedFile; index: number; stats: string }) => {
+const FileRow = ({
+	name,
+	file,
+	index,
+	stats,
+	select,
+	selected,
+}: {
+	name: string;
+	file: ChangedFile;
+	index: number;
+	stats: string;
+	select?: (path: string) => void;
+	selected?: string;
+}) => {
 	const { label, icon, path } = statusIcons[file.status];
 	const panelId = `commit-file-${index}`;
-	return (
-		<a
-			className={`changed-file status-${file.status}`}
-			href={`#${panelId}`}
-			onClick={() => document.getElementById(panelId)?.setAttribute("open", "")}
-		>
+	const content = (
+		<>
 			<svg
 				className={`octicon-${icon}`}
 				aria-hidden='true'
@@ -79,6 +92,24 @@ const FileRow = ({ name, file, index, stats }: { name: string; file: ChangedFile
 			</span>
 			<span className='visually-hidden'>{label}</span>
 			<small>{stats}</small>
+		</>
+	);
+	return select ? (
+		<button
+			type='button'
+			className={`changed-file status-${file.status}`}
+			aria-pressed={selected === file.path}
+			onClick={() => select(file.path)}
+		>
+			{content}
+		</button>
+	) : (
+		<a
+			className={`changed-file status-${file.status}`}
+			href={`#${panelId}`}
+			onClick={() => document.getElementById(panelId)?.setAttribute("open", "")}
+		>
+			{content}
 		</a>
 	);
 };
@@ -87,9 +118,11 @@ interface TreeProps {
 	entries: Entries;
 	filtering: boolean;
 	displayedStats: (file: ChangedFile) => string;
+	select?: (path: string) => void;
+	selected?: string;
 }
 
-const Folder = ({ name, entries, filtering, displayedStats }: TreeProps & { name: string }) => {
+const Folder = ({ name, entries, filtering, displayedStats, select, selected }: TreeProps & { name: string }) => {
 	const [collapsed, setCollapsed] = useState(false);
 	const expanded = filtering || !collapsed;
 	return (
@@ -105,12 +138,20 @@ const Folder = ({ name, entries, filtering, displayedStats }: TreeProps & { name
 				<FileIcon name={name} directory />
 				<span>{name}</span>
 			</button>
-			{expanded && <Tree entries={entries} filtering={filtering} displayedStats={displayedStats} />}
+			{expanded && (
+				<Tree
+					entries={entries}
+					filtering={filtering}
+					displayedStats={displayedStats}
+					select={select}
+					selected={selected}
+				/>
+			)}
 		</>
 	);
 };
 
-const Tree = ({ entries, filtering, displayedStats }: TreeProps) => (
+const Tree = ({ entries, filtering, displayedStats, select, selected }: TreeProps) => (
 	<ul className='file-tree-list changed-files-list'>
 		{[...entries].map(([key, entry]) => (
 			<li key={key}>
@@ -120,9 +161,11 @@ const Tree = ({ entries, filtering, displayedStats }: TreeProps) => (
 						entries={entry.children}
 						filtering={filtering}
 						displayedStats={displayedStats}
+						select={select}
+						selected={selected}
 					/>
 				) : (
-					<FileRow {...entry} stats={displayedStats(entry.file)} />
+					<FileRow {...entry} stats={displayedStats(entry.file)} select={select} selected={selected} />
 				)}
 			</li>
 		))}
@@ -133,16 +176,22 @@ export const ChangedFilesTree = ({
 	files,
 	filter,
 	displayedStats,
+	select,
+	selected,
 }: {
 	files: ChangedFile[];
 	filter: string;
 	displayedStats: TreeProps["displayedStats"];
+	select?: (path: string) => void;
+	selected?: string;
 }) => (
 	<nav aria-label='Changed files'>
 		<Tree
 			entries={buildTree(files, filter.toLowerCase())}
 			filtering={Boolean(filter)}
 			displayedStats={displayedStats}
+			select={select}
+			selected={selected}
 		/>
 	</nav>
 );

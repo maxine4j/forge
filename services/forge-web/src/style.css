@@ -5265,3 +5265,21 @@ summary {
 .agent-json-null {
 	color: #8b52a3;
 }
+.ticket-diff-layout {
+	display: grid;
+	grid-template-columns: minmax(150px, 1fr) minmax(0, 3fr);
+	gap: 1rem;
+}
+.ticket-diff-patch {
+	min-width: 0;
+	overflow: hidden;
+}
+.ticket-diff .changed-file {
+	width: 100%;
+	text-align: left;
+}
+@media (max-width: 700px) {
+	.ticket-diff-layout {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}

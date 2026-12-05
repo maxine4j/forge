@@ -31,6 +31,7 @@ import { InlineTicketDescription, InlineTicketTitle } from "./inline-ticket-fiel
 import { ProjectSelection } from "./project-selection.tsx";
 import { TicketAgentSettings } from "./ticket-agent-settings.tsx";
 import { TicketCost } from "./ticket-cost.tsx";
+import { TicketDiffPanel } from "./ticket-diff.tsx";
 import { TicketHistoryTimeline } from "./ticket-history.tsx";
 import { TicketActivityIcon, type TicketActivity } from "./ticket-indicator.tsx";
 import { ticketLabels } from "./ticket-labels.ts";
@@ -40,11 +41,12 @@ import { TicketTextPreview } from "./ticket-text-preview.tsx";
 
 export { ticketLabels } from "./ticket-labels.ts";
 
-const tabLabels = { details: "Details", chat: "Chat", history: "History", cost: "Cost" };
+const tabLabels = { details: "Details", diff: "Diff", chat: "Chat", history: "History", cost: "Cost" };
 const tabs = Object.keys(tabLabels) as TicketTab[];
 type TicketTab = keyof typeof tabLabels;
 type UpdateTicket = ReturnType<typeof updateTicketSchema.parse>;
 const tabIcons: Record<TicketTab, string> = {
+	diff: "M8 4v8m-4-4h8M14 16h6",
 	history: "M12 3a9 9 0 1 1-9 9M12 7v5l4 2M3 3v6h6",
 	details: "M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6",
 	chat: "M4 5h16v11H9l-5 4z",
@@ -936,6 +938,9 @@ export const TicketDetails = ({
 							: "Waiting for a ticket agent to start."}
 					</p>
 				)}
+			</div>
+			<div className='ticket-diff' {...panel("diff")}>
+				{tab === "diff" && <TicketDiffPanel key={ticket.id} api={api} ticketId={ticket.id} />}
 			</div>
 			<div className='ticket-history-panel' {...panel("history")}>
 				<TicketHistoryTimeline key={ticket.id} api={api} ticketId={ticket.id} selected={tab === "history"} />

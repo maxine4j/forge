@@ -798,6 +798,10 @@ export class MockApi implements IMockApi {
 					...ticket.executionSettings,
 				};
 				this.routes.set(`/api/tickets/${ticket.id}`, () => ticket);
+				this.routes.set(`/api/tickets/${ticket.id}/diff`, () => ({
+					status: "unavailable",
+					reason: "no-branch",
+				}));
 				this.routes.set(`/api/tickets/${ticket.id}/model-options`, agentOptions);
 				this.routes.set(`/api/tickets/${ticket.id}/workflow`, () => ({
 					ticketId: ticket.id,

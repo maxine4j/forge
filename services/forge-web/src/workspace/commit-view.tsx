@@ -77,7 +77,7 @@ const Patch = ({ patch, split }: { patch: CommitPatch; split: boolean }) => (
 		)}
 	</>
 );
-const FragmentRows = ({ header, lines, split }: { header: string; lines: Line[]; split: boolean }) => (
+export const FragmentRows = ({ header, lines, split }: { header: string; lines: Line[]; split: boolean }) => (
 	<>
 		<tr className='hunk-header'>
 			<td colSpan={4}>{header}</td>
@@ -127,7 +127,7 @@ export const CommitView = ({ root, api }: { root: string; api: IWorkspaceApi }) 
 	const patchKey = `${readKey}:${ignore}`;
 	const [patchResult, setPatchResult] = useState<{ key: string; values: Record<string, CommitPatch | "error"> }>();
 	const patches = patchResult?.key === patchKey ? patchResult.values : {};
-	const displayedStats = (file: CommitDetail["files"][number]) => {
+	const displayedStats = (file: Pick<CommitDetail["files"][number], "path" | "additions" | "deletions">) => {
 		const patch = patches[file.path];
 		if (patch && patch !== "error") return `+${patch.additions} −${patch.deletions}`;
 		return ignore ? "…" : `+${file.additions} −${file.deletions}`;

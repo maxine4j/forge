@@ -14,6 +14,111 @@ const boardPath = "/projects/forge/board";
 const backlogPath = "/projects/forge/backlog";
 const createdAt = "2026-11-03T00:00:00.000Z";
 
+test("ticket diff direct link and section selection preserve navigation", async ({ page }) => {
+	await setup(page);
+	const preview = {
+		kind: "text",
+		hunks: [{ header: "@@ -1 +1 @@", lines: [{ kind: "addition", text: "committed line", new: 1 }] }],
+	};
+	await page.route("**/api/tickets/TASK-1/diff", (route) =>
+		route.fulfill({
+			json: {
+				status: "ready",
+				branch: "ticket/one",
+				baseSha: "a".repeat(40),
+				head: "b".repeat(40),
+				committed: {
+					status: "available",
+					truncated: false,
+					files: [{ path: "file.txt", status: "M", preview }],
+				},
+				staged: {
+					status: "available",
+					truncated: false,
+					files: [{ path: "file.txt", status: "M", preview: { kind: "binary" } }],
+				},
+			},
+		}),
+	);
+	await page.goto(`${boardPath}?ticket=TASK-1&tab=diff`);
+	const dialog = page.getByRole("dialog").filter({ has: page.getByRole("tab", { name: "Diff" }) });
+	await expect(dialog.getByRole("tab", { name: "Diff" })).toHaveAttribute("aria-selected", "true");
+	await expect(dialog.getByText("committed line")).toBeVisible();
+	await dialog
+		.locator("section")
+		.filter({ has: page.getByRole("heading", { name: "Staged" }) })
+		.getByRole("button", { name: /file.txt/ })
+		.click();
+	await expect(dialog.getByText(/Binary content/)).toBeVisible();
+	await dialog.getByRole("tab", { name: "Details" }).click();
+	await page.goBack();
+	await expect(dialog.getByRole("tab", { name: "Diff" })).toHaveAttribute("aria-selected", "true");
+	await page.goForward();
+	await expect(dialog.getByRole("tab", { name: "Details" })).toHaveAttribute("aria-selected", "true");
+	await page.keyboard.press("Escape");
+	await expect(dialog).not.toBeVisible();
+});
+
+test("ticket diff ignores a delayed response after switching tickets", async ({ page }) => {
+	await setup(page);
+	let release!: () => void;
+	const pending = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	await page.route("**/api/tickets/TASK-1/diff", async (route) => {
+		await pending;
+		await route.fulfill({ json: { status: "unavailable", reason: "git-unavailable" } }).catch(() => {});
+	});
+	await page.route("**/api/tickets/TASK-2/diff", (route) =>
+		route.fulfill({ json: { status: "unavailable", reason: "no-branch" } }),
+	);
+	await page.goto(`${boardPath}?ticket=TASK-1&tab=diff`);
+	await expect(page.getByText("Loading diff…")).toBeVisible();
+	await page.keyboard.press("Escape");
+	await page.getByRole("button", { name: "TASK-2 Second task", exact: true }).click();
+	await page.getByRole("tab", { name: "Diff" }).click();
+	await expect(page.getByText("No ticket branch available.")).toBeVisible();
+	release();
+	await expect(page.getByText("Comparison unavailable.")).not.toBeVisible();
+});
+
+test("ticket diff distinguishes unavailable, missing, empty and incomplete results", async ({ page }) => {
+	await setup(page);
+	let response: unknown = { status: "unavailable", reason: "no-branch" };
+	await page.route("**/api/tickets/TASK-1/diff", (route) => route.fulfill({ json: response }));
+	const open = async () => page.goto(`${boardPath}?ticket=TASK-1&tab=diff`);
+	await open();
+	await expect(page.getByText("No ticket branch available.")).toBeVisible();
+	response = { status: "unavailable", reason: "git-unavailable" };
+	await open();
+	await expect(page.getByText("Comparison unavailable.")).toBeVisible();
+	response = {
+		status: "ready",
+		branch: "ticket/one",
+		baseSha: "a".repeat(40),
+		head: "b".repeat(40),
+		committed: { status: "available", files: [], truncated: false },
+	};
+	await open();
+	await expect(page.getByText("No changes to show.")).toBeVisible();
+	response = {
+		status: "ready",
+		branch: "ticket/one",
+		baseSha: "a".repeat(40),
+		head: "b".repeat(40),
+		committed: {
+			status: "available",
+			files: [{ path: "large.txt", status: "M", preview: { kind: "truncated", hunks: [] } }],
+			truncated: true,
+		},
+		staged: { status: "unavailable" },
+	};
+	await open();
+	await expect(page.getByText("File list incomplete.")).toBeVisible();
+	await expect(page.getByText("Patch incomplete.")).toBeVisible();
+	await expect(page.getByText("Section unavailable.")).toBeVisible();
+});
+
 test("project Board shows and refreshes the remaining OpenAI weekly allowance", async ({ page }) => {
 	await page.clock.install();
 	await setup(page);
@@ -557,12 +662,12 @@ for (const width of [1280, 390]) {
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 		await expect(page).toHaveURL(/tab=details/);
-		for (const name of ["Chat", "History", "Cost"]) {
+		for (const name of ["Diff", "Chat", "History", "Cost"]) {
 			const tab = dialog.getByRole("tab", { name, exact: true });
 			await tab.click();
 			await expect(tab).toHaveAttribute("aria-selected", "true");
 		}
-		for (const name of ["History", "Chat", "Details"]) {
+		for (const name of ["History", "Chat", "Diff", "Details"]) {
 			if (name === "History") {
 				// Exercise the native dialog cancellation path separately from a
 				// browser POP. A real Android gesture still needs device verification.
@@ -576,7 +681,7 @@ for (const width of [1280, 390]) {
 		}
 		await page.goBack();
 		await expect(dialog).toHaveCount(0);
-		for (const name of ["Details", "Chat", "History", "Cost"]) {
+		for (const name of ["Details", "Diff", "Chat", "History", "Cost"]) {
 			await page.goForward();
 			await expect(dialog.getByRole("tab", { name, exact: true })).toHaveAttribute("aria-selected", "true");
 		}
@@ -1499,7 +1604,7 @@ for (const width of [1280, 768, 600, 390, 320]) {
 		if (width >= 390) expect(await details.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 		await tab.focus();
 		await tab.press("ArrowRight");
-		await expect(details.getByRole("tab", { name: "Chat", exact: true })).toBeFocused();
+		await expect(details.getByRole("tab", { name: "Diff", exact: true })).toBeFocused();
 		await page.keyboard.press("End");
 		await expect(details.getByRole("tab", { name: "Cost", exact: true })).toBeFocused();
 		const actions = details.getByRole("button", { name: "Ticket actions" });
@@ -3054,12 +3159,16 @@ test("ticket sections are keyboard navigable tabs with a labelled active panel",
 	const tablist = modal.getByRole("tablist", { name: "Ticket sections" });
 	const chat = tablist.getByRole("tab", { name: "Chat" });
 	const details = tablist.getByRole("tab", { name: "Details" });
+	const diff = tablist.getByRole("tab", { name: "Diff" });
 	const cost = tablist.getByRole("tab", { name: "Cost" });
 	const history = tablist.getByRole("tab", { name: "History" });
-	await expect(tablist.getByRole("tab")).toHaveCount(4);
+	await expect(tablist.getByRole("tab")).toHaveCount(5);
 	await expect(chat).toHaveAttribute("aria-selected", "true");
 	await details.focus();
 	await details.press("ArrowRight");
+	await expect(diff).toBeFocused();
+	await expect(modal.getByRole("tabpanel", { name: "Diff" })).toBeVisible();
+	await diff.press("ArrowRight");
 	await expect(chat).toBeFocused();
 	await expect(modal.getByRole("tabpanel", { name: "Chat" })).toBeVisible();
 	await expect(modal.getByRole("tabpanel")).toHaveCount(1);
@@ -3086,7 +3195,7 @@ test("legacy ticket Utils links normalize while preserving other URL components"
 	await expect(ticket.getByRole("tab", { name: "Details" })).toHaveAttribute("aria-selected", "true");
 	await expect(page).toHaveURL(/ticket=TASK-1&tab=details&view=board#context$/);
 	await expect(ticket.getByRole("button", { name: "Ticket actions" })).toHaveAttribute("aria-expanded", "false");
-	await expect(ticket.getByRole("tab")).toHaveCount(4);
+	await expect(ticket.getByRole("tab")).toHaveCount(5);
 });
 
 test("ticket actions confirm recovery and refresh Done with Chat unavailable", async ({ page }) => {
@@ -3680,7 +3789,7 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 	const message = modal.getByLabel("Message", { exact: true });
 	const send = modal.getByRole("button", { name: "Send message", exact: true });
 	const interrupt = modal.getByRole("button", { name: "Interrupt", exact: true });
-	await expect(modal.getByRole("tab")).toHaveCount(4);
+	await expect(modal.getByRole("tab")).toHaveCount(5);
 	await expect(modal.getByRole("tab", { name: "Chat", exact: true })).toHaveAttribute("aria-selected", "true");
 	await expect(modal.getByRole("heading", { name: "Initial plan" })).toBeVisible();
 	await message.fill("Include filtering");
