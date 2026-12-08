@@ -353,7 +353,7 @@ test("the worktree is created only when the scheduler admits the ticket to In pr
 	expect(ticket.status).toBe("in-progress");
 	expect(f.jobs.get(ticket.id)?.workspaceId).toMatch(/^workspace-/);
 	expect(f.agents.createTicketThread).toHaveBeenCalledOnce();
-	expect(f.agents.createTicketThread.mock.calls[0][3]).toBeUndefined();
+	expect(f.agents.createTicketThread.mock.calls.at(-1)?.[3]).toBeUndefined();
 });
 
 test("a paused board keeps Ready tickets without a worktree", async () => {
