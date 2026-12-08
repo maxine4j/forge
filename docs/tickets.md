@@ -347,7 +347,8 @@ Each ticket belongs to one project through `projectId`, a foreign key to
 across projects, restarts and concurrent creation. New tickets require an existing
 project and start in Backlog. The owner can edit project scope, the trimmed title
 (1–120 characters) and plain-text description (0–4000 characters, default empty)
-while the ticket is in Backlog. Creating from a project board selects that project.
+while the ticket is in Backlog. Creating from a project board or backlog uses that
+project and the creation form offers no project selector; only ticket details can change it.
 The global capacity is 1000 active tickets.
 
 Moving to Ready requires the project's repository to be ready. Dispatch revalidates

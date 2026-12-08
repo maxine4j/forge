@@ -852,7 +852,6 @@ test("ticket creation omits agent settings and changing assignees retains ticket
 	const fields = [
 		editor.getByLabel("Title", { exact: true }),
 		editor.getByLabel("Description", { exact: true }),
-		editor.getByRole("combobox", { name: "Project", exact: true }),
 		editor.getByRole("combobox", { name: "Epic", exact: true }),
 	];
 	for (const field of fields) await expect(field).toBeVisible();
@@ -2241,7 +2240,6 @@ for (const width of [1280, 390]) {
 		const dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
 		const epic = dialog.getByRole("combobox", { name: "Epic", exact: true });
 		const list = dialog.getByRole("listbox", { name: "Epic", exact: true });
-		await expect(dialog.getByLabel("Project", { exact: true })).toHaveValue(projectId);
 		await expect(epic).toHaveText("No epic");
 		await expect(epic.locator("svg")).toHaveCount(0);
 		await epic.press("Enter");
@@ -2403,7 +2401,6 @@ test("backlog creation and scope saves retain failed drafts and share changes wi
 	let dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
 	await dialog.getByLabel("Title", { exact: true }).fill("  New task  ");
 	await dialog.getByLabel("Description", { exact: true }).fill("Plain text <script>scope</script>");
-	await expect(dialog.getByLabel("Project", { exact: true })).toHaveValue(projectId);
 	f.failSaves(true);
 	await dialog.getByRole("button", { name: "Create", exact: true }).click();
 	await expect(dialog.getByRole("alert")).toBeVisible();
@@ -2661,9 +2658,6 @@ for (const width of [1280, 390]) {
 			.getByRole("button", { name: "Create ticket" })
 			.click();
 		const dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
-		const project = dialog.getByLabel("Project", { exact: true });
-		await expect(project).toHaveValue(otherProject);
-		await expect(project).toBeDisabled();
 		await dialog.getByLabel("Title", { exact: true }).fill("Other project's task");
 		await chooseDropdown(dialog.getByRole("combobox", { name: "Epic", exact: true }), "EPIC-2");
 		await dialog.getByRole("button", { name: "Create", exact: true }).click();
@@ -2688,8 +2682,7 @@ for (const width of [1280, 390]) {
 		await page.keyboard.press("Escape");
 		await ticket.getByRole("button", { name: "Close ticket" }).click();
 		await page.getByRole("button", { name: "Create ticket", exact: true }).click();
-		await expect(dialog.getByLabel("Project", { exact: true })).toHaveValue(otherProject);
-		await expect(dialog.getByLabel("Project", { exact: true })).toBeDisabled();
+		await expect(dialog.getByRole("combobox", { name: "Project", exact: true })).toHaveCount(0);
 	});
 }
 

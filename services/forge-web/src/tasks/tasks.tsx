@@ -26,41 +26,34 @@ import { backlogFiltersKey, readBacklogFilters, type BacklogFilters } from "./ba
 import { BoardSettingsDialog, useBoardSettings } from "./board-settings-dialog.tsx";
 import { BoardWeeklyLimit } from "./board-weekly-limit.tsx";
 import { EpicDetails, EpicSelection } from "./epic-details.tsx";
-import { ProjectSelection } from "./project-selection.tsx";
 import { BacklogFilterControl, TaskBacklog } from "./task-backlog.tsx";
 import { TaskBoard } from "./task-board.tsx";
 import { TaskNotifications } from "./task-notifications.tsx";
 import { useTickets } from "./ticket-controller.tsx";
 const TicketEditor = ({
-	api,
 	visible,
 	busy,
 	close,
 	save,
 	epics,
 	initialEpic,
-	initialProject,
+	projectId,
 }: {
-	api: IWorkspaceApi;
 	visible: boolean;
 	busy: boolean;
 	close: () => void;
 	save: (input: CreateTicket) => Promise<void>;
 	epics: EpicSummary[];
 	initialEpic: string | null;
-	initialProject: string | null;
+	projectId: string | null;
 }) => {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const titleInput = useRef<HTMLInputElement>(null);
 	const [title, setTitle] = useState("");
 	const [description, setDescription] = useState("");
-	const [projectId, setProjectId] = useState(initialProject);
 	const [epicId, setEpicId] = useState(initialEpic);
 	const [, setError] = useErrorState();
-	const release = useModalDraft(
-		!!(title || description || projectId !== initialProject || epicId !== initialEpic),
-		busy,
-	);
+	const release = useModalDraft(!!(title || description || epicId !== initialEpic), busy);
 	const dismissal = useDialogDismissal(busy);
 	useModalDialog(dialog, visible);
 	useEffect(() => {
@@ -75,9 +68,7 @@ const TicketEditor = ({
 			epicId,
 		});
 		if (!input.success) {
-			setError(
-				"Select a project and enter a title up to 120 characters and a description up to 4000 characters.",
-			);
+			setError("Enter a title up to 120 characters and a description up to 4000 characters.");
 			return;
 		}
 		setError("");
@@ -120,15 +111,6 @@ const TicketEditor = ({
 						onChange={(event) => setDescription(event.target.value)}
 					/>
 				</label>
-				<ProjectSelection
-					api={api}
-					value={projectId}
-					change={(id) => {
-						setProjectId(id);
-						setEpicId(null);
-					}}
-					disabled={busy || !!initialProject}
-				/>
 				<EpicSelection
 					epics={epics.filter((epic) => epic.projectId === projectId)}
 					value={epicId}
@@ -419,9 +401,8 @@ export const Tasks = ({
 				<TicketEditor
 					epics={epics}
 					initialEpic={initialEpic}
-					initialProject={projectId ?? epics.find((epic) => epic.id === initialEpic)?.projectId ?? null}
+					projectId={projectId ?? epics.find((epic) => epic.id === initialEpic)?.projectId ?? null}
 					key='new'
-					api={api}
 					visible
 					busy={busy}
 					close={closeTicket}
