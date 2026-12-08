@@ -89,6 +89,87 @@ test("archive is available from the list and the mobile conversation heading", a
 	await expect(page.getByRole("button", { name: /Review repository navigation/ })).toHaveCount(0);
 });
 
+test("chat rows truncate titles to one line and highlight hover including archived chats", async ({ page }) => {
+	const longTitle = "Long conversation title that must stay on a single truncated line";
+	const chats = [
+		{
+			id: "123e4567-e89b-42d3-a456-426614174010",
+			projectId: openai,
+			title: longTitle,
+			createdAt: "2026-01-01T00:00:00.000Z",
+			status: "waiting",
+			providerId: openai,
+			providerName: "OpenAI",
+			working: false,
+			attention: true,
+		},
+		{
+			id: "123e4567-e89b-42d3-a456-426614174011",
+			projectId: openai,
+			title: longTitle,
+			createdAt: "2026-01-02T00:00:00.000Z",
+			status: "idle",
+			providerId: openai,
+			providerName: "OpenAI",
+			working: false,
+			attention: false,
+		},
+	];
+	const archivedIds = new Set<string>();
+	await mockProjectReads(page, new MockApi());
+	await page.route(
+		(url) => url.pathname === `/api/projects/${openai}/chats`,
+		(route) => {
+			const isArchived = new URL(route.request().url()).searchParams.get("archived") === "true";
+			return route.fulfill({ json: chats.filter((chat) => archivedIds.has(chat.id) === isArchived) });
+		},
+	);
+	await page.route(`**/api/projects/${openai}/chats/${chats[0]!.id}/archive`, (route) => {
+		archivedIds.add(chats[0]!.id);
+		return route.fulfill({ json: { archived: true } });
+	});
+	const sessions = page.getByRole("navigation", { name: "Chat sessions" });
+	const row = sessions.locator(".project-chat-row").first();
+	const background = (target: ReturnType<typeof row>) =>
+		target.locator("> button:first-child").evaluate((element) => getComputedStyle(element).backgroundColor);
+	for (const width of [1280, 320]) {
+		await page.setViewportSize({ width, height: 900 });
+		await page.goto("/projects/forge/chats");
+		await expect(sessions.locator(".project-chat-row")).toHaveCount(2);
+		const title = row.locator(".chat-row-title");
+		await expect(title).toHaveText(longTitle);
+		const box = (await title.boundingBox())!;
+		expect(box.height).toBeLessThan(30);
+		expect(await title.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+		await expect(title).toHaveCSS("text-overflow", "ellipsis");
+		const plain = sessions.locator(".project-chat-row").last();
+		expect(await background(plain)).toBe("rgba(0, 0, 0, 0)");
+		const resting = await background(row);
+		await row.hover();
+		expect(await background(row)).not.toBe(resting);
+		const actionBox = (await row.boundingBox())!;
+		await row.hover({ position: { x: actionBox.width - 4, y: actionBox.height / 2 } });
+		expect(await background(row)).not.toBe(resting);
+		await plain.hover();
+		expect(await background(plain)).not.toBe("rgba(0, 0, 0, 0)");
+		await page.mouse.move(0, 0);
+		expect(await background(row)).toBe(resting);
+	}
+	await row.getByRole("button", { name: "Chat actions" }).click();
+	await page.getByRole("button", { name: "Archive chat" }).click();
+	await expect(sessions.locator(".project-chat-row")).toHaveCount(1);
+	await page.getByRole("button", { name: "Show archived chats" }).click();
+	const archivedRow = page.getByRole("navigation", { name: "Archived chats" }).locator(".project-chat-row");
+	await expect(archivedRow).toHaveCount(1);
+	const archivedTitle = archivedRow.locator(".chat-row-title");
+	await expect(archivedTitle).toHaveText(longTitle);
+	await expect(archivedTitle).toHaveCSS("white-space", "nowrap");
+	expect(await archivedTitle.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+	const archivedResting = await background(archivedRow);
+	await archivedRow.hover();
+	expect(await background(archivedRow)).not.toBe(archivedResting);
+});
+
 test("standalone preview resizes and replaces its viewer without remounting the conversation", async ({ page }) => {
 	test.setTimeout(60_000);
 	const mock = new MockApi();

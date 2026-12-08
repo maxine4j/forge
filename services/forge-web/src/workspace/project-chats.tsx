@@ -16,6 +16,7 @@ import { DropdownSurface } from "../dropdown.tsx";
 import { NavigationRouter, navigationState, useModalNavigation } from "../navigation/controller.tsx";
 import { ToastVisibility } from "../toasts/toasts.tsx";
 import { ChatPreview } from "./chat-preview.tsx";
+import { ProjectChatRow } from "./chat-row.tsx";
 
 export const ProjectChats = ({
 	project,
@@ -259,24 +260,13 @@ export const ProjectChats = ({
 					{listError && <p role='status'>{listError}</p>}
 					<nav aria-label='Chat sessions'>
 						{chats?.map((chat) => (
-							<div className='project-chat-row' key={chat.id}>
-								<button
-									type='button'
-									aria-current={chat.id === chatId ? "page" : undefined}
-									className={chat.attention ? "chat-attention" : undefined}
-									onClick={() => choose(chat.id)}
-								>
-									<span>{chat.title}</span>
-									{chat.attention ? (
-										<span role='img' aria-label='Needs attention' className='chat-attention-dot' />
-									) : (
-										chat.working && (
-											<span role='img' aria-label='Working' className='chat-spinner' />
-										)
-									)}
-								</button>
-								{actions(chat.id)}
-							</div>
+							<ProjectChatRow
+								key={chat.id}
+								chat={chat}
+								selected={chat.id === chatId}
+								actions={actions(chat.id)}
+								select={() => choose(chat.id)}
+							/>
 						))}
 					</nav>
 					<button
@@ -290,14 +280,12 @@ export const ProjectChats = ({
 					{showArchived && (
 						<nav aria-label='Archived chats'>
 							{archivedChats.map((chat) => (
-								<button
+								<ProjectChatRow
 									key={chat.id}
-									type='button'
-									aria-current={chat.id === chatId ? "page" : undefined}
-									onClick={() => choose(chat.id)}
-								>
-									{chat.title}
-								</button>
+									chat={chat}
+									selected={chat.id === chatId}
+									select={() => choose(chat.id)}
+								/>
 							))}
 							{archivedChats.length === 0 && <p>No archived chats.</p>}
 						</nav>
