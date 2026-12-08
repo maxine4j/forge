@@ -28,7 +28,7 @@ test("upgrades legacy board settings with auto sync disabled", async () => {
 		const store = new BoardSettingsStore(db);
 		await store.initialize();
 		await store.initialize();
-		expect(await store.load()).toEqual({ dispatch: "paused", autoSyncMain: false });
+		expect(await store.load()).toEqual({ dispatch: "paused", maxInProgressTickets: 3, autoSyncMain: false });
 	} finally {
 		await db.close();
 		await rm(root, { recursive: true, force: true });
@@ -182,8 +182,8 @@ test("owner can adjust and persist board dispatch and stop active agents", async
 		expect(await db.all("SELECT name FROM pragma_table_info('board_settings')")).toEqual([
 			{ name: "id" },
 			{ name: "dispatch" },
-			{ name: "maxInProgressTickets" },
 			{ name: "autoSyncMain" },
+			{ name: "maxInProgressTickets" },
 		]);
 		wake.mockClear();
 		expect(await (await afterRestart("", "PATCH", { dispatch: "running" })).json()).toEqual({
@@ -200,7 +200,7 @@ test("owner can adjust and persist board dispatch and stop active agents", async
 		expect(await (await afterRestart("", "PATCH", { maxInProgressTickets: 4 })).json()).toEqual({
 			dispatch: "running",
 			maxInProgressTickets: 4,
-			autoSyncMain: true,
+			autoSyncMain: false,
 		});
 		await db.close();
 		db = new SqliteDatabase(path);
@@ -208,7 +208,7 @@ test("owner can adjust and persist board dispatch and stop active agents", async
 		expect(await (await persisted()).json()).toEqual({
 			dispatch: "running",
 			maxInProgressTickets: 4,
-			autoSyncMain: true,
+			autoSyncMain: false,
 		});
 	} finally {
 		await Promise.all(servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));

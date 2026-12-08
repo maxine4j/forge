@@ -1472,10 +1472,13 @@ const fixture = (
 	};
 	const cleanup = vi.fn(async (_actor: typeof actor, _workspaceId: string, _candidate: string) => {});
 	const cleanupAbandoned = vi.fn(async (_actor: typeof actor, _workspaceId: string) => {});
+	const postMerge = vi.fn(
+		async (..._args: Parameters<NonNullable<ConstructorParameters<typeof TicketWorkflowService>[17]>>) => {},
+	);
 	const makeService = (
 		checks?: ConstructorParameters<typeof TicketWorkflowService>[15],
 		concurrency?: ConstructorParameters<typeof TicketWorkflowService>[16],
-		postMergeFn?: ConstructorParameters<typeof TicketWorkflowService>[17],
+		postMergeFn: ConstructorParameters<typeof TicketWorkflowService>[17] = postMerge,
 	) =>
 		new TicketWorkflowService(
 			store,
@@ -1494,7 +1497,6 @@ const fixture = (
 			recoveryWorkspaces,
 			countClaims ? providerCapacityCheck(store, { countClaims }) : undefined,
 			checks,
-			concurrency ?? { limit: () => Number.MAX_SAFE_INTEGER, mayAdmitTicket: async () => true },
 			concurrency ?? { limit: () => Number.MAX_SAFE_INTEGER, mayAdmitTicket: async () => true },
 			postMergeFn,
 		);

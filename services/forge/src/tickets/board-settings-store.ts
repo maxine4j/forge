@@ -53,7 +53,11 @@ export class BoardSettingsStore implements IBoardSettingsStore {
 		);
 		if (!rows.length) return { ...defaultBoardSettings };
 		const row = z
-			.object({ dispatch: z.string(), autoSyncMain: z.union([z.literal(0), z.literal(1)]) })
+			.object({
+				dispatch: z.string(),
+				maxInProgressTickets: z.int().positive(),
+				autoSyncMain: z.union([z.literal(0), z.literal(1)]),
+			})
 			.parse(rows[0]);
 		return boardSettingsSchema.parse({ ...row, autoSyncMain: row.autoSyncMain === 1 });
 	}
