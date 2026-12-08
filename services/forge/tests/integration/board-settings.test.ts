@@ -76,23 +76,36 @@ test("owner can adjust and persist board dispatch and stop active agents", async
 		const request = await listen(await settingsService());
 		const defaults = await request();
 		expect(defaults.status).toBe(200);
-		expect(await defaults.json()).toEqual({ dispatch: "running" });
+		expect(await defaults.json()).toEqual({ dispatch: "running", maxInProgressTickets: 3 });
 		expect((await request("", "GET", undefined, undefined, "guest")).status).toBe(403);
 		expect((await request("/stop", "POST", undefined, "https://elsewhere.example")).status).toBe(403);
 		expect((await request("", "PATCH", { maxAgents: 2 })).status).toBe(400);
 		expect((await request("", "PATCH", { dispatch: "stopped" })).status).toBe(400);
+		for (const body of [
+			{ maxInProgressTickets: 0 },
+			{ maxInProgressTickets: -1 },
+			{ maxInProgressTickets: 1.5 },
+			{ maxInProgressTickets: "3" },
+			{ maxInProgressTickets: 5, unknown: 1 },
+		])
+			expect((await request("", "PATCH", body)).status).toBe(400);
 		expect(agents.stopAll).not.toHaveBeenCalled();
 		expect(await (await request("", "PATCH", { dispatch: "paused" })).json()).toEqual({
 			dispatch: "paused",
+			maxInProgressTickets: 3,
 		});
 		expect(wake).toHaveBeenCalledOnce();
 		expect(await (await request("/stop", "POST")).json()).toEqual({
-			settings: { dispatch: "stopped" },
+			settings: { dispatch: "stopped", maxInProgressTickets: 3 },
 			requested: 2,
 			recovered: 1,
 			failed: 1,
 		});
 		expect(agents.stopAll).toHaveBeenCalledWith({ username: "owner" });
+		expect(await (await request("", "PATCH", { maxInProgressTickets: 5 })).json()).toEqual({
+			dispatch: "stopped",
+			maxInProgressTickets: 5,
+		});
 		const projectPath = `/projects/${projectId}/board/settings`;
 		const otherPath = `/projects/${secondProject}/board/settings`;
 		const selection = { requiredWorkflowPath: workflow.path };
@@ -109,8 +122,9 @@ test("owner can adjust and persist board dispatch and stop active agents", async
 		expect((await request(projectPath, "PATCH", selection)).status).toBe(200);
 		expect(await (await request(otherPath)).json()).toMatchObject({ requiredWorkflowPath: null });
 
-		// Reopen the old schema with a persisted dispatch choice.
+		// Reopen the old schema with a persisted dispatch choice and no limit column.
 		await db.run("ALTER TABLE board_settings ADD COLUMN maxAgents INTEGER NOT NULL DEFAULT 3");
+		await db.run("ALTER TABLE board_settings DROP COLUMN maxInProgressTickets");
 		await db.close();
 		db = new SqliteDatabase(path);
 		const afterRestart = await listen(await settingsService());
@@ -127,16 +141,26 @@ test("owner can adjust and persist board dispatch and stop active agents", async
 			workflows: [],
 			unavailableReason: null,
 		});
-		expect(await (await afterRestart()).json()).toEqual({ dispatch: "stopped" });
+		expect(await (await afterRestart()).json()).toEqual({ dispatch: "stopped", maxInProgressTickets: 3 });
 		expect(await db.all("SELECT name FROM pragma_table_info('board_settings')")).toEqual([
 			{ name: "id" },
 			{ name: "dispatch" },
+			{ name: "maxInProgressTickets" },
 		]);
 		wake.mockClear();
 		expect(await (await afterRestart("", "PATCH", { dispatch: "running" })).json()).toEqual({
 			dispatch: "running",
+			maxInProgressTickets: 3,
 		});
 		expect(wake).toHaveBeenCalledOnce();
+		expect(await (await afterRestart("", "PATCH", { maxInProgressTickets: 4 })).json()).toEqual({
+			dispatch: "running",
+			maxInProgressTickets: 4,
+		});
+		await db.close();
+		db = new SqliteDatabase(path);
+		const persisted = await listen(await settingsService());
+		expect(await (await persisted()).json()).toEqual({ dispatch: "running", maxInProgressTickets: 4 });
 	} finally {
 		await Promise.all(servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
 		await db.close();

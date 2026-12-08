@@ -13,11 +13,13 @@ export type ProjectBoardSettings = z.infer<typeof projectBoardSettingsSchema>;
 
 export const boardSettingsSchema = z.strictObject({
 	dispatch: z.enum(["running", "paused", "stopped"]),
+	maxInProgressTickets: z.int().positive(),
 });
 export type BoardSettings = z.infer<typeof boardSettingsSchema>;
 
 export const defaultBoardSettings: Readonly<BoardSettings> = {
 	dispatch: "running",
+	maxInProgressTickets: 3,
 };
 
 export const boardSettingsUpdateSchema = boardSettingsSchema.partial().extend({

@@ -13,13 +13,17 @@ export class BoardSettingsStore implements IBoardSettingsStore {
 	constructor(private readonly database: IDatabase) {}
 	async initialize(): Promise<void> {
 		await this.database.run(
-			"CREATE TABLE IF NOT EXISTS board_settings (id INTEGER PRIMARY KEY CHECK(id=1), dispatch TEXT NOT NULL)",
+			"CREATE TABLE IF NOT EXISTS board_settings (id INTEGER PRIMARY KEY CHECK(id=1), dispatch TEXT NOT NULL, maxInProgressTickets INTEGER NOT NULL DEFAULT 3)",
 		);
 		const columns = z
 			.array(z.object({ name: z.string() }))
 			.parse(await this.database.all("PRAGMA table_info(board_settings)"));
 		if (columns.some(({ name }) => name === "maxAgents"))
 			await this.database.run("ALTER TABLE board_settings DROP COLUMN maxAgents");
+		if (!columns.some(({ name }) => name === "maxInProgressTickets"))
+			await this.database.run(
+				"ALTER TABLE board_settings ADD COLUMN maxInProgressTickets INTEGER NOT NULL DEFAULT 3",
+			);
 		await this.database.run(
 			"CREATE TABLE IF NOT EXISTS project_board_settings (projectId TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, requiredWorkflowPath TEXT, revision INTEGER NOT NULL)",
 		);
@@ -42,14 +46,15 @@ export class BoardSettingsStore implements IBoardSettingsStore {
 		);
 	}
 	async load(): Promise<BoardSettings> {
-		const rows = await this.database.all("SELECT dispatch FROM board_settings WHERE id=1");
-		return rows.length ? boardSettingsSchema.parse(rows.at(0)) : { ...defaultBoardSettings };
+		const rows = await this.database.all("SELECT dispatch, maxInProgressTickets FROM board_settings WHERE id=1");
+		const [row] = rows;
+		return row ? { ...defaultBoardSettings, ...boardSettingsSchema.parse(row) } : { ...defaultBoardSettings };
 	}
 	async save(settings: BoardSettings): Promise<void> {
 		try {
 			await this.database.run(
-				"INSERT INTO board_settings(id,dispatch) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET dispatch=excluded.dispatch",
-				[settings.dispatch],
+				"INSERT INTO board_settings(id,dispatch,maxInProgressTickets) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET dispatch=excluded.dispatch, maxInProgressTickets=excluded.maxInProgressTickets",
+				[settings.dispatch, settings.maxInProgressTickets],
 			);
 		} catch (cause) {
 			throw new TicketError("ticket-unavailable", { cause });
