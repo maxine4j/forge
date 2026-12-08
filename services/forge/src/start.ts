@@ -96,6 +96,7 @@ import { TerminalRouter } from "./terminal/terminal-router.ts";
 import { TerminalService } from "./terminal/terminal-service.ts";
 import { TerminalSocket } from "./terminal/terminal-socket.ts";
 import { TerminalStore } from "./terminal/terminal-store.ts";
+import { BoardConcurrencyService } from "./tickets/board-concurrency-service.ts";
 import { BoardSettingsRouter } from "./tickets/board-settings-router.ts";
 import { BoardSettingsService, ProjectBoardSettingsService } from "./tickets/board-settings-service.ts";
 import { BoardSettingsStore } from "./tickets/board-settings-store.ts";
@@ -469,6 +470,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	await boardStore.initialize();
 	const boardSettings = new BoardSettingsService(boardStore, agents, access, wakeScheduler);
 	await boardSettings.initialize();
+	const boardConcurrency = new BoardConcurrencyService(ticketStore, () => boardSettings.maxInProgressLimit());
 	await migrateModelProviders(database, randomUUID, !!(await codex.status()).account);
 	const taskAgentStore = new TaskAgentStore(database);
 	await taskAgentStore.initialize();
@@ -512,6 +514,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		workspaces,
 		hasProviderCapacity,
 		{ board: boardStore, pipelines, destination: () => settings.ciDestination(), id: randomUUID },
+		boardConcurrency,
 	);
 	const projectBoardSettings = new ProjectBoardSettingsService(
 		boardStore,

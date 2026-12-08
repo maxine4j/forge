@@ -76,6 +76,9 @@ export class BoardSettingsService implements IBoardSettingsService {
 	dispatchMode(): BoardSettings["dispatch"] {
 		return this.settings.dispatch;
 	}
+	maxInProgressLimit(): BoardSettings["maxInProgressTickets"] {
+		return this.settings.maxInProgressTickets;
+	}
 	get(actor: Actor): BoardSettings {
 		this.access.assertOwner(actor);
 		return { ...this.settings };
@@ -105,7 +108,8 @@ export class BoardSettingsService implements IBoardSettingsService {
 		const previous = this.settings;
 		await this.store.save(settings);
 		this.settings = settings;
-		if (previous.dispatch !== settings.dispatch && settings.dispatch !== "stopped") this.wake();
+		const resumed = previous.dispatch !== settings.dispatch && settings.dispatch !== "stopped";
+		if (previous.maxInProgressTickets !== settings.maxInProgressTickets || resumed) this.wake();
 	}
 	private serialize<T>(operation: () => Promise<T>): Promise<T> {
 		const result = this.tail.then(operation);

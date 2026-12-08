@@ -32,6 +32,7 @@ import type {
 	IAbandonedWorkspaceCleanup,
 	ITicketRecoveryWorkspace,
 } from "../workspaces/workspace-service.ts";
+import type { IBoardConcurrency } from "./board-concurrency-service.ts";
 import type { BoardSettingsStore } from "./board-settings-store.ts";
 import { capHandoffText, completionReportRequirements, parseCompletionReport } from "./completion-report.ts";
 import { TicketError } from "./errors.ts";
@@ -240,6 +241,10 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			pipelines: Pick<PipelineService, "requiredRun" | "submitRequired" | "requiredDiagnostics">;
 			destination: () => { repository: string | null; revision: number };
 			id: () => string;
+		},
+		private readonly boardConcurrency: IBoardConcurrency = {
+			limit: () => Number.MAX_SAFE_INTEGER,
+			mayAdmitTicket: async () => true,
 		},
 	) {}
 	async update(actor: Actor, id: string, input: CreateTicket): Promise<void> {
@@ -891,6 +896,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		quotaExhausted: () => Promise<boolean>,
 		healthy: (id: string) => Promise<boolean>,
 	): Promise<Ticket | undefined> {
+		if (ticket.status === "todo" && !(await this.boardConcurrency.mayAdmitTicket())) return undefined;
 		const next = { ...job, providerSelectionError: undefined };
 		if (!next.reservation && !next.plannerId && !next.implementerId) {
 			next.phase = this.initialPhase(ticket, next);

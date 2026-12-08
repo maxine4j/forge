@@ -18,6 +18,7 @@ import { modelProviderHealth } from "../model-providers/model-provider-health.ts
 import { ModelProviderService, type IModelProviderService } from "../model-providers/model-provider-service.ts";
 import type { RequiredPipelineInput } from "../pipelines/pipeline-service.ts";
 import { TaskAgentService, type ITaskAgents } from "../task-agents/task-agent-service.ts";
+import { BoardConcurrencyService } from "./board-concurrency-service.ts";
 import { TicketPrompts, ticketCompletionInstructions } from "./ticket-prompts.ts";
 import { TicketWorkflowService } from "./ticket-workflow-service.ts";
 import { providerCapacityCheck } from "./ticket-workflow-store.ts";
@@ -407,6 +408,63 @@ test("ordered fallbacks skip full and incompatible providers and the scheduler s
 	await f.providers.remove(actor, f.planner.id);
 	await f.service.tick(actor);
 	expect(f.jobs.get(reviewing.id)).toMatchObject({ state: "setup-failed", providerSelectionError: true });
+});
+
+test("the board limit admits Ready tickets in board order and archiving releases a slot", async () => {
+	const f = namedFixture();
+	let limit = 1;
+	const service = f.makeService(undefined, new BoardConcurrencyService(f.ticketStore, () => limit));
+	const planner = await f.addAgent("Planner", undefined, 3);
+	await f.providers.update(actor, f.planner.id, { maxConcurrentAgents: 3 });
+	const board = ["TASK-1", "TASK-2", "TASK-3"].map((id) => f.create(id));
+	for (const ticket of board) await f.ready(ticket, planner);
+	await service.tick(actor);
+	expect(board.map((ticket) => ticket.status)).toEqual(["in-progress", "todo", "todo"]);
+	expect(f.jobs.get("TASK-2")).toMatchObject({ state: "queued" });
+	// Settled work still holds its slot while the ticket is In progress, and archiving releases it.
+	f.complete(f.jobs.get("TASK-1")!.plannerId!, "Plan");
+	await service.tick(actor);
+	expect(board.map((ticket) => ticket.status)).toEqual(["in-progress", "todo", "todo"]);
+	await service.archive(actor, board[0]!, "2026-11-04T00:00:00.000Z");
+	await service.tick(actor);
+	expect(board.map((ticket) => ticket.status)).toEqual(["in-progress", "in-progress", "todo"]);
+	expect(board[0]!.archivedAt).toBe("2026-11-04T00:00:00.000Z");
+});
+
+test("completing In progress work merges it and admits the next Ready ticket", async () => {
+	const f = namedFixture();
+	const service = f.makeService(undefined, new BoardConcurrencyService(f.ticketStore, () => 1));
+	const agent = await f.addAgent("Implementer", [{ providerId: f.implementer.id, model: "local" }], 3);
+	await f.providers.update(actor, f.implementer.id, { maxConcurrentAgents: 3 });
+	const board = ["TASK-1", "TASK-2"].map((id) => f.create(id));
+	for (const ticket of board) await f.ready(ticket, agent, agent, true);
+	await service.tick(actor);
+	expect(board.map((ticket) => ticket.status)).toEqual(["in-progress", "todo"]);
+	f.complete(f.jobs.get("TASK-1")!.implementerId!);
+	await service.tick(actor);
+	await service.tick(actor);
+	expect(board.map((ticket) => ticket.status)).toEqual(["done", "in-progress"]);
+});
+
+test("lowering the board limit leaves running work untouched and raising it resumes admissions", async () => {
+	const f = namedFixture();
+	let limit = 2;
+	const service = f.makeService(undefined, new BoardConcurrencyService(f.ticketStore, () => limit));
+	const agent = await f.addAgent("Implementer", [{ providerId: f.implementer.id, model: "local" }], 3);
+	await f.providers.update(actor, f.implementer.id, { maxConcurrentAgents: 3 });
+	const board = ["TASK-1", "TASK-2", "TASK-3"].map((id) => f.create(id));
+	for (const ticket of board) await f.ready(ticket, agent, agent, true);
+	await service.tick(actor);
+	expect(board.map((ticket) => ticket.status)).toEqual(["in-progress", "in-progress", "todo"]);
+	limit = 1;
+	await service.tick(actor);
+	expect(board.map((ticket) => ticket.status)).toEqual(["in-progress", "in-progress", "todo"]);
+	expect(f.jobs.get("TASK-3")).toMatchObject({ state: "queued" });
+	expect(f.agents.dispatch).toHaveBeenCalledTimes(2);
+	limit = 3;
+	await service.tick(actor);
+	expect(board.map((ticket) => ticket.status)).toEqual(["in-progress", "in-progress", "in-progress"]);
+	expect(f.agents.dispatch).toHaveBeenCalledTimes(3);
 });
 
 test("plan feedback rejects stale and approved revisions without queuing a turn", async () => {
@@ -1259,7 +1317,10 @@ const fixture = (
 			tickets.get(id)!.archivedAt ??= archivedAt;
 		}),
 		move: vi.fn(),
-		countInProgress: vi.fn(async () => 0),
+		countInProgress: vi.fn(
+			async () =>
+				[...tickets.values()].filter((ticket) => !ticket.archivedAt && ticket.status === "in-progress").length,
+		),
 	};
 	const merges = {
 		isMerged: vi.fn(async () => false),
@@ -1300,7 +1361,10 @@ const fixture = (
 	};
 	const cleanup = vi.fn(async (_actor: typeof actor, _workspaceId: string, _candidate: string) => {});
 	const cleanupAbandoned = vi.fn(async (_actor: typeof actor, _workspaceId: string) => {});
-	const makeService = (checks?: ConstructorParameters<typeof TicketWorkflowService>[15]) =>
+	const makeService = (
+		checks?: ConstructorParameters<typeof TicketWorkflowService>[15],
+		concurrency?: ConstructorParameters<typeof TicketWorkflowService>[16],
+	) =>
 		new TicketWorkflowService(
 			store,
 			ticketStore,
@@ -1318,6 +1382,7 @@ const fixture = (
 			recoveryWorkspaces,
 			countClaims ? providerCapacityCheck(store, { countClaims }) : undefined,
 			checks,
+			concurrency ?? { limit: () => Number.MAX_SAFE_INTEGER, mayAdmitTicket: async () => true },
 		);
 	const service = makeService();
 	const create = (id = "TASK-1") => {
@@ -1359,6 +1424,7 @@ const fixture = (
 		cleanupAbandoned,
 		checkpoint,
 		store,
+		ticketStore,
 		projectId,
 	};
 };
