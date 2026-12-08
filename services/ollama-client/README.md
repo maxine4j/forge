@@ -8,7 +8,7 @@ From the directory where you want the client and launcher, run:
 curl -fsSL https://raw.githubusercontent.com/maxine4j/forge/main/services/ollama-client/install-ollama-client.sh | bash
 ```
 
-Edit `run-ollama-client.sh` to set `OLLAMA_RELAY_TOKEN`, the relay URL, a unique worker ID, and the context window in tokens. Keep the launcher private once it contains your token. Then run:
+Edit `run-ollama-client.sh` to set `OLLAMA_RELAY_TOKEN`, the relay URL, a unique worker ID, the context window in tokens, and `num_parallel` (Ollama's `OLLAMA_NUM_PARALLEL`, default 1). Keep the launcher private once it contains your token. Then run:
 
 ```bash
 ./run-ollama-client.sh

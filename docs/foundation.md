@@ -256,7 +256,7 @@ and [pipeline storage](git-and-ci.md#manual-local-pipelines).
 
 ### Model providers
 
-When relay discovery is configured, connected named Ollama workers are saved as providers named for their worker IDs. The owner-only provider API returns optional read-only `contextWindow` and `supportedConcurrency` values from fresh worker telemetry. These values do not change Codex context settings or the owner-controlled `maxConcurrentAgents` scheduling limit. Owner create and patch inputs cannot set them. Last known capabilities and providers remain saved when workers disconnect or the relay is unavailable. See [relay discovery and upgrades](development.md#ollama-relay-discovery).
+When relay discovery is configured, connected named Ollama workers are saved as providers named for their worker IDs. The owner-only provider API returns optional read-only `contextWindow` and `supportedConcurrency` values from fresh worker telemetry. A newly discovered provider starts with its `maxConcurrentAgents` scheduling limit set to the worker's reported concurrency; later discovery updates keep the owner's current value. These telemetry values do not change Codex context settings. Owner create and patch inputs cannot set them. Last known capabilities and providers remain saved when workers disconnect or the relay is unavailable. See [relay discovery and upgrades](development.md#ollama-relay-discovery).
 
 The relay also receives optional macOS telemetry from workers; its private
 snapshot and retention are described in [relay telemetry](development.md#ollama-relay),

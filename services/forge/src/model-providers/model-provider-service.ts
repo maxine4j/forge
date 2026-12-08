@@ -156,7 +156,7 @@ export class ModelProviderService implements IModelProviderService {
 							kind: "ollama",
 							endpoint,
 							retired: false,
-							maxConcurrentAgents: 1,
+							maxConcurrentAgents: worker.concurrency ?? 1,
 							comparisonModel: defaultOllamaBenchmark,
 						};
 				if (worker.contextWindow !== null) value.contextWindow = worker.contextWindow;

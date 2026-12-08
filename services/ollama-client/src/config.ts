@@ -10,6 +10,7 @@ export const workerConfig = (env: NodeJS.ProcessEnv, args: string[]) => {
 			"worker-id": { type: "string" },
 			"relay-base-url": { type: "string" },
 			"context-window": { type: "string", default: "164000" },
+			"num-parallel": { type: "string", default: "1" },
 		},
 	});
 	const workerId = values["worker-id"];
@@ -29,5 +30,8 @@ export const workerConfig = (env: NodeJS.ProcessEnv, args: string[]) => {
 	const context = values["context-window"];
 	if (!/^[1-9][0-9]*$/u.test(context) || /\D/u.test(context) || !Number.isSafeInteger(Number(context)))
 		throw new Error("--context-window must be a positive integer");
-	return { url, workerId, token: readToken(env), context, ollamaAddress: "127.0.0.1:11434" };
+	const parallel = values["num-parallel"];
+	if (!/^[1-9][0-9]*$/u.test(parallel) || /\D/u.test(parallel) || !Number.isSafeInteger(Number(parallel)))
+		throw new Error("--num-parallel must be a positive integer");
+	return { url, workerId, token: readToken(env), context, parallel, ollamaAddress: "127.0.0.1:11434" };
 };

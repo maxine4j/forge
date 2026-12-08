@@ -17,10 +17,10 @@ import { WorkerSession, type IOllamaClient } from "./worker-session.ts";
 import { collectTelemetry, parseNvidiaMetrics } from "./worker-telemetry.ts";
 
 const logger = createLogger("ollama-relay-worker");
-const parallelism = 1;
 
 export const startWorker = async (signal: AbortSignal, clientCommit?: string): Promise<void> => {
 	const config = workerConfig(process.env, process.argv.slice(2));
+	const parallelism = Number(config.parallel);
 	await requireFreePort();
 	signal.throwIfAborted();
 	const lifetime = new AbortController();

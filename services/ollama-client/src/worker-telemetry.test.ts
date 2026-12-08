@@ -159,7 +159,9 @@ test("derives an authenticated pairing target from the required CLI flags", () =
 	expect(config.url.href).toBe("wss://relay.example:8443/pair");
 	expect(config.workerId).toBe("gpu-1");
 	expect(config.context).toBe("164000");
+	expect(config.parallel).toBe("1");
 	expect(workerConfig(env, [...options, "--context-window", "32000"]).context).toBe("32000");
+	expect(workerConfig(env, [...options, "--num-parallel", "4"]).parallel).toBe("4");
 	expect(() => workerConfig({}, options)).toThrow("OLLAMA_RELAY_TOKEN");
 	for (const id of ["-gpu", "GPU", "gpu_", "gpu\n", "x".repeat(64)])
 		expect(() => workerConfig(env, ["--worker-id", id, ...options.slice(2)])).toThrow("--worker-id");
@@ -171,6 +173,8 @@ test("derives an authenticated pairing target from the required CLI flags", () =
 	])
 		expect(() => workerConfig(env, [...options.slice(0, 3), url])).toThrow("--relay-base-url");
 	expect(() => workerConfig(env, [...options, "--max-memory", "8"])).toThrow();
+	for (const parallel of ["0", "-2", "1.5", "01", ""])
+		expect(() => workerConfig(env, [...options, "--num-parallel", parallel])).toThrow("--num-parallel");
 });
 
 test("aggregates model memory and tolerates incomplete device probes", async () => {

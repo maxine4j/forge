@@ -43,11 +43,12 @@ test("relay reconciliation preserves owner settings, retirement history, and las
 			{ workerId: "gpu-1", contextWindow: 32000, concurrency: 1 },
 			{ workerId: "collision", contextWindow: 2000, concurrency: 2 },
 			{ workerId: "gpu-2", contextWindow: null, concurrency: null },
+			{ workerId: "gpu-3", contextWindow: 4000, concurrency: 4 },
 		];
 		await f.service.reconcileRelay(origin, inventory, conflict);
-		expect(writes).toHaveBeenCalledTimes(2);
+		expect(writes).toHaveBeenCalledTimes(3);
 		await f.service.reconcileRelay(origin, inventory, conflict);
-		expect(writes).toHaveBeenCalledTimes(2);
+		expect(writes).toHaveBeenCalledTimes(3);
 		expect(conflict).toHaveBeenCalledTimes(2);
 		expect(await f.store.get(manual.id)).toMatchObject({
 			id: manual.id,
@@ -58,6 +59,7 @@ test("relay reconciliation preserves owner settings, retirement history, and las
 			supportedConcurrency: 1,
 		});
 		expect((await f.store.list()).find((p) => p.name === "gpu-2")).toMatchObject({ maxConcurrentAgents: 1 });
+		expect((await f.store.list()).find((p) => p.name === "gpu-3")).toMatchObject({ maxConcurrentAgents: 4 });
 		await expect(f.service.create(actor, { ...ollama, contextWindow: 1 })).rejects.toThrow();
 		await expect(f.service.update(actor, manual.id, { supportedConcurrency: 1 })).rejects.toThrow();
 		await f.service.update(actor, manual.id, { maxConcurrentAgents: 4 });

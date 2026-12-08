@@ -30,6 +30,7 @@ export OLLAMA_RELAY_TOKEN="${OLLAMA_RELAY_TOKEN:-}"
 relay_url="${FORGE_RELAY_URL:-}"
 worker_id="${FORGE_WORKER_ID:-worker-a}"
 context_window="${FORGE_CONTEXT_WINDOW:-164000}"
+num_parallel="${FORGE_NUM_PARALLEL:-1}"
 
 : "${OLLAMA_RELAY_TOKEN:?Set the Forge relay pairing token in this script}"
 : "${relay_url:?Set the Forge relay HTTPS origin in this script}"
@@ -38,13 +39,14 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 exec node "$script_dir/forge-ollama-client.cjs" \
     --worker-id "$worker_id" \
     --relay-base-url "$relay_url" \
-    --context-window "$context_window"
+    --context-window "$context_window" \
+    --num-parallel "$num_parallel"
 LAUNCHER
         chmod 700 "$temp_dir/$launcher"
         mv -- "$temp_dir/$launcher" "./$launcher"
     fi
 
-    printf 'Edit %s to set the relay token, URL, worker ID, and context window. Then run ./%s.\n' "$launcher" "$launcher"
+    printf 'Edit %s to set the relay token, URL, worker ID, context window, and parallelism. Then run ./%s.\n' "$launcher" "$launcher"
 }
 
 install_worker

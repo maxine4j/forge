@@ -564,10 +564,13 @@ The worker retains its existing reconnect behavior.
    tool-call round trip with a new test agent before routing regular work to the
    relay. The worker starts local-only Ollama on `127.0.0.1:11434` with
    single-request parallelism. Use `--context-window <tokens>` to override the
-   164000-token default passed to Ollama as `OLLAMA_CONTEXT_LENGTH`.
+   164000-token default passed to Ollama as `OLLAMA_CONTEXT_LENGTH`, and
+   `--num-parallel <count>` to override the single-request default passed to
+   Ollama as `OLLAMA_NUM_PARALLEL`; discovered providers adopt that value as
+   their initial `maxConcurrentAgents` scheduling limit.
 
 The Alpine relay runs as a nonroot user with limits of 0.5 CPU and 192 MiB.
-Each worker runs one inference at a time and holds up to four requests for 30 seconds,
+Each worker runs one inference at a time by default and holds up to four requests for 30 seconds,
 with a 16 MiB per-request limit and a 32 MiB combined request budget. The active
 request has a 10-minute deadline. A disconnected worker fails active and queued
 requests. To rotate the token, update the PaaS secret atomically and wait for the
