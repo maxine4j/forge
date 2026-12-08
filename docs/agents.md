@@ -429,6 +429,11 @@ Bulk stop continues to target ticket executions. The [project Chats route](works
 uses the same conversation, composer and request forms as ticket Chat.
 Project chat requests also follow the [global notification lifecycle](#notification-request-lifecycle).
 The chat list offers archive actions on each active row and in the conversation heading. A link below the active list shows archived chats in the same interaction order.
+Thread titles occupy one line and truncate with an ellipsis when they exceed the
+available row width, including at narrow viewport widths. Each row shows a
+background while the pointer hovers or focus is inside it, and the selected row
+keeps its own background so it stays identifiable. Archived rows use the same
+row component and styling as active rows; they simply carry no actions trigger.
 
 Forge reads `thread.name` and falls back to `thread.preview` in the pinned
 Codex 0.171.0 protocol. It also handles `thread/name/updated` with `threadName`

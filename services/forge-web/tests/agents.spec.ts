@@ -4,7 +4,7 @@ import { modelProvidersSchema } from "@forge/contracts/model-providers";
 import { defaultForgeSettings } from "@forge/contracts/settings";
 import type { TaskAgent, TaskAgentInput } from "@forge/contracts/task-agents";
 import { defaultBoardSettings } from "@forge/contracts/tickets";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { MockApi } from "../dev/mock-api.ts";
 import { chooseDropdown, expectDropdownValue } from "./dropdown-helpers.ts";
@@ -130,8 +130,10 @@ test("chat rows truncate titles to one line and highlight hover including archiv
 	});
 	const sessions = page.getByRole("navigation", { name: "Chat sessions" });
 	const row = sessions.locator(".project-chat-row").first();
-	const background = (target: ReturnType<typeof row>) =>
-		target.locator("> button:first-child").evaluate((element) => getComputedStyle(element).backgroundColor);
+	const background = (target: Locator) =>
+		target
+			.locator("> button:first-child")
+			.evaluate((element: HTMLElement) => getComputedStyle(element).backgroundColor);
 	for (const width of [1280, 320]) {
 		await page.setViewportSize({ width, height: 900 });
 		await page.goto("/projects/forge/chats");
