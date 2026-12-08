@@ -98,9 +98,11 @@ test("mock providers expose named cards and provider-specific catalogs", async (
 	for (const worker of [busy!, idle!, offline!]) {
 		expect(worker.name).toMatch(/^MacBook /);
 		expect(worker.endpoint).toMatch(/^http:\/\/ollama-relay:8081\/[^/]+\/openai\/v1$/);
-		const options = agentOptionsSchema.parse(await read(`/api/model-providers/${worker.id}/model-options`));
-		expect(options.models.length).toBeGreaterThan(0);
+		const response = await fetch(new URL(`/api/model-providers/${worker.id}/model-options`, origin));
+		expect(response.status).toBe(404);
 	}
+	const openaiOptions = agentOptionsSchema.parse(await read(`/api/model-providers/${openai!.id}/model-options`));
+	expect(openaiOptions.models.length).toBeGreaterThan(0);
 	const health = modelProviderHealthListSchema.parse(await read("/api/model-providers/health"));
 	expect(health).toEqual([
 		{ providerId: openai!.id, status: "usage-limits-reached" },

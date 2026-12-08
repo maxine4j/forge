@@ -118,13 +118,25 @@ export const AgentComposer = ({
 	const providerId =
 		project?.boundProvider?.id
 		?? (local ? (providers.find(({ id }) => id === project.selection.providerId) ?? providers[0])?.id : undefined);
+	const ollama = local && providers.some(({ id, kind }) => id === providerId && kind === "ollama");
 	const optionsPath = local
-		? providerId && `model-providers/${providerId}/model-options`
+		? ollama
+			? undefined
+			: providerId && `model-providers/${providerId}/model-options`
 		: (completions || project) && `agents/${id}/options`;
 	const optionsKey = `${optionsPath}/${optionsRevision}/${attempt}`;
-	const options = catalog?.key === optionsKey ? catalog.options : undefined;
 	const requested = project?.selection.settings ?? {};
-	const model = options?.models.some(({ id }) => id === requested.model) ? requested.model : undefined;
+	const modelTag = requested.model?.trim() ?? "";
+	const options: AgentOptions | undefined = ollama
+		? { models: [], skills: [], supportsAutoReview: false }
+		: catalog?.key === optionsKey
+			? catalog.options
+			: undefined;
+	const model = ollama
+		? modelTag || undefined
+		: options?.models.some(({ id }) => id === requested.model)
+			? requested.model
+			: undefined;
 	const modelOptions = options && resolveAgentSettings(options, { model }).model;
 	const settings: AgentSettings = {
 		model,
@@ -247,7 +259,8 @@ export const AgentComposer = ({
 	const hasMessage = Boolean(draft.trim());
 	const stop = hasMessage && !project ? undefined : interrupt;
 	const actionLabel = stop ? "Interrupt" : "Send message";
-	const canSend = sendable && (!project || (!!options && (!local || !!providerId)));
+	const canSend =
+		sendable && (!project || (ollama ? !!providerId && !!modelTag : !!options && (!local || !!providerId)));
 	const submit = () => {
 		if (canSend && !disabled && hasMessage) send(settings, providerId);
 	};
@@ -361,6 +374,18 @@ export const AgentComposer = ({
 						}
 						options={options}
 						value={options ? settings : requested}
+						modelTag={
+							ollama
+								? {
+										value: requested.model ?? "",
+										change: (value) =>
+											project.change({
+												providerId,
+												settings: { ...requested, model: value || undefined },
+											}),
+									}
+								: undefined
+						}
 						disabled={disabled}
 						change={(value) => project.change({ providerId, settings: value })}
 						notice={

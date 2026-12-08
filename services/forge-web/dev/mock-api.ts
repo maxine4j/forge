@@ -236,14 +236,6 @@ export class MockApi implements IMockApi {
 			models: ["gpt-6.1-terra", "gpt-5.5", "gpt-5.4"],
 			defaultModel: "gpt-6.1-terra",
 		}));
-		for (const provider of relayProviders) {
-			this.routes.set(`/api/model-providers/${provider.id}/model-options`, () => ({
-				models: [{ id: "local:latest", name: "local:latest", isDefault: true }],
-				skills: [],
-				defaultModel: "local:latest",
-				supportsAutoReview: false,
-			}));
-		}
 		this.routes.set("/api/task-agents", () => [
 			{
 				id: "123e4567-e89b-42d3-a456-426614174090",

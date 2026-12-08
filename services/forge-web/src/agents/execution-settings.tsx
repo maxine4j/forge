@@ -11,6 +11,7 @@ export const ExecutionSettings = ({
 	providerName,
 	notice,
 	options,
+	modelTag,
 	value,
 	change,
 	disabled,
@@ -19,6 +20,7 @@ export const ExecutionSettings = ({
 	providerName: string;
 	notice?: ReactNode;
 	options?: AgentOptions;
+	modelTag?: { value: string; change: (value: string) => void };
 	value: AgentSettings;
 	change: (value: AgentSettings) => void;
 	disabled: boolean;
@@ -44,30 +46,44 @@ export const ExecutionSettings = ({
 			<DropdownSurface
 				label='Model settings'
 				className='chat-model-trigger'
-				trigger={`${providerName} · ${model?.name ?? "Default"} · ${value.reasoningEffort ?? "Default"}`}
+				trigger={`${providerName} · ${
+					modelTag ? modelTag.value || "No model tag" : (model?.name ?? "Default")
+				} · ${value.reasoningEffort ?? "Default"}`}
 			>
 				{() => (
 					<div className='chat-model-settings'>
 						<label>Provider{provider}</label>
-						<label>
-							Model
-							<Dropdown
-								aria-label='Model'
-								value={value.model ?? ""}
-								disabled={disabled || !options}
-								onChange={(model) =>
-									change({ ...value, model: model || undefined, reasoningEffort: undefined })
-								}
-								options={[
-									{ value: "", label: "Default", matchingLabel: "Default" },
-									...(options?.models.map(({ id, name }) => ({
-										value: id,
-										label: name,
-										matchingLabel: name,
-									})) ?? []),
-								]}
-							/>
-						</label>
+						{modelTag ? (
+							<label>
+								Model tag
+								<input
+									required
+									maxLength={256}
+									value={modelTag.value}
+									onChange={(event) => modelTag.change(event.target.value)}
+								/>
+							</label>
+						) : (
+							<label>
+								Model
+								<Dropdown
+									aria-label='Model'
+									value={value.model ?? ""}
+									disabled={disabled || !options}
+									onChange={(model) =>
+										change({ ...value, model: model || undefined, reasoningEffort: undefined })
+									}
+									options={[
+										{ value: "", label: "Default", matchingLabel: "Default" },
+										...(options?.models.map(({ id, name }) => ({
+											value: id,
+											label: name,
+											matchingLabel: name,
+										})) ?? []),
+									]}
+								/>
+							</label>
+						)}
 						<label>
 							Thinking level
 							<Dropdown
