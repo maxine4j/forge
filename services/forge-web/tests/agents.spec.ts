@@ -465,6 +465,9 @@ test("project chats share the composer, preserve drafts and follow background st
 	await expect(page.getByText("Which scope should I use?")).toBeVisible();
 	await page.getByRole("button", { name: "First feature", exact: true }).click();
 	await expect(message).toHaveValue("Follow up here");
+	const stat = page.getByRole("button", { name: "Inference speed: Unavailable" });
+	await stat.hover();
+	expect(await page.locator(".agent-performance-tooltip dt").allTextContents()).not.toContain("Agent:");
 	await page.reload();
 	await expect(page.getByText("Build the first feature", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Model settings" }).click();

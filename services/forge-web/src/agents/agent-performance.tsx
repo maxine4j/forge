@@ -46,12 +46,13 @@ export const AgentPerformanceStat = ({ view, agentName }: { view: AgentView; age
 	const p = view.performance?.turnId === view.thread.turnId ? view.performance : undefined;
 	const measured = p && p.requestCount > 0 && p.requestDurationMs > 0;
 	const prefilling =
-		["running", "waiting"].includes(view.thread.status) && !p?.requestCount && view.thread.turnStartedAt !== undefined;
+		["running", "waiting"].includes(view.thread.status)
+		&& !p?.requestCount
+		&& view.thread.turnStartedAt !== undefined;
 	// A prefilling turn has no measured request yet, so the elapsed turn clock stands in for request time.
 	const [elapsed, setElapsed] = useState(() => Date.now());
 	useEffect(() => {
 		if (!prefilling) return;
-		setElapsed(Date.now());
 		const timer = setInterval(() => setElapsed(Date.now()), 100);
 		return () => clearInterval(timer);
 	}, [prefilling, view.thread.turnStartedAt]);
@@ -65,7 +66,9 @@ export const AgentPerformanceStat = ({ view, agentName }: { view: AgentView; age
 		{ label: "Provider:", value: view.thread.providerName ?? "Unavailable" },
 		{ label: "Model:", value: view.thread.model ?? "Unavailable" },
 		...(view.thread.reasoningEffort ? [{ label: "Thinking:", value: view.thread.reasoningEffort }] : []),
-		...(view.contextWindow ? [{ label: "Context:", value: `${formatTokens(view.contextWindow.used)} tokens` }] : []),
+		...(view.contextWindow
+			? [{ label: "Context:", value: `${formatTokens(view.contextWindow.used)} tokens` }]
+			: []),
 		{ label: "Input:", value: inputTokens(p?.inputTokens, p?.cachedInputTokens), section: true },
 		{ label: "Output:", value: p ? formatTokens(p.outputTokens) : "Unavailable" },
 		{ label: "Model-request time:", value: requestTime },

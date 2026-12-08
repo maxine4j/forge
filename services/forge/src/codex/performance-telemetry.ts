@@ -207,20 +207,20 @@ export class PerformanceTelemetry implements IAgentPerformance {
 				(id,kind,trace,parent,thread,turn,start,end,output,ttft,input,cached) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET output=COALESCE(excluded.output,output), ttft=COALESCE(excluded.ttft,ttft),
 					input=COALESCE(excluded.input,input), cached=COALESCE(excluded.cached,cached)`,
-					[
-						f.id,
-						f.kind,
-						f.trace,
-						f.parent,
-						f.thread,
-						f.turn,
-						f.start,
-						f.end,
-						f.output,
-						f.ttft,
-						f.input ?? null,
-						f.cached ?? null,
-					],
+				[
+					f.id,
+					f.kind,
+					f.trace,
+					f.parent,
+					f.thread,
+					f.turn,
+					f.start,
+					f.end,
+					f.output,
+					f.ttft,
+					f.input ?? null,
+					f.cached ?? null,
+				],
 			);
 			if (f.thread) affected.add(f.thread);
 			if (f.trace) traces.add(f.trace);

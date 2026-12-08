@@ -257,7 +257,7 @@ test("input and cached input tokens follow the measured samples only", async () 
 	];
 	const p = aggregatePerformance("turn", measured);
 	expect(p).toMatchObject({ outputTokens: 200, requestCount: 2, inputTokens: 3_000, cachedInputTokens: 1_000 });
-	expect(aggregatePerformance("turn", [{ ...sample, outputTokens: undefined }, { ...measured[1] }])).toMatchObject({
+	expect(aggregatePerformance("turn", [{ ...sample, outputTokens: undefined }, { ...measured[1]! }])).toMatchObject({
 		requestCount: 1,
 		inputTokens: 2_000,
 		cachedInputTokens: 600,

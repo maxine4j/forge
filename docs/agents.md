@@ -106,9 +106,11 @@ replayed after failure. See [architecture](architecture.md#worktree-typescript-i
 
 `AgentView.performance` is an optional validated latest-turn snapshot shared by
 ticket planning and implementation, including Ollama. It carries
-`turnId`, `outputTokens`, `requestCount`, `requestDurationMs`, optional
-`firstTokenLatencyMs` and `generationDurationMs`, and `state` (`complete`, `partial`
-or `unavailable`). Rates are derived from these totals independently of
+`turnId`, `outputTokens`, optional `inputTokens` and `cachedInputTokens`,
+`requestCount`, `requestDurationMs`, optional `firstTokenLatencyMs` and
+`generationDurationMs`, and `state` (`complete`, `partial` or `unavailable`).
+Threads also carry an optional `turnStartedAt` stamped when a new turn begins.
+Rates are derived from these totals independently of
 [cost and usage tracking](#cost-and-usage).
 
 The private Codex OTLP JSON adapter correlates transport spans through
@@ -119,14 +121,17 @@ First-token latency adds request setup to Codex's post-setup first-token timing.
 Effective rate divides output tokens by summed request-start-to-completion time;
 generation speed divides output tokens by summed post-first-token response time.
 Reasoning and tool-call output are included in reported output tokens; reasoning
-is never added again. Input and cached-input tokens are discarded.
+is never added again. Input and cached-input tokens are summed from the same
+completion records; prompt and cached content is discarded.
 
 These are client-observed model-request measurements including transport latency.
 Tools, approvals, clarification, scheduling and plan review add no time. WebSocket
 warmups, catalog traffic and unrelated/automatic-review threads are excluded.
 Failed transport attempts do not duplicate successful responses. Missing tokens or
-timing produce partial/unavailable results, with no wall-clock fallback. A new
-turn starts at “Prefilling...”; source-only measurements never bridge a disconnect or
+timing leave the snapshot incomplete, with no wall-clock fallback. A new
+turn starts at “Prefilling...”; during that prefill the chat counts model-request
+time from the thread's `turnStartedAt` until measured telemetry for the turn
+arrives. Source-only measurements never bridge a disconnect or
 restart. Existing measured responses remain visible during tool and review waits.
 
 Normalized samples have idempotent `(thread, turn, sampling attempt)` identities in

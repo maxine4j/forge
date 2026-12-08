@@ -506,7 +506,7 @@ test("a new turn stamps the prefill start time and keeps it while that turn is c
 		expect(started.thread.turnStartedAt).toBe(1_800_000_000_000);
 		expect((await f.service.get(owner, created.thread.id)).thread.turnStartedAt).toBe(1_800_000_000_000);
 		clock.mockReturnValue(1_800_000_005_000);
-		f.views.get(f.records.get(created.thread.id)!.codexId!).turnId = "turn-two";
+		f.views.get(f.records.get(created.thread.id)!.codexId!)!.turnId = "turn-two";
 		const resumed = await f.service.resume(owner, created.thread.id);
 		expect(resumed.thread.turnId).toBe("turn-two");
 		expect(resumed.thread.turnStartedAt).toBe(1_800_000_005_000);

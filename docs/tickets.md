@@ -35,16 +35,21 @@ requirements for the current phase and subtask.
 
 ## Chat inference speed
 
-Ticket Chat shows the latest-turn `tokens/s` stat for planning and implementation, including reopened and read-only completed/archived chats. Values
-round to one decimal. Hover, keyboard focus or tapping the button reveals output
+Ticket Chat shows the latest-turn effective rate (`tokens/s`, output tokens divided
+by total model-request time, rounded to one decimal) for planning and
+implementation, including reopened and read-only completed/archived chats. Hover,
+keyboard focus or tapping the button reveals aligned label/value rows: the assigned
+agent (assigned tickets only), provider, model, thinking level when set and compact
+context usage, then input tokens with the cached share at one decimal, output
 tokens, model-request time, time to first token, generation speed and effective
-rate. The tooltip describes client-observed requests including transport latency.
+rate. Token counts are compact-formatted and durations read `d h m s` with
+two-decimal seconds.
 
-New turns show “Prefilling...” until completed requests arrive; tools, approvals,
-clarifications and plan review retain the current value. Missing telemetry is
-labelled “Partial” or “Unavailable”; zero, infinity and historical wall-clock
-estimates are not displayed. Worktree cleanup preserves measurements. See
-[the agent performance contract](agents.md#latest-turn-inference-performance) and
+New turns show “Prefilling...” and count model-request time from the turn start
+until completed requests arrive; tools, approvals, clarifications and plan review
+retain the current value. Unavailable values read “Unavailable”; zero, infinity and
+historical wall-clock estimates are not displayed. Worktree cleanup preserves
+measurements. See [the agent performance contract](agents.md#latest-turn-inference-performance) and
 [persistence](architecture.md#private-request-telemetry).
 
 ## Pending notifications

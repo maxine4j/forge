@@ -254,7 +254,7 @@ test("chat retries failed streams before showing a reconnect notice over the tra
 	});
 	const history = chat.getByLabel("Conversation history", { exact: true });
 	const status = chat.getByText("Reconnecting to live updates…", { exact: true });
-	const performance = chat.getByRole("button", { name: "Inference speed: 25.0 tokens/s" });
+	const performance = chat.getByRole("button", { name: "Inference speed: 20.0 tokens/s" });
 	await expect.poll(() => attempts).toBe(2);
 	await expect(status).toBeHidden();
 	await expect(status).toBeVisible();
@@ -1058,6 +1058,7 @@ const setup = async (
 		executionSettings?: import("@forge/contracts/tickets").TicketExecutionSettings;
 		needsAttention?: true;
 		agentStatus?: "queued" | "working";
+		assignee?: { name: string; avatarColour: string; avatarSymbol: string };
 		canReturnToBacklog?: true;
 		resetting?: true;
 	}[] = [
@@ -1081,6 +1082,7 @@ const setup = async (
 	let hold: Promise<void> | undefined;
 	let release = () => {};
 	let held = 0;
+	let threadPatch: Record<string, unknown> = {};
 	const operations: string[] = [];
 	if (agentic) {
 		tickets[0]!.status = "in-progress";
@@ -1252,6 +1254,7 @@ const setup = async (
 							createdAt,
 							status: review ? "waiting" : "completed",
 							...(review || measured ? { turnId: "turn" } : {}),
+							...threadPatch,
 						},
 						items: [
 							...Array.from({ length: 30 }, (_, i) => ({
@@ -1290,6 +1293,8 @@ const setup = async (
 							? {
 									performance: {
 										turnId: "turn",
+										inputTokens: 200534,
+										cachedInputTokens: 20053,
 										outputTokens: 100,
 										requestCount: 1,
 										requestDurationMs: 5000,
@@ -1429,6 +1434,13 @@ const setup = async (
 			tickets[0]!.status = "in-progress";
 			tickets[0]!.agentStatus = agentStatus;
 			tickets[0]!.needsAttention = needsAttention;
+		},
+		setAssignee: (assignee?: { name: string; avatarColour: string; avatarSymbol: string }) => {
+			if (assignee) tickets[0]!.assignee = assignee;
+			else delete tickets[0]!.assignee;
+		},
+		setThread: (patch: Record<string, unknown>) => {
+			threadPatch = patch;
 		},
 		setContext: (window: typeof contextWindow, threshold?: number) => {
 			contextWindow = window;
@@ -3502,6 +3514,15 @@ test("ticket chat context gauge requires a sample", async ({ page }) => {
 	await expect(page.getByRole("button", { name: "Context window" })).toHaveCount(0);
 });
 
+const tooltipRows = async (tooltip: Locator): Promise<Record<string, string>> =>
+	Object.fromEntries(
+		(await tooltip
+			.locator("dt")
+			.evaluateAll((terms) =>
+				terms.map((term) => [term.textContent ?? "", term.nextElementSibling?.textContent ?? ""]),
+			)) as [string, string][],
+	);
+
 for (const implementation of [false, true]) {
 	test(`ticket ${implementation ? "implementation" : "planning and plan review"} retains model-request inference speed`, async ({
 		page,
@@ -3509,14 +3530,65 @@ for (const implementation of [false, true]) {
 		await setup(page, false, true, implementation, false, true);
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const modal = page.getByRole("dialog", { name: "TASK-1" });
-		const stat = modal.getByRole("button", { name: "Inference speed: 25.0 tokens/s", exact: true });
+		const stat = modal.getByRole("button", { name: "Inference speed: 20.0 tokens/s", exact: true });
 		await expect(stat).toBeVisible();
 		await stat.hover();
-		await expect(modal.getByRole("tooltip")).toContainText("Output tokens: 100");
-		await expect(modal.getByRole("tooltip")).toContainText("Model-request time: 5.00 s");
-		await expect(modal.getByRole("tooltip")).toContainText("Effective rate: 20.0 tokens/s");
+		expect(await tooltipRows(modal.getByRole("tooltip"))).toEqual({
+			"Provider:": "Unavailable",
+			"Model:": "Unavailable",
+			"Context:": "32k tokens",
+			"Input:": "201k (10.0% cached)",
+			"Output:": "100",
+			"Model-request time:": "5.00s",
+			"Time to first token:": "1.00s",
+			"Generation speed:": "25.0 tokens/s",
+			"Effective rate:": "20.0 tokens/s",
+		});
 	});
 }
+
+test("unassigned ticket chat performance tooltip omits the agent row", async ({ page }) => {
+	await setup(page, false, true, false, false, true);
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const modal = page.getByRole("dialog", { name: "TASK-1" });
+	await modal.getByRole("button", { name: "Inference speed: 20.0 tokens/s", exact: true }).hover();
+	const rows = await tooltipRows(modal.getByRole("tooltip"));
+	expect(rows).not.toHaveProperty("Agent:");
+	expect(rows).not.toHaveProperty("Thinking:");
+});
+
+test("assigned ticket chat performance tooltip shows the agent and identity rows", async ({ page }) => {
+	const fixture = await setup(page, false, true, false, false, true);
+	fixture.setAssignee({ name: "Maxine", avatarColour: "Coral", avatarSymbol: "Star" });
+	fixture.setThread({ providerName: "OpenAI", model: "gpt-5", reasoningEffort: "high" });
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const modal = page.getByRole("dialog", { name: "TASK-1" });
+	await modal.getByRole("button", { name: "Inference speed: 20.0 tokens/s", exact: true }).hover();
+	expect(await tooltipRows(modal.getByRole("tooltip"))).toMatchObject({
+		"Agent:": "Maxine",
+		"Provider:": "OpenAI",
+		"Model:": "gpt-5",
+		"Thinking:": "high",
+	});
+});
+
+test("prefilling ticket chat counts model-request time from the turn start", async ({ page }) => {
+	await page.clock.install();
+	await page.clock.pauseAt(new Date(Date.now() + 1_000));
+	const fixture = await setup(page, false, true, false, false, false);
+	await expect(page).toHaveURL(boardPath);
+	fixture.setThread({ status: "waiting", turnStartedAt: await page.evaluate(() => Date.now()) });
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const modal = page.getByRole("dialog", { name: "TASK-1" });
+	const stat = modal.getByRole("button", { name: "Inference speed: Prefilling...", exact: true });
+	await expect(stat).toBeVisible();
+	await stat.hover();
+	await expect(modal.getByRole("tooltip")).toContainText("Model-request time:");
+	await page.clock.fastForward(5_000);
+	expect((await tooltipRows(modal.getByRole("tooltip")))["Model-request time:"]).toBe("5.00s");
+	await page.clock.fastForward(494_400);
+	expect((await tooltipRows(modal.getByRole("tooltip")))["Model-request time:"]).toBe("8m 19.40s");
+});
 
 test("ticket Cost shows this ticket's estimates and token counts", async ({ page }) => {
 	await setup(page, false, true);
@@ -4985,10 +5057,10 @@ test("archived ticket chat retains history and disables input and execution", as
 	await expect(modal.getByRole("tooltip")).toContainText("32,000 of 64,000 tokens");
 	await expect(modal.getByRole("tooltip")).toContainText("50% used");
 	await expect(ring.locator("circle").nth(1)).toHaveAttribute("stroke-dasharray", "50 100");
-	const performance = modal.getByRole("button", { name: "Inference speed: 25.0 tokens/s", exact: true });
+	const performance = modal.getByRole("button", { name: "Inference speed: 20.0 tokens/s", exact: true });
 	await expect(performance).toBeVisible();
 	await performance.focus();
-	await expect(modal.getByRole("tooltip")).toContainText("Effective rate: 20.0 tokens/s");
+	await expect(modal.getByRole("tooltip")).toContainText("Effective rate:20.0 tokens/s");
 	await performance.press("Escape");
 	await expect(modal).toBeVisible();
 	await expect(modal.getByRole("button", { name: "Interrupt", exact: true })).toHaveCount(0);
