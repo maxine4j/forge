@@ -36,6 +36,7 @@ const fixture = () => {
 		move: vi.fn(async (id: string, input: MoveTicket) => {
 			tickets.get(id)!.status = input.status;
 		}),
+		countInProgress: vi.fn(async () => 0),
 	} satisfies ITicketStore;
 	const projects = {
 		get: vi.fn(async () => ({

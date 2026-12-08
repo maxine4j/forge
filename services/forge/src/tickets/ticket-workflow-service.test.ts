@@ -1259,6 +1259,7 @@ const fixture = (
 			tickets.get(id)!.archivedAt ??= archivedAt;
 		}),
 		move: vi.fn(),
+		countInProgress: vi.fn(async () => 0),
 	};
 	const merges = {
 		isMerged: vi.fn(async () => false),

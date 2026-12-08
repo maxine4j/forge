@@ -30,6 +30,7 @@ const fixture = () => {
 		move: vi.fn(),
 		archive: vi.fn(),
 		updateSettings: vi.fn(),
+		countInProgress: vi.fn(async () => 0),
 	} satisfies ITicketStore;
 	const service = new EpicService(
 		store,

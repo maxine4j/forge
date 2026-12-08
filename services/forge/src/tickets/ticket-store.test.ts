@@ -270,3 +270,32 @@ test("archiving an existing ticket retains its contents and frees board capacity
 	});
 	expect(costTickets).toContainEqual({ id: created.id, title: "New task", status: "backlog" });
 });
+test("counts only non-archived tickets on the In progress column", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-in-progress-"));
+	cleanups.push(() => rm(root, { recursive: true, force: true }));
+	const db = new SqliteDatabase(join(root, "forge.sqlite"));
+	cleanups.push(() => db.close());
+	await db.initialize();
+	const projects = new ProjectStore(db);
+	await projects.initialize();
+	for (const id of [projectId, otherId]) await projects.insert({ id, name: "Project", status: "ready", createdAt });
+	const store = new TicketStore(db);
+	await store.initialize();
+	expect(await store.countInProgress()).toBe(0);
+	const [a, b] = await Promise.all([
+		store.insert({ projectId, title: "Task", description: "" }, createdAt),
+		store.insert({ projectId: otherId, title: "Task", description: "" }, createdAt),
+	]);
+	await store.move(a.id, { status: "in-progress" });
+	expect(await store.countInProgress()).toBe(1);
+	await store.move(b.id, { status: "in-progress" });
+	expect(await store.countInProgress()).toBe(2);
+	await store.move(a.id, { status: "todo" });
+	expect(await store.countInProgress()).toBe(1);
+	await store.archive(b.id, "2026-11-04T00:00:00.000Z");
+	expect(await store.countInProgress()).toBe(0);
+	await store.move(a.id, { status: "in-progress" });
+	expect(await store.countInProgress()).toBe(1);
+	await store.move(a.id, { status: "done" });
+	expect(await store.countInProgress()).toBe(0);
+});

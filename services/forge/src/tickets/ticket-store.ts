@@ -69,6 +69,8 @@ export interface ITicketStore {
 	archive(id: string, archivedAt: string): Promise<void>;
 	update(id: string, input: CreateTicket): Promise<void>;
 	move(id: string, input: MoveTicket): Promise<void>;
+	/** Number of non-archived tickets currently on the board as In progress. */
+	countInProgress(): Promise<number>;
 }
 export interface ITicketBranchLookup {
 	findByWorkspaceBranch(projectId: string, branch: string): Promise<Ticket | undefined>;
@@ -220,6 +222,14 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 	}
 	async move(id: string, input: MoveTicket): Promise<void> {
 		await this.guard(() => this.database.transaction(boardMoveStatements(id, input, this.now().toISOString())));
+	}
+	async countInProgress(): Promise<number> {
+		return this.guard(async () => {
+			const rows = await this.database.all(
+				"SELECT COUNT(*) AS count FROM tickets WHERE status='in-progress' AND archivedAt IS NULL",
+			);
+			return z.object({ count: z.int().nonnegative() }).parse(rows.at(0)).count;
+		});
 	}
 	private async guard<T>(operation: () => Promise<T>): Promise<T> {
 		try {
