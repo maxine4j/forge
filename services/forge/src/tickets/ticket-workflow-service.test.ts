@@ -333,6 +333,41 @@ test("skip planning needs only an implementer and retirement blocks unpinned dis
 	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "running", reservation: f.planner.id });
 });
 
+test("the worktree is created only when the scheduler admits the ticket to In progress", async () => {
+	const f = namedFixture();
+	const agent = await f.addAgent("Implementer");
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { implementerAgentId: agent.id, skipPlanning: true });
+	await f.service.move(actor, ticket, { status: "todo" });
+	expect(ticket.status).toBe("todo");
+	expect(f.jobs.get(ticket.id)?.workspaceId).toBeUndefined();
+	expect(f.agents.createTicketThread).not.toHaveBeenCalled();
+	let statusAtThreadSetup: Ticket["status"] | undefined;
+	const original = f.agents.createTicketThread.getMockImplementation()!;
+	f.agents.createTicketThread.mockImplementationOnce(async (...args) => {
+		statusAtThreadSetup = ticket.status;
+		return original(...args);
+	});
+	await f.service.tick(actor);
+	expect(statusAtThreadSetup).toBe("in-progress");
+	expect(ticket.status).toBe("in-progress");
+	expect(f.jobs.get(ticket.id)?.workspaceId).toMatch(/^workspace-/);
+	expect(f.agents.createTicketThread).toHaveBeenCalledOnce();
+	expect(f.agents.createTicketThread.mock.calls[0][3]).toBeUndefined();
+});
+
+test("a paused board keeps Ready tickets without a worktree", async () => {
+	const f = namedFixture(() => "paused");
+	const agent = await f.addAgent("Implementer");
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { implementerAgentId: agent.id, skipPlanning: true });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	expect(ticket.status).toBe("todo");
+	expect(f.jobs.get(ticket.id)?.workspaceId).toBeUndefined();
+	expect(f.agents.createTicketThread).not.toHaveBeenCalled();
+});
+
 test("an in-progress ticket hands implementation to another agent once no turn is running", async () => {
 	const f = namedFixture();
 	const openai = await f.addAgent("OpenAI");

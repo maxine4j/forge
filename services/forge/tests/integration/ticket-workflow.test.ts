@@ -294,6 +294,7 @@ async function runTicketLifecycle() {
 		await workflow.tick(owner);
 		expect((await ticketStore.get(ticket.id))?.status).toBe("todo");
 		expect((await jobs.get(ticket.id))?.plannerId).toBeUndefined();
+		expect((await jobs.get(ticket.id))?.workspaceId).toBeUndefined();
 		dispatch = "running";
 		const resolve = workspaces.resolve.bind(workspaces);
 		expect((await tickets.list(owner)).at(0)?.agentStatus).toBe("queued");
