@@ -286,9 +286,12 @@ SQLite stores thread identity/title, project/workspace links, Codex thread/turn
 IDs, execution status and pending normalized requests. Codex's persistent home
 owns conversation history; Forge's bounded in-memory activity view is a cache.
 Persist intent before thread/turn dispatch. On restart, existing execution becomes
-`uncertain` and pending request handles are invalidated. Never replay a turn or
-approval automatically. Opening a chat automatically resumes it to reload Codex
-history and reconcile state without submitting a message. An ambiguous thread creation with no known Codex ID
+`uncertain` and pending request handles are invalidated. Never replay a standalone
+turn or approval automatically; a ticket execution interrupted by a restart is
+requeued and redispatched at startup. See
+[ticket recovery](tickets.md#recovering-ticket-work-from-ticket-actions).
+Opening a chat automatically resumes it to reload Codex history and reconcile
+state without submitting a message. An ambiguous thread creation with no known Codex ID
 cannot be retried; create a new chat, retaining the old worktree. Untouched empty
 chats remain usable across restarts.
 

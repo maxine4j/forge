@@ -950,6 +950,59 @@ test("stale continuation source is reconciled without sending another turn", asy
 	expect(f.agents.dispatch).toHaveBeenCalledTimes(1);
 });
 
+test("startup restarts an execution interrupted by a Forge restart", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const job = f.jobs.get(ticket.id)!;
+	expect(job).toMatchObject({ state: "running" });
+	const id = job.implementerId!;
+	f.views.get(id)!.thread.status = "interrupted";
+	f.jobs.set(ticket.id, { ...job, turnId: undefined });
+	await f.service.recover(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({
+		state: "queued",
+		turnId: undefined,
+		previousTurnId: undefined,
+		message: undefined,
+		workspaceId: job.workspaceId,
+		implementerId: id,
+	});
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "running", turnId: "turn-2" });
+	expect(f.agents.dispatch).toHaveBeenCalledTimes(2);
+	expect(f.agents.dispatch.mock.calls.at(-1)?.[1]).toBe(id);
+});
+
+test("startup restarts an interrupted planning execution and an explicit reconcile still fails it", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const job = f.jobs.get(ticket.id)!;
+	expect(job).toMatchObject({ phase: "planning", state: "running" });
+	const id = job.plannerId!;
+	f.views.get(id)!.thread.status = "failed";
+	f.jobs.set(ticket.id, { ...job, turnId: undefined });
+	await f.service.recover(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", plannerId: id });
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "running", turnId: "turn-2" });
+	expect(f.agents.dispatch).toHaveBeenCalledTimes(2);
+
+	const other = f.create("TASK-2");
+	await f.service.move(actor, other, { status: "todo" });
+	await f.service.tick(actor);
+	const planner = f.jobs.get(other.id)!.plannerId!;
+	f.views.get(planner)!.thread.status = "interrupted";
+	f.jobs.set(other.id, { ...f.jobs.get(other.id)!, state: "uncertain", turnId: undefined });
+	await f.service.recover(actor, other.id);
+	expect(f.jobs.get(other.id)?.state).toBe("failed");
+	expect(f.agents.dispatch).toHaveBeenCalledTimes(3);
+});
+
 test("a settled turn recovered from dispatch intent can queue its incomplete continuation", async () => {
 	const f = fixture();
 	const ticket = f.create();

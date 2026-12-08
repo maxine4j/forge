@@ -2,6 +2,11 @@
 
 ## Recovering ticket work from Ticket actions
 
+Tickets In progress whose execution was interrupted because Forge restarted,
+crashed or updated are requeued on startup and redispatched on their existing
+thread without an owner reply. The restarted turn keeps the phase, worktree,
+branch and provider pin. Explicit failures still wait for owner recovery.
+
 Open **Ticket actions** in an unarchived In progress ticket with an assigned workspace.
 **Commit checkpoint** saves tracked changes, deletions, and non-ignored untracked
 files on the ticket branch. Forge displays the commit SHA and returns that same SHA

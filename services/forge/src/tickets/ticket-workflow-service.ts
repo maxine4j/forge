@@ -736,7 +736,19 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				try {
 					const { thread } = await this.agents.get(actor, id);
 					if (["interrupted", "failed"].includes(thread.status)) {
-						await this.observe(actor, job);
+						if (ticketId) {
+							await this.observe(actor, job);
+							continue;
+						}
+						await this.store.save({
+							...job,
+							state: "queued",
+							turnId: undefined,
+							previousTurnId: undefined,
+							message: undefined,
+							contextFailure: undefined,
+						});
+						this.wake();
 						continue;
 					}
 					await this.agents.resume(actor, id);
