@@ -748,8 +748,13 @@ and can both select the same [Agent](#named-agents). Retired agents and agents w
 unavailable providers remain visible where already assigned. The repository
 multiselect saves its ordered selection independently. Workflow and Agent input save
 immediately in Backlog. Settings lock in Ready until the ticket returns to Backlog
-and cleanup finishes. One shot starts implementation using a saved plan or the
-current ticket scope. All presets reuse saved plans. Accept recommendations
+and cleanup finishes, except the Implementer, which the owner may change while a
+ticket is In progress and no agent turn is running. Such a change retires the
+current implementer thread, clears the implementation pin and reservation, and
+re-queues the job so the new Agent resumes the same worktree on a fresh thread;
+the replaced Agents stay in `previousImplementerIds`. One shot starts
+implementation using a saved plan or the current ticket scope. All presets reuse
+saved plans. Accept recommendations
 applies to each dispatched turn, including feedback and rebase. Manual plan approval
 and ticket-wide tool permissions still apply.
 

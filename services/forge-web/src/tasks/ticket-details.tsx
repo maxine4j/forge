@@ -256,9 +256,9 @@ export const TicketDetails = ({
 	const [, setMoveError] = useErrorState();
 	const [savingSettings, setSavingSettings] = useState(false);
 	const [, setSettingsError] = useErrorState();
-	const settingsDisabled = archived || savingSettings || !!resetting || ticket.status !== "backlog";
-	const changeSettings = (value: TicketExecutionSettings) => {
-		if (settingsDisabled) return;
+	const settingsLocked = archived || savingSettings || !!resetting;
+	const settingsDisabled = settingsLocked || ticket.status !== "backlog";
+	const saveSettings = (value: TicketExecutionSettings) => {
 		const next = { ...settings, ...value };
 		if (value.workflowPreset) delete next.skipPlanning;
 		setSettingsError("");
@@ -277,6 +277,15 @@ export const TicketDetails = ({
 				setPendingSettings(undefined);
 				setSavingSettings(false);
 			});
+	};
+	const changeSettings = (value: TicketExecutionSettings) => {
+		if (settingsDisabled) return;
+		saveSettings(value);
+	};
+	// An in-progress ticket may hand implementation to another Agent while no turn is running.
+	const changeImplementer = (value: TicketExecutionSettings) => {
+		if (settingsLocked || ticket.status !== "in-progress") return;
+		saveSettings(value);
 	};
 	const [, setArchiveError] = useErrorState();
 	const [refresh] = useState(() => () => poller.current?.refresh());
@@ -871,7 +880,9 @@ export const TicketDetails = ({
 						settings={settings}
 						job={job}
 						change={changeSettings}
-						disabled={settingsDisabled}
+						implementerChange={ticket.status === "in-progress" ? changeImplementer : undefined}
+						disabled={settingsLocked}
+						statusLocked={ticket.status !== "backlog"}
 					/>
 					<ProjectSelection
 						api={api}
@@ -893,7 +904,12 @@ export const TicketDetails = ({
 						</select>
 					</label>
 				</fieldset>
-				{ticket.status !== "backlog" && <p>Scope is fixed after execution starts. Discuss changes in chat.</p>}
+				{ticket.status !== "backlog" && (
+					<p>
+						Scope is fixed after execution starts, except the Implementer, which can change while the ticket
+						is In progress and no agent turn is running. Discuss other changes in chat.
+					</p>
+				)}
 			</div>
 			<div className='ticket-chat' {...panel("chat")}>
 				{!currentId && chatAlerts}

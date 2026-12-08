@@ -15,13 +15,17 @@ export function TicketAgentSettings({
 	settings,
 	job,
 	change,
+	implementerChange,
 	disabled,
+	statusLocked,
 }: {
 	api: IWorkspaceApi;
 	settings: TicketExecutionSettings;
 	job?: TicketWorkflow;
 	change: (value: TicketExecutionSettings) => void;
+	implementerChange?: (value: TicketExecutionSettings) => void;
 	disabled: boolean;
+	statusLocked: boolean;
 }) {
 	const [catalog, setCatalog] = useState<{ agents: TaskAgent[]; providers: Set<string> }>();
 	const [, setError] = useErrorState();
@@ -62,13 +66,20 @@ export function TicketAgentSettings({
 					.map(([label, key, pin, thread]) => {
 						const value = settings[key] ?? "";
 						const saved = catalog?.agents.find((agent) => agent.id === value);
+						// The In-progress status locks every row, except the Implementer handoff.
+						const swappable = key === "implementerAgentId" && !!implementerChange;
+						const locked = disabled || (!swappable && statusLocked) || (!swappable && (!!pin || !!thread));
 						return (
 							<label key={key}>
 								{label}
 								<select
 									value={value}
-									disabled={disabled || !catalog || !!pin || !!thread}
-									onChange={(event) => change({ [key]: event.target.value || undefined })}
+									disabled={locked || !catalog}
+									onChange={(event) =>
+										(swappable ? implementerChange : change)({
+											[key]: event.target.value || undefined,
+										})
+									}
 								>
 									<option value=''>{pin?.providerName ?? "Select an agent"}</option>
 									{value && !choices.some((agent) => agent.id === value) && (
@@ -91,7 +102,7 @@ export function TicketAgentSettings({
 				Permissions
 				<select
 					value={settings.permissions ?? "ask"}
-					disabled={disabled}
+					disabled={disabled || statusLocked}
 					onChange={(event) =>
 						change({ permissions: event.target.value as TicketExecutionSettings["permissions"] })
 					}

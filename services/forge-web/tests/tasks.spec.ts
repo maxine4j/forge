@@ -15,6 +15,7 @@ import { chooseDropdown, expectDropdownValue } from "./dropdown-helpers.ts";
 import { expectToastPlacement } from "./toast-placement.ts";
 
 const projectId = "123e4567-e89b-42d3-a456-426614174000";
+const localAgentId = "123e4567-e89b-42d3-a456-426614174999";
 const boardPath = "/projects/forge/board";
 const backlogPath = "/projects/forge/backlog";
 const createdAt = "2026-11-03T00:00:00.000Z";
@@ -921,12 +922,13 @@ test("both ticket phases can save the same named agent independently", async ({ 
 	await expect(implementer).toHaveValue(projectId);
 });
 
-test("running ticket assignee stays locked in Details and Chat", async ({ page }) => {
+test("in-progress ticket unlocks only the Implementer in Details and Chat", async ({ page }) => {
 	await setup(page, false, true);
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await dialog.getByRole("tab", { name: "Details", exact: true }).click();
-	await expect(dialog.getByRole("combobox", { name: "Implementer", exact: true })).toBeDisabled();
+	await expect(dialog.getByRole("combobox", { name: "Implementer", exact: true })).toBeEnabled();
+	await expect(dialog.getByRole("combobox", { name: "Permissions", exact: true })).toBeDisabled();
 	await expect(dialog.getByRole("combobox", { name: "Planner", exact: true })).toHaveCount(0);
 	await dialog.getByRole("tab", { name: "Chat", exact: true }).click();
 	await expect(
@@ -934,6 +936,40 @@ test("running ticket assignee stays locked in Details and Chat", async ({ page }
 			.getByRole("tabpanel", { name: "Chat", exact: true })
 			.getByRole("combobox", { name: "Planner", exact: true }),
 	).toHaveCount(0);
+});
+
+test("an in-progress ticket hands its Implementer to another agent", async ({ page }) => {
+	const f = await setup(page, false, true);
+	await page.route("**/api/task-agents", (route) =>
+		route.fulfill({
+			json: [
+				{
+					id: projectId,
+					name: "Hosted agent",
+					models: [{ providerId: projectId, model: "test-model" }],
+					retired: false,
+				},
+				{
+					id: localAgentId,
+					name: "Local agent",
+					models: [{ providerId: projectId, model: "test-model" }],
+					retired: false,
+				},
+			],
+		}),
+	);
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await dialog.getByRole("tab", { name: "Details", exact: true }).click();
+	const implementer = dialog.getByRole("combobox", { name: "Implementer", exact: true });
+	await expect(implementer).toBeEnabled();
+	const request = page.waitForRequest(
+		(request) => new URL(request.url()).pathname === "/api/tickets/TASK-1/settings" && request.method() === "PATCH",
+	);
+	await implementer.selectOption(localAgentId);
+	expect((await request).postDataJSON()).toMatchObject({ implementerAgentId: localAgentId });
+	await expect.poll(() => f.tickets()[0]!.executionSettings?.implementerAgentId).toBe(localAgentId);
+	await expect(implementer).toHaveValue(localAgentId);
 });
 
 test("busy creation blocks Back and rapid Back unwinds ticket entries", async ({ page }) => {

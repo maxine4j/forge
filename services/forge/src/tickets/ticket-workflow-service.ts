@@ -164,14 +164,54 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		if (!parsed.success) throw new TicketError("invalid-request");
 		await this.serialize(async () => {
 			const current = await this.tickets.get(ticket.id);
-			if (!current || current.archivedAt || current.status !== "backlog")
-				throw new TicketError("ticket-conflict");
-			if ((await this.record(ticket.id)).state === "resetting") throw new TicketError("ticket-conflict");
+			if (!current || current.archivedAt) throw new TicketError("ticket-conflict");
 			const job = await this.record(ticket.id);
-			if (this.taskAgents) await this.validateAssignees(actor, parsed.data, current.executionSettings ?? {}, job);
+			if (job.state === "resetting") throw new TicketError("ticket-conflict");
+			const handoff =
+				current.status === "in-progress"
+				&& this.implementerHandoff(job, current.executionSettings ?? {}, parsed.data);
+			if (current.status !== "backlog" && !handoff) throw new TicketError("ticket-conflict");
+			if (this.taskAgents)
+				await this.validateAssignees(actor, parsed.data, current.executionSettings ?? {}, job, false, handoff);
 			else if (!resolveAgentSettings(await this.options(actor, ticket.id), parsed.data).supported)
 				throw new TicketError("unsupported-settings");
 			await this.tickets.updateSettings(ticket.id, parsed.data);
+			if (handoff) {
+				await this.requeueImplementer(job);
+				this.wake();
+			}
+		});
+	}
+	/** An in-progress ticket may only swap its Implementer, and only while no agent turn is running. */
+	private implementerHandoff(
+		job: TicketWorkflowRecord,
+		previous: TicketExecutionSettings,
+		next: TicketExecutionSettings,
+	): boolean {
+		if (["running", "dispatching", "uncertain", "merge-queued", "resetting"].includes(job.state)) return false;
+		if (job.state === "queued" && job.reservation) return false;
+		if (!next.implementerAgentId || next.implementerAgentId === previous.implementerAgentId) return false;
+		const keys = (Object.keys({ ...previous, ...next }) as (keyof TicketExecutionSettings)[]).filter(
+			(key) => key !== "implementerAgentId",
+		);
+		for (const key of keys) if (previous[key] !== next[key]) return false;
+		return true;
+	}
+	/** Retire the current Implementer thread so the new assignee resumes the worktree on a fresh thread. */
+	private async requeueImplementer(job: TicketWorkflowRecord): Promise<void> {
+		if (!job.implementerId && job.phase === "planning") return;
+		await this.store.save({
+			...job,
+			implementerId: undefined,
+			previousImplementerIds: [
+				...(job.previousImplementerIds ?? []),
+				...(job.implementerId ? [job.implementerId] : []),
+			],
+			turnId: undefined,
+			previousTurnId: undefined,
+			reservation: undefined,
+			implementationProviderSnapshot: undefined,
+			state: "queued",
 		});
 	}
 	private async validateAssignees(
@@ -180,6 +220,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		previous?: TicketExecutionSettings,
 		job?: TicketWorkflowRecord,
 		ready = false,
+		handoff = false,
 	) {
 		if (settings.providerId || settings.model || settings.reasoningEffort || settings.implementation)
 			throw new TicketError("invalid-request");
@@ -189,7 +230,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			const changed = previous && id !== ticketAgentId(previous, phase);
 			const pin = job && this.phaseSnapshot(job, phase);
 			const thread = phase === "planning" ? job?.plannerId : job?.implementerId;
-			if (changed && (pin || thread)) throw new TicketError("ticket-conflict");
+			if (changed && !(handoff && phase === "implementation" && id) && (pin || thread))
+				throw new TicketError("ticket-conflict");
 			if (ready) {
 				if (!id) throw new ModelProviderError("provider-required");
 				continue;
@@ -201,12 +243,14 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			)
 				throw new TicketError("unsupported-settings");
 			if (
-				!pin
-				&& !thread
-				&& id
-				&& (!previous
-					|| changed
-					|| (settings.permissions === "approve-for-me" && settings.permissions !== previous.permissions))
+				id
+				&& ((handoff && phase === "implementation" && changed)
+					|| (!pin
+						&& !thread
+						&& (!previous
+							|| changed
+							|| (settings.permissions === "approve-for-me"
+								&& settings.permissions !== previous.permissions))))
 			) {
 				try {
 					await this.taskAgents!.resolve(actor, id, settings.permissions);

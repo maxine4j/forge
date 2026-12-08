@@ -5,7 +5,7 @@ import type { AgentView } from "@forge/contracts/agents";
 import type { ModelProvider, ModelProviderHealth } from "@forge/contracts/model-providers";
 import type { PipelineRun } from "@forge/contracts/pipelines";
 import type { TaskAgent, TaskAgentModel } from "@forge/contracts/task-agents";
-import type { Ticket } from "@forge/contracts/tickets";
+import type { Ticket, TicketExecutionSettings } from "@forge/contracts/tickets";
 import { expect, test, vi } from "vitest";
 
 import { AgentExecutionTracker } from "../agents/agent-execution-tracker.ts";
@@ -331,6 +331,106 @@ test("skip planning needs only an implementer and retirement blocks unpinned dis
 	await f.service.move(actor, ticket, { status: "todo" });
 	await f.service.tick(actor);
 	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "running", reservation: f.planner.id });
+});
+
+test("an in-progress ticket hands implementation to another agent once no turn is running", async () => {
+	const f = namedFixture();
+	const openai = await f.addAgent("OpenAI");
+	const local = await f.addAgent("Local", [{ providerId: f.implementer.id, model: "local" }]);
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { implementerAgentId: openai.id, skipPlanning: true });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const first = f.jobs.get(ticket.id)!;
+	expect(first).toMatchObject({ phase: "implementation", state: "running", reservation: f.planner.id });
+	expect(ticket.status).toBe("in-progress");
+	// The weekly quota ran out, so the retired Implementer leaves and a local agent takes over.
+	f.jobs.set(ticket.id, { ...first, state: "failed" });
+	await f.service.settings(actor, ticket, { implementerAgentId: local.id, skipPlanning: true });
+	expect(f.jobs.get(ticket.id)).toMatchObject({
+		state: "queued",
+		implementerId: undefined,
+		reservation: undefined,
+		implementationProviderSnapshot: undefined,
+		previousImplementerIds: [first.implementerId],
+	});
+	await f.service.tick(actor);
+	const second = f.jobs.get(ticket.id)!;
+	expect(second).toMatchObject({ state: "running", reservation: f.implementer.id });
+	expect(second.implementationProviderSnapshot).toMatchObject({
+		agentId: local.id,
+		configuration: { kind: "ollama", model: "local" },
+	});
+	expect(second.implementerId).not.toBe(first.implementerId);
+	expect(second.workspaceId).toBe(first.workspaceId);
+	expect(f.agents.createTicketThread).toHaveBeenCalledTimes(2);
+});
+
+test("an in-progress ticket swaps its Implementer only while no turn runs", async () => {
+	const f = namedFixture();
+	const ticket = f.create();
+	ticket.status = "in-progress";
+	for (const state of ["running", "dispatching", "uncertain", "merge-queued", "resetting"] as const) {
+		f.jobs.set(ticket.id, {
+			ticketId: ticket.id,
+			phase: "implementation",
+			state,
+			mergeAttempts: 0,
+			reservation: f.planner.id,
+		});
+		const blocked = await f.addAgent(`Blocked ${state}`);
+		await expect(f.service.settings(actor, ticket, { implementerAgentId: blocked.id })).rejects.toThrow(
+			"ticket-conflict",
+		);
+		expect(f.tickets.get(ticket.id)!.executionSettings).toBeUndefined();
+	}
+	f.jobs.set(ticket.id, {
+		ticketId: ticket.id,
+		phase: "implementation",
+		state: "failed",
+		mergeAttempts: 0,
+		reservation: f.planner.id,
+	});
+	await f.service.settings(actor, ticket, { implementerAgentId: (await f.addAgent("First")).id });
+	for (const [index, state] of (["queued", "setup-failed", "failed", "idle"] as const).entries()) {
+		f.jobs.set(ticket.id, {
+			ticketId: ticket.id,
+			phase: "implementation",
+			state,
+			mergeAttempts: 0,
+			reservation: state === "queued" ? undefined : f.planner.id,
+		});
+		await f.service.settings(actor, ticket, { implementerAgentId: (await f.addAgent(`Next ${index}`)).id });
+		expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", implementerId: undefined });
+	}
+});
+
+test("an in-progress ticket still rejects every other settings change", async () => {
+	const f = namedFixture();
+	const planner = await f.addAgent("Planner");
+	const current = await f.addAgent("Current");
+	const replacement = await f.addAgent("Replacement");
+	const ticket = f.create();
+	ticket.status = "in-progress";
+	f.jobs.set(ticket.id, {
+		ticketId: ticket.id,
+		phase: "implementation",
+		state: "failed",
+		mergeAttempts: 0,
+		implementerId: "123e4567-e89b-42d3-a456-426614174100",
+	});
+	const expectConflict = async (settings: TicketExecutionSettings) =>
+		await expect(f.service.settings(actor, ticket, settings)).rejects.toThrow("ticket-conflict");
+	await f.service.settings(actor, ticket, { implementerAgentId: current.id });
+	await expectConflict({});
+	await expectConflict({ implementerAgentId: current.id });
+	await expectConflict({ implementerAgentId: replacement.id, permissions: "full-access" });
+	await expectConflict({ implementerAgentId: replacement.id, skipPlanning: true });
+	await expectConflict({ plannerAgentId: planner.id, implementerAgentId: replacement.id });
+	await expectConflict({ plannerAgentId: planner.id });
+	await expectConflict({ plannerAgentId: planner.id, implementerAgentId: current.id });
+	await f.service.settings(actor, ticket, { implementerAgentId: replacement.id });
+	expect(f.tickets.get(ticket.id)!.executionSettings).toMatchObject({ implementerAgentId: replacement.id });
 });
 
 test("explicit one-shot wins over the legacy flag and does not validate a retained planner", async () => {
