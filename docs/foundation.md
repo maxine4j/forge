@@ -298,7 +298,11 @@ exposes it as **Max concurrent agents**. The slider offers 1–5 and 10; an exis
 custom limit remains selectable. Lowering it preserves current
 [ticket phase reservations](tickets.md#agentic-ticket-board) and blocks new
 admissions until the count falls below the limit. The provider limit is shared
-across all named Agents. New phases skip full providers and skip OpenAI while
+across all named Agents. It is one of three concurrency levels: the
+[Agent limit](tickets.md#named-agents) and the board-wide In progress cap in
+[Agentic ticket board](tickets.md#agentic-ticket-board) apply alongside it, and a
+dispatch needs capacity at all three.
+New phases skip full providers and skip OpenAI while
 its account reports an exhausted Codex quota window. Existing phases keep
 their pinned provider.
 

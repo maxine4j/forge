@@ -458,6 +458,19 @@ failures, and holds ticket dispatch until explicitly resumed. Completed turns
 and queued Git merges can still settle. Standalone chats can be started manually
 after the stop request.
 
+`maxInProgressTickets` is the board's own concurrency level and defaults to 3.
+Every non-archived ticket whose status is In progress counts toward it, including
+tickets awaiting plan approval, failed setups and merge retries: it is a durable
+board-state count rather than an execution tracker, so [standalone
+chats](agents.md#interactive-agents) never consume a slot. While the count reaches
+the limit the scheduler leaves Ready tickets in Ready with their board position and
+workflow record intact and admits the next one as a slot frees when work completes,
+archives or is abandoned. The Board settings dialog exposes it as **In progress
+tickets** on a slider offering 1–5 and 10; **Save limit** PATCHes
+`{maxInProgressTickets}` and wakes the scheduler. Lowering the limit interrupts
+nothing: running work continues and new admissions resume once the count falls
+below the limit.
+
 The planner receives a short ticket instruction and uses native Codex Plan mode
 for every turn. Forge saves completed plan items as numbered revisions. Followup
 messages contain the owner's text, plus recommendation guidance when enabled.
@@ -519,22 +532,22 @@ readable through Codex.
 
 Browser contracts are exported from `@forge/contracts/tickets`:
 
-| Route                                                               | Contract                                                                                                                                                   |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET/POST /api/tickets`                                             | Ordered active tickets with attention flags and optional derived `agentStatus` / create scope and required project ownership.                              |
-| `GET/PATCH /api/tickets/:id`                                        | Read by ticket ID / edit scope and references in Backlog.                                                                                                  |
-| `POST /api/tickets/:id/archive`                                     | Archive an eligible ticket and return it with `archivedAt`. Safe to retry.                                                                                 |
-| `POST /api/tickets/:id/move`                                        | Reorder, start Backlog, return Ready/In progress to Backlog, or abandon In progress to Ready, with optional beforeId.                                      |
-| `POST /api/tickets/:id/clear-plan`                                  | Clear plan and approval on a settled Backlog ticket; returns workflow. Idempotent.                                                                         |
-| `GET /api/tickets/:id/model-options?phase=planning\|implementation` | Optional phase selects that phase's thread, routing snapshot or configured provider. Omission uses the current phase. Independent of repository readiness. |
-| `GET /api/tickets/:id/workflow`                                     | Current plan revision, phase, execution state and Forge conversation/workspace IDs.                                                                        |
-| `GET /api/tickets/:id/diff`                                         | Owner-only, no-store ticket branch and local checkout comparison; see [ticket diff review](workspaces.md#ticket-diff-review).                              |
-| `POST /api/tickets/:id/approve`                                     | Approve the current idle plan with `{revision}`.                                                                                                           |
-| `POST /api/tickets/:id/messages`                                    | Queue feedback, or steer implementation/rebase with `{text,expectedTurnId}`.                                                                               |
-| `POST /api/tickets/:id/merge`                                       | Queue a legacy review candidate or retry a failed merge.                                                                                                   |
-| `POST /api/tickets/:id/reconcile`                                   | Reconcile uncertain execution, retry failed setup, or retry pending abandonment cleanup.                                                                   |
-| `GET/PATCH /api/board/settings`                                     | Read dispatch state or set it to `running` or `paused`.                                                                                                    |
-| `POST /api/board/settings/stop`                                     | Stop ticket dispatch and return interruption request and failure counts.                                                                                   |
+| Route                                                               | Contract                                                                                                                                                                            |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET/POST /api/tickets`                                             | Ordered active tickets with attention flags and optional derived `agentStatus` / create scope and required project ownership.                                                       |
+| `GET/PATCH /api/tickets/:id`                                        | Read by ticket ID / edit scope and references in Backlog.                                                                                                                           |
+| `POST /api/tickets/:id/archive`                                     | Archive an eligible ticket and return it with `archivedAt`. Safe to retry.                                                                                                          |
+| `POST /api/tickets/:id/move`                                        | Reorder, start Backlog, return Ready/In progress to Backlog, or abandon In progress to Ready, with optional beforeId.                                                               |
+| `POST /api/tickets/:id/clear-plan`                                  | Clear plan and approval on a settled Backlog ticket; returns workflow. Idempotent.                                                                                                  |
+| `GET /api/tickets/:id/model-options?phase=planning\|implementation` | Optional phase selects that phase's thread, routing snapshot or configured provider. Omission uses the current phase. Independent of repository readiness.                          |
+| `GET /api/tickets/:id/workflow`                                     | Current plan revision, phase, execution state and Forge conversation/workspace IDs.                                                                                                 |
+| `GET /api/tickets/:id/diff`                                         | Owner-only, no-store ticket branch and local checkout comparison; see [ticket diff review](workspaces.md#ticket-diff-review).                                                       |
+| `POST /api/tickets/:id/approve`                                     | Approve the current idle plan with `{revision}`.                                                                                                                                    |
+| `POST /api/tickets/:id/messages`                                    | Queue feedback, or steer implementation/rebase with `{text,expectedTurnId}`.                                                                                                        |
+| `POST /api/tickets/:id/merge`                                       | Queue a legacy review candidate or retry a failed merge.                                                                                                                            |
+| `POST /api/tickets/:id/reconcile`                                   | Reconcile uncertain execution, retry failed setup, or retry pending abandonment cleanup.                                                                                            |
+| `GET/PATCH /api/board/settings`                                     | Read dispatch state and `maxInProgressTickets`, or set dispatch to `running` or `paused` or replace `maxInProgressTickets` with a positive integer. The update wakes the scheduler. |
+| `POST /api/board/settings/stop`                                     | Stop ticket dispatch and return interruption request and failure counts.                                                                                                            |
 
 Ticket conversations reuse the private agent read, resume, interrupt, reply and
 SSE APIs. Idle and failed ticket messages dispatch through the scheduler. Mutations require owner access and exact-origin
@@ -771,7 +784,10 @@ The symbol follows the agent onto tickets; existing agents default to Robot. Sav
 the limit and model changes together. Drag handles and their arrow keys reorder
 the fallback list. The limit is a positive integer or unlimited and defaults to 1 for new
 and existing Agents. The slider offers 1–5, 10 and unlimited; existing custom limits remain selectable.
-Unlimited removes the Agent limit while provider limits still apply. Planner and Implementer assignments share it across all
+Unlimited removes the Agent limit while provider limits still apply. The
+board-wide In progress cap in [Agentic ticket board](#agentic-ticket-board) applies
+on top of every Agent limit.
+Planner and Implementer assignments share it across all
 providers. Lowering it preserves current reservations and holds new work until
 the count falls below the limit.
 Choose an OpenAI model and supported thinking

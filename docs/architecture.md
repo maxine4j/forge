@@ -66,7 +66,10 @@ HTTP / WebSocket / Git protocol adapters / background tasks
 Ticket admission, standalone turn claims, and provider limit changes use the
 same serialization boundary. Checks count SQLite ticket reservations and
 standalone thread claims against the current provider limit before either
-workload can claim capacity. First sends check capacity before catalog lookup
+workload can claim capacity. The board-wide In progress cap counts non-archived
+In progress ticket statuses in the same critical section before a Ready ticket is
+saved as In progress; see [Agentic ticket board](tickets.md#agentic-ticket-board).
+First sends check capacity before catalog lookup
 and recheck before persisting a claim. Catalog lookup and execution RPCs run
 outside the admission lock.
 
