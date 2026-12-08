@@ -17,7 +17,6 @@ export type TaskViewProps = {
 	busy: boolean;
 	loading: boolean;
 	error: string;
-	notice: string;
 	open: (ticket: Ticket) => void;
 };
 
@@ -41,7 +40,6 @@ export const TaskBoard = ({
 	tickets,
 	busy,
 	loading,
-	notice,
 	open,
 	move,
 	onDragChange,
@@ -175,9 +173,6 @@ export const TaskBoard = ({
 	};
 	return (
 		<div className={`task-board ${drag ? "is-dragging" : ""}`}>
-			<p className='board-feedback' role='status'>
-				{loading ? "Loading tickets…" : notice}
-			</p>
 			<div ref={board} className='kanban-columns' aria-label='Ticket board' aria-busy={busy || loading}>
 				{ticketStatuses.map((status) => {
 					const values = tickets.filter((ticket) => ticket.status === status);

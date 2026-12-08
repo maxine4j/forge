@@ -391,7 +391,6 @@ export const Tasks = ({
 						busy={busy}
 						loading={loading}
 						error={error || board.error}
-						notice={board.notice || notice}
 						open={open}
 						move={move}
 						onDragChange={setDragging}

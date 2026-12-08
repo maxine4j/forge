@@ -59,7 +59,7 @@ export const TaskBacklog = ({
 	openEpic,
 	createInEpic,
 	createUnassigned,
-}: Omit<TaskViewProps, "notice"> & {
+}: TaskViewProps & {
 	epics: EpicSummary[];
 	collapsed: string[];
 	toggleEpic: (id: string) => void;
