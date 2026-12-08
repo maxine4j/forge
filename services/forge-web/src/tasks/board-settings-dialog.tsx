@@ -80,6 +80,8 @@ export const useBoardSettings = (api: IWorkspaceApi, visible: boolean) => {
 	return { settings, busy, error, notice, update, stop, dispatchLabel, toggleDispatch, retry };
 };
 
+const boardConcurrencyStops = [1, 2, 3, 4, 5, 10];
+
 export const BoardSettingsDialog = ({
 	api,
 	projectId,
@@ -93,7 +95,7 @@ export const BoardSettingsDialog = ({
 }) => {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
-	const { settings, busy, error, notice, stop, dispatchLabel, toggleDispatch, retry } = board;
+	const { settings, busy, error, notice, update, stop, dispatchLabel, toggleDispatch, retry } = board;
 	const dismissal = useDialogDismissal(busy);
 	useModalDialog(dialog);
 	return (
@@ -121,6 +123,13 @@ export const BoardSettingsDialog = ({
 							Stop all agents
 						</button>
 					</div>
+					<InProgressLimitSetting
+						limit={settings.maxInProgressTickets}
+						busy={busy}
+						onSave={(limit) =>
+							void update({ maxInProgressTickets: limit }, `In progress tickets are limited to ${limit}.`)
+						}
+					/>
 					<p className='board-settings-help'>Stop interrupts ticket agents throughout Forge.</p>
 				</>
 			) : error ? (
@@ -134,6 +143,50 @@ export const BoardSettingsDialog = ({
 			<DockerSettings api={api} />
 			{notice && <p role='status'>{notice}</p>}
 		</dialog>
+	);
+};
+
+const InProgressLimitSetting = ({
+	limit,
+	busy,
+	onSave,
+}: {
+	limit: number;
+	busy: boolean;
+	onSave: (limit: number) => void;
+}) => {
+	const [value, setValue] = useState(limit);
+	return (
+		<>
+			<label className='task-agent-concurrency'>
+				<span>In progress tickets</span>
+				<input
+					type='range'
+					min={0}
+					max={boardConcurrencyStops.length - 1}
+					step={1}
+					aria-label='In progress tickets'
+					aria-valuetext={String(value)}
+					aria-describedby='board-in-progress-help'
+					value={boardConcurrencyStops.indexOf(value)}
+					onChange={(event) => setValue(boardConcurrencyStops[Number(event.target.value)] ?? limit)}
+				/>
+				<span className='task-agent-concurrency-stops' aria-hidden='true'>
+					{boardConcurrencyStops.map((stop, index) => (
+						<span key={stop} style={{ left: `${(index / (boardConcurrencyStops.length - 1)) * 100}%` }}>
+							{stop}
+						</span>
+					))}
+				</span>
+			</label>
+			<button type='button' disabled={busy || value === limit} onClick={() => onSave(value)}>
+				Save limit
+			</button>
+			<small id='board-in-progress-help'>
+				A ticket stays In progress while it awaits plan approval or retries a failed setup. Standalone chats are
+				not limited by this setting.
+			</small>
+		</>
 	);
 };
 

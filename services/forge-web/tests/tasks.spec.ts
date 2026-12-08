@@ -1,6 +1,11 @@
 import type { DockerOverview, DockerOperation } from "@forge/contracts/docker";
 import { defaultForgeSettings } from "@forge/contracts/settings";
-import type { Epic, TicketWorkflow, TicketNotification } from "@forge/contracts/tickets";
+import {
+	defaultBoardSettings,
+	type Epic,
+	type TicketWorkflow,
+	type TicketNotification,
+} from "@forge/contracts/tickets";
 import { expect, test } from "@playwright/test";
 import type { Locator, Page, Route } from "@playwright/test";
 
@@ -992,7 +997,7 @@ const setup = async (
 	let approved = false;
 	let planCleared = false;
 	let workflowOverride: Partial<TicketWorkflow> = {};
-	let boardSettings = { dispatch: "running" };
+	let boardSettings = { ...defaultBoardSettings };
 	let stopRequests = 0;
 	let dockerReads = 0;
 	const dockerCleanups: string[] = [];
@@ -2938,7 +2943,7 @@ test("mobile agent icons reserve room for long titles and metadata", async ({ pa
 	await expect(card).toHaveCSS("background-color", "rgb(81, 43, 18)");
 });
 
-test("board settings control pause, stop and resume without a board-wide limit", async ({ page }) => {
+test("board settings control pause, stop, resume and the in-progress ticket limit", async ({ page }) => {
 	const fixture = await setup(page);
 	const settings = page.getByRole("button", { name: "Board settings", exact: true });
 	const toolbar = page.getByRole("group", { name: "Board actions" });
@@ -2947,7 +2952,21 @@ test("board settings control pause, stop and resume without a board-wide limit",
 	const modal = page.getByRole("dialog", { name: "Board settings" });
 	await modal.getByRole("button", { name: "Resume ticket dispatch" }).click();
 	await expect(modal.getByRole("status")).toHaveText("Ticket dispatch resumed.");
-	await expect(modal.getByRole("slider")).toHaveCount(0);
+	const slider = modal.getByRole("slider", { name: "In progress tickets" });
+	await expect(modal.getByRole("slider")).toHaveCount(1);
+	await expect(slider).toHaveAttribute("aria-valuetext", "3");
+	await expect(modal.locator(".task-agent-concurrency-stops")).toHaveText("1234510");
+	await expect(modal.getByText("Standalone chats are not limited by this setting.")).toBeVisible();
+	const saveLimit = modal.getByRole("button", { name: "Save limit" });
+	await expect(saveLimit).toBeDisabled();
+	await slider.press("End");
+	await expect(slider).toHaveAttribute("aria-valuetext", "10");
+	await expect(saveLimit).toBeEnabled();
+	await slider.press("ArrowLeft");
+	await expect(slider).toHaveAttribute("aria-valuetext", "5");
+	await saveLimit.click();
+	await expect(modal.getByRole("status")).toHaveText("In progress tickets are limited to 5.");
+	await expect(saveLimit).toBeDisabled();
 	await modal.getByRole("button", { name: "Pause new tickets" }).click();
 	await expect(modal.getByRole("status")).toHaveText("New tickets are paused.");
 	await modal.getByRole("button", { name: "Close board settings" }).click();
@@ -2969,6 +2988,7 @@ test("board settings control pause, stop and resume without a board-wide limit",
 	await expect(settings).toBeFocused();
 	await settings.click();
 	await expect(modal.getByText("Ready tickets start when agent and provider capacity opens.")).toBeVisible();
+	await expect(slider).toHaveAttribute("aria-valuetext", "5");
 });
 
 test("project board settings select and clear a required check, including a saved unavailable workflow", async ({
