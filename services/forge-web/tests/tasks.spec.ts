@@ -3402,8 +3402,10 @@ test("History appends live milestones from earlier visits and preserves reading 
 		.getByRole("tablist", { name: "Ticket sections" })
 		.getByRole("tab")
 		.evaluateAll((tabs) => {
-			(tabs[0] as HTMLButtonElement).click();
-			(tabs[2] as HTMLButtonElement).click();
+			const byLabel = (label: string) =>
+				tabs.find((tab) => tab.textContent?.trim() === label) as HTMLButtonElement;
+			byLabel("Details").click();
+			byLabel("History").click();
 		});
 	await expect.poll(() => page.evaluate(() => window.history.length)).toBe(historyLength + 2);
 	await expect(modal.getByRole("tab", { name: "History", exact: true })).toHaveAttribute("aria-selected", "true");
