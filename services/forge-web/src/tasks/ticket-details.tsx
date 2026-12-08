@@ -922,6 +922,7 @@ export const TicketDetails = ({
 						api={api}
 						changed={refresh}
 						notices={chatAlerts}
+						agentName={ticket.assignee?.name}
 						selected={tab === "chat"}
 						messagePath={`tickets/${ticket.id}/messages`}
 						blocked={blocked || savingSettings}

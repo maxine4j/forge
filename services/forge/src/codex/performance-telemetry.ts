@@ -49,6 +49,7 @@ interface PerformanceFragment {
 	end: number;
 	output: number | null;
 	input?: number;
+	cached?: number;
 	ttft: number | null;
 }
 const nanos = (value: string) => Number(BigInt(value) / 1000n) / 1000;
@@ -106,6 +107,7 @@ export const parsePerformanceTelemetry = (input: unknown): PerformanceFragment[]
 		const end = Date.parse(date.data);
 		const output = number(a.get("output_token_count"));
 		const input = number(a.get("input_token_count"));
+		const cached = number(a.get("cached_input_token_count"));
 		result.push({
 			id: `completion:${thread.data}:${end}:${output === null ? "missing" : "usage"}`,
 			kind: "completion",
@@ -117,6 +119,7 @@ export const parsePerformanceTelemetry = (input: unknown): PerformanceFragment[]
 			end,
 			output,
 			input: input ?? undefined,
+			cached: cached ?? undefined,
 			ttft: number(a.get("ttft_ms")),
 		});
 	}
@@ -143,14 +146,17 @@ export class PerformanceTelemetry implements IAgentPerformance {
 		await this.database.run(`CREATE TABLE IF NOT EXISTS agent_performance_fragments (
 			id TEXT PRIMARY KEY, kind TEXT NOT NULL, trace TEXT NOT NULL, parent TEXT NOT NULL,
 			thread TEXT NOT NULL, turn TEXT NOT NULL, start REAL NOT NULL, end REAL NOT NULL, output INTEGER, ttft REAL)`);
-		if (
-			!(
-				await this.database.all(
-					"SELECT name FROM pragma_table_info('agent_performance_fragments') WHERE name='input'",
-				)
-			).length
-		)
-			await this.database.run("ALTER TABLE agent_performance_fragments ADD COLUMN input INTEGER");
+		for (const column of ["input", "cached"]) {
+			if (
+				!(
+					await this.database.all(
+						"SELECT name FROM pragma_table_info('agent_performance_fragments') WHERE name=?",
+						[column],
+					)
+				).length
+			)
+				await this.database.run(`ALTER TABLE agent_performance_fragments ADD COLUMN ${column} INTEGER`);
+		}
 		await this.database.run(
 			"CREATE INDEX IF NOT EXISTS performance_fragment_parent ON agent_performance_fragments(parent,kind)",
 		);
@@ -198,10 +204,23 @@ export class PerformanceTelemetry implements IAgentPerformance {
 			end = Math.max(end, f.end);
 			await this.database.run(
 				`INSERT INTO agent_performance_fragments
-			(id,kind,trace,parent,thread,turn,start,end,output,ttft,input) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+				(id,kind,trace,parent,thread,turn,start,end,output,ttft,input,cached) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(id) DO UPDATE SET output=COALESCE(excluded.output,output), ttft=COALESCE(excluded.ttft,ttft),
-				input=COALESCE(excluded.input,input)`,
-				[f.id, f.kind, f.trace, f.parent, f.thread, f.turn, f.start, f.end, f.output, f.ttft, f.input ?? null],
+					input=COALESCE(excluded.input,input), cached=COALESCE(excluded.cached,cached)`,
+					[
+						f.id,
+						f.kind,
+						f.trace,
+						f.parent,
+						f.thread,
+						f.turn,
+						f.start,
+						f.end,
+						f.output,
+						f.ttft,
+						f.input ?? null,
+						f.cached ?? null,
+					],
 			);
 			if (f.thread) affected.add(f.thread);
 			if (f.trace) traces.add(f.trace);
@@ -253,9 +272,9 @@ export class PerformanceTelemetry implements IAgentPerformance {
 					cursor = row.cursorId;
 					// Codex log source timestamps have millisecond precision. Never use arrival times.
 					const logs = await this.database.all(
-						`SELECT end,output,ttft,input FROM agent_performance_fragments
+						`SELECT end,output,ttft,input,cached FROM agent_performance_fragments
 						WHERE kind='completion' AND thread=? AND end>=? AND end<=?
-						ORDER BY output IS NULL, input IS NULL, end DESC LIMIT 2`,
+						ORDER BY output IS NULL, input IS NULL, cached IS NULL, end DESC LIMIT 2`,
 						[threadId, Math.floor(row.setupEnd ?? row.samplingStart), Math.ceil(row.samplingEnd)],
 					);
 					const completions = logs.map((entry) =>
@@ -265,6 +284,7 @@ export class PerformanceTelemetry implements IAgentPerformance {
 								output: z.number().nullable(),
 								ttft: z.number().nullable(),
 								input: z.number().nullable(),
+								cached: z.number().nullable(),
 							})
 							.parse(entry),
 					);
@@ -284,6 +304,8 @@ export class PerformanceTelemetry implements IAgentPerformance {
 					) {
 						sample.completedAt = completion.end;
 						if (completion.output !== null) sample.outputTokens = completion.output;
+						if (completion.input !== null) sample.inputTokens = completion.input;
+						if (completion.cached !== null) sample.cachedInputTokens = completion.cached;
 						if (completion.ttft !== null) sample.firstTokenAt = row.setupEnd + completion.ttft;
 					}
 					await this.store.save(sample);

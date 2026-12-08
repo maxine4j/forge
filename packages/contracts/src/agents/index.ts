@@ -95,6 +95,7 @@ export const agentThreadSchema = agentSettingsSchema.extend({
 	createdAt: z.iso.datetime(),
 	status: agentStatusSchema,
 	turnId: z.string().min(1).max(256).optional(),
+	turnStartedAt: z.number().nonnegative().optional(),
 });
 export const agentThreadsSchema = z.array(agentThreadSchema);
 export const projectChatSummarySchema = agentThreadSchema
@@ -142,6 +143,8 @@ export const agentPerformanceSchema = z
 	.strictObject({
 		turnId: z.string().min(1).max(256),
 		outputTokens: z.int().nonnegative(),
+		inputTokens: z.int().nonnegative().optional(),
+		cachedInputTokens: z.int().nonnegative().optional(),
 		requestCount: z.int().nonnegative(),
 		requestDurationMs: z.number().nonnegative(),
 		firstTokenLatencyMs: z.number().nonnegative().optional(),
@@ -149,6 +152,7 @@ export const agentPerformanceSchema = z
 		state: z.enum(["complete", "partial", "unavailable"]),
 	})
 	.refine((p) => p.state === "unavailable" || (p.requestCount > 0 && p.requestDurationMs > 0))
+	.refine((p) => p.cachedInputTokens === undefined || (p.inputTokens ?? 0) >= p.cachedInputTokens)
 	.refine(
 		(p) => p.state !== "complete" || (p.firstTokenLatencyMs !== undefined && p.generationDurationMs !== undefined),
 	)

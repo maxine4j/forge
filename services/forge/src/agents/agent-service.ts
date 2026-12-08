@@ -829,10 +829,12 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 					);
 		if (result.state === "unavailable") throw new AgentError("agent-unavailable");
 		if (record.codexId) this.identities.set(record.codexId, record.id);
-		const updated: AgentThreadRecord =
+		const updated: AgentThreadRecord = this.turnStart(
+			record,
 			result.state === "active"
 				? { ...record, status: "running", turnId: result.turnId, requests: [] }
-				: { ...record, status: "interrupted", requests: [] };
+				: { ...record, status: "interrupted", requests: [] },
+		);
 		if (!record.managed && record.codexId && result.state !== "missing") {
 			try {
 				updated.title = this.client.read(record.codexId)?.displayTitle ?? record.title;
@@ -913,6 +915,12 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	private previewChatId(record: AgentThreadRecord): string | undefined {
 		return !record.managed && record.projectId ? record.id : undefined;
 	}
+	/** A new Codex turn starts the client-observed prefill clock; the same turn keeps its original start. */
+	private turnStart(previous: AgentThreadRecord, updated: AgentThreadRecord): AgentThreadRecord {
+		return updated.turnId && updated.turnId !== previous.turnId
+			? { ...updated, turnStartedAt: Date.now() }
+			: updated;
+	}
 	private publicThread(record: AgentThreadRecord): AgentThread {
 		const {
 			codexId: _codexId,
@@ -981,14 +989,14 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				await this.recordHistory(updated);
 				return this.view(updated);
 			}
-			const updated = {
+			const updated = this.turnStart(record, {
 				...record,
 				title,
 				status: runtime.status,
 				turnId: runtime.turnId,
 				requests: runtime.requests,
 				contextWindow: runtime.contextWindow ?? record.contextWindow,
-			};
+			});
 			await this.recordHistory(updated, runtime.turnFailure);
 			if (JSON.stringify(updated) !== JSON.stringify(record)) {
 				await this.saveExecution(record, updated, observedAt);

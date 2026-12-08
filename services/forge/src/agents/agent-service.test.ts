@@ -495,6 +495,27 @@ test("performance is independent of billing/provider and available without a wor
 	expect(changed).toBeUndefined();
 });
 
+test("a new turn stamps the prefill start time and keeps it while that turn is current", async () => {
+	const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+	try {
+		const f = setup();
+		const created = await f.service.create(owner, projectId, "Chat");
+		expect(created.thread.turnStartedAt).toBeUndefined();
+		const started = await f.service.send(owner, created.thread.id, "Hello");
+		expect(started.thread.turnId).toBe("turn");
+		expect(started.thread.turnStartedAt).toBe(1_800_000_000_000);
+		expect((await f.service.get(owner, created.thread.id)).thread.turnStartedAt).toBe(1_800_000_000_000);
+		clock.mockReturnValue(1_800_000_005_000);
+		f.views.get(f.records.get(created.thread.id)!.codexId!).turnId = "turn-two";
+		const resumed = await f.service.resume(owner, created.thread.id);
+		expect(resumed.thread.turnId).toBe("turn-two");
+		expect(resumed.thread.turnStartedAt).toBe(1_800_000_005_000);
+		expect(f.records.get(created.thread.id)?.turnStartedAt).toBe(1_800_000_005_000);
+	} finally {
+		clock.mockRestore();
+	}
+});
+
 test("managed runtime notifications persist normalized history without a selected conversation", async () => {
 	const f = setup();
 	const { thread } = await f.service.createTicketThread(owner, projectId, "Planner");

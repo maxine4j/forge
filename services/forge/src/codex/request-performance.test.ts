@@ -33,6 +33,7 @@ const sample: RequestMeasurement = {
 	firstTokenAt: 2000,
 	completedAt: 6000,
 	outputTokens: 100,
+	inputTokens: 10_000,
 };
 test("100 output tokens / 5 model seconds = 20 tokens/s independent of tools and approval waits", async () => {
 	for (const delay of [0, 60000, 3600000]) {
@@ -131,7 +132,7 @@ const span = (
 	attributes,
 });
 const traces = (...spans: ReturnType<typeof span>[]) => ({ resourceSpans: [{ scopeSpans: [{ spans }] }] });
-const completion = (thread: string, end: number, output?: number, ttft?: number) => ({
+const completion = (thread: string, end: number, output?: number, ttft?: number, cached?: number) => ({
 	resourceLogs: [
 		{
 			scopeLogs: [
@@ -145,6 +146,7 @@ const completion = (thread: string, end: number, output?: number, ttft?: number)
 								attr("event.timestamp", new Date(end).toISOString()),
 								...(output === undefined ? [] : [attr("output_token_count", output)]),
 								...(ttft === undefined ? [] : [attr("ttft_ms", ttft)]),
+								...(cached === undefined ? [] : [attr("cached_input_token_count", cached)]),
 								attr("reasoning_token_count", 40),
 								attr("input_token_count", 10000),
 								attr("user.email", "private@example.com"),
@@ -248,8 +250,47 @@ test("concurrent owned threads with identical source times remain isolated", asy
 	});
 });
 
+test("input and cached input tokens follow the measured samples only", async () => {
+	const measured = [
+		{ ...sample, inputTokens: 1_000, cachedInputTokens: 400 },
+		{ ...sample, sampleId: "two", inputTokens: 2_000, cachedInputTokens: 600 },
+	];
+	const p = aggregatePerformance("turn", measured);
+	expect(p).toMatchObject({ outputTokens: 200, requestCount: 2, inputTokens: 3_000, cachedInputTokens: 1_000 });
+	expect(aggregatePerformance("turn", [{ ...sample, outputTokens: undefined }, { ...measured[1] }])).toMatchObject({
+		requestCount: 1,
+		inputTokens: 2_000,
+		cachedInputTokens: 600,
+	});
+	expect(aggregatePerformance("turn", [{ ...sample, sampleId: "only" }])).toMatchObject({ inputTokens: 10_000 });
+	expect("cachedInputTokens" in aggregatePerformance("turn", [{ ...sample, sampleId: "only" }])).toBe(false);
+	for (const s of measured) await store.save(s);
+	expect(await store.read("thread", "turn")).toEqual(aggregatePerformance("turn", measured));
+	await database.close();
+	database = new SqliteDatabase(join(root, "forge.sqlite"));
+	await database.initialize();
+	store = new PerformanceStore(database);
+	await store.initialize();
+	expect(await store.read("thread", "turn")).toEqual(aggregatePerformance("turn", measured));
+});
+
+test("cached input counts survive the telemetry pipeline and stay absent when Codex omits them", async () => {
+	let telemetry = new PerformanceTelemetry(database, store, async () => true);
+	await telemetry.initialize();
+	await telemetry.accept(traces(sampling(), stream, transport));
+	await telemetry.accept(completion("thread", 6000, 100, 800, 4_000));
+	const p = await store.read("thread", "turn");
+	expect(p).toMatchObject({ outputTokens: 100, inputTokens: 10_000, cachedInputTokens: 4_000 });
+	expect(agentPerformanceSchema.safeParse(p).success).toBe(true);
+	telemetry = new PerformanceTelemetry(database, store, async (id) => id === "thread");
+	await telemetry.initialize();
+	expect(await store.read("thread", "turn")).toEqual(p);
+});
+
 test("parsing drops content and requires source timestamps and explicit identities", () => {
 	expect(parsePerformanceTelemetry(completion("thread", 6000, 100, 800))).toHaveLength(1);
+	expect(parsePerformanceTelemetry(completion("thread", 6000, 100, 800)).at(0)?.cached).toBeUndefined();
+	expect(parsePerformanceTelemetry(completion("thread", 6000, 100, 800, 4_000)).at(0)?.cached).toBe(4_000);
 	expect(parsePerformanceTelemetry(traces(span("codex.sampling", "3", "9", 1, 2)))).toEqual([]);
 	expect(
 		parsePerformanceTelemetry({
@@ -263,6 +304,11 @@ test("API validation rejects nonfinite rates, inconsistent timing and stale-turn
 	expect(agentPerformanceSchema.safeParse({ ...p, requestDurationMs: Infinity }).success).toBe(false);
 	expect(agentPerformanceSchema.safeParse({ ...p, requestDurationMs: 0 }).success).toBe(false);
 	expect(agentPerformanceSchema.safeParse({ ...p, generationDurationMs: 6000 }).success).toBe(false);
+	expect(agentPerformanceSchema.safeParse({ ...p, inputTokens: -1 }).success).toBe(false);
+	expect(agentPerformanceSchema.safeParse({ ...p, cachedInputTokens: -1 }).success).toBe(false);
+	expect(agentPerformanceSchema.safeParse({ ...p, cachedInputTokens: p.inputTokens! + 1 }).success).toBe(false);
+	expect(agentPerformanceSchema.safeParse({ ...p, cachedInputTokens: p.inputTokens }).success).toBe(true);
+	expect(agentPerformanceSchema.safeParse({ ...p, inputTokens: 10_000 }).success).toBe(true);
 	const id = "123e4567-e89b-42d3-a456-426614174000";
 	expect(
 		agentViewSchema.safeParse({

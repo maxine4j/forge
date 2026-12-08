@@ -49,6 +49,7 @@ export const Conversation = ({
 	navigation,
 	headingAction,
 	notices,
+	agentName,
 	projectChat,
 }: {
 	id: string;
@@ -75,6 +76,7 @@ export const Conversation = ({
 	navigation?: ReactNode;
 	headingAction?: ReactNode;
 	notices?: ReactNode;
+	agentName?: string;
 	projectChat?: {
 		name: string;
 		selections: Map<string, ChatExecutionSelection>;
@@ -494,7 +496,11 @@ export const Conversation = ({
 								workspaceId={view.thread.workspaceId}
 							/>
 						)}
-						<AgentPerformanceStat key={view.thread.turnId ?? view.thread.status} view={view} />
+						<AgentPerformanceStat
+							key={view.thread.turnId ?? view.thread.status}
+							view={view}
+							agentName={agentName}
+						/>
 					</div>
 				)}
 			</div>

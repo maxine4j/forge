@@ -24,6 +24,16 @@ const measurement = z.object({
 		.nonnegative()
 		.nullish()
 		.transform((value) => value ?? undefined),
+	inputTokens: z
+		.int()
+		.nonnegative()
+		.nullish()
+		.transform((value) => value ?? undefined),
+	cachedInputTokens: z
+		.int()
+		.nonnegative()
+		.nullish()
+		.transform((value) => value ?? undefined),
 });
 
 export interface IPerformanceStore {
@@ -38,6 +48,17 @@ export class PerformanceStore implements IPerformanceStore {
 			thread_id TEXT NOT NULL, turn_id TEXT NOT NULL, sample_id TEXT NOT NULL,
 			started_at REAL NOT NULL, completed_at REAL, first_token_at REAL, output_tokens INTEGER,
 			PRIMARY KEY(thread_id, turn_id, sample_id))`);
+		for (const column of ["input_tokens", "cached_input_tokens"]) {
+			if (
+				!(
+					await this.database.all(
+						`SELECT name FROM pragma_table_info('agent_request_performance') WHERE name=?`,
+						[column],
+					)
+				).length
+			)
+				await this.database.run(`ALTER TABLE agent_request_performance ADD COLUMN ${column} INTEGER`);
+		}
 	}
 	async ownsThread(threadId: string): Promise<boolean> {
 		return (
@@ -53,13 +74,16 @@ export class PerformanceStore implements IPerformanceStore {
 		const s = measurement.parse(sample);
 		await this.database.run(
 			`INSERT INTO agent_request_performance
-			(thread_id, turn_id, sample_id, started_at, completed_at, first_token_at, output_tokens)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
+			(thread_id, turn_id, sample_id, started_at, completed_at, first_token_at, output_tokens, input_tokens,
+			cached_input_tokens)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(thread_id, turn_id, sample_id) DO UPDATE SET
 			started_at = excluded.started_at,
 			completed_at = COALESCE(excluded.completed_at, completed_at),
 			first_token_at = COALESCE(excluded.first_token_at, first_token_at),
-			output_tokens = COALESCE(excluded.output_tokens, output_tokens)`,
+			output_tokens = COALESCE(excluded.output_tokens, output_tokens),
+			input_tokens = COALESCE(excluded.input_tokens, input_tokens),
+			cached_input_tokens = COALESCE(excluded.cached_input_tokens, cached_input_tokens)`,
 			[
 				s.threadId,
 				s.turnId,
@@ -68,6 +92,8 @@ export class PerformanceStore implements IPerformanceStore {
 				s.completedAt ?? null,
 				s.firstTokenAt ?? null,
 				s.outputTokens ?? null,
+				s.inputTokens ?? null,
+				s.cachedInputTokens ?? null,
 			],
 		);
 	}
@@ -79,7 +105,8 @@ export class PerformanceStore implements IPerformanceStore {
 			const rows = await this.database.all(
 				`SELECT thread_id AS threadId, turn_id AS turnId,
 				sample_id AS sampleId, started_at AS startedAt, completed_at AS completedAt,
-				first_token_at AS firstTokenAt, output_tokens AS outputTokens
+				first_token_at AS firstTokenAt, output_tokens AS outputTokens,
+				input_tokens AS inputTokens, cached_input_tokens AS cachedInputTokens
 				FROM agent_request_performance WHERE thread_id=? AND turn_id=? AND sample_id>?
 				ORDER BY sample_id LIMIT 500`,
 				[threadId, turnId, cursor],

@@ -8,12 +8,16 @@ export interface RequestMeasurement {
 	completedAt?: number;
 	firstTokenAt?: number;
 	outputTokens?: number;
+	inputTokens?: number;
+	cachedInputTokens?: number;
 }
 
 /** Only completed, usable model requests enter either denominator. No wall clock is used. */
 export const aggregatePerformance = (turnId: string, samples: RequestMeasurement[]): AgentPerformance => {
 	const sorted = samples.toSorted((a, b) => a.startedAt - b.startedAt);
 	let outputTokens = 0;
+	let inputTokens = 0;
+	let cachedInputTokens = 0;
 	let requestDurationMs = 0;
 	let generationDurationMs = 0;
 	let requestCount = 0;
@@ -25,6 +29,8 @@ export const aggregatePerformance = (turnId: string, samples: RequestMeasurement
 			continue;
 		}
 		outputTokens += sample.outputTokens;
+		inputTokens += sample.inputTokens ?? 0;
+		cachedInputTokens += sample.cachedInputTokens ?? 0;
 		requestDurationMs += duration;
 		requestCount++;
 		if (
@@ -47,6 +53,8 @@ export const aggregatePerformance = (turnId: string, samples: RequestMeasurement
 	return {
 		turnId,
 		outputTokens,
+		...(inputTokens > 0 ? { inputTokens } : {}),
+		...(inputTokens > 0 && cachedInputTokens > 0 ? { cachedInputTokens } : {}),
 		requestCount,
 		requestDurationMs,
 		...(complete && generationDurationMs > 0 ? { generationDurationMs } : {}),

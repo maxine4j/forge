@@ -57,6 +57,7 @@ export interface AgentThread extends AgentSettings {
 	createdAt: string;
 	status: AgentStatus;
 	turnId?: string;
+	turnStartedAt?: number;
 }
 export interface AgentContextWindow {
 	used: number;
@@ -66,6 +67,8 @@ export type AgentTurnFailure = "provider-request" | "context-window" | "other";
 export interface AgentPerformance {
 	turnId: string;
 	outputTokens: number;
+	inputTokens?: number;
+	cachedInputTokens?: number;
 	requestCount: number;
 	requestDurationMs: number;
 	firstTokenLatencyMs?: number;

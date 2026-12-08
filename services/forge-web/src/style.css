@@ -855,6 +855,21 @@
 	background: #232428;
 	color: #e8e8eb;
 	visibility: hidden;
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	gap: 2px 12px;
+	text-align: left;
+}
+.agent-performance-tooltip dt {
+	margin: 0;
+	color: #b6bcc6;
+}
+.agent-performance-tooltip dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.agent-performance-tooltip .agent-performance-section {
+	margin-block-start: 6px;
 }
 .agent-performance:hover .agent-performance-tooltip,
 .agent-performance:focus-within .agent-performance-tooltip,
