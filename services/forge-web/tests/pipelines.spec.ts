@@ -360,6 +360,39 @@ test("failed and repaired required workflows remain in pipeline history with job
 		await page.getByRole("link", { name: "All runs" }).click();
 	}
 });
+test("history rows stack the branch onto its own line on a phone viewport", async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await setup(page, undefined, [
+		{
+			id: "123e4567-e89b-42d3-a456-426614174001",
+			projectId,
+			state: "succeeded",
+			provider: "local-act",
+			event: "push",
+			commit: "a".repeat(40),
+			workflowName: "CI",
+			workflowPath: ".github/workflows/ci.yml",
+			branch: "forge-ci/2d0bf67c-00f8-480a-b309-44d74c038583-TASK-142-fix-pipelines-list-ui-on-mobile",
+			createdAt,
+			startedAt: createdAt,
+			finishedAt: createdAt,
+			failure: null,
+			jobs: [],
+		},
+	]);
+	await page.goto(`/projects/${projectId}/pipelines`);
+	const row = page.locator(".pipeline-history-row");
+	await expect(row).toHaveCount(1);
+	const link = await row.getByRole("link").boundingBox();
+	const branch = await row.locator("code.pipeline-branch").boundingBox();
+	expect(branch).not.toBeNull();
+	expect(branch!.y).toBeGreaterThanOrEqual(link!.y + link!.height);
+	const timing = await row.locator(".pipeline-run-timing").boundingBox();
+	expect(timing!.y).toBeGreaterThanOrEqual(branch!.y + branch!.height);
+	const box = await row.boundingBox();
+	expect(box!.height).toBeLessThan(200);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
 test("empty, invalid and unavailable Docker states", async ({ page }) => {
 	const state = await setup(page);
 	await page.goto(`/projects/${projectId}/pipelines`);
