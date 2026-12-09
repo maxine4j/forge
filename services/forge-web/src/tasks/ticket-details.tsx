@@ -461,9 +461,13 @@ export const TicketDetails = ({
 		<>
 			{job?.completionFailure && (
 				<p role='alert'>
-					{job.completionFailure === "incomplete"
-						? "The implementer reported that the assignment is incomplete."
-						: "The implementer did not provide a valid completion report."}{" "}
+					{
+						{
+							incomplete: "The implementer reported that the assignment is incomplete.",
+							"invalid-report": "The implementer did not provide a valid completion report.",
+							"handoff-loop": "Three consecutive handoffs stopped progression.",
+						}[job.completionFailure]
+					}{" "}
 					Review the conversation and send guidance to continue.
 				</p>
 			)}

@@ -1210,6 +1210,85 @@ test("a diagnostic retry after a legacy checkpoint failure keeps the approved pl
 	expect(f.agents.dispatch.mock.lastCall?.[2]).toContain("You’ve made a start");
 });
 
+test.each(["ordinary", "emergency"] as const)(
+	"three consecutive %s handoffs fail the ticket and owner guidance restarts the count",
+	async (mode) => {
+		const f = fixture();
+		const ticket = f.create();
+		await f.service.settings(actor, ticket, { skipPlanning: true });
+		await f.service.move(actor, ticket, { status: "todo" });
+		await f.service.tick(actor);
+		if (mode === "emergency") {
+			f.agents.contextSample.mockResolvedValue({ used: 96000, peak: 96000, max: 128000, crossed: true });
+			await f.service.tick(actor);
+			expect(f.agents.steer).toHaveBeenCalledOnce();
+		}
+		f.agents.finalAnswer.mockResolvedValue('{"status":"handoff","handover":"Keep investigating"}');
+		const fail = async (attempts: number) => {
+			for (const count of [1, 2, 3]) {
+				const current = f.jobs.get(ticket.id)!;
+				f.complete(current.implementerId!);
+				await f.service.tick(actor);
+				expect(f.jobs.get(ticket.id)).toMatchObject({ handoffAttempts: count });
+				if (count < 3) {
+					await f.service.tick(actor);
+					expect(f.jobs.get(ticket.id)!.implementerId).not.toBe(current.implementerId);
+					expect(f.jobs.get(ticket.id)!.workspaceId).toBe(current.workspaceId);
+				}
+			}
+			expect(f.jobs.get(ticket.id)).toMatchObject({
+				state: "failed",
+				completionFailure: "handoff-loop",
+				handoffAttempts: 3,
+			});
+			expect((await f.service.boardSummary(actor)).get(ticket.id)).toEqual({ needsAttention: true });
+			expect(f.agents.dispatch).toHaveBeenCalledTimes(attempts);
+		};
+		await fail(3);
+		await f.service.tick(actor);
+		expect(f.agents.dispatch).toHaveBeenCalledTimes(3);
+		const failed = f.jobs.get(ticket.id)!;
+		await f.service.message(actor, ticket, "  Finish the work here  ");
+		await f.service.tick(actor);
+		const resumed = f.jobs.get(ticket.id)!;
+		expect(resumed).toMatchObject({ state: "running", handoffAttempts: undefined });
+		expect(resumed.implementerId).not.toBe(failed.implementerId);
+		expect(resumed.workspaceId).toBe(failed.workspaceId);
+		expect(f.agents.dispatch).toHaveBeenCalledTimes(4);
+		expect(f.agents.dispatch.mock.lastCall?.[2]).toContain("Handover:\nKeep investigating");
+		await fail(6);
+		expect(f.merges.candidate).not.toHaveBeenCalled();
+		expect(f.merges.merge).not.toHaveBeenCalled();
+	},
+);
+
+test("a complete report after two handoffs progresses and restarts the count", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	f.agents.finalAnswer.mockResolvedValue('{"status":"handoff","handover":"Keep investigating"}');
+	for (const attempts of [1, 2]) {
+		const current = f.jobs.get(ticket.id)!;
+		f.complete(current.implementerId!);
+		await f.service.tick(actor);
+		expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", handoffAttempts: attempts });
+		await f.service.tick(actor);
+		expect(f.jobs.get(ticket.id)!.implementerId).not.toBe(current.implementerId);
+	}
+	f.agents.finalAnswer.mockResolvedValueOnce('{"status":"complete","summary":"Finished the assignment"}');
+	f.merges.merge.mockResolvedValue("merged");
+	const current = f.jobs.get(ticket.id)!;
+	f.complete(current.implementerId!);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "merge-queued", handoffAttempts: undefined });
+	expect(f.agents.dispatch).toHaveBeenCalledTimes(3);
+	expect(f.merges.merge).not.toHaveBeenCalled();
+	await f.service.tick(actor);
+	expect(f.tickets.get(ticket.id)?.status).toBe("done");
+});
+
 test("a threshold first observed after work settles uses the normal completion verdict", async () => {
 	const f = fixture();
 	const ticket = f.create();

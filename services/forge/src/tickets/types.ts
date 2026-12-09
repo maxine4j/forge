@@ -23,6 +23,7 @@ export const ticketWorkflowRecordSchema = ticketWorkflowSchema.omit({ completedS
 			pendingSourceTurnId: z.string().min(1).max(256).optional(),
 		})
 		.optional(),
+	handoffAttempts: z.number().int().min(0).max(3).optional(),
 	subtaskIndex: z.number().int().nonnegative().optional(),
 	turnId: z.string().min(1).max(256).optional(),
 	context: z
@@ -69,6 +70,7 @@ export function ticketWorkflowSummary({
 	previousTurnId: _previous,
 	reportRetrySourceTurnId: _retry,
 	incompleteRetry: _incompleteRetry,
+	handoffAttempts: _handoffAttempts,
 	subtaskIndex,
 	turnId: _turn,
 	context: _context,

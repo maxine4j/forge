@@ -1345,6 +1345,33 @@ async function runTicketLifecycle() {
 				"Linked GitHub attempts",
 				historyRuns.map((run) => run.remoteRun?.runId),
 			);
+
+		const handoffOffset = rpc.mock.calls.length;
+		const handoffId = await startTicket("TASK134_HANDOFF_LOOP", "one-shot");
+		await expect
+			.poll(async () => (await pollJob(handoffId))?.completionFailure, { timeout: 20_000 })
+			.toBe("handoff-loop");
+		const looped = (await jobs.get(handoffId))!;
+		expect(looped).toMatchObject({ state: "failed", completionFailure: "handoff-loop" });
+		expect(JSON.stringify(await workflow.get(owner, handoffId))).not.toContain("handoffAttempts");
+		expect((await tickets.list(owner)).find((item) => item.id === handoffId)).toMatchObject({
+			needsAttention: true,
+		});
+		// Three consecutive handoffs dispatch exactly three Implementer threads, never a fourth.
+		const loopThreads = turns(handoffOffset).map(([, params]) => (params as { threadId: string }).threadId);
+		expect(loopThreads).toHaveLength(3);
+		expect(new Set(loopThreads).size).toBe(3);
+		for (const [method, params] of turns(handoffOffset))
+			expect(method === "turn/start" && turnText(params)).toContain("TASK134_HANDOFF_LOOP");
+		await workflow.message(owner, (await ticketStore.get(handoffId))!, "  Finish the work  ");
+		// Owner guidance restarts the consecutive count on a fresh Implementer thread.
+		await expect
+			.poll(async () => (await pollJob(handoffId))?.completionFailure, { timeout: 20_000 })
+			.toBe("handoff-loop");
+		const resumedStarts = turns(handoffOffset).filter(([method]) => method === "turn/start");
+		expect(resumedStarts).toHaveLength(6);
+		expect(new Set(resumedStarts.map(([, params]) => (params as { threadId: string }).threadId)).size).toBe(6);
+		expect(turnText(resumedStarts[3]![1])).toContain("Handover:\nFinish controlled work");
 	} finally {
 		await pipelines?.shutdown();
 		await githubGit?.close();

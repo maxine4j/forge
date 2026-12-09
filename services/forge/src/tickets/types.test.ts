@@ -142,3 +142,16 @@ test("incomplete retry state is bounded, private, and optional for legacy record
 			normalizeTicketWorkflow({ ...legacy, incompleteRetry: { threadId: "thread", attempts } }),
 		).toThrow();
 });
+
+test("consecutive handoff attempts are bounded, private, and optional for legacy records", () => {
+	const legacy = { ticketId: "TASK-1", phase: "implementation", state: "running", mergeAttempts: 0 };
+	expect(normalizeTicketWorkflow(legacy).handoffAttempts).toBeUndefined();
+	for (const attempts of [0, 1, 2, 3]) {
+		const record = normalizeTicketWorkflow({ ...legacy, handoffAttempts: attempts });
+		expect(record.handoffAttempts).toBe(attempts);
+		expect(ticketWorkflowSummary(record)).not.toHaveProperty("handoffAttempts");
+	}
+	for (const attempts of [-1, 4, 0.5, "1"])
+		expect(() => normalizeTicketWorkflow({ ...legacy, handoffAttempts: attempts })).toThrow();
+	expect(normalizeTicketWorkflow(normalizeTicketWorkflow({ ...legacy, handoffAttempts: 2 })).handoffAttempts).toBe(2);
+});

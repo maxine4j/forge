@@ -3707,6 +3707,24 @@ test("Ticket Chat shows completion failure and hides the stale merge action", as
 	await expect(panel.getByRole("button", { name: /merge/i })).toHaveCount(0);
 });
 
+test("Ticket Chat shows the handoff-loop completion failure and resumes via guidance", async ({ page }) => {
+	const fixture = await setup(page, false, true);
+	fixture.setAgentStatus(undefined, true);
+	fixture.setWorkflow({
+		phase: "implementation",
+		state: "failed",
+		implementerId: "123e4567-e89b-42d3-a456-426614174010",
+		completionFailure: "handoff-loop",
+	});
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const panel = page.getByRole("dialog");
+	await panel.getByRole("tab", { name: "Chat", exact: true }).click();
+	await expect(panel.getByRole("alert")).toContainText("Three consecutive handoffs stopped progression");
+	await panel.getByLabel("Message", { exact: true }).fill("Please continue");
+	await panel.getByRole("button", { name: "Send message", exact: true }).click();
+	await expect.poll(fixture.messages).toBe(1);
+});
+
 for (const size of [
 	{ width: 1280, height: 900 },
 	{ width: 820, height: 820 },

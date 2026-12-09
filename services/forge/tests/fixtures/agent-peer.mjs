@@ -182,6 +182,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 			notify("turn/completed", { threadId: thread.id, turn });
 		}
 		const planning = params.collaborationMode?.mode === "plan";
+		const handoffLoop = prompt.includes("TASK134_HANDOFF_LOOP");
 		const rebase = prompt.startsWith("Rebase this branch");
 		if (rebase) thread.rebaseScenario = true;
 		const continuation = prompt.startsWith("You’ve made a start");
@@ -207,6 +208,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 					|| prompt.includes("TASK67_CONTROLLED")
 					|| (/TASK94_CHECKPOINT_(DIRTY|NO_PROGRESS)/.test(prompt) && prompt.includes("Handover:"))
 					|| firstSubtask
+					|| handoffLoop
 					|| (finalSubtask && prompt.includes("Recover ordered work"))
 					|| rebaseFollowUp
 					|| thread.invalidScenario
@@ -277,15 +279,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 				phase: "final_answer",
 				text: planning
 					? "Plan ready."
-					: firstSubtask
-						? '{"status":"complete","summary":"Search checkpoint verified"}'
-						: thread.checkpointMode === "DIRTY" && prompt.startsWith("Assess the full assignment")
-							? '{"status":"handoff","handover":"Finish controlled work"}'
-							: invalid
-								? "TASK-78 is **not complete**"
-								: incomplete
-									? '{"status":"incomplete","remaining":"Verify the rebased changes"}'
-									: JSON.stringify({ status: "complete" }),
+					: handoffLoop
+						? '{"status":"handoff","handover":"Finish controlled work"}'
+						: firstSubtask
+							? '{"status":"complete","summary":"Search checkpoint verified"}'
+							: thread.checkpointMode === "DIRTY" && prompt.startsWith("Assess the full assignment")
+								? '{"status":"handoff","handover":"Finish controlled work"}'
+								: invalid
+									? "TASK-78 is **not complete**"
+									: incomplete
+										? '{"status":"incomplete","remaining":"Verify the rebased changes"}'
+										: JSON.stringify({ status: "complete" }),
 			});
 			turn.status = "completed";
 			thread.status = { type: "idle" };

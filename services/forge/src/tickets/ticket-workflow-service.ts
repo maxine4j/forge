@@ -579,7 +579,9 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			if (!threadId || !["idle", "failed"].includes(job.state) || !text.trim() || text.length > 8000)
 				throw new TicketError("ticket-conflict");
 			const needsFreshThread =
-				job.contextFailure || (job.completionFailure === "incomplete" && job.context?.attempted);
+				job.contextFailure
+				|| job.completionFailure === "handoff-loop"
+				|| (job.completionFailure === "incomplete" && job.context?.attempted);
 			const next: TicketWorkflowRecord = {
 				...job,
 				state: "queued",
@@ -589,6 +591,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				completionFailure: undefined,
 				reportRetrySourceTurnId: undefined,
 				mergeRetryEligible: undefined,
+				handoffAttempts: undefined,
 				...(job.completionFailure && job.context
 					? {
 							context: {
@@ -1335,8 +1338,26 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				return;
 			}
 			if (report.status === "handoff") {
+				const attempts = (job.handoffAttempts ?? 0) + 1;
+				if (attempts >= 3) {
+					await this.store.save({
+						...job,
+						handoffAttempts: attempts,
+						state: "failed",
+						completionFailure: "handoff-loop",
+						message: undefined,
+						context: {
+							prompt: job.context?.prompt,
+							handover: report.handover,
+							previousSubtaskSummary: job.context?.previousSubtaskSummary,
+							stage: "work",
+						},
+					});
+					return;
+				}
 				await this.store.save({
 					...job,
+					handoffAttempts: attempts,
 					implementerId: undefined,
 					previousImplementerIds: [...(job.previousImplementerIds ?? []), id],
 					turnId: undefined,
@@ -1354,6 +1375,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				return;
 			}
 			if (report.status !== "complete") throw new TicketError("ticket-conflict");
+			job.handoffAttempts = undefined;
 			summary = report.summary;
 		}
 		if (job.phase === "planning") {
