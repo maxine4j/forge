@@ -2608,9 +2608,6 @@ header {
 	background: #21262d;
 }
 @media (max-width: 600px) {
-	.brand-name {
-		display: none;
-	}
 	header:has(.global-nav) {
 		gap: 8px;
 		padding-inline: 16px;
@@ -2622,11 +2619,6 @@ header {
 	.global-nav .project-navigation > a {
 		gap: 4px;
 		padding-inline: 6px;
-	}
-}
-@media (max-width: 320px) {
-	header:has(.global-nav) .brand {
-		display: none;
 	}
 }
 main {
