@@ -105,8 +105,7 @@ export class RelayHttp {
 		}
 		this.limiter.success(ip);
 		const id = request.headers["x-forge-worker-id"];
-		if (id !== undefined && (typeof id !== "string" || !isWorkerId(id)))
-			return rejectUpgrade(socket, 400, "Bad Request");
+		if (typeof id !== "string" || !isWorkerId(id)) return rejectUpgrade(socket, 400, "Bad Request");
 		const rejection = this.workers.admission(id);
 		if (rejection) return rejectUpgrade(socket, rejection, rejection === 409 ? "Conflict" : "Service Unavailable");
 
@@ -137,8 +136,7 @@ export class RelayHttp {
 						let frame;
 						try {
 							frame = readFrame(bytes);
-						} catch (error) {
-							if (id === undefined) throw error;
+						} catch {
 							this.workers.report(slot, readTelemetry(bytes));
 							return;
 						}
@@ -165,20 +163,20 @@ export class RelayHttp {
 		const output = new HttpInferenceResponse(response);
 		const named = /^\/([^/]+)\/(openai\/v1\/(?:models|responses)|health|metrics)$/u.exec(request.url ?? "");
 		const id = named?.[1];
-		const route = named?.[2] ?? request.url;
-		const models = request.method === "GET" && (route === "openai/v1/models" || route === "/v1/models");
-		const infer = request.method === "POST" && (route === "openai/v1/responses" || route === "/v1/responses");
+		const route = named?.[2];
+		const models = request.method === "GET" && route === "openai/v1/models";
+		const infer = request.method === "POST" && route === "openai/v1/responses";
 		const statusRoute = request.method === "GET" && (route === "health" || route === "metrics");
-		if ((!models && !infer && !statusRoute) || (id !== undefined && !isWorkerId(id))) {
+		if ((!models && !infer && !statusRoute) || id === undefined || !isWorkerId(id)) {
 			output.fail(404, "not_found", "Route not found");
 			return;
 		}
 		const slot = this.workers.get(id);
-		if (id !== undefined && !slot) {
+		if (!slot) {
 			output.fail(404, "not_found", "Unknown worker");
 			return;
 		}
-		if (id !== undefined && slot && statusRoute) {
+		if (statusRoute) {
 			const status = this.workers.status(slot);
 			const report = slot.report;
 			const receivedAt = report ? new Date(report.receivedAt).toISOString() : null;

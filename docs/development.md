@@ -492,8 +492,7 @@ authenticated `/pair` WebSocket upgrade. The health check reports listener
 availability even when workers are offline. Private port 8081 serves
 `POST /{workerId}/openai/v1/responses` and `GET /{workerId}/openai/v1/models`
 through the shared service Docker network. There are 16 named pairing slots and
-one reserved slot for existing clients without an `X-Forge-Worker-Id` header.
-Their inference paths remain `/v1/responses` and `/v1/models`.
+every `/pair` upgrade requires a valid `X-Forge-Worker-Id` header.
 Worker IDs contain 1–63 lowercase ASCII letters, digits, or hyphens and begin
 and end with a letter or digit. A duplicate live ID receives HTTP 409 and
 a new ID at capacity receives HTTP 503.

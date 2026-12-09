@@ -43,8 +43,17 @@ test("limits real pairing upgrades by forwarded IP and resets after expiry", asy
 		expect((await response({})).status).toBe(401);
 		expect(warn).toHaveBeenCalledOnce();
 		now = 900_000;
-		const worker = await connect(url, { "X-Forwarded-For": "192.0.2.1", Authorization: "Bearer secret" });
-		expect((await response({ "X-Forwarded-For": "192.0.2.1", Authorization: "Bearer secret" })).status).toBe(409);
+		const worker = await connect(url, {
+			"X-Forwarded-For": "192.0.2.1",
+			Authorization: "Bearer secret",
+			"X-Forge-Worker-Id": "gpu-1",
+		});
+		const duplicate = {
+			"X-Forwarded-For": "192.0.2.1",
+			Authorization: "Bearer secret",
+			"X-Forge-Worker-Id": "gpu-1",
+		};
+		expect((await response(duplicate)).status).toBe(409);
 		worker.terminate();
 	} finally {
 		await relay.close();
@@ -65,9 +74,10 @@ test("isolates public ingress and preserves inference responses through an authe
 	await relay.listen("127.0.0.1", 0, 0);
 	const { pairing, inference } = relay.ports;
 	const pairingUrl = `ws://127.0.0.1:${pairing}/pair`;
-	const headers = { Authorization: bearer };
+	const workerId = "gpu-1";
+	const headers = { Authorization: bearer, "X-Forge-Worker-Id": workerId };
 	const generate = (body = "{}", signal?: AbortSignal) =>
-		fetch(`http://127.0.0.1:${inference}/v1/responses`, {
+		fetch(`http://127.0.0.1:${inference}/${workerId}/openai/v1/responses`, {
 			method: "POST",
 			body,
 			headers: { "Content-Type": "application/json" },
@@ -76,11 +86,13 @@ test("isolates public ingress and preserves inference responses through an authe
 	try {
 		expect((await fetch(`http://127.0.0.1:${pairing}/health`)).status).toBe(200);
 		expect((await fetch(`http://127.0.0.1:${pairing}/v1/models`)).status).toBe(404);
-		expect((await fetch(`http://127.0.0.1:${inference}/v1/models`)).status).toBe(503);
+		expect((await fetch(`http://127.0.0.1:${inference}/v1/models`)).status).toBe(404);
+		expect((await fetch(`http://127.0.0.1:${inference}/${workerId}/openai/v1/models`)).status).toBe(404);
 		expect((await fetch(`http://127.0.0.1:${pairing}/v1/responses`, { method: "POST" })).status).toBe(404);
-		expect((await generate()).status).toBe(503);
+		expect((await generate()).status).toBe(404);
 		await expect(connect(pairingUrl)).rejects.toThrow("401");
 		await expect(connect(pairingUrl, { ...headers, Origin: "https://example.test" })).rejects.toThrow("403");
+		await expect(connect(pairingUrl, { Authorization: bearer })).rejects.toThrow("400");
 
 		let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
 		const cancelUpstream = vi.fn();
@@ -116,16 +128,16 @@ test("isolates public ingress and preserves inference responses through an authe
 			.mockResolvedValue(new Response("limited", { status: 429 }));
 		const worker = await connect(pairingUrl, headers);
 		new WorkerSession(worker, { infer, listModels });
-		const models = await fetch(`http://127.0.0.1:${inference}/v1/models`);
+		const models = await fetch(`http://127.0.0.1:${inference}/${workerId}/openai/v1/models`);
 		expect(await models.json()).toEqual({ data: [] });
-		expect((await fetch(`http://127.0.0.1:${inference}/v1/models`)).status).toBe(429);
+		expect((await fetch(`http://127.0.0.1:${inference}/${workerId}/openai/v1/models`)).status).toBe(429);
 		await expect(connect(pairingUrl, headers)).rejects.toThrow("409");
 		const failure = await generate();
 		expect(failure.status).toBe(404);
 		expect(await failure.json()).toEqual({ error: { message: "Unknown model" } });
 		const oversized = await new Promise<number | undefined>((resolve, reject) => {
 			const upload = request(
-				`http://127.0.0.1:${inference}/v1/responses`,
+				`http://127.0.0.1:${inference}/${workerId}/openai/v1/responses`,
 				{
 					method: "POST",
 					headers: { "Content-Type": "application/json", "Content-Length": maxRequestBytes + 1 },
@@ -207,7 +219,7 @@ test("routes named workers independently and resets telemetry on reconnect", asy
 	try {
 		expect(await (await get("/providers")).json()).toEqual({ providers: [] });
 		expect((await fetch(`http://127.0.0.1:${pairing}/providers`)).status).toBe(404);
-		await bind();
+		await expect(bind()).rejects.toThrow("400");
 		await expect(bind("Invalid")).rejects.toThrow("400");
 		const first = await bind("first");
 		const second = await bind("second");

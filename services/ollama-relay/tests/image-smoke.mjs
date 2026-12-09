@@ -50,14 +50,15 @@ try {
 		import { once } from "node:events";
 		import WebSocket from "ws";
 		import { WorkerSession } from "./dist/worker-session.js";
-		const request = (port, body = '{"stream":true}', path = "/v1/responses") => fetch(\`http://127.0.0.1:\${port}\${path}\`, {
+		const request = (port, body = '{"stream":true}', path = "/smoke-cpu/openai/v1/responses") => fetch(\`http://127.0.0.1:\${port}\${path}\`, {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body,
 			signal: AbortSignal.timeout(10000),
 		});
 		assert.equal((await request(8080)).status, 404);
-		assert.equal((await request(8081)).status, 503);
+		assert.equal((await request(8081)).status, 404);
+		assert.equal((await fetch('http://127.0.0.1:8081/v1/models')).status, 404);
 		assert.equal((await fetch('http://127.0.0.1:8080/providers')).status, 404);
 		assert.deepEqual(await (await fetch('http://127.0.0.1:8081/providers')).json(), { providers: [] });
 		const named = new WebSocket("ws://127.0.0.1:8080/pair", { headers: { Authorization: "Bearer " + process.env.OLLAMA_RELAY_TOKEN, "X-Forge-Worker-Id": "smoke-gpu" } });
@@ -82,8 +83,9 @@ try {
 		const blocked = await rejected({ "X-Forwarded-For": "192.0.2.1", Authorization: "Bearer " + process.env.OLLAMA_RELAY_TOKEN });
 		assert.equal(blocked.statusCode, 429);
 		assert.ok(Number(blocked.headers["retry-after"]) > 0);
+		assert.equal((await rejected({ Authorization: "Bearer " + process.env.OLLAMA_RELAY_TOKEN, "X-Forwarded-For": "203.0.113.9" })).statusCode, 400);
 		const worker = new WebSocket("ws://127.0.0.1:8080/pair", {
-			headers: { Authorization: "Bearer " + process.env.OLLAMA_RELAY_TOKEN },
+			headers: { Authorization: "Bearer " + process.env.OLLAMA_RELAY_TOKEN, "X-Forge-Worker-Id": "smoke-cpu" },
 		});
 		const body = 'data: {"type":"response.completed"}\\n\\n';
 		const limit = 16 * 1024 * 1024;

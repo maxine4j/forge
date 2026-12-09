@@ -16,7 +16,7 @@ const freshnessMs = 45_000;
 const offlineRetentionMs = 300_000;
 
 export class WorkerRegistry {
-	private readonly live = new Map<string | undefined, WorkerSlot>();
+	private readonly live = new Map<string, WorkerSlot>();
 	private readonly offline = new Map<string, WorkerSlot>();
 
 	constructor(
@@ -24,30 +24,28 @@ export class WorkerRegistry {
 		private readonly now: () => number,
 	) {}
 
-	admission(id: string | undefined): 409 | 503 | undefined {
+	admission(id: string): 409 | 503 | undefined {
 		if (this.live.has(id)) return 409;
-		if (id !== undefined && this.live.size - Number(this.live.has(undefined)) >= maxNamedWorkers) return 503;
+		if (this.live.size >= maxNamedWorkers) return 503;
 		return undefined;
 	}
 
-	connect(id: string | undefined): WorkerSlot {
+	connect(id: string): WorkerSlot {
+		this.offline.delete(id);
 		const slot = { service: new RelayService(this.sleep), lifetime: new AbortController(), reading: 0 };
-		if (id !== undefined) this.offline.delete(id);
 		this.live.set(id, slot);
 		return slot;
 	}
 
-	disconnect(id: string | undefined, slot: WorkerSlot): void {
+	disconnect(id: string, slot: WorkerSlot): void {
 		this.live.delete(id);
 		slot.disconnectedAt = this.now();
 		slot.lifetime.abort();
-		if (id === undefined) return;
 		this.offline.set(id, slot);
 		if (this.offline.size > maxNamedWorkers) this.offline.delete(this.offline.keys().next().value!);
 	}
 
-	get(id: string | undefined): WorkerSlot | undefined {
-		if (id === undefined) return this.live.get(id);
+	get(id: string): WorkerSlot | undefined {
 		const offline = this.offline.get(id);
 		if (offline?.disconnectedAt !== undefined && this.now() - offline.disconnectedAt >= offlineRetentionMs)
 			this.offline.delete(id);
@@ -60,17 +58,14 @@ export class WorkerRegistry {
 
 	inventory(): { workerId: string; contextWindow: number | null; concurrency: number | null }[] {
 		return [...this.live.entries()]
-			.flatMap(([workerId, slot]) => {
-				if (workerId === undefined) return [];
+			.map(([workerId, slot]) => {
 				const sample =
 					slot.report && this.now() - slot.report.receivedAt < freshnessMs ? slot.report.sample : undefined;
-				return [
-					{
-						workerId,
-						contextWindow: sample?.contextWindow ?? null,
-						concurrency: sample ? (sample.concurrency ?? 1) : null,
-					},
-				];
+				return {
+					workerId,
+					contextWindow: sample?.contextWindow ?? null,
+					concurrency: sample ? (sample.concurrency ?? 1) : null,
+				};
 			})
 			.sort((a, b) => a.workerId.localeCompare(b.workerId));
 	}
