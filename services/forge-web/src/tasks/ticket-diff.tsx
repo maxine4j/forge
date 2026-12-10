@@ -44,10 +44,10 @@ export const TicketDiffPanel = ({ api, ticketId }: { api: IWorkspaceApi; ticketI
 	});
 	return (
 		<>
-			<p>Ticket branch tip vs merge base with main</p>
+			<p>{result.branch ? "Ticket branch tip vs merge base with main" : "Squash-merged commit vs its parent"}</p>
 			<p>
-				{result.branch} · tip <code>{result.head.slice(0, 7)}</code> · merge base{" "}
-				<code>{result.baseSha.slice(0, 7)}</code>
+				{result.branch ?? "main"} · {result.branch ? "tip" : "squash"} <code>{result.head.slice(0, 7)}</code> ·{" "}
+				{result.branch ? "merge base" : "parent"} <code>{result.baseSha.slice(0, 7)}</code>
 			</p>
 			{clean && <p>No changes to show.</p>}
 			<div className='ticket-diff-layout'>

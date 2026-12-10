@@ -790,10 +790,46 @@ export class MockApi implements IMockApi {
 					...ticket.executionSettings,
 				};
 				this.routes.set(`/api/tickets/${ticket.id}`, () => ticket);
-				this.routes.set(`/api/tickets/${ticket.id}/diff`, () => ({
-					status: "unavailable",
-					reason: "no-branch",
-				}));
+				this.routes.set(`/api/tickets/${ticket.id}/diff`, () =>
+					ticket.status === "done"
+						? {
+								status: "ready",
+								branch: null,
+								baseSha,
+								head,
+								committed: {
+									status: "available",
+									truncated: false,
+									files: [
+										{
+											path: "src/index.ts",
+											status: "M",
+											preview: {
+												kind: "text",
+												hunks: [
+													{
+														header: "@@ -1 +1 @@",
+														lines: [
+															{
+																kind: "deletion",
+																text: "-export const greeting = 'Hello';",
+																old: 1,
+															},
+															{
+																kind: "addition",
+																text: "+export const greeting = 'Hello, Forge';",
+																new: 1,
+															},
+														],
+													},
+												],
+											},
+										},
+									],
+								},
+							}
+						: { status: "unavailable", reason: "no-branch" },
+				);
 				this.routes.set(`/api/tickets/${ticket.id}/model-options`, agentOptions);
 				this.routes.set(`/api/tickets/${ticket.id}/workflow`, () => ({
 					ticketId: ticket.id,

@@ -88,6 +88,34 @@ test("ticket diff ignores a delayed response after switching tickets", async ({ 
 	await expect(page.getByText("Comparison unavailable.")).not.toBeVisible();
 });
 
+test("done ticket diff tab renders the squashed merge commit against its parent", async ({ page }) => {
+	await setup(page);
+	const preview = {
+		kind: "text",
+		hunks: [{ header: "@@ -1 +1 @@", lines: [{ kind: "addition", text: "+squashed change", new: 1 }] }],
+	};
+	await page.route("**/api/tickets/TASK-2/diff", (route) =>
+		route.fulfill({
+			json: {
+				status: "ready",
+				branch: null,
+				baseSha: "b".repeat(40),
+				head: "a".repeat(40),
+				committed: {
+					status: "available",
+					truncated: false,
+					files: [{ path: "src/index.ts", status: "M", preview }],
+				},
+			},
+		}),
+	);
+	await page.goto(`${boardPath}?ticket=TASK-2&tab=diff`);
+	const dialog = page.getByRole("dialog").filter({ has: page.getByRole("tab", { name: "Diff" }) });
+	await expect(dialog.getByRole("tab", { name: "Diff" })).toHaveAttribute("aria-selected", "true");
+	await expect(dialog.getByText("Squash-merged commit vs its parent")).toBeVisible();
+	await expect(dialog.getByText("squashed change")).toBeVisible();
+});
+
 test("ticket diff distinguishes unavailable, missing, empty and incomplete results", async ({ page }) => {
 	await setup(page);
 	let response: unknown = { status: "unavailable", reason: "no-branch" };

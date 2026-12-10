@@ -26,27 +26,45 @@ export class TicketDiffService {
 				workflow.workspaceId,
 				workflow.executionRepositoryId ?? ticket.projectId,
 				async (record, repository, checkout) => {
-					const ref = `refs/heads/${record.branch}`;
-					const refs = await this.git.run([
-						"--no-optional-locks",
-						"-C",
-						repository,
-						"for-each-ref",
-						"--format=%(refname) %(objectname)",
-						ref,
-					]);
-					const tip = refs
-						.split("\n")
-						.find((line) => line.startsWith(`${ref} `))
-						?.slice(ref.length + 1);
-					if (!tip) return { status: "unavailable", reason: "no-branch" };
-					const head = gitShaSchema.parse(tip);
-					const baseSha = await this.local.mergeBase(repository, head);
+					let head: string;
+					let baseSha: string;
+					if (workflow.mergedSha) {
+						head = gitShaSchema.parse(workflow.mergedSha);
+						baseSha = gitShaSchema.parse(
+							(
+								await this.git.run([
+									"--no-optional-locks",
+									"-C",
+									repository,
+									"rev-parse",
+									"--verify",
+									`${head}^`,
+								])
+							).trim(),
+						);
+					} else {
+						const ref = `refs/heads/${record.branch}`;
+						const refs = await this.git.run([
+							"--no-optional-locks",
+							"-C",
+							repository,
+							"for-each-ref",
+							"--format=%(refname) %(objectname)",
+							ref,
+						]);
+						const tip = refs
+							.split("\n")
+							.find((line) => line.startsWith(`${ref} `))
+							?.slice(ref.length + 1);
+						if (!tip) return { status: "unavailable", reason: "no-branch" };
+						head = gitShaSchema.parse(tip);
+						baseSha = await this.local.mergeBase(repository, head);
+					}
 					const committed = await this.diffs.detailed(repository, [baseSha, head]);
 					if (committed.status === "unavailable") return { status: "unavailable", reason: "git-unavailable" };
 					const result: Extract<TicketDiff, { status: "ready" }> = {
 						status: "ready",
-						branch: record.branch,
+						branch: workflow.mergedSha ? null : record.branch,
 						baseSha,
 						head,
 						committed,

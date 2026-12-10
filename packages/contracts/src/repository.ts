@@ -146,7 +146,7 @@ export const ticketDiffSchema = z.discriminatedUnion("status", [
 	z.strictObject({ status: z.literal("unavailable"), reason: z.enum(["no-branch", "git-unavailable"]) }),
 	z.strictObject({
 		status: z.literal("ready"),
-		branch: branchNameSchema,
+		branch: branchNameSchema.nullable(),
 		baseSha: gitShaSchema,
 		head: gitShaSchema,
 		committed: ticketDiffSectionSchema,
