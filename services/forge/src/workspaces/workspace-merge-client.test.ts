@@ -11,6 +11,7 @@ test("squash merges the branch tree onto main and advances main with its expecte
 	const main = "a".repeat(40),
 		head = "b".repeat(40),
 		tree = "d".repeat(40),
+		mainTree = "f".repeat(40),
 		merged = "e".repeat(40);
 	let ancestor = main;
 	let dirty = "";
@@ -22,7 +23,7 @@ test("squash merges the branch tree onto main and advances main with its expecte
 		if (args.includes("log")) return "Candidate\n\nBody\n";
 		if (args.includes("rev-parse")) {
 			const target = args[args.length - 1]!;
-			if (target.endsWith("^{tree}")) return tree;
+			if (target.endsWith("^{tree}")) return target.startsWith(head) ? tree : mainTree;
 			if (target === "refs/heads/main") return main;
 			return head;
 		}
@@ -75,6 +76,22 @@ test("squash merges the branch tree onto main and advances main with its expecte
 	dirty = "";
 	ancestor = "c".repeat(40);
 	expect(await client.merge({ username: "owner" }, "test", head)).toEqual({ status: "rebase" });
+	expect(run.mock.calls.filter(([args]) => args.includes("update-ref"))).toHaveLength(1);
+	expect(run.mock.calls.filter(([args]) => args.includes("commit-tree"))).toHaveLength(1);
+	// Diverged history whose main tip tree equals the candidate tree has already landed.
+	run.mockImplementation(async (args) => {
+		if (args.includes("merge-base")) return "c".repeat(40);
+		if (args.includes("rev-parse")) {
+			const target = args[args.length - 1]!;
+			if (target.endsWith("^{tree}")) return tree;
+			if (target === "refs/heads/main") return main;
+			return head;
+		}
+		if (args.includes("symbolic-ref")) return "refs/heads/forge/workspace/test";
+		if (args.includes("status")) return "";
+		return "";
+	});
+	expect(await client.merge({ username: "owner" }, "test", head)).toEqual({ status: "merged", sha: main });
 	expect(run.mock.calls.filter(([args]) => args.includes("update-ref"))).toHaveLength(1);
 	expect(run.mock.calls.filter(([args]) => args.includes("commit-tree"))).toHaveLength(1);
 

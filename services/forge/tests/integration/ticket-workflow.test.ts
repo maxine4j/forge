@@ -67,6 +67,16 @@ const reportFinish =
 	"Report complete only when the full assignment is finished and the required changes are committed. Assess the full assignment even when the latest request is a diagnostic or recovery instruction.";
 const reportGuidance =
 	"In handover or the next-subtask summary, retain concise progress, next actions, decisions, blockers, and verification results as applicable. Omit code dumps, long logs, and repeated plan text.";
+/** Files Git reports between two revisions; the expectation a merged-diff reader must reproduce. */
+async function changedFiles(git: GitTransport, repository: string, from: string, to: string) {
+	const output = (await git.run(["-C", repository, "diff", "--name-status", "--no-renames", from, to])).trim();
+	return output
+		? output.split("\n").map((line) => {
+				const [status, ...paths] = line.split("\t");
+				return { path: paths.join("\t"), status };
+			})
+		: [];
+}
 const reportBlock = (nonfinal = false) =>
 	[
 		reportIntro,
@@ -505,7 +515,17 @@ async function runTicketLifecycle() {
 		expect(await diffReader.read(owner, ticket)).toEqual({ status: "unavailable", reason: "git-unavailable" });
 		await git.run(["-C", path, "update-ref", "refs/heads/main", main]);
 		await git.run(["-C", path, "reset", "--hard", main]);
-		const tree = (await git.run(["-C", path, "rev-parse", "main^{tree}"])).trim();
+		// The concurrent change alters main's content so the ticket branch genuinely diverges from it.
+		const concurrentBlob = (
+			await git.run(["-C", path, "hash-object", "-w", "--stdin"], "concurrent main change\n")
+		).trim();
+		const mainEntries = (await git.run(["-C", path, "ls-tree", "-r", "main"])).trim();
+		const tree = (
+			await git.run(
+				["-C", path, "mktree"],
+				`${[mainEntries, `100644 blob ${concurrentBlob}\tconcurrent-main`].filter(Boolean).join("\n")}\n`,
+			)
+		).trim();
 		const advanced = (
 			await git.run(
 				[
@@ -607,8 +627,18 @@ async function runTicketLifecycle() {
 		// Reconstruct services from persisted intent at the Git/SQLite crash boundary.
 		expect(completed.state).toBe("merge-queued");
 		expect(await merges.isMerged(owner, planning.workspaceId!, completed.resultSha!)).toBe(false);
-		await expect(merges.merge(owner, planning.workspaceId!, completed.resultSha!)).resolves.toBe("merged");
-		expect(await merges.isMerged(owner, planning.workspaceId!, completed.resultSha!)).toBe(true);
+		const mainBeforeMerge = (await git.run(["-C", path, "rev-parse", "refs/heads/main"])).trim();
+		const merge = await merges.merge(owner, planning.workspaceId!, completed.resultSha!);
+		expect(merge).toMatchObject({ status: "merged", sha: expect.stringMatching(/^[a-f0-9]{40}$/u) });
+		const squashed = merge.sha!;
+		// The squash commit is the only new main commit: the branch tree on the previous main tip.
+		expect((await git.run(["-C", path, "rev-parse", `${squashed}^`])).trim()).toBe(mainBeforeMerge);
+		expect((await git.run(["-C", path, "rev-parse", `${squashed}^{tree}`])).trim()).toBe(
+			(await git.run(["-C", path, "rev-parse", `${completed.resultSha}^{tree}`])).trim(),
+		);
+		// Only the squash commit proves the merge; the branch tip is no longer reachable from main.
+		expect(await merges.isMerged(owner, planning.workspaceId!, squashed)).toBe(true);
+		expect(await merges.isMerged(owner, planning.workspaceId!, completed.resultSha!)).toBe(false);
 		const localFile = join(path, "local-notes.txt");
 		await files.writeFile(localFile, "Uncommitted notes");
 		await expect(workspaces.cleanupMerged(owner, planning.workspaceId!, completed.resultSha!)).rejects.toThrow(
@@ -639,13 +669,22 @@ async function runTicketLifecycle() {
 		await workflow.tick(owner);
 		expect((await ticketStore.get(ticket.id))?.status).toBe("done");
 		expect((await jobs.get(ticket.id))?.resultSha).toBe(completed.resultSha);
+		expect((await jobs.get(ticket.id))?.mergedSha).toBe(squashed);
 		const repository = join(root, "repositories", `${project.id}.git`);
-		expect((await git.run(["-C", repository, "rev-parse", "main"])).trim()).toBe(completed.resultSha);
+		expect((await git.run(["-C", repository, "rev-parse", "main"])).trim()).toBe(squashed);
 		expect(await git.run(["-C", repository, "branch", "--list", `forge/workspace/${planning.workspaceId}`])).toBe(
 			"",
 		);
 		await expect(files.lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
 		expect(await workspaces.get(owner, planning.workspaceId!)).toMatchObject({ status: "archived" });
+		// The Done-ticket diff survives the deleted branch ref: squash commit vs its parent.
+		expect(await diffReader.read(owner, ticket)).toMatchObject({
+			status: "ready",
+			branch: null,
+			baseSha: mainBeforeMerge,
+			head: squashed,
+			committed: { status: "available", files: await changedFiles(git, repository, mainBeforeMerge, squashed) },
+		});
 		await restart();
 		const history = await agents!.resume(owner, implemented.implementerId!);
 		expect(history.thread.status).toBe("completed");
@@ -710,7 +749,8 @@ async function runTicketLifecycle() {
 		expect(fresh).toMatchObject({ phase: "implementation", state: "running", approvedRevision: 1 });
 		expect(fresh.workspaceId).not.toBe(old.workspaceId);
 		expect(fresh.implementerId).not.toBe(old.plannerId);
-		expect(fresh.baseSha).toBe(completed.resultSha);
+		// A fresh ticket branches from the squashed main tip, not from the deleted ticket branch.
+		expect(fresh.baseSha).toBe(squashed);
 		expect(rpc.mock.calls.filter(([method]) => method === "turn/start")).toHaveLength(calls + 1);
 		await tickets.move(owner, returning.id, { status: "backlog" });
 		await workflow.recover(owner, returning.id);
@@ -1328,8 +1368,10 @@ async function runTicketLifecycle() {
 		expect(finalSha).not.toBe(firstCandidate);
 		expect(await git.run(["-C", repository, "show", "main:required-check.txt"])).toBe("passing\n");
 		const historyRuns = (await pipelines.history(owner, project.id, 0)).runs;
+		// CI ran on the final candidate; the squash merge then replaced main's tip with a new commit.
+		const finalCandidate = (await jobs.get(checkTicket))!.resultSha;
 		expect(historyRuns).toMatchObject([
-			{ ticketId: checkTicket, commit: finalSha, state: "succeeded", remoteRun: { conclusion: "success" } },
+			{ ticketId: checkTicket, commit: finalCandidate, state: "succeeded", remoteRun: { conclusion: "success" } },
 			{
 				ticketId: checkTicket,
 				commit: firstCandidate,
@@ -1554,9 +1596,20 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 			outcome: "unchanged",
 			sha: final.sha,
 		});
+		const mainBeforeLand = (await run("rev-parse", "refs/heads/main")).trim();
 		const merged = ticketManualMergeSchema.parse(await (await post(land)).json());
-		expect(merged).toMatchObject({ sha: final.sha, workflow: { state: "idle", cleanupPending: true } });
-		expect((await run("rev-parse", "main")).trim()).toBe(final.sha);
+		expect(merged).toMatchObject({
+			sha: final.sha,
+			workflow: { state: "idle", cleanupPending: true, mergedSha: expect.stringMatching(/^[a-f0-9]{40}$/u) },
+		});
+		const mergedSha = merged.workflow.mergedSha!;
+		expect((await jobs.get(manual.id))?.mergedSha).toBe(mergedSha);
+		// The manual merge squashes: one new main commit carrying the branch tree on the previous main tip.
+		expect((await run("rev-parse", "main")).trim()).toBe(mergedSha);
+		expect((await run("rev-parse", `${mergedSha}^`)).trim()).toBe(mainBeforeLand);
+		expect((await run("rev-parse", `${mergedSha}^{tree}`)).trim()).toBe(
+			(await run("rev-parse", `${final.sha}^{tree}`)).trim(),
+		);
 		expect((await tickets.get(owner, manual.id)).status).toBe("done");
 		expect((await post(land)).status).toBe(409);
 		const history = (await historyStore.read(manual.id)).events;
@@ -1568,6 +1621,13 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		await vi.waitFor(async () => expect((await jobs.get(manual.id))?.cleanupFailed).toBe(true));
 		expect(await files.readFile(join(checkout, "after-merge.txt"))).toBe("preserve this\n");
 		expect(await files.readFile(join(checkout, "ignored.txt"))).toBe("keep me\n");
+		expect(await (await getDiff("owner")).json()).toMatchObject({
+			status: "ready",
+			branch: null,
+			baseSha: mainBeforeLand,
+			head: mergedSha,
+			committed: { status: "available", files: await changedFiles(git, repository, mainBeforeLand, mergedSha) },
+		});
 
 		const interrupted = await tickets.create(owner, {
 			projectId: project.id,
@@ -1589,6 +1649,7 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		await expect(workflow.mergeIntoMain(owner, interrupted.id)).rejects.toThrow("ticket-no-commits");
 		await files.writeFile(join(interruptedPath, "recovered.txt"), "recover the exact candidate\n");
 		const { sha } = await workflow.commitCheckpoint(owner, interrupted.id);
+		const interruptedMain = (await git.run(["-C", repository, "rev-parse", "main"])).trim();
 		const save = jobs.save.bind(jobs);
 		const saveSpy = vi.spyOn(jobs, "save").mockImplementation(async (record, move) => {
 			if (record.ticketId === interrupted.id && move?.status === "done")
@@ -1602,7 +1663,11 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		}
 		expect((await jobs.get(interrupted.id))?.manualMergeSha).toBe(sha);
 		expect((await ticketStore.get(interrupted.id))?.status).toBe("in-progress");
-		expect((await git.run(["-C", repository, "rev-parse", "main"])).trim()).toBe(sha);
+		// The interrupted merge still squashed main; the squash may coincide with the checkpoint commit.
+		expect((await git.run(["-C", repository, "rev-parse", "main^"])).trim()).toBe(interruptedMain);
+		expect((await git.run(["-C", repository, "rev-parse", "main^{tree}"])).trim()).toBe(
+			(await git.run(["-C", repository, "rev-parse", `${sha}^{tree}`])).trim(),
+		);
 		const reopened = workflowService();
 		await reopened.recover(owner, interrupted.id);
 		await reopened.recover(owner, interrupted.id);

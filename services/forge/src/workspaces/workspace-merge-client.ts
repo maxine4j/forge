@@ -120,7 +120,13 @@ export class WorkspaceMergeClient implements ITicketMergeClient {
 				);
 				// Git may already contain the candidate if Forge restarted before saving Done.
 				if (!manual && base === candidate) return { status: "merged", sha: main };
-				if (base !== main && base !== candidate) return { status: "rebase" };
+				if (base !== main && base !== candidate) {
+					// A squash merge leaves the branch tip unreachable from main, so diverged
+					// history with an identical tip tree has already landed on main.
+					if (!manual && (await this.tree(path, main)) === (await this.tree(path, candidate)))
+						return { status: "merged", sha: main };
+					return { status: "rebase" };
+				}
 				await manual?.assertGitIdle();
 				// Squash the branch tree onto current main: exactly one new commit with Forge identity.
 				const merged = base === candidate ? main : await this.squash(path, main, candidate);
@@ -152,10 +158,13 @@ export class WorkspaceMergeClient implements ITicketMergeClient {
 			throw new TicketError("ticket-unavailable", { cause });
 		}
 	}
-	private async squash(path: string, main: string, candidate: string): Promise<string> {
-		const tree = gitShaSchema.parse(
-			(await this.git.run(["-C", path, "rev-parse", "--verify", `${candidate}^{tree}`])).trim(),
+	private async tree(path: string, revision: string): Promise<string> {
+		return gitShaSchema.parse(
+			(await this.git.run(["-C", path, "rev-parse", "--verify", `${revision}^{tree}`])).trim(),
 		);
+	}
+	private async squash(path: string, main: string, candidate: string): Promise<string> {
+		const tree = await this.tree(path, candidate);
 		const message = (await this.git.run(["-C", path, "log", "-1", "--format=%B", candidate])).trim();
 		return gitShaSchema.parse(
 			(
