@@ -31,10 +31,14 @@ export class PlaywrightPreviewRenderer implements PreviewRenderer {
 		if (this.browser) return this.browser;
 		const pending = this.launch({
 			headless: true,
-			chromiumSandbox: true,
+			// Chromium's own OS sandbox needs unprivileged user namespaces, which AppArmor
+			// restricts on Ubuntu 24.04 hosts, so previews would never render. The container
+			// boundary provides the isolation instead. See the trade-off documented in
+			// docs/development.md#standalone-web-preview-verification.
+			chromiumSandbox: false,
 			timeout,
 			ignoreDefaultArgs: ["--disable-popup-blocking"],
-			args: ["--block-new-web-contents"],
+			args: ["--no-sandbox", "--block-new-web-contents"],
 			// Playwright supplies the temporary browser profile. Keep user-level stores out of Chromium.
 			env: { PATH: process.env["PATH"], HOME: "/dev/null", LANG: "C.UTF-8" },
 		}).then(

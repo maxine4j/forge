@@ -70,12 +70,10 @@ See [agent tools](agents.md#project-backlog-tools),
 
 Run the [development commands](#commands) with the pinned Node version. Install
 the pinned Playwright Chromium before running the integration suite, as CI does.
-On Ubuntu runners the checks job grants user namespace access to the installed
-Chromium headless shell so the integration test can launch its sandbox.
 Unit tests cover URL validation, chat-scoped credentials, preview state, route
 authorization and bounded streaming. Integration tests exercise the pinned
-Codex runtime with controlled local inference and use sandboxed Chromium against
-local fixtures. Production browser tests cover viewer policy, request
+Codex runtime with controlled local inference and use the packaged Chromium
+against local fixtures. Production browser tests cover viewer policy, request
 destinations, replacement, pane resizing, chat switching and ticket exclusions.
 
 Image smoke starts a changing loopback fixture inside the running container and
@@ -83,11 +81,23 @@ uses local synthetic inference to request it through the standalone MCP tool.
 The smoke client connects from the Docker host to Forge on the container bridge,
 checks the owner-authorized viewer and reads successive JPEGs from the stream.
 The smoke publishes no ports. It checks that Chromium runs as the service user
-with sandboxing and uses the browser executable installed at image build time.
-On Docker hosts that restrict unprivileged user namespaces through AppArmor,
-load a profile on the Docker host that grants `userns` to the packaged Chromium
-headless shell. The [image CI job](../.github/workflows/ci.yml) shows the profile
-for the amd64 image. Use the matching executable path on other architectures.
+without its OS sandbox and uses the browser executable installed at image build
+time.
+
+**Renderer sandbox trade-off.** The preview browser launches with the Chromium OS
+sandbox disabled (`chromiumSandbox: false` and `--no-sandbox`). Renderer isolation
+then rests on the container boundary instead of Chromium's setuid-namespace
+sandbox. This is required on hosts that restrict unprivileged user namespaces:
+Ubuntu 24.04 sets `kernel.apparmor_restrict_unprivileged_userns=1` by default, and
+a sandboxed launch aborts with `FATAL: No usable sandbox!`, so every preview status
+settles to `unavailable`. Forge cannot change the host from inside the container,
+so the alternative fixes stay host-side and outside our control: raising
+`kernel.apparmor_restrict_unprivileged_userns`, loading an AppArmor profile that
+grants `userns` to the packaged headless shell, or running Forge with the
+restriction lifted. Keep the preview renderer as unprivileged as possible and never
+run Forge as root; the renderer restrictions that do not depend on the OS sandbox
+(no downloads, popups, permissions, service workers, non-HTTP(S) navigation, no
+Forge cookies or host profile) still apply.
 
 See [agent behavior](agents.md#standalone-web-preview-tool) and
 [transport and renderer limits](architecture.md#standalone-web-preview).

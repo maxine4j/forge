@@ -124,7 +124,7 @@ and response bodies stay out of the API and viewer. The viewer policy permits
 images from Forge and framing by Forge. The application retains its production
 CSP.
 
-The packaged, pinned headless Chromium launches lazily with its sandbox enabled
+The packaged, pinned headless Chromium launches lazily without its own OS sandbox
 and uses the container network, including container loopback. Installing a new
 revision through `open_web_page` opens a fresh nonpersistent 1280×720 context
 and starts rendering immediately, so the status settles to `streaming`,
@@ -132,6 +132,14 @@ and starts rendering immediately, so the status settles to `streaming`,
 there, with downloads, popups, permission grants, service workers and non-HTTP(S)
 navigation blocked. Contexts start without Forge cookies, credentials or a host
 browser profile.
+
+Chromium's OS sandbox is deliberately disabled for this browser. Its user
+namespace sandbox cannot start where unprivileged user namespaces are restricted,
+for example Ubuntu 24.04 hosts with
+`kernel.apparmor_restrict_unprivileged_userns=1`; with it enabled, every launch
+aborts and every preview settles to `unavailable`. The container is the isolation
+boundary, and the remaining renderer restrictions above are unchanged. See
+[the trade-off](development.md#standalone-web-preview-verification).
 
 Subscribers to the same chat revision share JPEG captures at up to two frames
 per second. Forge caps active contexts at four and buffers at most one pending

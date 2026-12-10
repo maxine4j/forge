@@ -16,7 +16,7 @@ import { PreviewFrameStreams } from "../../src/web-preview/frame-stream.ts";
 import { PlaywrightPreviewRenderer } from "../../src/web-preview/playwright-renderer.ts";
 import { WebPreviewState } from "../../src/web-preview/preview-state.ts";
 
-test("sandboxed Chromium streams changing JPEG pixels and releases the last viewer's context", async () => {
+test("Chromium launched without its OS sandbox streams changing JPEG pixels and releases the last viewer's context", async () => {
 	const update = Promise.withResolvers<void>();
 	const server = createServer((request, response) => {
 		if (request.url === "/missing") {
@@ -89,7 +89,12 @@ test("sandboxed Chromium streams changing JPEG pixels and releases the last view
 		};
 		const first = await readFrame();
 		if (!browser) throw new Error("Browser closed before the first frame");
-		expect(launch).toHaveBeenCalledWith(expect.objectContaining({ chromiumSandbox: true }));
+		expect(launch).toHaveBeenCalledWith(
+			expect.objectContaining({
+				chromiumSandbox: false,
+				args: expect.arrayContaining(["--no-sandbox"]),
+			}),
+		);
 		expect(browser.contexts()).toHaveLength(1);
 
 		const decoder = await browser.newContext();

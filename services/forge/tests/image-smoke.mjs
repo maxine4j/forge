@@ -240,13 +240,7 @@ async function previewSmoke(projectId) {
 				.split("\n")
 				.filter((line) => /^\s*\d+\s+1000\s+\/opt\/forge-playwright\//u.test(line));
 			assert.ok(chromium.length > 0, "Expected the bundled Chromium running as agent");
-			assert.doesNotMatch(chromium.join("\n"), /--(?:no-sandbox|disable-seccomp-filter-sandbox)(?:\s|$)/u);
-			const renderer = chromium.find((line) => line.includes("--type=renderer"));
-			assert.ok(renderer, "Expected a Chromium renderer process");
-			const rendererPid = renderer.trim().split(/\s+/u)[0];
-			const status = docker("exec", name, "cat", `/proc/${rendererPid}/status`);
-			assert.match(status, /^NoNewPrivs:\s+1$/mu);
-			assert.match(status, /^Seccomp:\s+2$/mu);
+			assert.match(chromium.join("\n"), /--no-sandbox/u);
 
 			assert.equal(execute(`console.log((await fetch('http://127.0.0.1:${port}/advance')).status)`), "204");
 			let changed = false;

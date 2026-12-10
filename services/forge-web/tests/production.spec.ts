@@ -307,7 +307,7 @@ test("integrated production bundle styles editor/terminal on desktop/mobile and 
 	}
 });
 
-test("the sandboxed Forge viewer displays successive frames under the production CSP", async ({ page }) => {
+test("the Forge viewer displays successive frames under the production CSP", async ({ page }) => {
 	const mock = new MockApi();
 	const projectId = "123e4567-e89b-42d3-a456-426614174000";
 	const [chat] = projectChatSummariesSchema.parse(
@@ -331,11 +331,8 @@ test("the sandboxed Forge viewer displays successive frames under the production
 	const target = `http://127.0.0.1:${(fixture.address() as AddressInfo).port}`;
 	const state = new WebPreviewState();
 	const revision = state.request(chatId, target);
-	// This test renders a trusted fixture on the browser runner. The renderer
-	// integration and image tests cover process sandboxing.
-	const renderer = new PlaywrightPreviewRenderer((options) =>
-		chromium.launch({ ...options, chromiumSandbox: false }),
-	);
+	// This test renders a trusted fixture on the browser runner.
+	const renderer = new PlaywrightPreviewRenderer((options) => chromium.launch(options));
 	const frames = new PreviewFrameStreams(state, renderer, () => {});
 	const service = {
 		assertPreview: async (_actor, id, requestedRevision) => {
