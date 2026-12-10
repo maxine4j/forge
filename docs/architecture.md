@@ -125,8 +125,10 @@ images from Forge and framing by Forge. The application retains its production
 CSP.
 
 The packaged, pinned headless Chromium launches lazily with its sandbox enabled
-and uses the container network, including container loopback. A first stream
-subscriber opens a fresh nonpersistent 1280×720 context. Target scripts run
+and uses the container network, including container loopback. Installing a new
+revision through `open_web_page` opens a fresh nonpersistent 1280×720 context
+and starts rendering immediately, so the status settles to `streaming`,
+`unavailable` or `failed` even when no viewer ever connects. Target scripts run
 there, with downloads, popups, permission grants, service workers and non-HTTP(S)
 navigation blocked. Contexts start without Forge cookies, credentials or a host
 browser profile.

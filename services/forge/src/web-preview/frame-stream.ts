@@ -53,39 +53,21 @@ export class PreviewFrameStreams {
 	subscribe(chatId: string, revision: number): Readable | undefined {
 		const preview = this.state.get(chatId);
 		if (this.shutdown || !preview || preview.revision !== revision) return undefined;
-		this.replace(chatId);
-		let session = this.sessions.get(chatId);
-		if (!session || session.controller.signal.aborted) {
-			if (!session && this.sessions.size >= 4) {
-				this.setStatus(chatId, revision, "unavailable");
-				return Readable.from([]);
-			}
-			const previous = session?.done;
-			const controller = new AbortController();
-			const subscribers = new Set<FrameSubscriber>();
-			const next: RenderSession = {
-				revision,
-				controller,
-				subscribers,
-				done: Promise.resolve(previous).then(() => this.render(chatId, preview.url, next)),
-			};
-			this.sessions.set(chatId, next);
-			session = next;
-		}
-		const current = session;
+		const session = this.ensure(chatId);
+		if (!session) return Readable.from([]);
 		const subscriber = new FrameSubscriber();
-		current.subscribers.add(subscriber);
+		session.subscribers.add(subscriber);
 		subscriber.once("close", () => {
-			current.subscribers.delete(subscriber);
-			if (!current.subscribers.size) current.controller.abort();
+			session.subscribers.delete(subscriber);
+			if (!session.subscribers.size) session.controller.abort();
 		});
 		return subscriber;
 	}
 
-	// Call when a tool request installs a new revision, even if its viewer has not connected yet.
+	// Call when a tool request installs a new revision. Rendering and the
+	// requested-to-streaming transition start here, not with the first viewer.
 	replace(chatId: string): void {
-		const session = this.sessions.get(chatId);
-		if (session && session.revision !== this.state.get(chatId)?.revision) this.stop(session);
+		this.ensure(chatId);
 	}
 
 	close(): Promise<void> {
@@ -103,6 +85,36 @@ export class PreviewFrameStreams {
 		session.controller.abort();
 		for (const subscriber of session.subscribers) subscriber.finish();
 		session.subscribers.clear();
+	}
+
+	// Guarantees a live render session for the chat's current revision, stopping
+	// a stale one. The four-context cap applies here, so an installed revision
+	// settles its status even when no viewer ever connects.
+	private ensure(chatId: string): RenderSession | undefined {
+		if (this.shutdown) return undefined;
+		const preview = this.state.get(chatId);
+		if (!preview) return undefined;
+		const existing = this.sessions.get(chatId);
+		if (existing?.revision === preview.revision && !existing.controller.signal.aborted) return existing;
+		const previous = existing?.done;
+		if (existing) {
+			this.stop(existing);
+			this.sessions.delete(chatId);
+		}
+		if (this.sessions.size >= 4) {
+			this.setStatus(chatId, preview.revision, "unavailable");
+			return undefined;
+		}
+		const controller = new AbortController();
+		const subscribers = new Set<FrameSubscriber>();
+		const next: RenderSession = {
+			revision: preview.revision,
+			controller,
+			subscribers,
+			done: Promise.resolve(previous).then(() => this.render(chatId, preview.url, next)),
+		};
+		this.sessions.set(chatId, next);
+		return next;
 	}
 
 	private setStatus(chatId: string, revision: number, status: AgentPreview["status"]): void {
