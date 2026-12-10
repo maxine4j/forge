@@ -303,7 +303,7 @@ test("independent assignees pin model and provider for feedback, recovery and re
 	);
 	f.complete(job.implementerId!);
 	await f.service.tick(actor);
-	f.merges.merge.mockResolvedValueOnce("rebase");
+	f.merges.merge.mockResolvedValueOnce({ status: "rebase" });
 	await f.service.tick(actor);
 	await f.service.tick(actor);
 	expect(f.agents.dispatch.mock.calls.at(-1)?.[3]?.phase).toBe("rebase");
@@ -683,14 +683,14 @@ test("recommendation guidance applies to assignments and automatic rebase", asyn
 	await f.service.message(actor, ticket, "Try again");
 	await f.service.tick(actor);
 	expect(f.agents.dispatch.mock.lastCall?.[2]).toBe("Try again");
-	f.merges.merge.mockResolvedValue("rebase");
+	f.merges.merge.mockResolvedValue({ status: "rebase" });
 	f.complete(job.implementerId!);
 	await f.service.tick(actor);
 	await f.service.tick(actor);
 	await f.service.tick(actor);
 	expect(f.agents.dispatch.mock.calls.at(-1)?.[2]).toContain("Rebase this branch");
 	expect(f.agents.dispatch.mock.calls.at(-1)?.[2]).toContain("Choose the recommended option");
-	f.merges.merge.mockResolvedValue("merged");
+	f.merges.merge.mockResolvedValue({ status: "merged" });
 	f.merges.candidate.mockResolvedValue("c".repeat(40));
 	f.complete(job.implementerId!);
 	await f.service.tick(actor);
@@ -747,7 +747,7 @@ test("rebase handoff preserves the merge attempt, assignment and worktree", asyn
 	const id = f.jobs.get(ticket.id)!.implementerId!;
 	f.complete(id);
 	await f.service.tick(actor);
-	f.merges.merge.mockResolvedValueOnce("rebase");
+	f.merges.merge.mockResolvedValueOnce({ status: "rebase" });
 	await f.service.tick(actor);
 	await f.service.tick(actor);
 	const rebase = f.jobs.get(ticket.id)!;
@@ -913,7 +913,7 @@ test("an incomplete rebase cannot merge an earlier verified candidate", async ()
 	const id = f.jobs.get(ticket.id)!.implementerId!;
 	f.complete(id);
 	await f.service.tick(actor);
-	f.merges.merge.mockResolvedValueOnce("rebase");
+	f.merges.merge.mockResolvedValueOnce({ status: "rebase" });
 	await f.service.tick(actor);
 	await f.service.tick(actor);
 	f.agents.finalAnswer.mockResolvedValueOnce('{"status":"incomplete","remaining":"Resolve conflicts"}');
@@ -1068,7 +1068,7 @@ test("retry count survives completion and rebase, and a successor chat gets a fr
 	await f.service.tick(actor);
 	f.complete(id);
 	await f.service.tick(actor);
-	f.merges.merge.mockResolvedValueOnce("rebase");
+	f.merges.merge.mockResolvedValueOnce({ status: "rebase" });
 	await f.service.tick(actor);
 	await f.service.tick(actor);
 	f.agents.finalAnswer.mockResolvedValueOnce('{"status":"incomplete","remaining":"Rebase"}');
@@ -1278,7 +1278,7 @@ test("a complete report after two handoffs progresses and restarts the count", a
 		expect(f.jobs.get(ticket.id)!.implementerId).not.toBe(current.implementerId);
 	}
 	f.agents.finalAnswer.mockResolvedValueOnce('{"status":"complete","summary":"Finished the assignment"}');
-	f.merges.merge.mockResolvedValue("merged");
+	f.merges.merge.mockResolvedValue({ status: "merged" });
 	const current = f.jobs.get(ticket.id)!;
 	f.complete(current.implementerId!);
 	await f.service.tick(actor);
@@ -1592,9 +1592,9 @@ const fixture = (
 	const merges = {
 		isMerged: vi.fn(async () => false),
 		candidate: vi.fn(async () => "b".repeat(40)),
-		merge: vi.fn<import("../workspaces/workspace-merge-client.ts").ITicketMergeClient["merge"]>(
-			async () => "merged",
-		),
+		merge: vi.fn<import("../workspaces/workspace-merge-client.ts").ITicketMergeClient["merge"]>(async () => ({
+			status: "merged",
+		})),
 		base: vi.fn(async () => "a".repeat(40)),
 	};
 	const wake = vi.fn();
@@ -1826,7 +1826,7 @@ test("rejects obsolete successes after policy, destination and rebase changes", 
 	await service.tick(actor);
 	expect(f.merges.merge).not.toHaveBeenCalled();
 	expect(f.runs.size).toBe(3);
-	f.merges.merge.mockResolvedValueOnce("rebase");
+	f.merges.merge.mockResolvedValueOnce({ status: "rebase" });
 	f.finish("success");
 	await service.tick(actor);
 	await service.tick(actor);
@@ -1978,17 +1978,17 @@ test("manual divergence clears intent, and a pending merge serializes against re
 		mergeAttempts: 0,
 		workspaceId: "work",
 	});
-	f.merges.merge.mockResolvedValueOnce("rebase");
+	f.merges.merge.mockResolvedValueOnce({ status: "rebase" });
 	await expect(f.service.mergeIntoMain(actor, ticket.id)).rejects.toThrow("ticket-branch-diverged");
 	expect(f.jobs.get(ticket.id)?.manualMergeSha).toBeUndefined();
 	expect(ticket.status).toBe("in-progress");
-	const { promise, resolve } = Promise.withResolvers<"merged">();
+	const { promise, resolve } = Promise.withResolvers<{ status: "merged" }>();
 	f.merges.merge.mockReturnValueOnce(promise);
 	const merge = f.service.mergeIntoMain(actor, ticket.id);
 	await vi.waitFor(() => expect(f.jobs.get(ticket.id)?.manualMergeSha).toBe("b".repeat(40)));
 	const reset = expect(f.service.move(actor, ticket, { status: "backlog" })).rejects.toThrow("ticket-conflict");
 	const repeat = expect(f.service.mergeIntoMain(actor, ticket.id)).rejects.toThrow("ticket-conflict");
-	resolve("merged");
+	resolve({ status: "merged" });
 	await Promise.all([merge, reset, repeat]);
 	expect(f.merges.merge).toHaveBeenCalledTimes(2);
 	expect(f.store.save.mock.calls.filter(([, move]) => move?.status === "done")).toHaveLength(1);
@@ -3269,7 +3269,7 @@ test("failure, stop and rebases retain implementation capacity until Done", asyn
 	expect(f.agents.dispatch.mock.lastCall?.[5]?.model).toBe("test-model");
 	f.complete(id);
 	await f.service.tick(actor);
-	f.merges.merge.mockResolvedValueOnce("rebase");
+	f.merges.merge.mockResolvedValueOnce({ status: "rebase" });
 	await f.service.tick(actor);
 	await f.service.tick(actor);
 	expect(next.status).toBe("todo");
@@ -3364,7 +3364,7 @@ test("only a divergent fast-forward requests a rebase and recovery does not repl
 	const f = fixture();
 	const ticket = f.create();
 	const id = await implement(f, ticket);
-	f.merges.merge.mockResolvedValueOnce("rebase");
+	f.merges.merge.mockResolvedValueOnce({ status: "rebase" });
 	f.complete(id);
 	await f.service.tick(actor);
 	await f.service.tick(actor);

@@ -6,16 +6,23 @@ import { GitError, type IGitTransport } from "../repositories/git-transport.ts";
 import { TicketError } from "../tickets/errors.ts";
 import type { TicketMergeLocation } from "./types.ts";
 
+export interface TicketMergeResult {
+	/** "rebase" means local main diverged from the branch history; main was not updated. */
+	status: "merged" | "rebase";
+	/** Squashed commit that advanced local main; set when status is "merged". */
+	sha?: string;
+}
+
 export interface ITicketMergeClient {
 	/** Read-only recovery check for a candidate already reachable from local main. */
 	isMerged(actor: Actor, workspaceId: string, candidate: string, repository?: string): Promise<boolean>;
-	/** Advances main to the persisted candidate only. Verifies both refs atomically; throws TicketError. */
+	/** Squashes the verified branch onto main as one commit. Verifies both refs atomically; throws TicketError. */
 	merge(
 		actor: Actor,
 		workspaceId: string,
 		candidate: string,
 		manual?: TicketMergeLocation,
-	): Promise<"merged" | "rebase">;
+	): Promise<TicketMergeResult>;
 	/** Requires clean, committed work on the owned branch, outside an unfinished rebase. */
 	candidate(actor: Actor, workspaceId: string, manual?: TicketMergeLocation): Promise<string>;
 	base(actor: Actor, workspaceId: string): Promise<string>;
@@ -90,7 +97,7 @@ export class WorkspaceMergeClient implements ITicketMergeClient {
 		workspaceId: string,
 		candidate: string,
 		manual?: TicketMergeLocation,
-	): Promise<"merged" | "rebase"> {
+	): Promise<TicketMergeResult> {
 		try {
 			if ((await this.candidate(actor, workspaceId, manual)) !== candidate)
 				throw new TicketError(manual ? "ticket-ref-changed" : "ticket-conflict");
@@ -112,20 +119,22 @@ export class WorkspaceMergeClient implements ITicketMergeClient {
 					},
 				);
 				// Git may already contain the candidate if Forge restarted before saving Done.
-				if (!manual && base === candidate) return "merged";
-				if (base !== main && base !== candidate) return "rebase";
+				if (!manual && base === candidate) return { status: "merged", sha: main };
+				if (base !== main && base !== candidate) return { status: "rebase" };
 				await manual?.assertGitIdle();
+				// Squash the branch tree onto current main: exactly one new commit with Forge identity.
+				const merged = base === candidate ? main : await this.squash(path, main, candidate);
 				try {
 					const mainUpdate =
 						base === candidate
 							? `verify refs/heads/main ${main}`
-							: `update refs/heads/main ${candidate} ${main}`;
+							: `update refs/heads/main ${merged} ${main}`;
 					const noDeref = manual ? "option no-deref\n" : "";
 					await this.git.run(
 						["-C", path, "update-ref", "--stdin"],
 						`start\n${noDeref}verify ${branch} ${candidate}\n${noDeref}${mainUpdate}\nprepare\ncommit\n`,
 					);
-					return "merged";
+					return { status: "merged", sha: merged };
 				} catch (cause) {
 					if (manual && (!(cause instanceof GitError) || cause.exitCode === undefined)) throw cause;
 					const latest = await readRef("refs/heads/main");
@@ -142,5 +151,31 @@ export class WorkspaceMergeClient implements ITicketMergeClient {
 			if (cause instanceof TicketError) throw cause;
 			throw new TicketError("ticket-unavailable", { cause });
 		}
+	}
+	private async squash(path: string, main: string, candidate: string): Promise<string> {
+		const tree = gitShaSchema.parse(
+			(await this.git.run(["-C", path, "rev-parse", "--verify", `${candidate}^{tree}`])).trim(),
+		);
+		const message = (await this.git.run(["-C", path, "log", "-1", "--format=%B", candidate])).trim();
+		return gitShaSchema.parse(
+			(
+				await this.git.run([
+					"-C",
+					path,
+					"-c",
+					"user.name=Forge",
+					"-c",
+					"user.email=forge@localhost",
+					"-c",
+					"commit.gpgSign=false",
+					"commit-tree",
+					tree,
+					"-p",
+					main,
+					"-m",
+					message,
+				])
+			).trim(),
+		);
 	}
 }

@@ -806,7 +806,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 					const intent = { ...job, manualMergeSha: sha };
 					await this.store.save(intent);
 					try {
-						if ((await this.merges.merge(actor, workspaceId, sha, location)) === "rebase")
+						if ((await this.merges.merge(actor, workspaceId, sha, location)).status === "rebase")
 							throw new TicketError("ticket-branch-diverged");
 					} catch (cause) {
 						if (cause instanceof TicketError && cause.code !== "ticket-unavailable")
@@ -1450,7 +1450,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				await this.store.save(job);
 			}
 		}
-		if (alreadyMerged || (await this.merges.merge(actor, workspaceId, resultSha)) === "merged") {
+		if (alreadyMerged || (await this.merges.merge(actor, workspaceId, resultSha)).status === "merged") {
 			const projectId = await this.workspaceProject(actor, workspaceId);
 			const done = {
 				...job,
