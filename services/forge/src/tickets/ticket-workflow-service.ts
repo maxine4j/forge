@@ -805,9 +805,11 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 					const sha = await this.merges.candidate(actor, workspaceId, location);
 					const intent = { ...job, manualMergeSha: sha };
 					await this.store.save(intent);
+					let mergedSha: string | undefined;
 					try {
-						if ((await this.merges.merge(actor, workspaceId, sha, location)).status === "rebase")
-							throw new TicketError("ticket-branch-diverged");
+						const merged = await this.merges.merge(actor, workspaceId, sha, location);
+						if (merged.status === "rebase") throw new TicketError("ticket-branch-diverged");
+						mergedSha = merged.sha;
 					} catch (cause) {
 						if (cause instanceof TicketError && cause.code !== "ticket-unavailable")
 							await this.clearManualMerge(intent);
@@ -815,7 +817,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 					}
 					return {
 						workflow: this.summary(
-							await this.completeManualMerge(actor, intent, sha, location.workspace.projectId),
+							await this.completeManualMerge(actor, intent, sha, location.workspace.projectId, mergedSha),
 						),
 						sha,
 					};
@@ -856,6 +858,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		job: TicketWorkflowRecord,
 		sha: string,
 		projectId?: string,
+		mergedSha?: string,
 	): Promise<TicketWorkflowRecord> {
 		const mayBeLive = !!job.reservation || ["running", "dispatching", "uncertain", "failed"].includes(job.state);
 		const done: TicketWorkflowRecord = {
@@ -865,6 +868,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			mergeRetryEligible: undefined,
 			manualMergeSha: undefined,
 			resultSha: sha,
+			mergedSha: mergedSha ?? job.mergedSha,
 			mergeCheck: undefined,
 			automaticMergeSha: undefined,
 			manualCleanupThreads: mayBeLive
@@ -1450,7 +1454,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				await this.store.save(job);
 			}
 		}
-		if (alreadyMerged || (await this.merges.merge(actor, workspaceId, resultSha)).status === "merged") {
+		const merged = alreadyMerged ? undefined : await this.merges.merge(actor, workspaceId, resultSha);
+		if (alreadyMerged || merged?.status === "merged") {
 			const projectId = await this.workspaceProject(actor, workspaceId);
 			const done = {
 				...job,
@@ -1461,6 +1466,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				checkPolicy: undefined,
 				automaticMergeSha: undefined,
 				mergeRetryEligible: undefined,
+				mergedSha: merged?.sha ?? job.mergedSha,
 			};
 			await this.store.save(done, { status: "done" });
 			this.notifyPostMerge(actor, job.ticketId, workspaceId, resultSha, projectId);

@@ -1994,6 +1994,38 @@ test("manual divergence clears intent, and a pending merge serializes against re
 	expect(f.store.save.mock.calls.filter(([, move]) => move?.status === "done")).toHaveLength(1);
 });
 
+test("records the squashed main commit on the workflow after automatic and manual merges", async () => {
+	const automatic = fixture();
+	const ticket = automatic.create();
+	automatic.merges.merge.mockResolvedValue({ status: "merged", sha: "e".repeat(40) });
+	const implementer = await implement(automatic, ticket);
+	automatic.complete(implementer);
+	await automatic.service.tick(actor);
+	await automatic.service.tick(actor);
+	expect(automatic.merges.merge).toHaveBeenCalledOnce();
+	expect(await automatic.service.get(actor, ticket.id)).toMatchObject({
+		state: "idle",
+		resultSha: "b".repeat(40),
+		mergedSha: "e".repeat(40),
+	});
+	const manual = fixture();
+	const done = manual.create();
+	done.status = "in-progress";
+	manual.jobs.set(done.id, {
+		ticketId: done.id,
+		phase: "implementation",
+		state: "failed",
+		mergeAttempts: 0,
+		workspaceId: "work",
+	});
+	manual.merges.merge.mockResolvedValue({ status: "merged", sha: "e".repeat(40) });
+	await expect(manual.service.mergeIntoMain(actor, done.id)).resolves.toMatchObject({
+		sha: "b".repeat(40),
+		workflow: { resultSha: "b".repeat(40), mergedSha: "e".repeat(40) },
+	});
+	expect(manual.jobs.get(done.id)).toMatchObject({ resultSha: "b".repeat(40), mergedSha: "e".repeat(40) });
+});
+
 test.each([false, true])("restart reconciles a manual merge intent with landed=%s", async (landed) => {
 	const f = fixture();
 	const ticket = f.create();

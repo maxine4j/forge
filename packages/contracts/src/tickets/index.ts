@@ -224,6 +224,11 @@ export const ticketWorkflowSchema = z.strictObject({
 		.string()
 		.regex(/^[a-f0-9]{40}$/u)
 		.optional(),
+	/** Squashed commit that advanced local main; the durable diff anchor of a merged ticket. */
+	mergedSha: z
+		.string()
+		.regex(/^[a-f0-9]{40}$/u)
+		.optional(),
 });
 export type TicketWorkflow = z.infer<typeof ticketWorkflowSchema>;
 export const ticketUtilityRequestSchema = z.strictObject({});
