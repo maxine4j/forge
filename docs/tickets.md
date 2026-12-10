@@ -11,7 +11,8 @@ Open **Ticket actions** in an unarchived In progress ticket with an assigned wor
 **Commit checkpoint** saves tracked changes, deletions, and non-ignored untracked
 files on the ticket branch. Forge displays the commit SHA and returns that same SHA
 if the tree is unchanged. **Merge branch into main** takes the clean, committed
-tip and marks the ticket Done. Both actions work while Chat or the model provider
+tip, squash-merges it onto local main as a single Forge-identity commit, records
+that commit's SHA and marks the ticket Done. Both actions work while Chat or the model provider
 is unavailable, including when an execution is still recorded as running.
 
 If local main has diverged, update the ticket branch before retrying.
@@ -19,7 +20,7 @@ After an interrupted merge, Forge checks the recorded SHA against local main.
 If it was landed, Forge records Done and the merge milestone. If it was never
 landed, click Merge again after checking the branch. Cleanup waits for any
 potentially active ticket execution to settle, and Chat history remains available.
-See the [fast-forward rules](git-and-ci.md#manual-ticket-fast-forward)
+See the [squash-merge rules](git-and-ci.md#manual-ticket-squash-merge)
 and [workspace safeguards](workspaces.md#ticket-recovery-workspaces).
 
 ## Implementation context handover
@@ -115,8 +116,10 @@ Archived descriptions remain read-only.
 
 The read-only Diff tab loads on entry and shows changed paths and inline patches
 under Committed, Staged, Unstaged, and Untracked when present. File selection is
-local to the panel and does not add a history entry. The comparison identifies the
-ticket branch tip and its merge base with local `main`. Loading, an empty result,
+local to the panel and does not add a history entry. For an in-progress ticket the
+comparison identifies the ticket branch tip and its merge base with local `main`;
+for a Done ticket it compares the recorded squash commit with its parent, so the
+change set stays reviewable after branch cleanup. Loading, an empty result,
 a missing branch, and an unavailable comparison have distinct states. See the
 [ticket diff contract](workspaces.md#ticket-diff-review) for checkout and output bounds.
 The Plan section shows saved structured subtasks in order in a read-only table above the
@@ -496,8 +499,9 @@ turn identity and accepts a plan only from the current planning turn.
 
 Forge checks the completed implementation turn and verifies the worktree is clean,
 attached to the owned branch and has a new commit. It persists the candidate
-before attempting the [fast-forward-only merge](git-and-ci.md). Git verifies the
-candidate branch and the expected main SHA in a ref transaction. If main has
+before attempting the [squash merge](git-and-ci.md#manual-ticket-squash-merge). Git verifies the
+candidate branch and the expected main SHA in a ref transaction that advances main
+by one squashed commit and records its SHA on the workflow. If main has
 diverged, Forge asks the implementer to rebase onto local main and retries with
 the verified rebased commit. Up to three automatic rebase turns are allowed.
 Forge recognizes candidates already reachable from main when resuming a merge.
@@ -558,7 +562,7 @@ Browser contracts are exported from `@forge/contracts/tickets`:
 | `POST /api/tickets/:id/clear-plan`                                  | Clear plan and approval on a settled Backlog ticket; returns workflow. Idempotent.                                                                                                  |
 | `GET /api/tickets/:id/model-options?phase=planning\|implementation` | Optional phase selects that phase's thread, routing snapshot or configured provider. Omission uses the current phase. Independent of repository readiness.                          |
 | `GET /api/tickets/:id/workflow`                                     | Current plan revision, phase, execution state and Forge conversation/workspace IDs.                                                                                                 |
-| `GET /api/tickets/:id/diff`                                         | Owner-only, no-store ticket branch and local checkout comparison; see [ticket diff review](workspaces.md#ticket-diff-review).                                                       |
+| `GET /api/tickets/:id/diff`                                         | Owner-only, no-store ticket change set and local checkout comparison; see [ticket diff review](workspaces.md#ticket-diff-review).                                                   |
 | `POST /api/tickets/:id/approve`                                     | Approve the current idle plan with `{revision}`.                                                                                                                                    |
 | `POST /api/tickets/:id/messages`                                    | Queue feedback, or steer implementation/rebase with `{text,expectedTurnId}`.                                                                                                        |
 | `POST /api/tickets/:id/merge`                                       | Queue a legacy review candidate or retry a failed merge.                                                                                                                            |

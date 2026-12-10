@@ -8,7 +8,7 @@
   commits through the repository editor are permitted under the [repository editor contract](workspaces.md#slice-2-integrated-manual-workspace-and-pr-review).
   Receive-side enforcement is required for hosted Git pushes.
 - The [ticket merge queue](tickets.md#agentic-ticket-board) automatically attempts a
-  fast-forward update with expected-main compare-and-swap after implementation.
+  squash merge into local main with expected-main compare-and-swap after implementation.
   If main has diverged, the Implementer rebases and Forge retries. Boards can
   require a [GitHub Actions check](#required-github-actions-checks).
 - Forge is authoritative for Git and PRs. Manual pipelines can use bundled act
@@ -18,16 +18,19 @@ Use the local `~/repo/forgejo` source as a behavioural reference, especially Git
 hosting, bounded diff responses, expected-head validation, and merge concurrency.
 Forge remains a TypeScript implementation, not a Forgejo deployment or fork.
 
-## Manual ticket fast-forward
+## Manual ticket squash merge
 
 The [ticket actions merge](tickets.md#recovering-ticket-work-from-ticket-actions) checks that
 the clean, attached ticket branch has commits beyond its recorded base. Forge
 records the exact candidate before atomically verifying the ticket branch tip and
-the expected local main ref. It advances local main only by fast-forward or
-verifies that main already contains the candidate. Divergence and stale refs
-require owner action. This path bypasses automated rebase, completion reports and
+the expected local main ref. It advances local main by exactly one squashed commit
+— the branch tip's tree with the previous main tip as its parent, authored and
+committed with the Forge identity — using an atomic expected-main compare-and-swap,
+and records that commit's SHA as `mergedSha` on the ticket workflow record. If main
+already contains the candidate it records the same result without advancing the ref.
+Divergence and stale refs require owner action. This path bypasses automated rebase, completion reports and
 required GitHub Actions checks.
-Restart recovery checks reachability and records the outcome without updating refs.
+Restart recovery verifies the recorded squash SHA is reachable from main and records the outcome without updating refs.
 See [workspace safeguards](workspaces.md#ticket-recovery-workspaces).
 
 ## CI provider configuration

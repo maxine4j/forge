@@ -225,10 +225,14 @@ The owner-only `GET /api/tickets/:id/diff` returns a no-store, read-only
 comparison for the [ticket Diff tab](tickets.md#task-navigation). It resolves
 the current workflow's owned workspace and recorded execution repository, falling
 back to the ticket project for legacy records. Abandoned executions are ignored.
-The committed section compares the pinned ticket branch tip with its merge base
-with local `refs/heads/main`; commits only on main do not enter the patch. A
-retained branch remains reviewable without a checkout. After branch cleanup the
-response reports no branch; other Git failures report an unavailable comparison.
+For an in-progress ticket the committed section compares the pinned ticket
+branch tip with its merge base with local `refs/heads/main`; commits only on main
+do not enter the patch. A retained branch remains reviewable without a checkout.
+For a Done ticket with a recorded `mergedSha`, the committed section compares
+that squash commit on main with its parent, matching the Code-tab commit viewer,
+so the diff stays reviewable after branch cleanup. Only tickets with neither a
+recorded squash SHA nor a branch ref report no branch; other Git failures report
+an unavailable comparison.
 
 When the checkout is available, staged changes compare the pinned tip to the
 index, unstaged changes compare the index to the checkout, and non-ignored
@@ -247,10 +251,11 @@ and staging requests. Finish or abort any in-progress Git operation before using
 either action. A failed checkpoint can leave staged changes available for retry.
 An external process can continue to write until it settles.
 
-After a [manual fast-forward](git-and-ci.md#manual-ticket-fast-forward), Forge
+After a [manual squash merge](git-and-ci.md#manual-ticket-squash-merge), Forge
 keeps the worktree and branch until ticket execution has settled. Cleanup checks
-reachability, the exact ticket branch tip, and the checkout for local changes
-before removal. Later commits and local files keep the checkout available.
+that the recorded squash SHA is reachable from main, the exact ticket branch tip,
+and the checkout for local changes before removal. Later commits and local files
+keep the checkout available.
 
 ### Upstream conflict recovery checkouts
 
@@ -557,7 +562,7 @@ eligible workflows. Forge tracks the selected workflow.
 Automatic [required merge checks](git-and-ci.md#required-github-actions-checks)
 appear in the same history with their ticket IDs. Failed and successful attempts
 remain available after the ticket worktree and local branch are cleaned up.
-The owner can use the [manual fast-forward action](git-and-ci.md#manual-ticket-fast-forward)
+The owner can use the [manual merge action](git-and-ci.md#manual-ticket-squash-merge)
 to recover work whose automatic merge is blocked.
 
 Recent history shows the provider, source branch, event, commit, status and

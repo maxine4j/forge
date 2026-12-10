@@ -317,7 +317,7 @@ and exact-tested-commit merging. The central E2E scenario is:
 
 ```text
 create repository -> board ticket -> select repositories -> ready ticket -> review plan -> agent implementation
--> Forge fast-forward merge -> done
+-> Forge squash-merge into main -> done
 ```
 
 See the [ticket workflow](tickets.md#agentic-ticket-board) for the board and
