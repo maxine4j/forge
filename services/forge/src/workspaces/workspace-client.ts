@@ -24,8 +24,13 @@ export interface IWorkspaceClient {
 	/** Preceded by durable SQLite intent. Idempotent; never resets a branch or deletes data. */
 	prepare(record: WorkspaceRecord): Promise<string>;
 	verify(record: WorkspaceRecord, requireIdle?: boolean): Promise<void>;
-	/** Removes only a clean owned checkout and the exact branch tip already reachable from main. */
-	removeMerged(record: WorkspaceRecord, candidate: string, preserveLocalFiles?: boolean): Promise<void>;
+	/** Removes a clean owned checkout and its branch only after the recorded squash commit is on main. */
+	removeMerged(
+		record: WorkspaceRecord,
+		candidate: string,
+		merged?: string,
+		preserveLocalFiles?: boolean,
+	): Promise<void>;
 	/** Discards owned ticket work after confirmed agent settlement and clears empty claims from incomplete allocations. */
 	removeAbandoned(record: WorkspaceRecord): Promise<void>;
 	/** Verified internal runtime path; never a public response field. */
@@ -240,8 +245,13 @@ export class WorkspaceClient implements IWorkspaceClient {
 		});
 		return { outcome: "committed", sha };
 	}
-	async removeMerged(record: WorkspaceRecord, candidate: string, preserveLocalFiles = false): Promise<void> {
-		return this.removeOwned(record, candidate, preserveLocalFiles);
+	async removeMerged(
+		record: WorkspaceRecord,
+		candidate: string,
+		merged?: string,
+		preserveLocalFiles = false,
+	): Promise<void> {
+		return this.removeOwned(record, candidate, merged, preserveLocalFiles);
 	}
 	async removeAbandoned(record: WorkspaceRecord): Promise<void> {
 		return this.removeOwned(record);
@@ -259,10 +269,16 @@ export class WorkspaceClient implements IWorkspaceClient {
 			else await remove();
 		});
 	}
-	private async removeOwned(record: WorkspaceRecord, candidate?: string, preserveLocalFiles = false): Promise<void> {
+	private async removeOwned(
+		record: WorkspaceRecord,
+		candidate?: string,
+		merged?: string,
+		preserveLocalFiles = false,
+	): Promise<void> {
 		await this.boundary(async () => {
 			this.validateRecord(record);
 			if (candidate !== undefined) gitShaSchema.parse(candidate);
+			if (merged !== undefined) gitShaSchema.parse(merged);
 			await this.repositories.verify(record.projectId);
 			const repo = ["-C", this.repository(record)];
 			const branch = `refs/heads/${record.branch}`;
@@ -308,7 +324,9 @@ export class WorkspaceClient implements IWorkspaceClient {
 			const main = candidate
 				? gitShaSchema.parse((await this.git.run([...repo, "rev-parse", "refs/heads/main"])).trim())
 				: undefined;
-			if (candidate && main) await this.git.run([...repo, "merge-base", "--is-ancestor", candidate, main]);
+			// A squash merge replaces the branch tip on main, so only the recorded squash commit proves the merge.
+			if (candidate && main)
+				await this.git.run([...repo, "merge-base", "--is-ancestor", merged ?? candidate, main]);
 
 			if (entry) {
 				if (

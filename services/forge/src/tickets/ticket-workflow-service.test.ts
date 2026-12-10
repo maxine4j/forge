@@ -2390,6 +2390,25 @@ test("return recovers an already applied Git merge before moving the ticket", as
 	expect(f.cleanupAbandoned).not.toHaveBeenCalled();
 });
 
+test("reset recovery proves merged state with the recorded squash SHA when present", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	ticket.status = "in-progress";
+	f.jobs.set(ticket.id, {
+		ticketId: ticket.id,
+		phase: "implementation",
+		state: "merge-queued",
+		mergeAttempts: 0,
+		workspaceId: "workspace",
+		resultSha: "b".repeat(40),
+		mergedSha: "e".repeat(40),
+	});
+	f.merges.isMerged.mockResolvedValue(true);
+	await expect(f.service.move(actor, ticket, { status: "backlog" })).rejects.toThrow("ticket-conflict");
+	expect(f.merges.isMerged).toHaveBeenCalledWith(actor, "workspace", "e".repeat(40), undefined);
+	expect(ticket.status).toBe("done");
+});
+
 test("execution records the first reference and reuses it and its workspace for implementation", async () => {
 	const f = fixture();
 	const ticket = f.create();
@@ -3338,7 +3357,7 @@ test("cleans up after Done and retries interrupted cleanup without replaying the
 	await f.service.tick(actor);
 	expect(ticket.status).toBe("done");
 	expect(statusAtCleanup).toBe("done");
-	expect(f.cleanup).toHaveBeenCalledExactlyOnceWith(actor, workspaceId, resultSha);
+	expect(f.cleanup).toHaveBeenCalledExactlyOnceWith(actor, workspaceId, resultSha, undefined);
 	await f.service.recover(actor, ticket.id);
 	expect(f.cleanup).toHaveBeenCalledTimes(2);
 	await f.service.archive(actor, ticket, "2026-11-04T00:00:00.000Z");

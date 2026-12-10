@@ -58,8 +58,14 @@ export interface IWorkspaceService {
 	recover(): Promise<void>;
 }
 export interface IMergedWorkspaceCleanup {
-	/** Removes a verified merged worktree and branch, retaining archived workspace metadata. Safe to retry. */
-	cleanupMerged(actor: Actor, id: string, candidate: string, preserveLocalFiles?: boolean): Promise<void>;
+	/** Removes the merged worktree and branch, retaining archived metadata. `mergedSha` proves the squash landed. */
+	cleanupMerged(
+		actor: Actor,
+		id: string,
+		candidate: string,
+		mergedSha?: string,
+		preserveLocalFiles?: boolean,
+	): Promise<void>;
 }
 export interface IAbandonedWorkspaceCleanup {
 	/** Closes terminals and discards owned unmerged work, preserving archived metadata. */
@@ -170,11 +176,17 @@ export class WorkspaceService implements IWorkspaceService, IMergedWorkspaceClea
 			return record;
 		});
 	}
-	async cleanupMerged(actor: Actor, id: string, candidate: string, preserveLocalFiles = false): Promise<void> {
+	async cleanupMerged(
+		actor: Actor,
+		id: string,
+		candidate: string,
+		mergedSha?: string,
+		preserveLocalFiles = false,
+	): Promise<void> {
 		this.access.assertOwner(actor);
 		await this.serialize(async () => {
 			const record = await this.require(id);
-			await this.client.removeMerged(record, candidate, preserveLocalFiles);
+			await this.client.removeMerged(record, candidate, mergedSha, preserveLocalFiles);
 			if (record.status !== "archived") await this.store.update({ ...record, status: "archived" });
 		});
 	}

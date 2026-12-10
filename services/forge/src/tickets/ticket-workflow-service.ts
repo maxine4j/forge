@@ -362,8 +362,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			) {
 				if (
 					job.workspaceId
-					&& job.resultSha
-					&& (await this.merges.isMerged(actor, job.workspaceId, job.resultSha))
+					&& (job.resultSha || job.mergedSha)
+					&& (await this.landed(actor, job, job.resultSha))
 				) {
 					// Recover a completed Git update before accepting a destructive reset.
 					await this.store.save(
@@ -835,7 +835,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			.catch((cause: unknown) => {
 				throw new TicketError("ticket-unavailable", { cause });
 			});
-		if (await this.merges.isMerged(actor, job.workspaceId, job.manualMergeSha, repository))
+		if (await this.landed(actor, job, job.manualMergeSha, repository))
 			return this.completeManualMerge(
 				actor,
 				job,
@@ -843,6 +843,20 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				await this.workspaceProject(actor, job.workspaceId),
 			);
 		return this.clearManualMerge(job);
+	}
+	/**
+	 * A squash merge replaces the branch tip on main, so merged state is proven by the recorded squash
+	 * commit. Legacy records without one still fall back to the branch candidate.
+	 */
+	private async landed(
+		actor: Actor,
+		job: TicketWorkflowRecord,
+		candidate?: string,
+		repository?: string,
+	): Promise<boolean> {
+		const sha = job.mergedSha ?? candidate;
+		if (!job.workspaceId || !sha) return false;
+		return await this.merges.isMerged(actor, job.workspaceId, sha, repository);
 	}
 	private async clearManualMerge(job: TicketWorkflowRecord): Promise<TicketWorkflowRecord> {
 		const next: TicketWorkflowRecord = {
@@ -1443,8 +1457,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 	private async merge(actor: Actor, ticket: Ticket, job: TicketWorkflowRecord): Promise<void> {
 		const { workspaceId, resultSha } = job;
 		if (!workspaceId || !resultSha) throw new TicketError("ticket-conflict");
-		const alreadyMerged =
-			job.automaticMergeSha === resultSha && (await this.merges.isMerged(actor, workspaceId, resultSha));
+		const alreadyMerged = job.automaticMergeSha === resultSha && (await this.landed(actor, job, resultSha));
 		if (!alreadyMerged && this.requiredChecks) {
 			const decision = await this.checkMerge(actor, ticket, job, workspaceId, resultSha);
 			if (!decision) return;
@@ -1622,8 +1635,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		try {
 			if (job.cleanupFailed && !job.manualCleanupThreads) await saveProgress({ cleanupFailed: undefined });
 			if (job.manualCleanupThreads)
-				await this.workspaceCleanup.cleanupMerged(actor, workspaceId, resultSha, true);
-			else await this.workspaceCleanup.cleanupMerged(actor, workspaceId, resultSha);
+				await this.workspaceCleanup.cleanupMerged(actor, workspaceId, resultSha, job.mergedSha, true);
+			else await this.workspaceCleanup.cleanupMerged(actor, workspaceId, resultSha, job.mergedSha);
 			await saveProgress({ cleanupFailed: undefined, workspaceCleaned: true });
 		} catch (err) {
 			if (job.cleanupFailed && job.manualCleanupThreads) return;
