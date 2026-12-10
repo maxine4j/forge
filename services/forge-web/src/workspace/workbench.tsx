@@ -127,17 +127,7 @@ export const Workbench = ({
 	}
 	const tab = section.charAt(0).toUpperCase() + section.slice(1);
 	const codePath = projectPath(projectSlug, "code");
-	const codeSearch = new URLSearchParams(navigation.locations["code"]?.split("?").at(1));
-	const filesSearch = new URLSearchParams();
-	for (const key of ["branch", "path"]) {
-		const value = codeSearch.get(key);
-		if (value) filesSearch.set(key, value);
-	}
-	const codeFiles = filesSearch.size ? `${codePath}?${filesSearch}` : codePath;
-	const chatSearch = new URLSearchParams(navigation.locations["chats"]?.split("?").at(1));
-	chatSearch.delete("ticket");
 	const chatPath = projectPath(projectSlug, "chats");
-	const chatsUrl = chatPath + (chatSearch.size ? `?${chatSearch}` : "");
 	const [dirtyBranches, setDirtyBranches] = useState<Record<string, boolean>>({});
 	const dirty = Object.values(dirtyBranches).some(Boolean);
 	useEffect(() => {
@@ -177,15 +167,9 @@ export const Workbench = ({
 						panel={`panel-${name}`}
 						icon={<InterfaceIcon name={section === "chats" ? "agents" : section} />}
 						to={
-							name === "Code"
-								? codeFiles
-								: section === "chats"
-									? tab === name
-										? url
-										: chatsUrl
-									: (section === "board" || section === "backlog") && tab === name
-										? url
-										: projectPath(projectSlug, section)
+							(section === "board" || section === "backlog") && tab === name
+								? url
+								: projectPath(projectSlug, section)
 						}
 					>
 						{name}

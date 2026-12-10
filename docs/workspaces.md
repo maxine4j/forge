@@ -343,8 +343,11 @@ Android Back uses the same browser history. Navigation never replays messages or
 approvals. Opening Terminals uses the documented automatic terminal inspection/create flow. Reload
 reattaches its retained live shell without creating a duplicate.
 
-Clicking Code opens the directory listing for the last selected branch and
-directory. The Code tab does this even when already selected.
+Clicking a project section tab returns that section to its initial state: Code
+opens the default branch's root directory listing and README preview, Chats opens
+the chat list, and Pipelines opens the run list. The click does this even when the
+tab is already selected, and the Code reset keeps open editor tabs and their drafts.
+Board, Backlog and Terminals keep the view the section already shows.
 URL navigation within a repository and to Backlog or Settings retains local editor drafts and
 visited terminals. Project exit, including browser history and global navigation,
 blocks while code drafts remain uncommitted; commit or discard them first.
@@ -568,7 +571,8 @@ to recover work whose automatic merge is blocked.
 Recent history shows the provider, source branch, event, commit, status and
 timings. Remote runs also show the generated branch and link to the matched
 GitHub run once identified. Selecting or starting a run opens
-`/projects/:projectId/pipelines/runs/:runId`, which shows the immutable commit and a graph
+`/projects/:projectId/pipelines/runs/:runId`, and clicking the Pipelines tab
+returns to the run list. The run page shows the immutable commit and a graph
 with dependencies and statuses for each build, including matrix variants. Open a
 build to see its ordered steps and expandable logs alongside a flat build list
 in dependency order. Logs are available after completion while retained.
@@ -581,8 +585,9 @@ See [the pipeline API](git-and-ci.md#pipeline-api) and
 ## Integrated agent workspace
 
 The project **Chats** tab follows **Terminals**. Select a saved chat at
-`/projects/:projectKey/chats?chat=<Forge chat ID>`. The list polls summaries
-while the tab is visible, and the selected chat uses the shared conversation
+`/projects/:projectKey/chats?chat=<Forge chat ID>`. Clicking the Chats tab
+returns to the list, which is the whole view at widths up to 700px. The list polls
+summaries while the tab is visible, and the selected chat uses the shared conversation
 stream. Pending requests take precedence over the working spinner. Switching
 sessions retains their drafts and reading positions in the current browser
 workspace.

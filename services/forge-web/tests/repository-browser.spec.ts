@@ -144,6 +144,39 @@ test("editor sidebar shows every root file without expansion controls", async ({
 	await expect(page.getByRole("button", { name: /Show all|Show fewer/ })).toHaveCount(0);
 });
 
+test("clicking the Code tab returns to the root listing and keeps open editor tabs", async ({ page }) => {
+	await selectBranch(page, "feature");
+	await expect(page).toHaveURL("/projects/forge/code?branch=feature");
+	await page.getByRole("button", { name: "Commit history", exact: true }).click();
+	await expect(page).toHaveURL("/projects/forge/code?branch=feature&view=history");
+	await expect(page.getByRole("region", { name: "Commit history" })).toBeVisible();
+	await page.getByRole("button", { name: "Back to files" }).click();
+	await expect(page).toHaveURL("/projects/forge/code?branch=feature");
+	await page.getByRole("button", { name: "src", exact: true }).click();
+	await expect(page).toHaveURL("/projects/forge/code?branch=feature&path=src");
+	await page.getByRole("button", { name: "index.ts", exact: true }).click();
+	await expect(page).toHaveURL("/projects/forge/code?branch=feature&path=src&file=src%2Findex.ts");
+	await expect(page.getByRole("textbox", { name: "File editor" })).toHaveText("export const value = 1;");
+	await page.getByRole("textbox", { name: "File editor" }).fill("export const value = 2;");
+	await expect(page.getByRole("tab", { name: "src/index.ts*", exact: true })).toBeVisible();
+
+	await page.getByRole("tab", { name: "Code", exact: true }).click();
+	await expect(page).toHaveURL("/projects/forge/code");
+	await expect(page.getByRole("combobox", { name: "Branch" })).toContainText("main");
+	await expect(page.getByRole("button", { name: "file-0.ts", exact: true })).toBeVisible();
+	await expect(page.getByRole("region", { name: "README" })).toContainText("A useful project.");
+	await expect(page.getByRole("textbox", { name: "File editor" })).toHaveCount(0);
+	// The browsing branch stays mounted, so its draft survives the reset.
+	await expect(page.locator(".editor-tab").filter({ hasText: "index.ts" })).toContainText("index.ts*");
+
+	await page.goBack();
+	await expect(page).toHaveURL("/projects/forge/code?branch=feature&path=src&file=src%2Findex.ts");
+	await expect(page.getByRole("textbox", { name: "File editor" })).toHaveText("export const value = 2;");
+	await page.goForward();
+	await expect(page).toHaveURL("/projects/forge/code");
+	await expect(page.getByRole("button", { name: "src", exact: true })).toBeVisible();
+});
+
 for (const width of [1280, 820, 390]) {
 	test(`shared Backlog and project controls fit at ${width}px`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 900 });
