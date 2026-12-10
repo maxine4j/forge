@@ -1,5 +1,5 @@
 import type { WeeklyBudget } from "@forge/contracts";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { CartesianGrid, Line, LineChart, ReferenceLine, Tooltip, XAxis, YAxis } from "recharts";
 
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
@@ -8,21 +8,24 @@ const timestamp = (value: string | number) => new Date(value).toLocaleString();
 const labelDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 const percent = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const formatPercent = (value: number) => `${percent.format(value)}%`;
+const resetJitterMs = 5_000;
 
 export const chartData = (bucket: WeeklyBudget["buckets"][number], window: WeeklyBudget["window"]) => {
 	const from = Date.parse(window.from),
 		to = Date.parse(window.to),
 		week = 7 * 86_400_000;
-	const cycles = new Map<string, typeof bucket.observations>();
-	for (const observation of bucket.observations) {
-		const group = cycles.get(observation.resetsAt) ?? [];
-		group.push(observation);
-		cycles.set(observation.resetsAt, group);
+	const ordered = [...bucket.observations].sort((a, b) => a.observedAt.localeCompare(b.observedAt));
+	const cycles: { reset: number; group: typeof bucket.observations }[] = [];
+	for (const observation of ordered) {
+		const reset = Date.parse(observation.resetsAt);
+		const cycle = cycles.at(-1);
+		if (cycle && Math.abs(reset - cycle.reset) <= resetJitterMs) cycle.group.push(observation);
+		else cycles.push({ reset, group: [observation] });
 	}
 	const points: { time: number; remaining: number | null; reset?: number }[] = [];
 	const references: { start: number; end: number; first: number; last: number }[] = [];
-	for (const [reset, group] of [...cycles].sort(([a], [b]) => a.localeCompare(b))) {
-		const end = Date.parse(reset),
+	for (const { reset, group } of cycles) {
+		const end = reset,
 			start = end - week;
 		const left = Math.max(start, from),
 			right = Math.min(end, to);
@@ -61,7 +64,7 @@ export function WeeklyBudgetChart({ budget }: { budget?: WeeklyBudget }) {
 		budget?.buckets.find((entry) => entry.bucketId === (selected ?? budget.defaultBucketId)) ?? budget?.buckets[0];
 	const start = budget ? Date.parse(budget.window.from) : 0;
 	const end = budget ? Date.parse(budget.window.to) : 0;
-	const data = bucket && budget ? chartData(bucket, budget.window) : undefined;
+	const data = useMemo(() => (bucket && budget ? chartData(bucket, budget.window) : undefined), [bucket, budget]);
 	return (
 		<section className='cost-card'>
 			<h3>Weekly budget burndown</h3>

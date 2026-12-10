@@ -41,6 +41,22 @@ test("derives one reset per recorded cycle and sorts readings", () => {
 	);
 });
 
+test("treats reset timestamps within the jitter tolerance as one cycle", () => {
+	const samples = Array.from({ length: 40 }, (_, index) => ({
+		...observation(index * 900_000),
+		resetsAt: iso(7 * day + (index % 2 === 0 ? 0 : 4_000)),
+	}));
+	const data = chartData(bucket(samples), { from: iso(0), to: iso(28 * day) });
+	expect(data.references).toHaveLength(1);
+	expect(data.points.filter((point) => point.remaining === null)).toHaveLength(0);
+	expect(data.points.filter((point) => point.reset).map((point) => point.time)).toEqual([origin]);
+	const drifted = chartData(bucket(samples.map((entry) => ({ ...entry, resetsAt: iso(7 * day + 6_000) }))), {
+		from: iso(0),
+		to: iso(28 * day),
+	});
+	expect(drifted.references).toHaveLength(1);
+});
+
 test("preserves exact reset readings, gaps and mid-cycle clipping", () => {
 	const samples = [observation(0, 0), observation(0, 900_000), observation(0, 1_800_001)];
 	const data = chartData(bucket(samples), { from: iso(0), to: iso(day) });
