@@ -848,7 +848,12 @@ level from the provider catalog, or leave thinking at the model default. Enter a
 Ollama tag as text. Saving an Ollama Agent makes no network request to the provider.
 
 Owner-only `GET/POST /api/task-agents` lists all records and creates a record
-with status 201. `PATCH /api/task-agents/:id` replaces the name and model list
+with status 201. The list returns every record, retired ones included, ordered by
+saved display name using English collation with base sensitivity; agents whose
+names compare equal are ordered by UUID ascending. Each agent keeps its saved
+model fallback order, matching the [Model providers](foundation.md#model-providers)
+name ordering contract.
+`PATCH /api/task-agents/:id` replaces the name and model list
 and preserves the saved limit when the request omits it.
 `DELETE /api/task-agents/:id` retires a record with status 204. Mutations use the
 existing exact-origin checks. Names are trimmed, 1–120 characters and unique among

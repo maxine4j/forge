@@ -462,6 +462,57 @@ test("task agents validate catalogs, retain retired records and enforce active n
 	}
 });
 
+test("named agents list orders by English base-sensitivity name with a UUID tie-breaker", async () => {
+	const f = await fixture();
+	try {
+		const store = new TaskAgentStore(f.database);
+		await store.initialize();
+		// Fixed ids so the retired record and its replacement sort against their insertion order.
+		const fixedIds = [
+			"3f8a7c1e-1d2b-4c3a-9e5f-0a1b2c3d4e5f",
+			"ffffffff-ffff-4fff-8fff-ffffffffffff",
+			"11111111-1111-4111-8111-111111111111",
+			"00000000-0000-4000-8000-000000000000",
+		];
+		let nextId = 0;
+		const agents = new TaskAgentService(
+			store,
+			f.service,
+			access,
+			() => fixedIds[nextId++]!,
+			(length) => length - 1,
+		);
+		const local = await f.service.create(actor, ollama);
+		const models = [
+			{ providerId: local.id, model: "local:large" },
+			{ providerId: local.id, model: "local:small" },
+		];
+		expect(await agents.list(actor)).toEqual([]);
+		await agents.save(actor, { name: "cloud - smart", models });
+		const localAgent = await agents.save(actor, { name: "local", models });
+		const midAgent = await agents.save(actor, { name: "cloud - mid", models });
+		expect((await agents.list(actor)).map((agent) => agent.name)).toEqual([
+			"cloud - mid",
+			"cloud - smart",
+			"local",
+		]);
+		expect((await agents.list(actor)).find((agent) => agent.name === "local")?.models).toEqual(models);
+		await agents.retire(actor, localAgent.id);
+		const replacement = await agents.save(actor, { name: "LOCAL", models });
+		expect(replacement.id).toBe("00000000-0000-4000-8000-000000000000");
+		expect(localAgent.id).toBe("ffffffff-ffff-4fff-8fff-ffffffffffff");
+		await agents.save(actor, { name: "zeta", models }, midAgent.id);
+		expect((await agents.list(actor)).map((agent) => agent.name)).toEqual([
+			"cloud - smart",
+			"LOCAL",
+			"local",
+			"zeta",
+		]);
+	} finally {
+		await f.close();
+	}
+});
+
 test("migration routes unstarted tickets and seeds attempts from agents without changing their records", async () => {
 	const f = await fixture();
 	try {

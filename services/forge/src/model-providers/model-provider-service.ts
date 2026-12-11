@@ -29,6 +29,7 @@ export interface IModelProviderService {
 	options(actor: Actor, id: string, model?: string): Promise<AgentOptions>;
 	snapshotOptions(actor: Actor, configuration: InferenceProvider): Promise<AgentOptions>;
 }
+const providerKindRank: Record<ModelProvider["kind"], number> = { openai: 0, ollama: 1 };
 export function inferenceConfiguration(provider: ModelProvider, model?: string): InferenceProvider {
 	const threshold =
 		provider.compactionThresholdTokens === undefined
@@ -85,7 +86,15 @@ export class ModelProviderService implements IModelProviderService {
 	}
 	async list(actor: Actor): Promise<ModelProvider[]> {
 		this.access.assertOwner(actor);
-		return this.store.list();
+		const providers = await this.store.list();
+		return providers.toSorted((left, right) => {
+			const rank = providerKindRank[left.kind] - providerKindRank[right.kind];
+			if (rank !== 0) return rank;
+			return (
+				left.name.localeCompare(right.name, "en", { sensitivity: "base" })
+				|| (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+			);
+		});
 	}
 	async require(actor: Actor, id?: string): Promise<ModelProvider> {
 		this.access.assertOwner(actor);

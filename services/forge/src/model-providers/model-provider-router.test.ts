@@ -156,6 +156,26 @@ test("provider HTTP routes require owner/origin, expose safe records and return 
 		expect((await request(`/${provider.id}`, "DELETE")).status).toBe(204);
 		expect(await (await request("/health")).json()).toEqual([{ providerId: second.id, status: "healthy" }]);
 		expect((await request("", "GET")).status).toBe(200);
+		const ordered = async () => (await (await request()).json()).map((p: ModelProvider) => p.name);
+		const bravo = (await (
+			await request("", "POST", { name: "Bravo local", kind: "ollama", endpoint: "http://bravo/v1" })
+		).json()) as ModelProvider;
+		expect(bravo.kind).toBe("ollama");
+		const alpha = (await (
+			await request("", "POST", { name: "alpha local", kind: "ollama", endpoint: "http://alpha/v1" })
+		).json()) as ModelProvider;
+		expect(await (await request(`/${second.id}`, "PATCH", { name: "Zulu Cloud" })).json()).toMatchObject({
+			name: "Zulu Cloud",
+		});
+		expect(await ordered()).toEqual(["Zulu Cloud", "alpha local", "Bravo local"]);
+		const renamed = (await (
+			await request(`/${alpha.id}`, "PATCH", { name: "zeta local" })
+		).json()) as ModelProvider;
+		expect(renamed).toMatchObject({ name: "zeta local" });
+		expect(await ordered()).toEqual(["Zulu Cloud", "Bravo local", "zeta local"]);
+		expect((await request(`/${renamed.id}`, "DELETE")).status).toBe(204);
+		expect(await ordered()).toEqual(["Zulu Cloud", "Bravo local"]);
+		expect((await request("", "GET", undefined, "other")).status).toBe(403);
 		expect(await (await request(`/${provider.id}/model-options`)).json()).toEqual({ error: "provider-retired" });
 		expect((await request(`/${randomUUID()}`, "PATCH", { name: "Missing" })).status).toBe(404);
 	} finally {

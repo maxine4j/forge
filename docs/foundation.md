@@ -292,6 +292,14 @@ each with a container-reachable HTTP(S) Responses API base URL
 ending in `/v1`, without credentials, query or fragment. Saving Ollama performs no
 connection test or model discovery.
 
+`GET /api/model-providers` returns active providers ordered with kind `openai`
+before `ollama`, and within each group by saved display name using English
+collation with base sensitivity; providers whose names compare equal are ordered
+by UUID ascending. A rename moves the record to its new position on the next
+fetch, and retired providers are absent. The owner-only
+[Named agents](tickets.md#named-agents) API returns agent records in the same
+name ordering.
+
 Ollama model selection is read live from the provider endpoint's `/models`: the
 owner-only `GET /api/model-providers/:id/model-options` route returns that
 provider's `data[].id` values sorted and de-duplicated, and the same list backs

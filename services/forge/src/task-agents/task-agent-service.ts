@@ -48,9 +48,14 @@ export class TaskAgentService implements ITaskAgents {
 		private readonly serialize: <T>(operation: () => Promise<T>) => Promise<T> = (operation) => operation(),
 		private readonly wake: () => void = () => {},
 	) {}
-	list(actor: Actor): Promise<TaskAgent[]> {
+	async list(actor: Actor): Promise<TaskAgent[]> {
 		this.access.assertOwner(actor);
-		return this.store.list();
+		const agents = await this.store.list();
+		return agents.toSorted(
+			(left, right) =>
+				left.name.localeCompare(right.name, "en", { sensitivity: "base" })
+				|| (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+		);
 	}
 	get(actor: Actor, id: string): Promise<TaskAgent | undefined> {
 		this.access.assertOwner(actor);
