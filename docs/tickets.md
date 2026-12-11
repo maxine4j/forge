@@ -589,7 +589,10 @@ fields, falling back to original Markdown for legacy plans. Approve plan applies
 the latest completed plan only while planning is idle and no feedback is pending;
 submitting feedback disables approval immediately and keeps the prior plan readable
 through queued, running, and failed revisions. The saved
-workflow revision remains the approval authority.
+workflow revision remains the approval authority. Tickets with
+[Auto-approve plan](#ticket-execution-settings) enabled skip this step: a valid new
+proposal is approved when the scheduler processes the completed turn, and the plan
+approval divider appears without owner input.
 Chat places Approve plan beneath the plan, aligned to the right edge of its
 message content, for both conversation plans and saved-plan fallback rendering.
 
@@ -758,17 +761,19 @@ Each new phase pin captures the provider's current [automatic compaction thresho
 
 Tickets use the exported `TicketExecutionSettings` type and
 `ticketExecutionSettingsSchema`, extending agent settings with optional `workflowPreset`
-and boolean `skipPlanning` and `acceptRecommendations`. The explicit preset wins;
+and boolean `skipPlanning`, `acceptRecommendations` and `autoApprovePlan`. The
+explicit preset wins;
 legacy `skipPlanning: true` resolves to `one-shot` and otherwise the default is
 `planner-implementer`.
-Tickets accept optional `executionSettings: {plannerAgentId?, implementerAgentId?, permissions?, workflowPreset?, skipPlanning?, acceptRecommendations?}`
+Tickets accept optional `executionSettings: {plannerAgentId?, implementerAgentId?, permissions?, workflowPreset?, skipPlanning?, acceptRecommendations?, autoApprovePlan?}`
 on creation and return the saved selection on reads. Owner-authorized
 `PATCH /api/tickets/:id/settings` replaces those settings independently of scope,
 with exact-origin checks. The Planner and Implementer selectors save immediately
 and can both select the same [Agent](#named-agents). Retired agents and agents with
 unavailable providers remain visible where already assigned. The repository
-multiselect saves its ordered selection independently. Workflow and Agent input save
-immediately in Backlog. Settings lock in Ready until the ticket returns to Backlog
+multiselect saves its ordered selection independently. Workflow, Agent input and
+Auto-approve plan save immediately in Backlog. Settings lock in Ready until the ticket
+returns to Backlog
 and cleanup finishes, except the Implementer, which the owner may change while a
 ticket is In progress and no agent turn is running. Such a change retires the
 current implementer thread, clears the implementation pin and reservation, and
@@ -776,8 +781,21 @@ re-queues the job so the new Agent resumes the same worktree on a fresh thread;
 the replaced Agents stay in `previousImplementerIds`. One shot starts
 implementation using a saved plan or the current ticket scope. All presets reuse
 saved plans. Accept recommendations
-applies to each dispatched turn, including feedback and rebase. Manual plan approval
-and ticket-wide tool permissions still apply.
+applies to each dispatched turn, including feedback and rebase.
+
+The **Auto-approve plan** checkbox appears beside Workflow in Agent Settings for
+planning workflows only; One shot hides it and ignores the saved value, and
+switching back to a planning workflow restores the saved preference. When enabled,
+a newly completed, valid proposal is approved as soon as the scheduler processes
+the completed turn, even with Ticket Details closed: the revision is saved with the
+matching approval in one transition, the History timeline records plan creation or
+adjustment and approval without an awaiting-approval milestone, and implementation
+is queued through the existing scheduler so provider capacity and dispatch rules
+still decide when the implementer starts. Planner + implementer receives the full
+saved plan; Planner + subtasks starts with the first ordered subtask. Invalid,
+missing or preset-incompatible proposals follow the existing manual failure path.
+With the setting omitted or false, the manual review flow is unchanged, and ticket-wide
+tool permissions still apply.
 
 Drafts may omit assignees. Moving to Ready requires an Implementer assignment
 and, when planning is needed, a Planner assignment. Dispatch checks current

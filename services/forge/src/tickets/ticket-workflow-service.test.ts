@@ -2668,6 +2668,118 @@ test("planning starts in progress and approves only the displayed revision", asy
 	expect(f.agents.dispatch.mock.calls.at(-1)?.[2]).not.toContain("FORGE_RESULT");
 });
 
+const fullPlan =
+	"## Goals\nGoal\n\n## Scope\nScope\n\n## Decisions\nDecision\n\n## Acceptance criteria\nCriteria\n\n## Tests\nTests";
+const subtaskPlan = `${fullPlan}\n\n## Ordered subtasks\n### 1. First\n- Files: a\n- Dependencies: None\n- Expected changes: First\n- Exclusions: None\n- Completion criteria: Done\n### 2. Second\n- Files: b\n- Dependencies: 1\n- Expected changes: Second\n- Exclusions: None\n- Completion criteria: Done`;
+const implementationDispatches = (f: ReturnType<typeof fixture>) =>
+	f.agents.dispatch.mock.calls.filter((call) => call[3]?.phase === "implementation");
+
+const autoApproveCases: [string, TicketExecutionSettings, string][] = [
+	["default planning workflow", { autoApprovePlan: true }, fullPlan],
+	["planner-implementer", { workflowPreset: "planner-implementer", autoApprovePlan: true }, fullPlan],
+	["planner-subtasks", { workflowPreset: "planner-subtasks", autoApprovePlan: true }, subtaskPlan],
+];
+
+test.each(autoApproveCases)("%s auto-approves a valid proposal", async (_name, settings, text) => {
+	const f = fixture();
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, settings);
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const planner = f.jobs.get(ticket.id)!.plannerId!;
+	f.agents.plan.mockResolvedValueOnce(text);
+	f.complete(planner);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({
+		phase: "implementation",
+		state: "queued",
+		approvedRevision: 1,
+		plan: { revision: 1 },
+	});
+	expect(f.jobs.get(ticket.id)?.reservation).toBeUndefined();
+	expect(f.jobs.get(ticket.id)?.message).toBeUndefined();
+	// Repeated ticks keep a single approval and a single initial implementation dispatch.
+	await f.service.tick(actor);
+	await f.service.tick(actor);
+	expect(implementationDispatches(f)).toHaveLength(1);
+	expect(f.jobs.get(ticket.id)?.plan).toMatchObject({ revision: 1 });
+	const implementation = f.jobs.get(ticket.id)!;
+	expect(implementation).toMatchObject({ phase: "implementation", approvedRevision: 1, state: "running" });
+	expect(implementation.implementerId).not.toBe(planner);
+	const prompt = implementationDispatches(f)[0]![2];
+	if (settings.workflowPreset === "planner-subtasks") {
+		expect(prompt).toContain("only subtask 1: First");
+		expect(prompt).toContain(fullPlan);
+		expect(prompt).not.toContain("## Ordered subtasks");
+	} else {
+		expect(prompt).toMatch(/## Goals\nGoal[\s\S]*## Tests\nTests/);
+	}
+});
+
+test.each([
+	["disabled", { autoApprovePlan: false }],
+	["omitted", {}],
+] as const)("auto-approval %s keeps manual review", async (_name, settings) => {
+	const f = fixture();
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, settings);
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const planner = f.jobs.get(ticket.id)!.plannerId!;
+	f.agents.plan.mockResolvedValueOnce(fullPlan);
+	f.complete(planner);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ phase: "planning", state: "idle", plan: { revision: 1 } });
+	expect(f.jobs.get(ticket.id)?.approvedRevision).toBeUndefined();
+	expect(implementationDispatches(f)).toHaveLength(0);
+	await f.service.approve(actor, ticket, 1);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ phase: "implementation", state: "running", approvedRevision: 1 });
+	expect(implementationDispatches(f)).toHaveLength(1);
+});
+
+test("auto-approval keeps the failure path for missing or preset-incompatible plans", async () => {
+	const missing = fixture();
+	const absent = missing.create();
+	await missing.service.settings(actor, absent, { autoApprovePlan: true });
+	await missing.service.move(actor, absent, { status: "todo" });
+	await missing.service.tick(actor);
+	missing.complete(missing.jobs.get(absent.id)!.plannerId!);
+	await missing.service.tick(actor);
+	expect(missing.jobs.get(absent.id)).toMatchObject({ phase: "planning", state: "failed" });
+	expect(missing.jobs.get(absent.id)?.plan).toBeUndefined();
+	expect(implementationDispatches(missing)).toHaveLength(0);
+	const incompatible = fixture();
+	const plan = incompatible.create();
+	await incompatible.service.settings(actor, plan, { workflowPreset: "planner-implementer", autoApprovePlan: true });
+	await incompatible.service.move(actor, plan, { status: "todo" });
+	await incompatible.service.tick(actor);
+	incompatible.agents.plan.mockResolvedValueOnce(subtaskPlan);
+	incompatible.complete(incompatible.jobs.get(plan.id)!.plannerId!);
+	await incompatible.service.tick(actor);
+	expect(incompatible.jobs.get(plan.id)).toMatchObject({ phase: "planning", state: "failed" });
+	expect(incompatible.jobs.get(plan.id)?.approvedRevision).toBeUndefined();
+	expect(implementationDispatches(incompatible)).toHaveLength(0);
+});
+
+test("planner completion during recovery auto-approves through observe", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { autoApprovePlan: true });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	f.complete(f.jobs.get(ticket.id)!.plannerId!, "# Recovered plan");
+	await f.makeService().recover(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({
+		phase: "implementation",
+		state: "queued",
+		approvedRevision: 1,
+		plan: { revision: 1 },
+	});
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ phase: "implementation", state: "running", approvedRevision: 1 });
+	expect(implementationDispatches(f)).toHaveLength(1);
+});
 test("legacy Markdown plans approve and dispatch unchanged", async () => {
 	const f = fixture();
 	const ticket = f.create();

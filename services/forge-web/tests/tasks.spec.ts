@@ -2819,6 +2819,38 @@ test("Backlog execution settings save before moving to Ready and survive reopeni
 	await expect(recommendations).toBeDisabled();
 });
 
+test("Auto-approve plan follows the workflow preset, saves and rolls back on failure", async ({ page }) => {
+	await setup(page);
+	const open = page.getByRole("button", { name: "TASK-1 First task", exact: true });
+	await open.click();
+	const panel = page.getByRole("dialog");
+	const workflow = panel.getByRole("combobox", { name: "Workflow", exact: true });
+	const autoApprove = () => panel.getByRole("checkbox", { name: "Auto-approve plan", exact: true });
+	await expect(autoApprove()).toBeVisible();
+	await expect(autoApprove()).not.toBeChecked();
+	await page.route("**/api/tickets/TASK-1/settings", async (route) => {
+		await route.fulfill({ status: 503, json: { error: "ticket-unavailable" } });
+	});
+	await autoApprove().check();
+	await expect(page.getByRole("alert")).toBeVisible();
+	await expect(autoApprove()).not.toBeChecked();
+	await page.unroute("**/api/tickets/TASK-1/settings");
+	await autoApprove().check();
+	await expect(autoApprove()).toBeChecked();
+	await panel.getByRole("button", { name: "Close ticket" }).click();
+	await open.click();
+	await expect(autoApprove()).toBeChecked();
+	await workflow.selectOption("planner-subtasks");
+	await expect(autoApprove()).toBeChecked();
+	await workflow.selectOption("one-shot");
+	await expect(autoApprove()).toHaveCount(0);
+	await workflow.selectOption("planner-implementer");
+	await expect(autoApprove()).toBeChecked();
+	await dragToReady(page);
+	await expect(autoApprove()).toBeDisabled();
+	await expect(autoApprove()).toBeChecked();
+});
+
 test("ticket Details retains settings and Chat supports skill and file completion", async ({ page }) => {
 	await setup(page, false, true);
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();

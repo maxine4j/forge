@@ -56,7 +56,7 @@ export function workflowMilestones(old: TicketWorkflowRecord | undefined, next: 
 			outcome: "completed",
 			revision: next.plan.revision,
 		});
-		add("awaiting-approval", "action-required");
+		if (next.approvedRevision !== next.plan.revision) add("awaiting-approval", "action-required");
 	}
 	if (next.approvedRevision && next.approvedRevision !== old?.approvedRevision)
 		events.push({ type: "plan-approved", outcome: "completed", revision: next.approvedRevision });

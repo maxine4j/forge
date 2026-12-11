@@ -506,18 +506,22 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				|| job.approvedRevision
 			)
 				throw new TicketError("ticket-conflict");
-			const next: TicketWorkflowRecord = {
-				...job,
-				phase: "implementation",
-				state: "queued",
-				reservation: undefined,
-				approvedRevision: revision,
-				message: undefined,
-			};
+			const next = this.approvedTransition(job, revision);
 			await this.store.save(next);
 			this.wake();
 			return this.summary(next);
 		});
+	}
+	/** Shared transition that approves a saved plan revision and queues its implementation. */
+	private approvedTransition(job: TicketWorkflowRecord, revision: number): TicketWorkflowRecord {
+		return {
+			...job,
+			phase: "implementation",
+			state: "queued",
+			reservation: undefined,
+			approvedRevision: revision,
+			message: undefined,
+		};
 	}
 	async queueMerge(actor: Actor, ticket: Ticket): Promise<TicketWorkflow> {
 		this.access.assertOwner(actor);
@@ -1399,7 +1403,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		if (job.phase === "planning") {
 			const text = await this.agents.plan(actor, id, thread.turnId);
 			const structured = text && parseTicketPlan(text);
-			const preset = (await this.tickets.get(job.ticketId))?.executionSettings?.workflowPreset;
+			const settings = (await this.tickets.get(job.ticketId))?.executionSettings;
+			const preset = settings?.workflowPreset;
 			if (
 				!text
 				|| !structured
@@ -1411,7 +1416,12 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				return;
 			}
 			const plan = { revision: (job.plan?.revision ?? 0) + 1, text, structured };
-			await this.store.save({ ...job, plan, state: "idle", message: undefined });
+			if (settings?.autoApprovePlan && resolveTicketWorkflowPreset(settings) !== "one-shot") {
+				await this.store.save(this.approvedTransition({ ...job, plan }, plan.revision));
+				this.wake();
+			} else {
+				await this.store.save({ ...job, plan, state: "idle", message: undefined });
+			}
 		} else {
 			if (!job.workspaceId) throw new TicketError("ticket-conflict");
 			if (nextSubtask) {

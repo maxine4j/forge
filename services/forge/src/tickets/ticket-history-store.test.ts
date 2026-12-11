@@ -138,6 +138,28 @@ test("workflow milestones preserve revisions, failures, retries, merge attempts 
 	expect(JSON.stringify(result)).not.toMatch(/SECRET|private-turn|resultSha|workspaceId/u);
 });
 
+test("a plan revision approved in the same save records approval without awaiting approval", async () => {
+	const { workflow, history, ticket } = await setup();
+	const job: TicketWorkflowRecord = { ticketId: ticket.id, phase: "planning", state: "queued", mergeAttempts: 0 };
+	await workflow.save(job, { status: "in-progress" });
+	await workflow.save({
+		...job,
+		phase: "implementation",
+		state: "queued",
+		plan: { revision: 1, text: "Plan" },
+		approvedRevision: 1,
+	});
+	const approved = (await history.read(ticket.id)).events;
+	expect(approved.filter((event) => event.type === "plan-created")).toHaveLength(1);
+	expect(approved.filter((event) => event.type === "plan-approved")).toHaveLength(1);
+	expect(approved.filter((event) => event.type === "awaiting-approval")).toHaveLength(0);
+	// A new unapproved plan still records awaiting approval for manual review.
+	await workflow.save({ ...job, plan: { revision: 2, text: "Plan" }, approvedRevision: 1, state: "idle" });
+	const events = (await history.read(ticket.id)).events;
+	expect(events.filter((event) => event.type === "plan-adjusted")).toHaveLength(1);
+	expect(events.filter((event) => event.type === "awaiting-approval")).toHaveLength(1);
+	expect(events.filter((event) => event.type === "plan-approved")).toHaveLength(1);
+});
 test("agent synchronization records waiting/resume independently, suppresses repeats and rejects abandoned turns", async () => {
 	const { workflow, history, ticket, tickets } = await setup();
 	const id = "123e4567-e89b-42d3-a456-426614174000";

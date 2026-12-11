@@ -31,6 +31,7 @@ export const ticketExecutionSettingsSchema = agentSettingsSchema.extend({
 		.optional(),
 	skipPlanning: z.boolean().optional(),
 	acceptRecommendations: z.boolean().optional(),
+	autoApprovePlan: z.boolean().optional(),
 });
 export type TicketExecutionSettings = z.infer<typeof ticketExecutionSettingsSchema>;
 export function resolveTicketWorkflowPreset(

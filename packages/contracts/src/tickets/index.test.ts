@@ -83,7 +83,8 @@ test("ticket-only flags are optional booleans with omitted values off", () => {
 	const omitted = ticketExecutionSettingsSchema.parse({});
 	expect(omitted.skipPlanning ?? false).toBe(false);
 	expect(omitted.acceptRecommendations ?? false).toBe(false);
-	for (const key of ["skipPlanning", "acceptRecommendations"]) {
+	expect(omitted.autoApprovePlan ?? false).toBe(false);
+	for (const key of ["skipPlanning", "acceptRecommendations", "autoApprovePlan"]) {
 		for (const value of ["true", 1, null])
 			expect(ticketExecutionSettingsSchema.safeParse({ [key]: value }).success).toBe(false);
 	}
@@ -91,9 +92,9 @@ test("ticket-only flags are optional booleans with omitted values off", () => {
 		createTicketSchema.parse({
 			title: "Direct",
 			projectId,
-			executionSettings: { skipPlanning: true, acceptRecommendations: false },
+			executionSettings: { skipPlanning: true, acceptRecommendations: false, autoApprovePlan: true },
 		}).executionSettings,
-	).toEqual({ skipPlanning: true, acceptRecommendations: false });
+	).toEqual({ skipPlanning: true, acceptRecommendations: false, autoApprovePlan: true });
 });
 
 test("return capability is optional and only true when supplied", () => {

@@ -265,7 +265,18 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 		skipPlanning: false,
 		acceptRecommendations: true,
 	});
-	for (const key of ["skipPlanning", "acceptRecommendations"]) {
+	expect((await (await request(`tickets/${unassigned.id}`)).json()).executionSettings).toBeUndefined();
+	const autoApprovalSettings = { ...executionSettings, autoApprovePlan: true };
+	expect((await request(`tickets/${ticket.id}/settings`, "PATCH", autoApprovalSettings)).status).toBe(200);
+	expect((await (await request(`tickets/${ticket.id}`)).json()).executionSettings).toEqual(autoApprovalSettings);
+	expect(
+		(await request(`tickets/${ticket.id}/settings`, "PATCH", { ...autoApprovalSettings, autoApprovePlan: false }))
+			.status,
+	).toBe(200);
+	expect((await (await request(`tickets/${ticket.id}`)).json()).executionSettings).toMatchObject({
+		autoApprovePlan: false,
+	});
+	for (const key of ["skipPlanning", "acceptRecommendations", "autoApprovePlan"]) {
 		expect((await request(`tickets/${ticket.id}/settings`, "PATCH", { [key]: "true" })).status).toBe(400);
 	}
 	expect((await request(`tickets/${ticket.id}/settings`, "PATCH", { model: "invented" })).status).toBe(400);

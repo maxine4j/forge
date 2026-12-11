@@ -177,10 +177,14 @@ which is distinct from Codex's authoritative conversation history. See
 ## Ticket cancellation
 
 Ticket-only [execution settings](tickets.md#ticket-execution-settings) can skip
-planning or request recommended choices without clarification questions.
-Direct implementation receives current ticket scope when there is no saved plan.
-Recommendation guidance applies to every ticket turn while preserving manual
-plan approval and tool permission mode. These flags stay in ticket orchestration.
+planning, approve completed plans automatically, or request recommended choices
+without clarification questions. Direct implementation receives current ticket scope
+when there is no saved plan. With **Auto-approve plan** enabled for a planning
+workflow, the scheduler approves a newly completed valid proposal and queues
+implementation without owner input; see
+[ticket execution settings](tickets.md#ticket-execution-settings).
+Recommendation guidance applies to every ticket turn while preserving tool permission
+mode. These flags stay in ticket orchestration.
 
 [Returning a ticket](tickets.md#abandonment-and-restart) records durable abandonment
 before requesting ticket-scoped cancellation through the injected agent interface.

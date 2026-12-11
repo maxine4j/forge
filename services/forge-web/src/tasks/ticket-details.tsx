@@ -879,6 +879,19 @@ export const TicketDetails = ({
 							<option value='one-shot'>One shot, no planner</option>
 						</select>
 					</label>
+					{resolveTicketWorkflowPreset(settings) !== "one-shot" && (
+						<div className='ticket-execution-flag'>
+							<label>
+								<input
+									type='checkbox'
+									checked={settings.autoApprovePlan === true}
+									disabled={settingsDisabled}
+									onChange={(event) => changeSettings({ autoApprovePlan: event.target.checked })}
+								/>
+								Auto-approve plan
+							</label>
+						</div>
+					)}
 					<TicketAgentSettings
 						api={api}
 						settings={settings}
