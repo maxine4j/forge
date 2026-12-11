@@ -758,6 +758,20 @@ volumes, networks and build cache. Agents can create workloads concurrently, so
 completion does not promise an empty daemon. Docker workload data is disposable.
 Both cleanup modes leave agent executions and dispatch settings unchanged;
 Stop all agents remains a separate control.
+Every committed transition into Done also starts a full reset of the shared
+nested daemon. The supervisor stops dockerd, verifies the fixed deletion roots are
+real directories without mounts at or below them, removes the daemon's data root,
+runtime state, pidfile and socket, and acknowledges only once the replacement
+daemon's socket answers. The request is recorded in the same SQLite transaction
+as the Done move, so a rolled-back transition enqueues nothing; pending requests
+survive a Forge restart and drain in insertion order, one serialized cycle at a
+time, replaying against the fresh daemon after startup. Workloads belonging to
+other tickets are interrupted globally; agents recreate their Docker resources
+after the daemon returns. A failed reset keeps the committed Done status and
+merge result intact, retains the pending request and retries after a short
+bounded delay. The reset only ever removes the fixed nested runtime targets;
+`/data` (including workspace bind-mount contents and credentials) and host Docker
+resources are never touched.
 
 See [deployment and storage](development.md#docker-workloads), the
 [trust boundary](architecture.md) and [deferred execution attribution](agents.md).

@@ -126,6 +126,10 @@ import { WorkspaceRouter } from "./workspaces/workspace-router.ts";
 import { WorkspaceService } from "./workspaces/workspace-service.ts";
 import { WorkspaceStore } from "./workspaces/workspace-store.ts";
 
+/** Nested daemon resets drain as soon as a ticket is Done and retry failures after a short delay. */
+const dockerResetIdleMs = 500;
+const dockerResetRetryMs = 5_000;
+
 export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): Promise<void> => {
 	process.umask(0o077);
 	const log = createLogger("Forge");
@@ -398,8 +402,63 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	await agentStore.initialize();
 	const providerStore = new ModelProviderStore(database);
 	await providerStore.initialize();
-	const workflowStore = new TicketWorkflowStore(database, () => new Date(), notificationStore);
+	let dockerResetWait: AbortController | undefined;
+	const dockerResetAbort = new AbortController();
+	const acknowledgedResets = new Set<string>();
+	const workflowStore = new TicketWorkflowStore(
+		database,
+		() => new Date(),
+		notificationStore,
+		() => {
+			if (options.dockerReset) dockerResetWait?.abort();
+		},
+	);
 	await workflowStore.initialize();
+	// One serialized consumer drains committed Done transitions, including entries retained by earlier runs.
+	const dockerResetLoop = options.dockerReset
+		? (async () => {
+				while (!dockerResetAbort.signal.aborted) {
+					const [ticketId] = await workflowStore.pendingDockerResets(1);
+					if (ticketId === undefined) {
+						dockerResetWait = new AbortController();
+						try {
+							await sleep(
+								dockerResetIdleMs,
+								AbortSignal.any([dockerResetAbort.signal, dockerResetWait.signal]),
+							);
+						} catch {
+							// A committed Done transition or shutdown ends the wait.
+						} finally {
+							dockerResetWait = undefined;
+						}
+						continue;
+					}
+					try {
+						if (!acknowledgedResets.has(ticketId)) {
+							await options.dockerReset!.reset(ticketId);
+							acknowledgedResets.add(ticketId);
+						}
+						await workflowStore.completeDockerReset(ticketId);
+					} catch (error) {
+						// A failed reset keeps the committed Done status; retry the retained request.
+						log.warn(
+							{ err: error, ticketId },
+							"Nested Docker reset failed; the pending request is retained",
+						);
+						try {
+							await sleep(dockerResetRetryMs, dockerResetAbort.signal);
+						} catch {
+							// Shutdown ends the retry wait.
+						}
+					}
+				}
+			})()
+		: Promise.resolve();
+	lifecycle.register(async () => {
+		dockerResetAbort.abort();
+		await dockerResetLoop;
+		options.dockerReset?.close();
+	});
 	const hasProviderCapacity = providerCapacityCheck(workflowStore, agentStore);
 	const cost = new CostService(access, ticketStore, costStore, usage, () => new Date(), quotas, providerStore);
 	let wakeRequested = false;

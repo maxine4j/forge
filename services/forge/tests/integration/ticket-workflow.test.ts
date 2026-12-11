@@ -668,6 +668,8 @@ async function runTicketLifecycle() {
 		await restart();
 		await workflow.tick(owner);
 		expect((await ticketStore.get(ticket.id))?.status).toBe("done");
+		// The automatic merge's committed Done transition queued exactly one nested Docker reset.
+		expect(await jobs.pendingDockerResets()).toEqual([ticket.id]);
 		expect((await jobs.get(ticket.id))?.resultSha).toBe(completed.resultSha);
 		expect((await jobs.get(ticket.id))?.mergedSha).toBe(squashed);
 		const repository = join(root, "repositories", `${project.id}.git`);
@@ -1428,7 +1430,7 @@ async function runTicketLifecycle() {
 
 test("owner recovery uses real Git and SQLite without the agent runtime", async () => {
 	const root = await files.mkdtemp(join(tmpdir(), "forge-ticket-recovery-"));
-	const db = new SqliteDatabase(join(root, "forge.sqlite"));
+	let db = new SqliteDatabase(join(root, "forge.sqlite"));
 	const git = new GitTransport(undefined, {
 		identity: () => ({ name: "Recovery Owner", email: "owner@example.com" }),
 	});
@@ -1611,6 +1613,8 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 			(await run("rev-parse", `${final.sha}^{tree}`)).trim(),
 		);
 		expect((await tickets.get(owner, manual.id)).status).toBe("done");
+		// The manual merge's committed Done transition queued exactly one nested Docker reset.
+		expect(await jobs.pendingDockerResets()).toEqual([manual.id]);
 		expect((await post(land)).status).toBe(409);
 		const history = (await historyStore.read(manual.id)).events;
 		expect(history.filter(({ type }) => type === "merged")).toHaveLength(1);
@@ -1673,10 +1677,22 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		await reopened.recover(owner, interrupted.id);
 		await vi.waitFor(async () => expect((await jobs.get(interrupted.id))?.workspaceCleaned).toBe(true));
 		expect((await ticketStore.get(interrupted.id))?.status).toBe("done");
+		// Landed-merge recovery also records Done and queues one reset per ticket, in insertion order.
+		expect(await jobs.pendingDockerResets()).toEqual([manual.id, interrupted.id]);
 		expect((await jobs.get(interrupted.id))?.manualMergeSha).toBeUndefined();
 		expect((await historyStore.read(interrupted.id)).events.filter(({ type }) => type === "merged")).toHaveLength(
 			1,
 		);
+		// Pending resets survive a Forge restart and drain in insertion order.
+		await db.close();
+		db = new SqliteDatabase(join(root, "forge.sqlite"));
+		await db.initialize();
+		const restarted = new TicketWorkflowStore(db);
+		await restarted.initialize();
+		expect(await restarted.pendingDockerResets()).toEqual([manual.id, interrupted.id]);
+		await restarted.completeDockerReset(manual.id);
+		await restarted.completeDockerReset(interrupted.id);
+		expect(await restarted.pendingDockerResets()).toEqual([]);
 	} finally {
 		await git.close();
 		await db.close();

@@ -1,9 +1,13 @@
+import { request, type IncomingMessage } from "node:http";
+
 import * as files from "@forge/backend-infrastructure/file";
 import { createLogger } from "@forge/backend-infrastructure/logger";
 import { sleep } from "@forge/backend-infrastructure/sleep";
 
-import { DockerRuntimeState } from "./docker/docker-runtime-state.ts";
-import { DockerSupervisor } from "./docker/docker-supervisor.ts";
+import { DOCKER_SOCKET } from "./docker/docker-command.ts";
+import { applicationResetChannel, parseResetMessage } from "./docker/docker-reset-channel.ts";
+import { DockerRuntimeState, mountPoints } from "./docker/docker-runtime-state.ts";
+import { DockerResetError, DockerSupervisor, type SupervisedProcess } from "./docker/docker-supervisor.ts";
 import { supervisorProcess } from "./docker/supervisor-process.ts";
 import { Lifecycle } from "./http/lifecycle.ts";
 import { start } from "./start.ts";
@@ -34,8 +38,62 @@ for (const event of ["uncaughtException", "unhandledRejection"] as const)
 		void stop(1);
 	});
 const options = process.argv.includes("--container-git-config") ? { containerGitConfig: "/run/forge/gitconfig" } : {};
+/** True once the nested daemon answers a ping on its socket. */
+const daemonReady = async (socketPath: string): Promise<boolean> => {
+	const response = await new Promise<IncomingMessage | undefined>((resolve) => {
+		const pending = request({ socketPath, path: "/_ping", method: "GET" }, (received) => {
+			received.resume();
+			resolve(received);
+		});
+		pending.setTimeout(2000, () => pending.destroy());
+		pending.once("error", () => resolve(undefined));
+		pending.end();
+	});
+	return response !== undefined;
+};
+const reportResetFailure = (ticketId: string, error: unknown) =>
+	log.warn(
+		{ ticketId, phase: error instanceof DockerResetError ? error.phase : undefined, err: error },
+		"Nested Docker reset failed",
+	);
+/** Answers one application reset request only after the replacement daemon is serving. */
+const answerResetRequest = (child: SupervisedProcess, supervisor: DockerSupervisor) => (value: unknown) => {
+	const message = parseResetMessage(value);
+	if (message?.type !== "docker-reset") return;
+	void supervisor.resetDocker().then(
+		() => {
+			if (!child.send?.({ type: "docker-reset-complete", ticketId: message.ticketId }))
+				log.warn({ ticketId: message.ticketId }, "Docker reset acknowledgement lost");
+		},
+		(error: unknown) => {
+			reportResetFailure(message.ticketId, error);
+			child.send?.({ type: "docker-reset-failed", ticketId: message.ticketId });
+		},
+	);
+};
 const launch = async () => {
-	if (!process.argv.includes("--supervise-docker")) return start(lifecycle, options);
+	if (!process.argv.includes("--supervise-docker"))
+		return start(
+			lifecycle,
+			typeof process.send === "function"
+				? {
+						...options,
+						dockerReset: applicationResetChannel(
+							(message) => void process.send?.(message),
+							(handler) => {
+								const listen = (value: unknown) => {
+									const message = parseResetMessage(value);
+									if (message) handler(message);
+								};
+								process.on("message", listen);
+								return () => {
+									process.off("message", listen);
+								};
+							},
+						),
+					}
+				: options,
+		);
 	if (process.getuid?.() !== 0) throw new Error("Docker supervisor requires root");
 	process.setgroups?.([]);
 	const runtimeState = new DockerRuntimeState(files);
@@ -57,14 +115,28 @@ const launch = async () => {
 				{},
 				sleep,
 			),
-		forge: () =>
-			supervisorProcess(
+		forge: () => {
+			const child = supervisorProcess(
 				process.execPath,
 				[process.argv[1]!, ...process.argv.slice(2).filter((arg) => arg !== "--supervise-docker")],
-				{ uid: 1000, gid: 1000 },
+				{ uid: 1000, gid: 1000, channel: true },
 				sleep,
-			),
+			);
+			child.onMessage?.(answerResetRequest(child, supervisor));
+			return child;
+		},
 		warn: (message) => log.warn(message),
+		mounts: async () => mountPoints((await files.readFile("/proc/self/mountinfo")) ?? ""),
+		isSymbolicLink: async (path) => {
+			try {
+				return (await files.lstat(path)).isSymbolicLink();
+			} catch (error) {
+				if (files.isFileError(error, "ENOENT")) return false;
+				throw error;
+			}
+		},
+		ready: () => daemonReady(DOCKER_SOCKET),
+		sleep,
 	});
 	lifecycle.register(() => supervisor.stop());
 	await supervisor.start((code) => {

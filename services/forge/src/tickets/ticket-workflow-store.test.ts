@@ -131,3 +131,64 @@ test("workflow intent and board movement are atomic, durable, and scheduled in b
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("each committed Done transition atomically queues one nested Docker reset that survives restarts", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-docker-reset-"));
+	let db = new SqliteDatabase(join(root, "db.sqlite"));
+	try {
+		await db.initialize();
+		const projects = new ProjectStore(db);
+		await projects.initialize();
+		const projectId = "123e4567-e89b-42d3-a456-426614174000";
+		const createdAt = "2026-12-01T00:00:00.000Z";
+		await projects.insert({ id: projectId, name: "Project", status: "ready", createdAt });
+		const tickets = new TicketStore(db);
+		await tickets.initialize();
+		const woken: string[] = [];
+		let jobs = new TicketWorkflowStore(db, undefined, undefined, (ticketId) => woken.push(ticketId));
+		await jobs.initialize();
+		expect(await jobs.pendingDockerResets()).toEqual([]);
+		const one = await tickets.insert({ projectId, title: "One", description: "" }, createdAt);
+		const two = await tickets.insert({ projectId, title: "Two", description: "" }, createdAt);
+		const record = { ticketId: one.id, phase: "planning" as const, state: "idle" as const, mergeAttempts: 0 };
+		await jobs.save(record, { status: "in-progress" });
+		expect(await jobs.pendingDockerResets()).toEqual([]);
+		expect(woken).toEqual([]);
+		await jobs.save(record, { status: "done" });
+		expect(await jobs.pendingDockerResets()).toEqual([one.id]);
+		expect(woken).toEqual([one.id]);
+		expect(await jobs.pendingDockerResets(1)).toEqual([one.id]);
+		// Done is terminal: repeated saves of an already-Done ticket enqueue nothing more.
+		await jobs.save({ ...record, state: "idle" }, { status: "done" });
+		expect(await jobs.pendingDockerResets()).toEqual([one.id]);
+		await jobs.save({ ...record, ticketId: two.id }, { status: "done" });
+		expect(await jobs.pendingDockerResets()).toEqual([one.id, two.id]);
+		// A rolled-back move discards its queued reset in the same transaction.
+		await db.run(
+			"CREATE TRIGGER reject_done BEFORE UPDATE OF status ON tickets WHEN NEW.status='done' BEGIN SELECT RAISE(ABORT,'blocked'); END",
+		);
+		const three = await tickets.insert({ projectId, title: "Three", description: "" }, createdAt);
+		await expect(jobs.save({ ...record, ticketId: three.id }, { status: "done" })).rejects.toThrow(
+			"ticket-unavailable",
+		);
+		expect(await jobs.pendingDockerResets()).toEqual([one.id, two.id]);
+		await db.run("DROP TRIGGER reject_done");
+		await jobs.completeDockerReset(one.id);
+		expect(await jobs.pendingDockerResets()).toEqual([two.id]);
+		await jobs.save({ ...record, ticketId: three.id }, { status: "done" });
+		expect(await jobs.pendingDockerResets()).toEqual([two.id, three.id]);
+		// Pending requests survive a Forge restart and drain in insertion order.
+		await db.close();
+		db = new SqliteDatabase(join(root, "db.sqlite"));
+		await db.initialize();
+		jobs = new TicketWorkflowStore(db);
+		await jobs.initialize();
+		expect(await jobs.pendingDockerResets()).toEqual([two.id, three.id]);
+		await jobs.completeDockerReset(two.id);
+		await jobs.completeDockerReset(three.id);
+		expect(await jobs.pendingDockerResets()).toEqual([]);
+	} finally {
+		await db.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});

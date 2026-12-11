@@ -720,6 +720,106 @@ try {
 	);
 	assert.equal(JSON.parse(request("/api/accounts", { headers }).body).github.connection, "available");
 	await previewSmoke(project.id);
+	// A committed Done transition resets the shared nested daemon: the previous daemon is
+	// replaced, every seeded workload disappears and Forge stays healthy throughout.
+	const doneResetDaemonId = nested("info", "--format", "{{.ID}}");
+	assert.equal(
+		execute(
+			"import {writeFile} from '@forge/backend-infrastructure/file'; await writeFile('/data/done-reset-sentinel.txt','keep me byte-for-byte\\n');",
+		),
+		"",
+	);
+	docker("volume", "create", `${name}-host-sentinel`);
+	nested("volume", "create", "done-reset-volume");
+	nested("network", "create", "done-reset-network");
+	nested("run", "-d", "--name", "done-reset-workload", "busybox:1.37.0", "sleep", "300");
+	assert.equal(nested("exec", "done-reset-workload", "true"), "");
+	const doneResetTicket = JSON.parse(
+		request("/api/tickets", {
+			method: "POST",
+			headers,
+			body: JSON.stringify({
+				title: "Done reset ticket",
+				description: "Merge resets nested Docker",
+				projectId: project.id,
+			}),
+		}).body,
+	);
+	assert.match(doneResetTicket.id, /^TASK-\d+$/u);
+	const doneResetWorkspace = JSON.parse(
+		request(`/api/projects/${project.id}/workspaces`, {
+			method: "POST",
+			headers,
+			body: `{"name":"${doneResetTicket.id}"}`,
+		}).body,
+	);
+	assert.equal(
+		request(`/api/workspaces/${doneResetWorkspace.id}/file`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ path: "merged.ts", content: "export const merged = true;\n" }),
+		}).status,
+		201,
+	);
+	assert.equal(
+		request(`/api/workspaces/${doneResetWorkspace.id}/stage`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ paths: ["merged.ts"] }),
+		}).status,
+		200,
+	);
+	assert.equal(
+		request(`/api/workspaces/${doneResetWorkspace.id}/commit`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ message: "Done reset commit", expectedHead: doneResetWorkspace.head }),
+		}).status,
+		200,
+	);
+	// Seed the workflow in progress through the real store, mirroring the scheduler's write.
+	assert.equal(
+		execute(`
+		import {Worker} from 'node:worker_threads';
+		import {SqliteDatabase} from '/app/services/forge/dist/database/sqlite-database.js';
+		import {TicketWorkflowStore} from '/app/services/forge/dist/tickets/ticket-workflow-store.js';
+		const db = new SqliteDatabase('/data/forge.sqlite', (url, path) => new Worker(url, { workerData: { path }, execArgv: [] }));
+		await db.initialize();
+		const store = new TicketWorkflowStore(db);
+		await store.save(
+			{ ticketId: ${JSON.stringify(doneResetTicket.id)}, phase: "implementation", state: "uncertain", mergeAttempts: 0, workspaceId: ${JSON.stringify(doneResetWorkspace.id)} },
+			{ status: "in-progress" },
+		);
+		await db.close();
+	`),
+		"",
+	);
+	const doneResetMerge = request(`/api/tickets/${doneResetTicket.id}/merge-into-main`, {
+		method: "POST",
+		headers,
+		body: "{}",
+	});
+	assert.equal(doneResetMerge.status, 200);
+	assert.equal(JSON.parse(doneResetMerge.body).workflow.state, "idle");
+	assert.equal(JSON.parse(request(`/api/tickets/${doneResetTicket.id}`, { headers }).body).status, "done");
+	// The committed transition replaces the daemon while Forge keeps serving.
+	await waitFor(() => assert.notEqual(nested("info", "--format", "{{.ID}}"), doneResetDaemonId));
+	assert.equal(request("/health").status, 200);
+	assert.equal(JSON.parse(request("/api/board/docker", { headers }).body).available, true);
+	assert.equal(nested("ps", "-aq"), "");
+	assert.equal(nested("volume", "ls", "-q"), "");
+	assert.equal(nested("network", "ls", "--format", "{{.Name}}").split("\n").includes("done-reset-network"), false);
+	assert.equal(nested("image", "ls", "-aq"), "");
+	// The replacement daemon accepts new work while /data and host Docker resources survive.
+	assert.equal(nested("run", "--rm", "busybox:1.37.0", "echo", "reset-complete"), "reset-complete");
+	assert.equal(
+		execute(
+			"import {readFile} from '@forge/backend-infrastructure/file'; console.log(await readFile('/data/done-reset-sentinel.txt'));",
+		),
+		"keep me byte-for-byte",
+	);
+	assert.equal(docker("volume", "ls", "--format", "{{.Name}}").split("\n").includes(`${name}-host-sentinel`), true);
+	assert.ok(docker("image", "inspect", "--format", "{{.Id}}", image));
 	// Real HTTP/SQLite/lifecycle with a controlled remote-Git CLI peer; no external import or TLS bypass.
 	docker("stop", "--time", "10", name);
 	normalLogs += `\n${docker("logs", name)}`;

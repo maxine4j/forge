@@ -13,6 +13,11 @@ const providerReservations = `FROM ticket_workflows w JOIN tickets t ON t.id=w.t
 	WHERE (t.archivedAt IS NULL OR json_array_length(w.record,'$.manualCleanupThreads')>0)
 	AND json_extract(w.record,'$.reservation')=?`;
 
+/** Pending internal Docker resets. Done is terminal, so the ticket key is the reset key. */
+export const dockerResetQueueTable: SqlStatement = {
+	sql: "CREATE TABLE IF NOT EXISTS docker_reset_queue (ticketId TEXT PRIMARY KEY, queuedAt TEXT NOT NULL)",
+};
+
 /** Call under workflow serialization, including the write that consumes capacity. */
 export type ProviderCapacityCheck = (providerId: string, limit: number) => Promise<boolean>;
 
@@ -38,6 +43,10 @@ export interface ITicketWorkflowStore {
 	countAgentReservations(agentId: string): Promise<number>;
 	/** Persists job intent and any board move in one transaction. */
 	save(record: TicketWorkflowRecord, move?: MoveTicket): Promise<void>;
+	/** Pending nested daemon resets in insertion order. */
+	pendingDockerResets(limit?: number): Promise<string[]>;
+	/** Removes one acknowledged reset request. */
+	completeDockerReset(ticketId: string): Promise<void>;
 }
 export class TicketWorkflowStore implements ITicketWorkflowStore {
 	private saveTail: Promise<unknown> = Promise.resolve();
@@ -45,10 +54,12 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 		private readonly database: IDatabase,
 		private readonly now: () => Date = () => new Date(),
 		private readonly notifications?: Pick<INotificationStore, "syncWorkflow">,
+		private readonly dockerResetWake?: (ticketId: string) => void,
 	) {}
 	async initialize(): Promise<void> {
 		await this.database.transaction([
 			ticketCompletionsTable,
+			dockerResetQueueTable,
 			{
 				sql: "CREATE TABLE IF NOT EXISTS ticket_workflows (ticketId TEXT PRIMARY KEY REFERENCES tickets(id), record TEXT NOT NULL)",
 			},
@@ -166,6 +177,16 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 		this.saveTail = operation.catch(() => {});
 		return operation;
 	}
+	async pendingDockerResets(limit?: number): Promise<string[]> {
+		return (
+			await this.database.all("SELECT ticketId FROM docker_reset_queue ORDER BY rowid LIMIT ?", [
+				limit ?? Number.MAX_SAFE_INTEGER,
+			])
+		).map((row) => z.object({ ticketId: z.string() }).parse(row).ticketId);
+	}
+	async completeDockerReset(ticketId: string): Promise<void> {
+		await this.database.run("DELETE FROM docker_reset_queue WHERE ticketId=?", [ticketId]);
+	}
 	private async persist(record: TicketWorkflowRecord, move?: MoveTicket): Promise<void> {
 		try {
 			const value = ticketWorkflowRecordSchema.parse(record);
@@ -199,6 +220,15 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 					sql: "INSERT INTO ticket_workflows(ticketId,record) VALUES(?,?) ON CONFLICT(ticketId) DO UPDATE SET record=excluded.record",
 					parameters: [value.ticketId, JSON.stringify(value)],
 				},
+				// Queue the nested daemon reset with the Done move so a rollback discards both.
+				...(move?.status === "done"
+					? [
+							{
+								sql: "INSERT OR IGNORE INTO docker_reset_queue(ticketId,queuedAt) SELECT id,? FROM tickets WHERE id=? AND status<>'done' AND ?='done'",
+								parameters: [at, value.ticketId, move.status],
+							},
+						]
+					: []),
 				...(move
 					? [
 							{
@@ -218,6 +248,7 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 					workspaceId,
 				),
 			]);
+			if (move?.status === "done") this.dockerResetWake?.(value.ticketId);
 			await this.notifications?.syncWorkflow(value, at);
 		} catch (cause) {
 			throw new TicketError("ticket-unavailable", { cause });

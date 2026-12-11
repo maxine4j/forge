@@ -1772,6 +1772,8 @@ const fixture = (
 			jobs.set(job.ticketId, structuredClone(job));
 			if (move) tickets.get(job.ticketId)!.status = move.status;
 		}),
+		pendingDockerResets: async () => [],
+		completeDockerReset: async () => {},
 	};
 	const ticketStore = {
 		updateSettings: vi.fn(async (id: string, settings: import("@forge/contracts/agents").AgentSettings) => {

@@ -450,6 +450,20 @@ Daemon data lives at `/var/lib/forge-docker` and runtime state under
 the socket and pidfile before starting dockerd. No Docker storage volume is
 declared, persistent or anonymous. Restart and container replacement discard
 workloads, images, volumes and caches while preserving `/data` and credentials.
+Every committed transition of a ticket into Done also triggers a full reset of
+the shared nested daemon: the supervisor stops dockerd, verifies the fixed
+deletion roots are real directories without mounts at or below them, removes
+the same fixed roots, pidfile and socket, spawns a replacement daemon and only
+acknowledges once its socket answers. Workloads belonging to other tickets are
+interrupted globally; agents recreate their Docker resources after the daemon
+returns. The reset request is recorded in the same SQLite transaction as the
+Done move, so a rolled-back transition enqueues nothing; pending requests
+survive a Forge restart and drain in insertion order, one serialized cycle at a
+time. A failed reset keeps the committed Done status and merge result intact,
+retains the pending request and retries after a short bounded delay. The reset
+only ever touches the fixed nested runtime targets; host Docker resources and
+`/data` (including workspace bind-mount contents and credentials) are never
+removed. See [ticket Done transitions](tickets.md#docker-containers).
 The classic image store is selected explicitly with `containerd-snapshotter=false`
 and the VFS storage driver. VFS copies complete layers, with substantially higher
 disk usage and I/O costs than copy-on-write drivers; watch the outer writable

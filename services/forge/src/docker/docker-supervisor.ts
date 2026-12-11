@@ -1,27 +1,53 @@
-export interface SupervisedProcess {
-	done: Promise<number>;
-	stop(timeoutMs: number): Promise<void>;
+import type { ISleep } from "@forge/backend-infrastructure/sleep";
+
+import { dockerRuntimeRoots } from "./docker-runtime-state.ts";
+import type { SupervisedProcess } from "./supervisor-process.ts";
+
+export type { SupervisedProcess };
+
+/** Grace periods for a supervisor-owned reset: graceful stop, quiescence and daemon readiness. */
+const stopTimeoutMs = 20_000;
+const quiescentTimeoutMs = 10_000;
+const readyTimeoutMs = 60_000;
+const pollIntervalMs = 250;
+
+export type DockerResetPhase = "shutdown" | "roots" | "stop" | "quiescent" | "wipe" | "readiness";
+export class DockerResetError extends Error {
+	constructor(
+		readonly phase: DockerResetPhase,
+		message: string,
+		options?: ErrorOptions,
+	) {
+		super(message, options);
+		this.name = "DockerResetError";
+	}
 }
 export interface ISupervisorRuntime {
 	reset(): Promise<void>;
 	docker(): SupervisedProcess;
 	forge(): SupervisedProcess;
 	warn(message: string): void;
+	/** Mount points visible to the supervisor, read from its mount table. */
+	mounts(): Promise<string[]>;
+	/** True when the path is a symbolic link rather than the expected directory. */
+	isSymbolicLink(path: string): Promise<boolean>;
+	/** True once the nested daemon socket answers a request. */
+	ready(): Promise<boolean>;
+	sleep: ISleep;
 }
 /** Docker loss never stops Forge. Shutdown drains Forge before stopping the daemon. */
 export class DockerSupervisor {
 	private docker: SupervisedProcess | undefined;
 	private forge: SupervisedProcess | undefined;
 	private stopping = false;
+	private resetting = Promise.resolve();
 	constructor(private readonly runtime: ISupervisorRuntime) {}
 	async start(onExit: (code: number) => void): Promise<void> {
 		try {
 			await this.runtime.reset();
 			if (this.stopping) return;
 			this.docker = this.runtime.docker();
-			void this.docker.done.then(() => {
-				if (!this.stopping) this.runtime.warn("Docker unavailable; Forge remains available");
-			});
+			this.observe(this.docker);
 		} catch {
 			this.runtime.warn("Docker startup failed; Forge remains available");
 		}
@@ -31,12 +57,99 @@ export class DockerSupervisor {
 			if (!this.stopping) onExit(code);
 		});
 	}
+	/** Serialized replacement of the nested daemon. A failed reset leaves the previous runtime intact. */
+	async resetDocker(): Promise<void> {
+		if (this.stopping) throw new DockerResetError("shutdown", "Docker shutdown started");
+		const operation = this.resetting.then(
+			() => this.performReset(),
+			() => this.performReset(),
+		);
+		this.resetting = operation.then(
+			() => {},
+			() => {},
+		);
+		return operation;
+	}
 	async stop(): Promise<void> {
 		this.stopping = true;
+		await this.resetting;
 		try {
 			await this.forge?.stop(18_000);
 		} finally {
 			await this.docker?.stop(7_000);
 		}
+	}
+	private observe(process: SupervisedProcess): void {
+		void process.done.then(() => {
+			if (!this.stopping) this.runtime.warn("Docker unavailable; Forge remains available");
+		});
+	}
+	private async performReset(): Promise<void> {
+		this.assertRunning();
+		await this.verifyRoots();
+		const current = this.docker;
+		if (current) await this.stopDaemon(current);
+		this.assertRunning();
+		await this.awaitQuiescence();
+		try {
+			await this.runtime.reset();
+		} catch (error) {
+			throw new DockerResetError("wipe", "Docker runtime disposal failed", { cause: error });
+		}
+		this.assertRunning();
+		const replacement = this.runtime.docker();
+		this.docker = replacement;
+		this.observe(replacement);
+		await this.awaitReadiness();
+	}
+	private assertRunning(): void {
+		if (this.stopping) throw new DockerResetError("shutdown", "Docker shutdown started");
+	}
+	/** Recursive deletion is only safe for the fixed roots while they are real directories without mounts. */
+	private async verifyRoots(): Promise<void> {
+		const mounts = await this.runtime.mounts();
+		for (const root of dockerRuntimeRoots) {
+			if (await this.runtime.isSymbolicLink(root))
+				throw new DockerResetError("roots", `Docker runtime root is a symbolic link: ${root}`);
+			if (mounts.some((mount) => mount === root || mount.startsWith(`${root}/`)))
+				throw new DockerResetError("roots", `Docker runtime root carries a mount: ${root}`);
+		}
+	}
+	private async stopDaemon(process: SupervisedProcess): Promise<void> {
+		const controller = new AbortController();
+		try {
+			const timedOut = this.runtime.sleep(stopTimeoutMs, controller.signal).then(
+				() => true,
+				() => false,
+			);
+			const stopped = process.stop(stopTimeoutMs).then(
+				() => false,
+				() => false,
+			);
+			if (await Promise.race([stopped, timedOut]))
+				throw new DockerResetError("stop", "Docker daemon did not stop in time");
+		} finally {
+			controller.abort();
+		}
+	}
+	/** The retired daemon must stop serving before its storage is removed. */
+	private async awaitQuiescence(): Promise<void> {
+		const quiesced = await this.poll(async () => !(await this.runtime.ready()), quiescentTimeoutMs);
+		if (!quiesced) throw new DockerResetError("quiescent", "Docker daemon still serving after stop");
+	}
+	private async awaitReadiness(): Promise<void> {
+		const ready = await this.poll(() => this.runtime.ready(), readyTimeoutMs);
+		if (!ready) throw new DockerResetError("readiness", "Replacement daemon never became ready");
+	}
+	/** Bounded polling measured with the injected sleep, so tests control elapsed time. */
+	private async poll(probe: () => Promise<boolean>, budgetMs: number): Promise<boolean> {
+		let elapsed = 0;
+		while (!(await probe())) {
+			if (this.stopping) throw new DockerResetError("shutdown", "Docker shutdown started");
+			if (elapsed >= budgetMs) return false;
+			await this.runtime.sleep(pollIntervalMs);
+			elapsed += pollIntervalMs;
+		}
+		return true;
 	}
 }
