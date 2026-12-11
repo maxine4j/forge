@@ -1,5 +1,6 @@
 import { type AgentOptions } from "@forge/contracts/agents";
 import {
+	defaultMaxHandoffs,
 	modelProviderInputSchema,
 	modelProviderPatchSchema,
 	type ModelProvider,
@@ -24,6 +25,7 @@ export interface IModelProviderService {
 	update(actor: Actor, id: string, input: unknown): Promise<ModelProvider>;
 	remove(actor: Actor, id: string): Promise<void>;
 	require(actor: Actor, id?: string): Promise<ModelProvider>;
+	handoffLimit(actor: Actor, providerId?: string): Promise<number | null>;
 	options(actor: Actor, id: string, model?: string): Promise<AgentOptions>;
 	snapshotOptions(actor: Actor, configuration: InferenceProvider): Promise<AgentOptions>;
 }
@@ -93,6 +95,12 @@ export class ModelProviderService implements IModelProviderService {
 		if (provider.retired) throw new ModelProviderError("provider-retired");
 		return provider;
 	}
+	async handoffLimit(actor: Actor, providerId?: string): Promise<number | null> {
+		this.access.assertOwner(actor);
+		if (!providerId) return defaultMaxHandoffs;
+		const provider = await this.store.get(providerId);
+		return provider ? provider.maxHandoffs : defaultMaxHandoffs;
+	}
 	async options(actor: Actor, id: string, model?: string): Promise<AgentOptions> {
 		const provider = await this.require(actor, id);
 		return this.snapshotOptions(actor, inferenceConfiguration(provider, model));
@@ -157,6 +165,7 @@ export class ModelProviderService implements IModelProviderService {
 							endpoint,
 							retired: false,
 							maxConcurrentAgents: worker.concurrency ?? 1,
+							maxHandoffs: defaultMaxHandoffs,
 							comparisonModel: defaultOllamaBenchmark,
 						};
 				if (worker.contextWindow !== null) value.contextWindow = worker.contextWindow;

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { sleep } from "@forge/backend-infrastructure/sleep";
 import type { AgentView } from "@forge/contracts/agents";
-import type { ModelProvider, ModelProviderHealth } from "@forge/contracts/model-providers";
+import { defaultMaxHandoffs, type ModelProvider, type ModelProviderHealth } from "@forge/contracts/model-providers";
 import type { PipelineRun } from "@forge/contracts/pipelines";
 import type { TaskAgent, TaskAgentModel } from "@forge/contracts/task-agents";
 import type { Ticket, TicketExecutionSettings } from "@forge/contracts/tickets";
@@ -146,6 +146,7 @@ function namedFixture(
 		kind: "openai",
 		retired: false,
 		maxConcurrentAgents: 1,
+		maxHandoffs: defaultMaxHandoffs,
 	};
 	const implementer: ModelProvider = {
 		id: "123e4567-e89b-42d3-a456-426614174002",
@@ -155,6 +156,7 @@ function namedFixture(
 		compactionThresholdTokens: 8000,
 		retired: false,
 		maxConcurrentAgents: 1,
+		maxHandoffs: defaultMaxHandoffs,
 	};
 	const records = new Map([planner, implementer].map((p) => [p.id, p]));
 	const checkHealth = vi.fn(async (_provider: ModelProvider): Promise<ModelProviderHealth["status"]> => "healthy");
@@ -1287,6 +1289,207 @@ test("a complete report after two handoffs progresses and restarts the count", a
 	expect(f.merges.merge).not.toHaveBeenCalled();
 	await f.service.tick(actor);
 	expect(f.tickets.get(ticket.id)?.status).toBe("done");
+});
+
+test("an OpenAI provider stops at 3 consecutive handoffs and an Ollama provider at its saved limit of 5", async () => {
+	const f = namedFixture();
+	await f.providers.update(actor, f.implementer.id, { maxHandoffs: 5 });
+	const openaiAgent = await f.addAgent("OpenAI implementer");
+	const localAgent = await f.addAgent("Local implementer", [{ providerId: f.implementer.id, model: "local" }]);
+	const openaiTicket = f.create("TASK-1");
+	await f.service.settings(actor, openaiTicket, { skipPlanning: true, implementerAgentId: openaiAgent.id });
+	const localTicket = f.create("TASK-2");
+	await f.service.settings(actor, localTicket, { skipPlanning: true, implementerAgentId: localAgent.id });
+	await f.service.move(actor, openaiTicket, { status: "todo" });
+	await f.service.move(actor, localTicket, { status: "todo" });
+	await f.service.tick(actor);
+	expect(f.jobs.get(openaiTicket.id)?.implementationProviderSnapshot?.providerId).toBe(f.planner.id);
+	expect(f.jobs.get(localTicket.id)?.implementationProviderSnapshot?.providerId).toBe(f.implementer.id);
+	f.agents.finalAnswer.mockResolvedValue('{"status":"handoff","handover":"Keep investigating"}');
+	const failAt = async (id: string, limit: number, providerId: string) => {
+		for (const attempts of Array.from({ length: limit }, (_, index) => index + 1)) {
+			const current = f.jobs.get(id)!;
+			f.complete(current.implementerId!);
+			await f.service.tick(actor);
+			expect(f.jobs.get(id)).toMatchObject({ handoffAttempts: attempts });
+			if (attempts < limit) {
+				await f.service.tick(actor);
+				expect(f.jobs.get(id)!.implementerId).not.toBe(current.implementerId);
+				expect(f.jobs.get(id)!.workspaceId).toBe(current.workspaceId);
+				expect(f.jobs.get(id)!.implementationProviderSnapshot?.providerId).toBe(providerId);
+			}
+		}
+		expect(f.jobs.get(id)).toMatchObject({
+			state: "failed",
+			completionFailure: "handoff-loop",
+			handoffAttempts: limit,
+		});
+	};
+	await failAt(openaiTicket.id, 3, f.planner.id);
+	await failAt(localTicket.id, 5, f.implementer.id);
+});
+
+test("a provider limit of 1 fails the first handoff and owner guidance resumes it with the handover", async () => {
+	const f = namedFixture();
+	await f.providers.update(actor, f.implementer.id, { maxHandoffs: 1 });
+	const agent = await f.addAgent("Local implementer", [{ providerId: f.implementer.id, model: "local" }]);
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: agent.id });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	f.agents.finalAnswer.mockResolvedValue('{"status":"handoff","handover":"Keep investigating"}');
+	const first = f.jobs.get(ticket.id)!;
+	f.complete(first.implementerId!);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({
+		state: "failed",
+		completionFailure: "handoff-loop",
+		handoffAttempts: 1,
+	});
+	await f.service.tick(actor);
+	expect(f.agents.dispatch).toHaveBeenCalledTimes(1);
+	await f.service.message(actor, ticket, "Finish the work here");
+	await f.service.tick(actor);
+	const resumed = f.jobs.get(ticket.id)!;
+	expect(resumed).toMatchObject({ state: "running", handoffAttempts: undefined });
+	expect(resumed.implementerId).not.toBe(first.implementerId);
+	expect(resumed.workspaceId).toBe(first.workspaceId);
+	expect(f.agents.dispatch).toHaveBeenCalledTimes(2);
+	expect(f.agents.dispatch.mock.lastCall?.[2]).toContain("Handover:\nKeep investigating");
+});
+
+test("an Unlimited provider keeps queueing successors past ten handoff reports", async () => {
+	const f = namedFixture();
+	await f.providers.update(actor, f.implementer.id, { maxHandoffs: null });
+	const agent = await f.addAgent("Local implementer", [{ providerId: f.implementer.id, model: "local" }]);
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: agent.id });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	f.agents.finalAnswer.mockResolvedValue('{"status":"handoff","handover":"Keep investigating"}');
+	for (const attempts of Array.from({ length: 11 }, (_, index) => index + 1)) {
+		const current = f.jobs.get(ticket.id)!;
+		expect(current.implementerId).toBeDefined();
+		f.complete(current.implementerId!);
+		await f.service.tick(actor);
+		expect(f.jobs.get(ticket.id)).toMatchObject({ handoffAttempts: attempts });
+		expect(["queued", "running"]).toContain(f.jobs.get(ticket.id)!.state);
+		await f.service.tick(actor);
+		expect(f.jobs.get(ticket.id)!.implementerId).not.toBe(current.implementerId);
+	}
+	expect(f.jobs.get(ticket.id)).toMatchObject({ handoffAttempts: 11 });
+	expect(f.jobs.get(ticket.id)!.state).not.toBe("failed");
+});
+
+test("a saved limit edit applies to the next report without resetting the count", async () => {
+	const f = namedFixture();
+	await f.providers.update(actor, f.implementer.id, { maxHandoffs: 5 });
+	const agent = await f.addAgent("Local implementer", [{ providerId: f.implementer.id, model: "local" }]);
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: agent.id });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	f.agents.finalAnswer.mockResolvedValue('{"status":"handoff","handover":"Keep investigating"}');
+	let current = f.jobs.get(ticket.id)!;
+	f.complete(current.implementerId!);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", handoffAttempts: 1 });
+	await f.service.tick(actor);
+	await f.providers.update(actor, f.implementer.id, { maxHandoffs: 2 });
+	current = f.jobs.get(ticket.id)!;
+	f.complete(current.implementerId!);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({
+		state: "failed",
+		completionFailure: "handoff-loop",
+		handoffAttempts: 2,
+	});
+	expect(f.jobs.get(ticket.id)?.handoffAttempts).not.toBe(1);
+});
+
+test("a retired provider retains its saved limit for phases already pinned to it", async () => {
+	const f = namedFixture();
+	await f.providers.update(actor, f.implementer.id, { maxHandoffs: 2 });
+	const agent = await f.addAgent("Local implementer", [{ providerId: f.implementer.id, model: "local" }]);
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: agent.id });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	f.agents.finalAnswer.mockResolvedValue('{"status":"handoff","handover":"Keep investigating"}');
+	let current = f.jobs.get(ticket.id)!;
+	f.complete(current.implementerId!);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", handoffAttempts: 1 });
+	await f.service.tick(actor);
+	await f.providers.remove(actor, f.implementer.id);
+	current = f.jobs.get(ticket.id)!;
+	f.complete(current.implementerId!);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({
+		state: "failed",
+		completionFailure: "handoff-loop",
+		handoffAttempts: 2,
+	});
+});
+
+test("a pinned provider missing from the store falls back to the shared default", async () => {
+	const f = namedFixture();
+	const agent = await f.addAgent("Local implementer", [{ providerId: f.implementer.id, model: "local" }]);
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: agent.id });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const job = f.jobs.get(ticket.id)!;
+	const snapshot = job.implementationProviderSnapshot!;
+	f.jobs.set(ticket.id, {
+		...job,
+		implementationProviderSnapshot: {
+			...snapshot,
+			providerId: "123e4567-e89b-42d3-a456-426614174fff",
+		},
+	});
+	f.agents.finalAnswer.mockResolvedValue('{"status":"handoff","handover":"Keep investigating"}');
+	for (const attempts of [1, 2, 3]) {
+		const current = f.jobs.get(ticket.id)!;
+		f.complete(current.implementerId!);
+		await f.service.tick(actor);
+		if (attempts < 3) {
+			expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", handoffAttempts: attempts });
+			await f.service.tick(actor);
+		}
+	}
+	expect(f.jobs.get(ticket.id)).toMatchObject({
+		state: "failed",
+		completionFailure: "handoff-loop",
+		handoffAttempts: 3,
+	});
+});
+
+test("ordinary and emergency handoff reports share one provider limit", async () => {
+	const f = namedFixture();
+	await f.providers.update(actor, f.implementer.id, { maxHandoffs: 2 });
+	const agent = await f.addAgent("Local implementer", [{ providerId: f.implementer.id, model: "local" }]);
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: agent.id });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	f.agents.finalAnswer.mockResolvedValue('{"status":"handoff","handover":"Keep investigating"}');
+	let current = f.jobs.get(ticket.id)!;
+	f.complete(current.implementerId!);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", handoffAttempts: 1 });
+	await f.service.tick(actor);
+	f.agents.contextSample.mockResolvedValue({ used: 96000, peak: 96000, max: 128000, crossed: true });
+	await f.service.tick(actor);
+	expect(f.agents.steer).toHaveBeenCalledOnce();
+	current = f.jobs.get(ticket.id)!;
+	f.complete(current.implementerId!);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({
+		state: "failed",
+		completionFailure: "handoff-loop",
+		handoffAttempts: 2,
+	});
 });
 
 test("a threshold first observed after work settles uses the normal completion verdict", async () => {

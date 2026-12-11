@@ -2,6 +2,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { mkdtemp, rm } from "@forge/backend-infrastructure/file";
+import { defaultMaxHandoffs } from "@forge/contracts/model-providers";
 import { expect, test } from "vitest";
 
 import { SqliteDatabase } from "../database/sqlite-database.ts";
@@ -19,6 +20,7 @@ test("identifies legacy routing only when exactly one provider matches", () => {
 		name: "Local",
 		retired: false,
 		maxConcurrentAgents: 1,
+		maxHandoffs: defaultMaxHandoffs,
 	} as const;
 	expect(legacyStandaloneProviderId(routing, [provider])).toBe(provider.id);
 	expect(legacyStandaloneProviderId(routing, [provider, { ...provider, retired: true, id: "old" }])).toBeUndefined();

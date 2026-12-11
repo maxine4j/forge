@@ -1,4 +1,4 @@
-import type { ModelProvider } from "@forge/contracts/model-providers";
+import { defaultMaxHandoffs, type ModelProvider } from "@forge/contracts/model-providers";
 import { expect, test, vi } from "vitest";
 
 import { readRelayMetrics } from "./ollama-relay-metrics.ts";
@@ -11,6 +11,7 @@ test("isolates workers, validates metadata and matches the configured relay exac
 		kind: "ollama",
 		retired: false,
 		maxConcurrentAgents: 1,
+		maxHandoffs: defaultMaxHandoffs,
 	});
 	const fetcher = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
 		if (String(url).includes("/bad/")) throw new Error("offline");

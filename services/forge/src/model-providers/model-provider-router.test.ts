@@ -82,7 +82,12 @@ test("provider HTTP routes require owner/origin, expose safe records and return 
 			() => {},
 		);
 		const discovered = (await (await request()).json()) as ModelProvider[];
-		expect(discovered[0]).toMatchObject({ name: "gpu", contextWindow: 32768, supportedConcurrency: 1 });
+		expect(discovered[0]).toMatchObject({
+			name: "gpu",
+			contextWindow: 32768,
+			supportedConcurrency: 1,
+			maxHandoffs: 3,
+		});
 		expect((await request(`/${discovered[0]!.id}`, "PATCH", { contextWindow: 10 })).status).toBe(400);
 		expect(
 			await (await request(`/${discovered[0]!.id}`, "PATCH", { maxConcurrentAgents: 2 })).json(),
@@ -97,6 +102,17 @@ test("provider HTTP routes require owner/origin, expose safe records and return 
 		expect(created.status).toBe(201);
 		const provider = (await created.json()) as ModelProvider;
 		const second = (await (await request("", "POST", { name: "OpenAI", kind: "openai" })).json()) as ModelProvider;
+		expect(second).toMatchObject({ maxHandoffs: 3 });
+		const unlimited = (await (
+			await request("", "POST", {
+				name: "Unlimited",
+				kind: "ollama",
+				endpoint: "http://ollama/v1",
+				maxHandoffs: null,
+			})
+		).json()) as ModelProvider;
+		expect(unlimited).toMatchObject({ maxHandoffs: null });
+		await request(`/${unlimited.id}`, "DELETE");
 		const health = await request("/health");
 		expect(health.headers.get("cache-control")).toBe("no-store");
 		expect(await health.json()).toEqual([
@@ -111,9 +127,15 @@ test("provider HTTP routes require owner/origin, expose safe records and return 
 			comparisonModel: "gpt-5.4",
 			retired: false,
 			maxConcurrentAgents: 1,
+			maxHandoffs: 3,
 		});
 		for (const maxConcurrentAgents of [0, -1, 1.5, "2"])
 			expect((await request(`/${provider.id}`, "PATCH", { maxConcurrentAgents })).status).toBe(400);
+		for (const maxHandoffs of [0, 6, 1.5, "3", true])
+			expect((await request(`/${provider.id}`, "PATCH", { maxHandoffs })).status).toBe(400);
+		expect(await (await request(`/${provider.id}`, "PATCH", { maxHandoffs: 5 })).json()).toMatchObject({
+			maxHandoffs: 5,
+		});
 		expect((await request(`/${provider.id}`, "PATCH", { kind: "openai" })).status).toBe(400);
 		expect(
 			await (await request(`/${provider.id}`, "PATCH", { name: "Renamed", maxConcurrentAgents: 4 })).json(),
@@ -121,6 +143,14 @@ test("provider HTTP routes require owner/origin, expose safe records and return 
 			id: provider.id,
 			name: "Renamed",
 			maxConcurrentAgents: 4,
+			maxHandoffs: 5,
+		});
+		expect(await (await request(`/${provider.id}`, "PATCH", { maxHandoffs: null })).json()).toMatchObject({
+			maxHandoffs: null,
+		});
+		expect(await (await request(`/${provider.id}`, "PATCH", { name: "Unlimited" })).json()).toMatchObject({
+			name: "Unlimited",
+			maxHandoffs: null,
 		});
 		expect((await request(`/${provider.id}/model-options`)).status).toBe(400);
 		expect((await request(`/${provider.id}`, "DELETE")).status).toBe(204);

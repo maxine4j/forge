@@ -317,6 +317,22 @@ New phases skip full providers and skip OpenAI while
 its account reports an exhausted Codex quota window. Existing phases keep
 their pinned provider.
 
+Provider create, edit and read contracts also include `maxHandoffs`, the number of
+consecutive managed Implementer handoff reports allowed before progression stops. The
+supported values are 1, 2, 3, 4, 5 and 10 plus `null` for Unlimited. Create requests
+may omit the value and records saved before this setting decode with the schema default
+of 3, so no SQLite migration or rewrite is needed; an omitted `maxHandoffs` in a PATCH
+preserves the saved value. The provider editor exposes it as **Max handoffs** beside
+**Max concurrent agents**, with a trailing Unlimited stop and the same keyboard
+support, and reopening the editor shows the saved value.
+
+Forge applies the latest saved limit for the provider pinned to the implementation phase
+at the moment it processes each report, so an edit takes effect on the next report without
+resetting the count or reopening a failed ticket. Retired providers keep their saved limit
+for phases already pinned to them, and a missing pin or provider record uses 3. Unlimited
+skips the cap. See [implementation context handover](tickets.md#implementation-context-handover)
+and [managed implementer completion reports](agents.md#managed-implementer-completion-reports).
+
 The OpenAI provider editor reuses the [account APIs](#account-login-and-application-access) and device-code flow.
 Model and thinking selections live in the [Agents tab](tickets.md#named-agents).
 Ollama providers can optionally select a comparison model from the pricing table.

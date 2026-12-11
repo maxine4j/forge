@@ -1,5 +1,7 @@
 import {
 	comparisonModelsSchema,
+	defaultMaxHandoffs,
+	maxHandoffStops,
 	modelProviderSchema,
 	modelProvidersSchema,
 	type ModelProvider,
@@ -160,6 +162,8 @@ function ProviderEditor({
 	const concurrencyStops = [
 		...new Set([1, 2, 3, 4, 5, 10, ...(provider ? [provider.maxConcurrentAgents] : [])]),
 	].sort((a, b) => a - b);
+	const [maxHandoffs, setMaxHandoffs] = useState<number | null>(provider ? provider.maxHandoffs : defaultMaxHandoffs);
+	const handoffStops: (number | null)[] = [...maxHandoffStops, null];
 	const [threshold, setThreshold] = useState(provider?.compactionThresholdTokens?.toString() ?? "");
 	const [busy, setBusy] = useState(false);
 	const [persisted, setPersisted] = useState(provider);
@@ -205,11 +209,18 @@ function ProviderEditor({
 							name,
 							kind,
 							maxConcurrentAgents: Number(maxConcurrentAgents),
+							maxHandoffs,
 							compactionThresholdTokens,
 							endpoint,
 							comparisonModel: comparisonModel.trim() || (persisted ? null : undefined),
 						}
-					: { name, kind, maxConcurrentAgents: Number(maxConcurrentAgents), compactionThresholdTokens };
+					: {
+							name,
+							kind,
+							maxConcurrentAgents: Number(maxConcurrentAgents),
+							maxHandoffs,
+							compactionThresholdTokens,
+						};
 			const value = await api.read(
 				persisted ? `model-providers/${persisted.id}` : "model-providers",
 				modelProviderSchema,
@@ -346,6 +357,30 @@ function ProviderEditor({
 						</label>
 						<small id='provider-concurrency-help'>
 							Shared across all Tasks board agents using this provider.
+						</small>
+						<label className='task-agent-concurrency model-provider-concurrency'>
+							<span>Max handoffs</span>
+							<input
+								type='range'
+								min={0}
+								max={handoffStops.length - 1}
+								step={1}
+								aria-label='Max handoffs'
+								aria-valuetext={maxHandoffs === null ? "Unlimited" : String(maxHandoffs)}
+								value={handoffStops.indexOf(maxHandoffs)}
+								aria-describedby='provider-handoffs-help'
+								onChange={(e) => setMaxHandoffs(handoffStops[Number(e.target.value)] ?? null)}
+							/>
+							<span className='task-agent-concurrency-stops' aria-hidden='true'>
+								{handoffStops.map((stop, index) => (
+									<span key={index} style={{ left: `${(index / (handoffStops.length - 1)) * 100}%` }}>
+										{stop === null ? "Unlimited" : stop}
+									</span>
+								))}
+							</span>
+						</label>
+						<small id='provider-handoffs-help'>
+							Consecutive Implementer handoff reports before a Task stops and flags for attention.
 						</small>
 						<label>
 							Automatic compaction threshold (tokens)

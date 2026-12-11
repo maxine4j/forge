@@ -1,5 +1,6 @@
 import { createLogger } from "@forge/backend-infrastructure/logger";
 import { resolveAgentSettings, type AgentOptions } from "@forge/contracts/agents";
+import { defaultMaxHandoffs } from "@forge/contracts/model-providers";
 import {
 	ticketExecutionSettingsSchema,
 	ticketPhaseSettings,
@@ -1361,7 +1362,10 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			}
 			if (report.status === "handoff") {
 				const attempts = (job.handoffAttempts ?? 0) + 1;
-				if (attempts >= 3) {
+				const limit = this.providers
+					? await this.providers.handoffLimit(actor, job.implementationProviderSnapshot?.providerId)
+					: defaultMaxHandoffs;
+				if (limit !== null && attempts >= limit) {
 					await this.store.save({
 						...job,
 						handoffAttempts: attempts,

@@ -23,7 +23,7 @@ export const ticketWorkflowRecordSchema = ticketWorkflowSchema.omit({ completedS
 			pendingSourceTurnId: z.string().min(1).max(256).optional(),
 		})
 		.optional(),
-	handoffAttempts: z.number().int().min(0).max(3).optional(),
+	handoffAttempts: z.number().int().min(0).optional(),
 	subtaskIndex: z.number().int().nonnegative().optional(),
 	turnId: z.string().min(1).max(256).optional(),
 	context: z

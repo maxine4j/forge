@@ -1,4 +1,5 @@
 import type { AgentOptions, AgentTurnFailure } from "@forge/contracts/agents";
+import { defaultMaxHandoffs } from "@forge/contracts/model-providers";
 import type { InferenceProvider } from "@forge/contracts/settings";
 import { expect, test, vi } from "vitest";
 
@@ -199,6 +200,7 @@ const setup = (
 				name: "Chat provider",
 				retired: false,
 				maxConcurrentAgents: 1,
+				maxHandoffs: defaultMaxHandoffs,
 			}),
 			options: async () => client.options(undefined, { kind: "openai" }),
 		},

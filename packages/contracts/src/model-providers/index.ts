@@ -5,6 +5,9 @@ import { inferenceProviderSchema } from "../settings/index.ts";
 const name = z.string().trim().min(1).max(120);
 const concurrentAgents = z.int().positive();
 const compactionThresholdTokens = z.int().positive();
+export const maxHandoffStops = [1, 2, 3, 4, 5, 10] as const;
+export const defaultMaxHandoffs: (typeof maxHandoffStops)[number] = 3;
+const maxHandoffs = z.union([...maxHandoffStops.map((stop) => z.literal(stop)), z.null()]);
 const comparisonModel = z.string().trim().min(1).max(256).optional();
 const comparisonInput = z
 	.string()
@@ -19,6 +22,7 @@ export const modelProviderPatchSchema = z.strictObject({
 	comparisonModel: comparisonInput.nullable(),
 	maxConcurrentAgents: concurrentAgents.optional(),
 	compactionThresholdTokens: compactionThresholdTokens.nullable().optional(),
+	maxHandoffs: maxHandoffs.optional(),
 });
 export const modelProviderInputSchema = z.discriminatedUnion("kind", [
 	z.strictObject({
@@ -26,6 +30,7 @@ export const modelProviderInputSchema = z.discriminatedUnion("kind", [
 		kind: z.literal("openai"),
 		maxConcurrentAgents: concurrentAgents.default(1),
 		compactionThresholdTokens: compactionThresholdTokens.optional(),
+		maxHandoffs: maxHandoffs.default(defaultMaxHandoffs),
 	}),
 	z
 		.strictObject({
@@ -35,6 +40,7 @@ export const modelProviderInputSchema = z.discriminatedUnion("kind", [
 			comparisonModel: comparisonInput,
 			maxConcurrentAgents: concurrentAgents.default(1),
 			compactionThresholdTokens: compactionThresholdTokens.optional(),
+			maxHandoffs: maxHandoffs.default(defaultMaxHandoffs),
 		})
 		.refine(
 			(value) => URL.parse(value.endpoint)?.pathname.endsWith("/v1") ?? false,
@@ -50,6 +56,7 @@ export const modelProviderSchema = z.object({
 	retired: z.boolean(),
 	maxConcurrentAgents: concurrentAgents.default(1),
 	compactionThresholdTokens: compactionThresholdTokens.optional(),
+	maxHandoffs: maxHandoffs.default(defaultMaxHandoffs),
 	contextWindow: z.int().positive().optional(),
 	supportedConcurrency: z.int().positive().optional(),
 });

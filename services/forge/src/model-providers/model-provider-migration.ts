@@ -1,4 +1,4 @@
-import type { ModelProvider } from "@forge/contracts/model-providers";
+import { defaultMaxHandoffs, type ModelProvider } from "@forge/contracts/model-providers";
 import { inferenceProviderSchema } from "@forge/contracts/settings";
 
 import type { IDatabase } from "../database/sqlite-database.ts";
@@ -29,6 +29,7 @@ export async function migrateModelProviders(database: IDatabase, id: () => strin
 			kind: "openai",
 			retired: false,
 			maxConcurrentAgents: 1,
+			maxHandoffs: defaultMaxHandoffs,
 			defaultAgentModel: legacy.defaultAgentModel,
 			defaultAgentReasoningEffort: legacy.defaultAgentReasoningEffort,
 		});
@@ -45,6 +46,7 @@ export async function migrateModelProviders(database: IDatabase, id: () => strin
 			kind: "ollama",
 			retired: false,
 			maxConcurrentAgents: 1,
+			maxHandoffs: defaultMaxHandoffs,
 			endpoint: ollama.data.endpoint,
 			model: ollama.data.model,
 		});

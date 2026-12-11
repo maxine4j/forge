@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import * as files from "@forge/backend-infrastructure/file";
 import { maxRequestBytes } from "@forge/backend-infrastructure/ollama/types";
 import { sleep } from "@forge/backend-infrastructure/sleep";
+import { defaultMaxHandoffs } from "@forge/contracts/model-providers";
 import Router from "@koa/router";
 import { expect, test, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -222,6 +223,7 @@ test("relay health follows local Ollama while an inference stream holds the work
 			endpoint,
 			retired: false,
 			maxConcurrentAgents: 1,
+			maxHandoffs: defaultMaxHandoffs,
 		};
 		const localRequest = vi
 			.fn<typeof fetch>()

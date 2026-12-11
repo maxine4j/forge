@@ -1,4 +1,5 @@
 import { sleep } from "@forge/backend-infrastructure/sleep";
+import { defaultMaxHandoffs } from "@forge/contracts/model-providers";
 import { expect, test, vi } from "vitest";
 
 import { modelProviderHealth } from "./model-provider-health.ts";
@@ -10,6 +11,7 @@ const local = {
 	endpoint: "http://localhost/prefix/v1",
 	retired: false,
 	maxConcurrentAgents: 1,
+	maxHandoffs: defaultMaxHandoffs,
 };
 const openai = { ...local, kind: "openai" as const };
 

@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import * as files from "@forge/backend-infrastructure/file";
 import type { AgentOptions } from "@forge/contracts/agents";
+import { defaultMaxHandoffs } from "@forge/contracts/model-providers";
 import type { InferenceProvider } from "@forge/contracts/settings";
 import { defaultForgeSettings } from "@forge/contracts/settings";
 import { agentAvatarColours } from "@forge/contracts/task-agents";
@@ -33,6 +34,7 @@ test("relay reconciliation preserves owner settings, retirement history, and las
 			kind: "ollama",
 			endpoint: `${origin}/gpu-1/openai/v1`,
 			maxConcurrentAgents: 3,
+			maxHandoffs: 5,
 			compactionThresholdTokens: 5000,
 			comparisonModel: "gpt-5.4",
 		});
@@ -53,13 +55,20 @@ test("relay reconciliation preserves owner settings, retirement history, and las
 		expect(await f.store.get(manual.id)).toMatchObject({
 			id: manual.id,
 			maxConcurrentAgents: 3,
+			maxHandoffs: 5,
 			compactionThresholdTokens: 5000,
 			comparisonModel: "gpt-5.4",
 			contextWindow: 32000,
 			supportedConcurrency: 1,
 		});
-		expect((await f.store.list()).find((p) => p.name === "gpu-2")).toMatchObject({ maxConcurrentAgents: 1 });
-		expect((await f.store.list()).find((p) => p.name === "gpu-3")).toMatchObject({ maxConcurrentAgents: 4 });
+		expect((await f.store.list()).find((p) => p.name === "gpu-2")).toMatchObject({
+			maxConcurrentAgents: 1,
+			maxHandoffs: defaultMaxHandoffs,
+		});
+		expect((await f.store.list()).find((p) => p.name === "gpu-3")).toMatchObject({
+			maxConcurrentAgents: 4,
+			maxHandoffs: defaultMaxHandoffs,
+		});
 		await expect(f.service.create(actor, { ...ollama, contextWindow: 1 })).rejects.toThrow();
 		await expect(f.service.update(actor, manual.id, { supportedConcurrency: 1 })).rejects.toThrow();
 		await f.service.update(actor, manual.id, { maxConcurrentAgents: 4 });
@@ -68,12 +77,68 @@ test("relay reconciliation preserves owner settings, retirement history, and las
 			contextWindow: 32000,
 			supportedConcurrency: 2,
 			maxConcurrentAgents: 4,
+			maxHandoffs: 5,
 		});
 		await f.service.remove(actor, manual.id);
 		await f.service.reconcileRelay(origin, [inventory[0]!], conflict);
 		const replacement = (await f.store.list()).find((p) => p.name === "gpu-1")!;
 		expect(replacement.id).not.toBe(manual.id);
+		expect(replacement.maxHandoffs).toBe(defaultMaxHandoffs);
 		expect(await f.store.get(manual.id)).toMatchObject({ retired: true, contextWindow: 32000 });
+	} finally {
+		await f.close();
+	}
+});
+
+test("handoff limits default to 3, validate, and persist through edits, restarts and legacy records", async () => {
+	const f = await fixture();
+	try {
+		const openai = await f.service.create(actor, { name: "Account", kind: "openai" });
+		expect(openai.maxHandoffs).toBe(defaultMaxHandoffs);
+		const local = await f.service.create(actor, { ...ollama, maxHandoffs: 5 });
+		expect(local.maxHandoffs).toBe(5);
+		for (const maxHandoffs of [0, -1, 6, 100, "3", true])
+			await expect(f.service.update(actor, local.id, { maxHandoffs })).rejects.toThrow("invalid-provider");
+		await f.service.update(actor, local.id, { maxHandoffs: null });
+		expect((await f.store.get(local.id))?.maxHandoffs).toBeNull();
+		await f.service.update(actor, local.id, { name: "Renamed" });
+		expect((await f.store.get(local.id))?.maxHandoffs).toBeNull();
+		await f.service.update(actor, local.id, { maxHandoffs: 1 });
+		expect((await f.store.get(local.id))?.maxHandoffs).toBe(1);
+		const unlimited = await f.service.create(actor, { ...ollama, name: "Unlimited", maxHandoffs: null });
+		expect(unlimited.maxHandoffs).toBeNull();
+		await f.service.remove(actor, unlimited.id);
+		await f.database.run(
+			"INSERT INTO model_providers(id,name,nameKey,kind,retired,record) VALUES('123e4567-e89b-42d3-a456-4266141740aa','Legacy','legacy','ollama',0,?)",
+			[
+				JSON.stringify({
+					id: "123e4567-e89b-42d3-a456-4266141740aa",
+					name: "Legacy",
+					kind: "ollama",
+					retired: false,
+					maxConcurrentAgents: 1,
+				}),
+			],
+		);
+		expect((await f.store.get("123e4567-e89b-42d3-a456-4266141740aa"))?.maxHandoffs).toBe(defaultMaxHandoffs);
+		await f.service.remove(actor, openai.id);
+		await migrateModelProviders(f.database, randomUUID, true);
+		expect((await f.store.list()).find((p) => p.name === "OpenAI")).toMatchObject({
+			maxHandoffs: defaultMaxHandoffs,
+		});
+		await f.database.close();
+		const reopened = new SqliteDatabase(join(f.root, "test.sqlite"));
+		try {
+			await reopened.initialize();
+			const store = new ModelProviderStore(reopened);
+			await store.initialize();
+			expect((await store.get(local.id))?.maxHandoffs).toBe(1);
+			expect((await store.get(unlimited.id))?.maxHandoffs).toBeNull();
+			expect((await store.get(openai.id))?.maxHandoffs).toBe(defaultMaxHandoffs);
+			expect((await store.get("123e4567-e89b-42d3-a456-4266141740aa"))?.maxHandoffs).toBe(defaultMaxHandoffs);
+		} finally {
+			await reopened.close();
+		}
 	} finally {
 		await f.close();
 	}

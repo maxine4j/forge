@@ -1,7 +1,7 @@
 import { costRangeSchema, defaultCostRange, type Costs } from "@forge/contracts";
 import type { AgentView } from "@forge/contracts/agents";
 import type { DockerOverview } from "@forge/contracts/docker";
-import type { ModelProvider, ModelProviderHealth } from "@forge/contracts/model-providers";
+import { defaultMaxHandoffs, type ModelProvider, type ModelProviderHealth } from "@forge/contracts/model-providers";
 import type { PipelineRun } from "@forge/contracts/pipelines";
 import { defaultForgeSettings } from "@forge/contracts/settings";
 import { defaultBoardSettings, type EpicDetail, type Ticket } from "@forge/contracts/tickets";
@@ -18,6 +18,7 @@ const [openaiProvider, busyMacBook, idleMacBook, offlineMacBook] = [
 		kind: "openai",
 		retired: false,
 		maxConcurrentAgents: 3,
+		maxHandoffs: defaultMaxHandoffs,
 	},
 	{
 		id: "123e4567-e89b-42d3-a456-426614174098",
@@ -26,6 +27,7 @@ const [openaiProvider, busyMacBook, idleMacBook, offlineMacBook] = [
 		endpoint: "http://ollama-relay:8081/macbook-pro-m4/openai/v1",
 		retired: false,
 		maxConcurrentAgents: 2,
+		maxHandoffs: null,
 		contextWindow: 65_536,
 		supportedConcurrency: 4,
 		comparisonModel: "gpt-5.4",
@@ -37,6 +39,7 @@ const [openaiProvider, busyMacBook, idleMacBook, offlineMacBook] = [
 		endpoint: "http://ollama-relay:8081/macbook-pro-m3/openai/v1",
 		retired: false,
 		maxConcurrentAgents: 2,
+		maxHandoffs: 5,
 		contextWindow: 32_768,
 		supportedConcurrency: 2,
 	},
@@ -47,6 +50,7 @@ const [openaiProvider, busyMacBook, idleMacBook, offlineMacBook] = [
 		endpoint: "http://ollama-relay:8081/macbook-air-m2/openai/v1",
 		retired: false,
 		maxConcurrentAgents: 1,
+		maxHandoffs: defaultMaxHandoffs,
 		contextWindow: 16_384,
 		supportedConcurrency: 1,
 	},

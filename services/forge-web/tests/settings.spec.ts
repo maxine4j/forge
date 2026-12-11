@@ -1,4 +1,4 @@
-import type { ModelProvider } from "@forge/contracts/model-providers";
+import { defaultMaxHandoffs, type ModelProvider } from "@forge/contracts/model-providers";
 import { defaultForgeSettings } from "@forge/contracts/settings";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -312,6 +312,7 @@ test("provider slider preserves an existing custom concurrency limit", async ({ 
 		endpoint: "http://ollama/v1",
 		retired: false,
 		maxConcurrentAgents: 7,
+		maxHandoffs: defaultMaxHandoffs,
 	});
 	await page.goto("/settings");
 	await page.getByRole("button", { name: "Edit Custom" }).click();
@@ -321,6 +322,52 @@ test("provider slider preserves an existing custom concurrency limit", async ({ 
 	await expect(slider).toHaveAttribute("aria-valuetext", "10");
 	await slider.fill("5");
 	await expect(slider).toHaveAttribute("aria-valuetext", "7");
+});
+
+test("provider slider sets max handoffs through numeric stops and Unlimited", async ({ page }) => {
+	const f = await setup(page);
+	f.providers.push({
+		id: "123e4567-e89b-42d3-a456-426614174002",
+		name: "Unlimited local",
+		kind: "ollama",
+		endpoint: "http://ollama/v1",
+		retired: false,
+		maxConcurrentAgents: 1,
+		maxHandoffs: null,
+	});
+	await page.goto("/settings");
+	await page.getByRole("button", { name: "Edit Unlimited local" }).click();
+	const dialog = page.getByRole("dialog", { name: "Model provider", exact: true });
+	const handoffs = dialog.getByRole("slider", { name: "Max handoffs" });
+	await expect(handoffs).toHaveAttribute("aria-valuetext", "Unlimited");
+	await expect(handoffs).toHaveAttribute("max", "6");
+	await expect(
+		dialog
+			.locator("label.task-agent-concurrency")
+			.filter({ hasText: "Max handoffs" })
+			.locator(".task-agent-concurrency-stops > span"),
+	).toHaveText(["1", "2", "3", "4", "5", "10", "Unlimited"]);
+	await handoffs.press("ArrowLeft");
+	await expect(handoffs).toHaveAttribute("aria-valuetext", "10");
+	await handoffs.press("ArrowLeft");
+	await expect(handoffs).toHaveAttribute("aria-valuetext", "5");
+	await handoffs.fill("2");
+	await expect(handoffs).toHaveAttribute("aria-valuetext", "3");
+	await chooseDropdown(dialog.getByRole("combobox", { name: "Comparison model (optional)" }), "gpt-5.4");
+	await dialog.getByRole("button", { name: "Save provider", exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+	expect(f.writes.at(-1)).toMatchObject({ maxHandoffs: defaultMaxHandoffs });
+	await page.getByRole("button", { name: "Edit Unlimited local" }).click();
+	await expect(dialog.getByRole("slider", { name: "Max handoffs" })).toHaveAttribute("aria-valuetext", "3");
+	await dialog.getByRole("slider", { name: "Max handoffs" }).press("End");
+	await expect(dialog.getByRole("slider", { name: "Max handoffs" })).toHaveAttribute("aria-valuetext", "Unlimited");
+	await dialog.getByRole("button", { name: "Save provider", exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+	expect(f.writes.at(-1)).toMatchObject({ maxHandoffs: null });
+	await page.getByRole("button", { name: "Edit Unlimited local" }).click();
+	await expect(dialog.getByRole("slider", { name: "Max handoffs" })).toHaveAttribute("aria-valuetext", "Unlimited");
+	await dialog.getByRole("button", { name: "Close", exact: true }).click();
+	await expect(dialog).toHaveCount(0);
 });
 
 for (const width of [1280, 390]) {
@@ -333,7 +380,12 @@ for (const width of [1280, 390]) {
 		await dialog.getByLabel("Name", { exact: true }).fill("Account");
 		await dialog.getByRole("button", { name: "Continue", exact: true }).click();
 		await expect.poll(() => f.providers.length).toBe(1);
-		expect(f.writes[0]).toEqual({ name: "Account", kind: "openai", maxConcurrentAgents: 1 });
+		expect(f.writes[0]).toEqual({
+			name: "Account",
+			kind: "openai",
+			maxConcurrentAgents: 1,
+			maxHandoffs: defaultMaxHandoffs,
+		});
 		await expect(dialog.getByText("ABCD-1234")).toBeVisible();
 		await expect(dialog.getByRole("link")).toHaveAttribute("href", "https://auth.openai.com/codex/device");
 		await dialog.getByRole("button", { name: "Cancel sign-in", exact: true }).click();
@@ -369,7 +421,7 @@ for (const width of [1280, 390]) {
 			comparisonModel: "gpt-5.4",
 			compactionThresholdTokens: 64000,
 		});
-		expect(f.writes[1]).toMatchObject({ compactionThresholdTokens: 64000 });
+		expect(f.writes[1]).toMatchObject({ compactionThresholdTokens: 64000, maxHandoffs: defaultMaxHandoffs });
 		await page.getByRole("button", { name: "Edit Local", exact: true }).click();
 		await expect(dialog.getByLabel("Automatic compaction threshold (tokens)")).toHaveValue("64000");
 		await dialog.getByLabel("Automatic compaction threshold (tokens)").fill("");
@@ -378,13 +430,21 @@ for (const width of [1280, 390]) {
 		await expect(concurrency).toHaveAttribute("aria-valuetext", "1");
 		await concurrency.fill("2");
 		await expect(concurrency).toHaveAttribute("aria-valuetext", "3");
+		const handoffs = dialog.getByRole("slider", { name: "Max handoffs" });
+		await expect(handoffs).toHaveAttribute("aria-valuetext", "3");
+		await handoffs.fill("0");
+		await expect(handoffs).toHaveAttribute("aria-valuetext", "1");
+		await handoffs.fill("6");
+		await expect(handoffs).toHaveAttribute("aria-valuetext", "Unlimited");
 		await dialog.getByRole("button", { name: "Close", exact: true }).click();
 		await page.getByRole("button", { name: "Keep editing", exact: true }).click();
 		await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Renamed");
 		await dialog.getByRole("button", { name: "Save provider", exact: true }).click();
 		await expect.poll(() => f.providers.at(1)?.maxConcurrentAgents).toBe(3);
-		expect(f.writes.at(-1)).toMatchObject({ compactionThresholdTokens: null });
+		expect(f.writes.at(-1)).toMatchObject({ compactionThresholdTokens: null, maxHandoffs: null });
 		await page.getByRole("button", { name: "Edit Renamed", exact: true }).click();
+		await expect(page.getByRole("dialog", { name: "Model provider", exact: true })).toBeVisible();
+		await expect(page.getByRole("slider", { name: "Max handoffs" })).toHaveAttribute("aria-valuetext", "Unlimited");
 		const archive = dialog.getByRole("button", { name: "Archive provider", exact: true });
 		const close = dialog.getByRole("button", { name: "Close", exact: true });
 		expect((await archive.boundingBox())!.x).toBeLessThan((await close.boundingBox())!.x);
