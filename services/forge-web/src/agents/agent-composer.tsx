@@ -105,6 +105,7 @@ export const AgentComposer = ({
 		pendingCaret.current = undefined;
 	}, [draft]);
 	const [catalog, setCatalog] = useState<{ key: string; options: AgentOptions }>();
+	const [unavailable, setUnavailable] = useState<string>();
 	const [providers, setProviders] = useState<ModelProvider[]>([]);
 	const optionsRevision = useContext(AgentOptionsRevision);
 	const [error, setError] = useErrorState();
@@ -118,25 +119,23 @@ export const AgentComposer = ({
 	const providerId =
 		project?.boundProvider?.id
 		?? (local ? (providers.find(({ id }) => id === project.selection.providerId) ?? providers[0])?.id : undefined);
-	const ollama = local && providers.some(({ id, kind }) => id === providerId && kind === "ollama");
+	const requiresModel = local && providers.some(({ id, kind }) => id === providerId && kind === "ollama");
 	const optionsPath = local
-		? ollama
-			? undefined
-			: providerId && `model-providers/${providerId}/model-options`
+		? providerId && `model-providers/${providerId}/model-options`
 		: (completions || project) && `agents/${id}/options`;
 	const optionsKey = `${optionsPath}/${optionsRevision}/${attempt}`;
 	const requested = project?.selection.settings ?? {};
-	const modelTag = requested.model?.trim() ?? "";
-	const options: AgentOptions | undefined = ollama
-		? { models: [], skills: [], supportsAutoReview: false }
-		: catalog?.key === optionsKey
+	const options: AgentOptions | undefined =
+		catalog?.key === optionsKey
 			? catalog.options
-			: undefined;
-	const model = ollama
-		? modelTag || undefined
-		: options?.models.some(({ id }) => id === requested.model)
-			? requested.model
-			: undefined;
+			: unavailable === optionsKey && requiresModel && requested.model
+				? {
+						models: [{ id: requested.model, name: requested.model, isDefault: true }],
+						skills: [],
+						supportsAutoReview: false,
+					}
+				: undefined;
+	const model = options?.models.some(({ id }) => id === requested.model) ? requested.model : undefined;
 	const modelOptions = options && resolveAgentSettings(options, { model }).model;
 	const settings: AgentSettings = {
 		model,
@@ -173,11 +172,15 @@ export const AgentComposer = ({
 			.then((value) => {
 				if (!controller.signal.aborted) {
 					setCatalog({ key: optionsKey, options: value });
+					setUnavailable(undefined);
 					setError("");
 				}
 			})
 			.catch(() => {
-				if (!controller.signal.aborted) setError("Models and skills unavailable.");
+				if (!controller.signal.aborted) {
+					setUnavailable(optionsKey);
+					setError("Models and skills unavailable.");
+				}
 			});
 		return () => {
 			controller.abort();
@@ -260,7 +263,7 @@ export const AgentComposer = ({
 	const stop = hasMessage && !project ? undefined : interrupt;
 	const actionLabel = stop ? "Interrupt" : "Send message";
 	const canSend =
-		sendable && (!project || (ollama ? !!providerId && !!modelTag : !!options && (!local || !!providerId)));
+		sendable && (!project || (local ? !!providerId && (requiresModel ? !!model : !!options) : !!options));
 	const submit = () => {
 		if (canSend && !disabled && hasMessage) send(settings, providerId);
 	};
@@ -374,18 +377,7 @@ export const AgentComposer = ({
 						}
 						options={options}
 						value={options ? settings : requested}
-						modelTag={
-							ollama
-								? {
-										value: requested.model ?? "",
-										change: (value) =>
-											project.change({
-												providerId,
-												settings: { ...requested, model: value || undefined },
-											}),
-									}
-								: undefined
-						}
+						allowDefault={!requiresModel}
 						disabled={disabled}
 						change={(value) => project.change({ providerId, settings: value })}
 						notice={

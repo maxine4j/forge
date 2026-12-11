@@ -98,9 +98,17 @@ test("mock providers expose named cards and provider-specific catalogs", async (
 	for (const worker of [busy!, idle!, offline!]) {
 		expect(worker.name).toMatch(/^MacBook /);
 		expect(worker.endpoint).toMatch(/^http:\/\/ollama-relay:8081\/[^/]+\/openai\/v1$/);
-		const response = await fetch(new URL(`/api/model-providers/${worker.id}/model-options`, origin));
-		expect(response.status).toBe(404);
 	}
+	const busyOptions = agentOptionsSchema.parse(await read(`/api/model-providers/${busy!.id}/model-options`));
+	const idleOptions = agentOptionsSchema.parse(await read(`/api/model-providers/${idle!.id}/model-options`));
+	for (const options of [busyOptions, idleOptions]) expect(options.skills).toEqual([]);
+	expect(busyOptions.models).toEqual(
+		["llama3.1:8b", "local:latest", "qwen3-coder:30b"].map((id) => ({ id, name: id, isDefault: false })),
+	);
+	expect(idleOptions.models).toEqual(
+		["local:latest", "qwen3-coder:30b"].map((id) => ({ id, name: id, isDefault: false })),
+	);
+	expect((await fetch(new URL(`/api/model-providers/${offline!.id}/model-options`, origin))).status).toBe(500);
 	const openaiOptions = agentOptionsSchema.parse(await read(`/api/model-providers/${openai!.id}/model-options`));
 	expect(openaiOptions.models.length).toBeGreaterThan(0);
 	const health = modelProviderHealthListSchema.parse(await read("/api/model-providers/health"));

@@ -50,6 +50,7 @@ import { migrateModelProviders } from "./model-providers/model-provider-migratio
 import { ModelProviderRouter } from "./model-providers/model-provider-router.ts";
 import { ModelProviderService } from "./model-providers/model-provider-service.ts";
 import { ModelProviderStore } from "./model-providers/model-provider-store.ts";
+import { ollamaModelReader } from "./model-providers/ollama-model-catalog.ts";
 import { readRelayMetrics } from "./model-providers/ollama-relay-metrics.ts";
 import { pollOllamaRelay } from "./model-providers/ollama-relay-poller.ts";
 import { ActProcess } from "./pipelines/act-process.ts";
@@ -237,6 +238,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		},
 		(projectId) => backlogMcp?.options(projectId),
 		(chatId) => previewMcp?.options(chatId),
+		ollamaModelReader(fetch, sleep),
 	);
 	const settingsStore = new SettingsStore(database);
 	await settingsStore.initialize();

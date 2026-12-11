@@ -506,6 +506,10 @@ every `/pair` upgrade requires a valid `X-Forge-Worker-Id` header.
 Worker IDs contain 1–63 lowercase ASCII letters, digits, or hyphens and begin
 and end with a letter or digit. A duplicate live ID receives HTTP 409 and
 a new ID at capacity receives HTTP 503.
+The private model-list route forwards the connected worker's `{ data: [{ id }] }`
+body unchanged, while `/v1/models` stays 404 on both listeners. Forge reads that
+route as the source of truth for its Ollama model options and no longer accepts
+free-text Ollama tags; see [model providers](foundation.md#model-providers).
 The [Agents health check](tickets.md#named-agents) requires a fresh local Ollama
 readiness report from the named worker on the configured relay. It runs outside
 the inference queue.

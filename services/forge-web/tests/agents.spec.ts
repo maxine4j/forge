@@ -14,6 +14,11 @@ const ollama = "123e4567-e89b-42d3-a456-426614174001";
 const id = "123e4567-e89b-42d3-a456-426614174002";
 const unused = "123e4567-e89b-42d3-a456-426614174003";
 const clientCommit = "0123456789abcdef0123456789abcdef01234567";
+const localModels = ["llama3.1:8b", "local:latest", "qwen3-coder:30b"].map((id) => ({
+	id,
+	name: id,
+	isDefault: false,
+}));
 
 const mockProjectReads = (page: Page, mock: MockApi) =>
 	page.route(
@@ -412,13 +417,19 @@ test("project chats share the composer, preserve drafts and follow background st
 	const thinking = page.getByRole("combobox", { name: "Thinking level" });
 	const approval = page.getByRole("combobox", { name: "Approval mode" });
 	const send = page.getByRole("button", { name: "Send message" });
-	const modelTag = page.getByLabel("Model tag", { exact: true });
 	await page.getByRole("button", { name: "Model settings" }).click();
 	await chooseDropdown(providerControl, { label: "MacBook Pro M4" });
-	await expect(modelTag).toBeVisible();
+	await expect(page.getByLabel("Model tag", { exact: true })).toHaveCount(0);
 	await expect(thinking).toBeDisabled();
 	await expect(send).toBeDisabled();
-	await modelTag.fill("local:latest");
+	await model.click();
+	await expect(page.getByRole("listbox", { name: "Model", exact: true }).getByRole("option")).toHaveText([
+		"llama3.1:8b",
+		"local:latest",
+		"qwen3-coder:30b",
+	]);
+	await model.press("Escape");
+	await chooseDropdown(model, "local:latest");
 	await expect(send).toBeEnabled();
 	await approval.click();
 	await expect(page.getByRole("option", { name: "Approve for me" })).toHaveCount(0);
@@ -512,6 +523,7 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	let usageFails = false;
 	let schedulerFails = false;
 	let sparse = false;
+	let ollamaOptionsFail = false;
 	let relayState: "fresh" | "stale" | "offline" | "unavailable" = "fresh";
 	const costs = costsSchema.parse(new MockApi().read(new URL("http://localhost/api/costs?range=-7d")));
 	Object.assign(costs.providers.at(0)!, { id: openai, input: 1_250_000, cached: 1_000_000, output: 47_232 });
@@ -627,6 +639,10 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 				});
 			if (path.endsWith("/model-options")) {
 				modelReads.push(path);
+				if (path === `/api/model-providers/${ollama}/model-options`) {
+					if (ollamaOptionsFail) return route.fulfill({ status: 503, json: { error: "internal-error" } });
+					return route.fulfill({ json: { models: localModels, skills: [] } });
+				}
 				return route.fulfill({
 					json: {
 						models: [
@@ -858,8 +874,17 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await expect(page.getByRole("button", { name: /Move model/ })).toHaveCount(0);
 	await page.getByRole("button", { name: "Add model", exact: true }).click();
 	await expect(page.getByText("Model 1", { exact: true })).toHaveCount(0);
+	const modelSelect = (name: string) =>
+		page.getByRole("group", { name, exact: true }).getByRole("combobox", { name: "Model", exact: true });
 	await page.getByRole("group", { name: "Model 2", exact: true }).getByLabel("Model provider").selectOption(ollama);
-	await page.getByLabel("Model tag").fill("local:latest");
+	await expect(modelSelect("Model 2")).toBeEnabled();
+	await expect(modelSelect("Model 2").locator("option")).toHaveText([
+		"Select a model",
+		"llama3.1:8b",
+		"local:latest",
+		"qwen3-coder:30b",
+	]);
+	await modelSelect("Model 2").selectOption("local:latest");
 	for (const index of [1, 2]) {
 		const row = page.getByRole("group", { name: `Model ${index}`, exact: true });
 		const bounds = await row.locator("button, select, input").evaluateAll((elements) =>
@@ -878,27 +903,21 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
 	await page.mouse.down();
 	await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
-	await expect(page.getByRole("group", { name: "Model 1", exact: true }).getByLabel("Model tag")).toHaveValue(
-		"local:latest",
-	);
+	await expect(modelSelect("Model 1")).toHaveValue("local:latest");
 	await page.keyboard.press("Escape");
 	await page.mouse.up();
-	await expect(page.getByRole("group", { name: "Model 2", exact: true }).getByLabel("Model tag")).toHaveValue(
-		"local:latest",
-	);
+	await expect(modelSelect("Model 2")).toHaveValue("local:latest");
 	await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
 	await page.mouse.down();
 	await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
-	await expect(page.getByRole("group", { name: "Model 1", exact: true }).getByLabel("Model tag")).toHaveValue(
-		"local:latest",
-	);
+	await expect(modelSelect("Model 1")).toHaveValue("local:latest");
 	await page.mouse.up();
 	const firstHandle = (await page.getByRole("button", { name: "Drag model 1" }).boundingBox())!;
 	const secondRow = (await page.getByRole("group", { name: "Model 2", exact: true }).boundingBox())!;
 	await page.mouse.move(firstHandle.x + firstHandle.width / 2, firstHandle.y + firstHandle.height / 2);
 	await page.mouse.down();
 	await page.mouse.move(secondRow.x + secondRow.width / 2, secondRow.y + secondRow.height / 2, { steps: 10 });
-	await expect(page.getByRole("group", { name: "Model 2" }).getByLabel("Model tag")).toHaveValue("local:latest");
+	await expect(modelSelect("Model 2")).toHaveValue("local:latest");
 	await page.mouse.up();
 	await page.getByRole("button", { name: "Drag model 2" }).press("ArrowUp");
 	await page.getByRole("button", { name: "Save agent" }).click();
@@ -912,7 +931,24 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 		avatarColour: "Mint",
 		avatarSymbol: "Apple",
 	});
+	ollamaOptionsFail = true;
 	await page.getByRole("button", { name: "Edit Reviewer updated" }).click();
+	await expect(modelSelect("Model 1")).toBeDisabled();
+	await expect(modelSelect("Model 1")).toHaveValue("local:latest");
+	await expect(modelSelect("Model 1").locator("option")).toHaveText(["Models unavailable", "local:latest"]);
+	const retry = page
+		.getByRole("group", { name: "Model 1", exact: true })
+		.getByRole("button", { name: "Retry loading models" });
+	await expect(retry).toBeVisible();
+	ollamaOptionsFail = false;
+	await retry.click();
+	await expect(modelSelect("Model 1")).toBeEnabled();
+	await expect(modelSelect("Model 1").locator("option")).toHaveText([
+		"Select a model",
+		"llama3.1:8b",
+		"local:latest",
+		"qwen3-coder:30b",
+	]);
 	await expect(page.getByLabel("Max concurrent tickets")).toHaveAttribute("aria-valuetext", "2");
 	await colours.getByTitle("Amber").click();
 	await page.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -933,7 +969,10 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 		avatarColour: "Mint",
 		avatarSymbol: "Apple",
 	});
-	expect([...new Set(modelReads)]).toEqual([`/api/model-providers/${openai}/model-options`]);
+	expect([...new Set(modelReads)].sort()).toEqual([
+		`/api/model-providers/${openai}/model-options`,
+		`/api/model-providers/${ollama}/model-options`,
+	]);
 
 	await page.getByRole("link", { name: "Forge home", exact: true }).click();
 	await page.getByRole("link", { name: "Open Forge", exact: true }).click();

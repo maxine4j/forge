@@ -974,6 +974,36 @@ test("existing chats and tickets inherit updated defaults without saving them as
 	await service.shutdown();
 });
 
+test("Ollama turns accept only the model tags the provider reports", async () => {
+	const local: InferenceProvider = { kind: "ollama", endpoint: "http://ollama.internal/v1", model: "llama3:8b" };
+	const live: AgentOptions["models"] = [
+		{ id: "llama3:8b", name: "llama3:8b", isDefault: false },
+		{ id: "qwen3:4b", name: "qwen3:4b", isDefault: false },
+	];
+	const catalog: AgentOptions = { models: live, skills: [], supportsAutoReview: false };
+	const f = setup(
+		() => ({}),
+		() => local,
+	);
+	f.client.options.mockImplementation(async () => structuredClone(catalog));
+	const { thread } = await f.service.create(owner, projectId, "Ollama chat");
+	expect(await f.service.options(owner, thread.id)).toEqual(catalog);
+	expect(await f.service.catalogOptions(owner, thread.id)).toEqual(catalog);
+	await expect(f.service.send(owner, thread.id, "Use it", { model: "gpt-5" })).rejects.toThrow(
+		"unsupported-settings",
+	);
+	expect(f.client.start).not.toHaveBeenCalled();
+	await f.service.send(owner, thread.id, "Use the listed tag", { model: "qwen3:4b" });
+	expect(f.client.send).toHaveBeenLastCalledWith(
+		expect.any(String),
+		expect.any(String),
+		"Use the listed tag",
+		{ model: "qwen3:4b", reasoningEffort: undefined, permissions: undefined },
+		{ projectId, phase: "chat" },
+	);
+	await f.service.shutdown();
+});
+
 test("unsupported ticket overrides never track an execution before starting a turn", async () => {
 	const { service, client, pool } = setup(() => ({ defaultModel: "alternate" }));
 	const { thread } = await service.createTicketThread(owner, projectId, "Ticket");

@@ -190,6 +190,35 @@ const connect = (url: string, headers?: Record<string, string>): Promise<WebSock
 		socket.once("error", reject);
 	});
 
+test("serves the worker model list only on the worker-scoped private route", async () => {
+	const bearer = "Bearer fixture-token";
+	const relay = new RelayHttp(Buffer.from(bearer), sleep, new PairingLimiter(Date.now), { warn: () => {} }, Date.now);
+	await relay.listen("127.0.0.1", 0, 0);
+	const { pairing, inference } = relay.ports;
+	const workerId = "gpu-1";
+	try {
+		expect((await fetch(`http://127.0.0.1:${pairing}/v1/models`)).status).toBe(404);
+		expect((await fetch(`http://127.0.0.1:${inference}/v1/models`)).status).toBe(404);
+		expect((await fetch(`http://127.0.0.1:${inference}/${workerId}/openai/v1/models`)).status).toBe(404);
+		const listModels = vi.fn(async () => Response.json({ data: [{ id: "llama3.1:8b" }] }));
+		const worker = await connect(`ws://127.0.0.1:${pairing}/pair`, {
+			Authorization: bearer,
+			"X-Forge-Worker-Id": workerId,
+		});
+		new WorkerSession(worker, { infer: async () => new Response("{}"), listModels });
+		const models = await fetch(`http://127.0.0.1:${inference}/${workerId}/openai/v1/models`);
+		expect(models.status).toBe(200);
+		expect(models.headers.get("content-type")).toBe("application/json");
+		expect(await models.json()).toEqual({ data: [{ id: "llama3.1:8b" }] });
+		expect(listModels).toHaveBeenCalledOnce();
+		expect((await fetch(`http://127.0.0.1:${pairing}/v1/models`)).status).toBe(404);
+		expect((await fetch(`http://127.0.0.1:${inference}/v1/models`)).status).toBe(404);
+		worker.terminate();
+	} finally {
+		await relay.close();
+	}
+});
+
 test("routes named workers independently and resets telemetry on reconnect", async () => {
 	let now = 1000;
 	const bearer = "Bearer fixture";

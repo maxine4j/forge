@@ -280,7 +280,7 @@ Owner-only APIs (mutations require the configured origin):
 | `GET/POST /api/model-providers`              | List active providers / create a named provider.       |
 | `GET /api/model-providers/health`            | Owner-only current provider health (IDs and statuses). |
 | `PATCH/DELETE /api/model-providers/:id`      | Edit configuration / retire after confirmation.        |
-| `GET /api/model-providers/:id/model-options` | Selected OpenAI provider's model and thinking catalog. |
+| `GET /api/model-providers/:id/model-options` | Selected provider's model and thinking catalog.        |
 
 Browser contracts live in `@forge/contracts/model-providers`. Health is checked on demand in
 [Agents](tickets.md#named-agents) and is not cached. IDs are stable; kind is immutable.
@@ -291,6 +291,17 @@ the restriction transactionally. Any number of Ollama providers can be configure
 each with a container-reachable HTTP(S) Responses API base URL
 ending in `/v1`, without credentials, query or fragment. Saving Ollama performs no
 connection test or model discovery.
+
+Ollama model selection is read live from the provider endpoint's `/models`: the
+owner-only `GET /api/model-providers/:id/model-options` route returns that
+provider's `data[].id` values sorted and de-duplicated, and the same list backs
+the model options for Agents and ticket snapshots. Nothing is persisted, cached
+or polled; saving a provider still performs no request. A tag the provider does
+not report is rejected as `unsupported-settings`, so both the chat composer and
+the task agent editor offer a model dropdown rather than free text. When the
+endpoint cannot be reached, the options fall back to the single saved model and
+both surfaces stay locked to it. See
+[relay forwarding](development.md#ollama-relay).
 
 Provider create, edit and read contracts include `maxConcurrentAgents`, a
 positive integer that defaults to 1 for new and upgraded providers. The provider editor

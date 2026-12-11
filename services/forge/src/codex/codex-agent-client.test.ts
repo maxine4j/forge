@@ -1,3 +1,4 @@
+import type { AgentOptions } from "@forge/contracts/agents";
 import { expect, test, vi } from "vitest";
 
 import type { ICodexAgentConnection } from "../accounts/codex-connection.ts";
@@ -11,6 +12,7 @@ const setup = (
 	typescriptMcp?: { command: string; bridge: string },
 	backlogMcp?: (projectId: string) => BacklogMcpOptions,
 	previewMcp?: (chatId: string) => PrivateMcpOptions,
+	ollamaModels?: (endpoint: string) => Promise<AgentOptions["models"]>,
 ) => {
 	let notify: (method: string, params: unknown) => void = () => {};
 	let request: (id: string | number, method: string, params: unknown) => boolean = () => false;
@@ -63,9 +65,10 @@ const setup = (
 		return {};
 	});
 	const respond = vi.fn();
+	const initialize = vi.fn(async () => {});
 	const connection: ICodexAgentConnection = {
 		executionEpoch: () => epoch,
-		initialize: async () => {},
+		initialize,
 		restart: async () => {},
 		close: async () => {},
 		request: rpc,
@@ -88,7 +91,9 @@ const setup = (
 			typescriptMcp,
 			backlogMcp,
 			previewMcp,
+			ollamaModels,
 		),
+		initialize,
 		rpc,
 		respond,
 		notify: (method: string, params: unknown) => {
@@ -764,6 +769,77 @@ test("discovers runtime models and enabled worktree skills, searches only that w
 		roots: ["/data/worktrees/one"],
 		cancellationToken: null,
 	});
+});
+
+test("live Ollama models replace the saved tag without an app-server round trip", async () => {
+	const live = vi.fn(async (): Promise<AgentOptions["models"]> => [
+		{ id: "llama3:8b", name: "llama3:8b", isDefault: false },
+		{ id: "qwen3:4b", name: "qwen3:4b", isDefault: false },
+	]);
+	const { client, rpc, initialize } = setup(undefined, undefined, undefined, undefined, live);
+	const provider = { kind: "ollama", endpoint: "http://ollama.internal/v1", model: "llama3:8b" } as const;
+	expect(await client.options(undefined, provider)).toEqual({
+		models: [
+			{ id: "llama3:8b", name: "llama3:8b", isDefault: false },
+			{ id: "qwen3:4b", name: "qwen3:4b", isDefault: false },
+		],
+		skills: [],
+		defaultModel: provider.model,
+		supportsAutoReview: false,
+	});
+	expect(live).toHaveBeenCalledExactlyOnceWith("http://ollama.internal/v1");
+	expect(initialize).not.toHaveBeenCalled();
+	expect(rpc).not.toHaveBeenCalled();
+	rpc.mockResolvedValueOnce({
+		data: [{ model: "test-model", displayName: "Test model", isDefault: true }],
+		nextCursor: null,
+	});
+	expect(await client.options(undefined, { kind: "openai" })).toMatchObject({
+		models: [{ id: "test-model", name: "Test model", isDefault: true, apiPricingUnavailable: true }],
+	});
+	expect(live).toHaveBeenCalledExactlyOnceWith("http://ollama.internal/v1");
+});
+
+test("Ollama options still collect worktree skills for a workspace path", async () => {
+	const live = vi.fn(async (): Promise<AgentOptions["models"]> => [
+		{ id: "llama3:8b", name: "llama3:8b", isDefault: false },
+	]);
+	const { client, rpc, initialize } = setup(undefined, undefined, undefined, undefined, live);
+	const provider = { kind: "ollama", endpoint: "http://ollama.internal/v1", model: "llama3:8b" } as const;
+	rpc.mockResolvedValueOnce({
+		data: [
+			{
+				cwd: "/data/worktrees/one",
+				skills: [
+					{ name: "review", description: "Review changes", path: "/skills/review/SKILL.md", enabled: true },
+				],
+				errors: [],
+			},
+		],
+	});
+	expect(await client.options("/data/worktrees/one", provider)).toEqual({
+		models: [{ id: "llama3:8b", name: "llama3:8b", isDefault: false }],
+		skills: [{ name: "review", description: "Review changes" }],
+		defaultModel: provider.model,
+		supportsAutoReview: false,
+	});
+	expect(initialize).toHaveBeenCalledOnce();
+	expect(rpc).toHaveBeenCalledWith("skills/list", { cwds: ["/data/worktrees/one"] });
+});
+
+test("Ollama options keep the saved tag when the live list is absent or unavailable", async () => {
+	const provider = { kind: "ollama", endpoint: "http://ollama.internal/v1", model: "llama3:8b" } as const;
+	const saved = { models: [{ id: provider.model, name: provider.model, isDefault: true }], skills: [] };
+	const withoutReader = setup();
+	expect(await withoutReader.client.options(undefined, provider)).toMatchObject(saved);
+	withoutReader.rpc.mockResolvedValueOnce({
+		data: [{ cwd: "/data/worktrees/one", skills: [], errors: [] }],
+	});
+	expect(await withoutReader.client.options("/data/worktrees/one", provider)).toMatchObject(saved);
+	const unavailable = setup(undefined, undefined, undefined, undefined, async () => {
+		throw new Error("Ollama model list HTTP 500");
+	});
+	expect(await unavailable.client.options(undefined, provider)).toMatchObject(saved);
 });
 
 test.each([

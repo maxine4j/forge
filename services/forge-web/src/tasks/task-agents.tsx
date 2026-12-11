@@ -610,7 +610,7 @@ function ModelSelection({
 	const [optionsError, setOptionsError] = useState(false);
 	const [attempt, retry] = useState(0);
 	useEffect(() => {
-		if (provider?.kind !== "openai") return;
+		if (!provider) return;
 		let active = true;
 		void api.read(`model-providers/${provider.id}/model-options`, agentOptionsSchema).then(
 			(value) => {
@@ -629,18 +629,7 @@ function ModelSelection({
 	return (
 		<>
 			{!provider && value.providerId && <p>{model ?? "Codex default"}</p>}
-			{provider?.kind === "ollama" && (
-				<label>
-					Model tag
-					<input
-						required
-						maxLength={256}
-						value={model ?? ""}
-						onChange={(event) => change({ ...value, model: event.target.value })}
-					/>
-				</label>
-			)}
-			{provider?.kind === "openai" && (
+			{provider && (
 				<label>
 					Model
 					<select

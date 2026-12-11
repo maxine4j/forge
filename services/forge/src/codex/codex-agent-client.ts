@@ -88,6 +88,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		private readonly typescriptMcp?: { command: string; bridge: string },
 		private readonly backlogMcp?: (projectId: string) => BacklogMcpOptions | undefined,
 		private readonly webPreviewMcp?: (chatId: string) => PrivateMcpOptions | undefined,
+		private readonly ollamaModels?: (endpoint: string) => Promise<AgentOptions["models"]>,
 	) {
 		this.initialEpoch = connection.executionEpoch();
 		connection.subscribe((method, params) => this.notification(method, params));
@@ -317,8 +318,9 @@ export class CodexAgentClient implements ICodexAgentClient {
 			if (provider?.kind === "ollama") {
 				if (path) await this.connection.initialize();
 				const skills = path ? await this.skills(path) : [];
+				const live = await this.liveOllamaModels(provider);
 				return {
-					models: [{ id: provider.model, name: provider.model, isDefault: true }],
+					models: live ?? [{ id: provider.model, name: provider.model, isDefault: true }],
 					skills: skills.map(({ name, description }) => ({ name, description })),
 					defaultModel: provider.model,
 					supportsAutoReview: false,
@@ -366,6 +368,15 @@ export class CodexAgentClient implements ICodexAgentClient {
 			const skills = path ? await this.skills(path) : [];
 			return { models, skills: skills.map(({ name, description }) => ({ name, description })) };
 		});
+	}
+	private async liveOllamaModels(provider: Extract<InferenceProvider, { kind: "ollama" }>) {
+		if (!provider.endpoint || !this.ollamaModels) return undefined;
+		try {
+			return await this.ollamaModels(provider.endpoint);
+		} catch (err) {
+			this.log.debug({ err }, "Could not read the Ollama model list");
+			return undefined;
+		}
 	}
 	async files(path: string, query: string): Promise<string[]> {
 		return this.guard(async () => {

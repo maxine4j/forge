@@ -236,6 +236,22 @@ export class MockApi implements IMockApi {
 			models: ["gpt-6.1-terra", "gpt-5.5", "gpt-5.4"],
 			defaultModel: "gpt-6.1-terra",
 		}));
+		const ollamaOptions = (models: string[]) => () => ({
+			models: models.map((id) => ({ id, name: id, isDefault: false })),
+			skills: [],
+			supportsAutoReview: false as const,
+		});
+		this.routes.set(
+			`/api/model-providers/${busyMacBook.id}/model-options`,
+			ollamaOptions(["llama3.1:8b", "local:latest", "qwen3-coder:30b"]),
+		);
+		this.routes.set(
+			`/api/model-providers/${idleMacBook.id}/model-options`,
+			ollamaOptions(["local:latest", "qwen3-coder:30b"]),
+		);
+		this.routes.set(`/api/model-providers/${offlineMacBook.id}/model-options`, () => {
+			throw new Error("ollama-unreachable");
+		});
 		this.routes.set("/api/task-agents", () => [
 			{
 				id: "123e4567-e89b-42d3-a456-426614174090",
