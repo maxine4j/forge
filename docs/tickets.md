@@ -759,8 +759,9 @@ completion does not promise an empty daemon. Docker workload data is disposable.
 Both cleanup modes leave agent executions and dispatch settings unchanged;
 Stop all agents remains a separate control.
 Every committed transition into Done also starts a full reset of the shared
-nested daemon. The supervisor stops dockerd, verifies the fixed deletion roots are
-real directories without mounts at or below them, removes the daemon's data root,
+nested daemon. The supervisor checks the deletion roots and stops dockerd. After
+shutdown it verifies that the deletion roots have no symlinks or mounts at or
+below them, then removes the daemon's data root,
 runtime state, pidfile and socket, and acknowledges only once the replacement
 daemon's socket answers. The request is recorded in the same SQLite transaction
 as the Done move, so a rolled-back transition enqueues nothing; pending requests

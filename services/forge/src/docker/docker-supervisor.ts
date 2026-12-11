@@ -1,6 +1,6 @@
 import type { ISleep } from "@forge/backend-infrastructure/sleep";
 
-import { dockerRuntimeRoots } from "./docker-runtime-state.ts";
+import { dockerRuntimeRoots, dockerVolumeMount } from "./docker-runtime-state.ts";
 import type { SupervisedProcess } from "./supervisor-process.ts";
 
 export type { SupervisedProcess };
@@ -44,6 +44,7 @@ export class DockerSupervisor {
 	constructor(private readonly runtime: ISupervisorRuntime) {}
 	async start(onExit: (code: number) => void): Promise<void> {
 		try {
+			await this.verifyRoots({ includeDescendants: true });
 			await this.runtime.reset();
 			if (this.stopping) return;
 			this.docker = this.runtime.docker();
@@ -57,7 +58,7 @@ export class DockerSupervisor {
 			if (!this.stopping) onExit(code);
 		});
 	}
-	/** Serialized replacement of the nested daemon. A failed reset leaves the previous runtime intact. */
+	/** Serialized replacement of the nested daemon. */
 	async resetDocker(): Promise<void> {
 		if (this.stopping) throw new DockerResetError("shutdown", "Docker shutdown started");
 		const operation = this.resetting.then(
@@ -86,11 +87,12 @@ export class DockerSupervisor {
 	}
 	private async performReset(): Promise<void> {
 		this.assertRunning();
-		await this.verifyRoots();
+		await this.verifyRoots({ includeDescendants: false });
 		const current = this.docker;
 		if (current) await this.stopDaemon(current);
 		this.assertRunning();
 		await this.awaitQuiescence();
+		await this.verifyRoots({ includeDescendants: true });
 		try {
 			await this.runtime.reset();
 		} catch (error) {
@@ -105,13 +107,15 @@ export class DockerSupervisor {
 	private assertRunning(): void {
 		if (this.stopping) throw new DockerResetError("shutdown", "Docker shutdown started");
 	}
-	/** Recursive deletion is only safe for the fixed roots while they are real directories without mounts. */
-	private async verifyRoots(): Promise<void> {
+	/** Running containers can have layer mounts below the data root until dockerd stops. */
+	private async verifyRoots({ includeDescendants }: { includeDescendants: boolean }): Promise<void> {
+		for (const path of [dockerVolumeMount, ...dockerRuntimeRoots]) {
+			if (await this.runtime.isSymbolicLink(path))
+				throw new DockerResetError("roots", `Docker runtime path is a symbolic link: ${path}`);
+		}
 		const mounts = await this.runtime.mounts();
 		for (const root of dockerRuntimeRoots) {
-			if (await this.runtime.isSymbolicLink(root))
-				throw new DockerResetError("roots", `Docker runtime root is a symbolic link: ${root}`);
-			if (mounts.some((mount) => mount === root || mount.startsWith(`${root}/`)))
+			if (mounts.some((mount) => mount === root || (includeDescendants && mount.startsWith(`${root}/`))))
 				throw new DockerResetError("roots", `Docker runtime root carries a mount: ${root}`);
 		}
 	}

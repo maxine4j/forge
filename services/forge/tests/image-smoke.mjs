@@ -14,6 +14,8 @@ import { pipelineSmoke } from "./pipeline-image-smoke.mjs";
 const image = process.env.FORGE_IMAGE ?? "forge:dev";
 const name = `forge-smoke-${randomUUID()}`;
 const volume = `${name}-data`;
+const dindVolume = `${name}-dind`;
+const hostSentinel = `${name}-host-sentinel`;
 const docker = (...args) =>
 	execFileSync(
 		"docker",
@@ -59,6 +61,8 @@ function startSmokeContainer() {
 		name,
 		"--mount",
 		`type=volume,source=${volume},target=/data`,
+		"--mount",
+		`type=volume,source=${dindVolume},target=/var/lib/forge-dind`,
 		"--mount",
 		`type=bind,source=${fileURLToPath(new URL("fixtures/image-bin/gh", import.meta.url))},target=/forge-smoke-bin/gh,readonly`,
 		...env,
@@ -260,6 +264,9 @@ async function previewSmoke(projectId) {
 let normalLogs = "";
 try {
 	docker("volume", "create", volume);
+	docker("volume", "create", dindVolume);
+	docker("volume", "create", hostSentinel);
+	const hostVolume = docker("volume", "inspect", hostSentinel);
 	startSmokeContainer();
 	await waitFor(() => assert.equal(request("/health").status, 200));
 	const inspect = JSON.parse(docker("inspect", name))[0];
@@ -297,8 +304,13 @@ try {
 	);
 	assert.equal(Object.keys(inspect.HostConfig.PortBindings ?? {}).length, 0);
 	const nested = (...args) => docker("exec", name, "docker", "--host", "unix:///run/forge/docker.sock", ...args);
-	await waitFor(() => assert.equal(nested("info", "--format", "{{.Driver}}"), "vfs"));
-	assert.equal(nested("info", "--format", "{{.DockerRootDir}}"), "/var/lib/forge-docker");
+	const checkNestedStorage = () =>
+		assert.equal(
+			nested("info", "--format", "{{.Driver}} {{.DockerRootDir}}"),
+			"overlay2 /var/lib/forge-dind/docker",
+		);
+	await waitFor(checkNestedStorage);
+	assert.ok(inspect.Mounts.some((mount) => mount.Name === dindVolume && mount.Destination === "/var/lib/forge-dind"));
 	assert.match(nested("compose", "version", "--short"), /2\.39\.4/);
 	assert.match(nested("buildx", "version"), /v0\.28\.0/);
 	assert.ok(!inspect.Mounts.some((mount) => mount.Destination.includes("docker.sock")));
@@ -652,9 +664,11 @@ try {
 	assert.doesNotMatch(docker("logs", name), /exited unsuccessfully|Forge shutting down|Codex disconnected/);
 	docker("start", name);
 	await waitFor(() => assert.equal(request("/health").status, 200));
-	await waitFor(() => assert.equal(nested("volume", "ls", "-q"), ""));
+	await waitFor(checkNestedStorage);
+	assert.equal(nested("volume", "ls", "-q"), "");
 	assert.equal(nested("ps", "-aq"), "");
 	assert.equal(nested("image", "ls", "-aq"), "");
+	assert.equal(docker("volume", "inspect", hostSentinel), hostVolume);
 	assert.equal(JSON.parse(request(`/api/terminals/${terminal.id}`, { headers }).body).status, "closed");
 	assert.equal(JSON.parse(request("/api/projects", { headers }).body)[0].id, project.id);
 	assert.deepEqual(JSON.parse(request("/api/task-agents", { headers }).body), [{ ...agent, retired: true }]);
@@ -708,9 +722,6 @@ try {
 	);
 	await waitFor(() => assert.equal(nested("ps", "-aq"), ""));
 	assert.equal(nested("image", "ls", "-aq"), "");
-	docker("exec", "-u", "root", name, "pkill", "-TERM", "-x", "dockerd");
-	await waitFor(() => assert.equal(JSON.parse(request("/api/board/docker", { headers }).body).available, false));
-	assert.equal(request("/api/board/settings", { headers }).status, 200);
 	assert.equal(request("/health").status, 200);
 	assertGitIdentity();
 	assert.equal(JSON.parse(request("/api/projects", { headers }).body)[0].id, project.id);
@@ -729,7 +740,6 @@ try {
 		),
 		"",
 	);
-	docker("volume", "create", `${name}-host-sentinel`);
 	nested("volume", "create", "done-reset-volume");
 	nested("network", "create", "done-reset-network");
 	nested("run", "-d", "--name", "done-reset-workload", "busybox:1.37.0", "sleep", "300");
@@ -804,6 +814,7 @@ try {
 	assert.equal(JSON.parse(request(`/api/tickets/${doneResetTicket.id}`, { headers }).body).status, "done");
 	// The committed transition replaces the daemon while Forge keeps serving.
 	await waitFor(() => assert.notEqual(nested("info", "--format", "{{.ID}}"), doneResetDaemonId));
+	checkNestedStorage();
 	assert.equal(request("/health").status, 200);
 	assert.equal(JSON.parse(request("/api/board/docker", { headers }).body).available, true);
 	assert.equal(nested("ps", "-aq"), "");
@@ -818,8 +829,19 @@ try {
 		),
 		"keep me byte-for-byte",
 	);
-	assert.equal(docker("volume", "ls", "--format", "{{.Name}}").split("\n").includes(`${name}-host-sentinel`), true);
+	assert.equal(
+		execute(
+			"import {readFile} from '@forge/backend-infrastructure/file'; console.log(await readFile('/data/codex/persistence-probe'));",
+		),
+		"test-only",
+	);
+	assert.equal(JSON.parse(request("/api/accounts", { headers }).body).github.connection, "available");
+	assert.equal(docker("volume", "inspect", hostSentinel), hostVolume);
 	assert.ok(docker("image", "inspect", "--format", "{{.Id}}", image));
+	docker("exec", "-u", "root", name, "pkill", "-TERM", "-x", "dockerd");
+	await waitFor(() => assert.equal(JSON.parse(request("/api/board/docker", { headers }).body).available, false));
+	assert.equal(request("/api/board/settings", { headers }).status, 200);
+	assert.equal(request("/health").status, 200);
 	// Real HTTP/SQLite/lifecycle with a controlled remote-Git CLI peer; no external import or TLS bypass.
 	docker("stop", "--time", "10", name);
 	normalLogs += `\n${docker("logs", name)}`;
@@ -926,7 +948,7 @@ try {
 		try {
 			docker("rm", "-f", name);
 		} finally {
-			docker("volume", "rm", volume);
+			docker("volume", "rm", volume, dindVolume, hostSentinel);
 		}
 	}
 }

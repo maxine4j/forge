@@ -1,5 +1,8 @@
+export const dockerVolumeMount = "/var/lib/forge-dind";
+export const dockerDataRoot = `${dockerVolumeMount}/docker`;
+
 /** Directory roots the supervisor may delete recursively; never persistent Forge storage. */
-export const dockerRuntimeRoots = ["/var/lib/forge-docker", "/run/forge-docker"] as const;
+export const dockerRuntimeRoots = [dockerDataRoot, "/run/forge-docker"] as const;
 
 /** Mount points from a mount table, decoding the kernel's octal escapes. */
 export const mountPoints = (content: string): string[] =>

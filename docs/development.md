@@ -144,7 +144,7 @@ needed. Screenshots/diagnostics live under ignored `artifacts/forge*/`.
 Epic coverage includes grouped unfinished rows, empty/completed sections, dialog
 editing and child navigation, membership selectors, polling, keyboard disclosure,
 storage recovery and mobile layouts. See [the epic contract](tickets.md#epics-and-grouped-backlog).
-The image smoke uses a disposable Docker volume and internal container HTTP,
+The image smoke uses disposable Forge data and nested Docker volumes and internal container HTTP,
 with no host ports. It checks nonroot execution, restricted directories, real
 Git/SQLite recovery, synthetic credential-home file persistence, bundled Codex
 initialization/account-read, shipped gh flags and signed-out verification,
@@ -445,15 +445,29 @@ output limit and 15-second deadlines (120 seconds for pruning). Workspaces used
 as bind mounts refer to paths inside Forge, so `/data/worktrees/...` is available
 to the internal daemon. Cleanup never traverses or deletes bind-mounted paths.
 
-Daemon data lives at `/var/lib/forge-docker` and runtime state under
-`/run/forge-docker`, outside persistent `/data`. Startup removes those fixed roots,
-the socket and pidfile before starting dockerd. No Docker storage volume is
-declared, persistent or anonymous. Restart and container replacement discard
-workloads, images, volumes and caches while preserving `/data` and credentials.
+The deployment mounts a dedicated PaaS volume at `/var/lib/forge-dind`, separate
+from Forge's `/data` volume and the host Docker daemon's data directory. Provision
+it on an overlay2-compatible filesystem such as ext4 or XFS with `ftype=1`. See
+[Docker's overlay2 requirements](https://docs.docker.com/engine/storage/drivers/overlayfs-driver/#prerequisites).
+The nested daemon uses `overlay2` with the classic image store
+(`containerd-snapshotter=false`).
+
+From inside the Forge container, verify the nested daemon's driver and root:
+
+```sh
+docker --host unix:///run/forge/docker.sock info --format '{{.Driver}} {{.DockerRootDir}}'
+# overlay2 /var/lib/forge-dind/docker
+```
+
+The new data root starts empty on rollout. Recreate any existing nested VFS images,
+containers and Docker volumes. Startup removes and recreates the `docker` child
+directory on the dedicated volume and clears `/run/forge-docker`, the socket and
+pidfile. Restart and container replacement discard nested workloads, images,
+volumes and caches while preserving the parent mount, `/data` and credentials.
 Every committed transition of a ticket into Done also triggers a full reset of
-the shared nested daemon: the supervisor stops dockerd, verifies the fixed
-deletion roots are real directories without mounts at or below them, removes
-the same fixed roots, pidfile and socket, spawns a replacement daemon and only
+the shared nested daemon. The supervisor checks the deletion roots, stops dockerd,
+then checks again for symlinks or mounts at or below the deletion roots before
+removing them, the pidfile and socket. It spawns a replacement daemon and only
 acknowledges once its socket answers. Workloads belonging to other tickets are
 interrupted globally; agents recreate their Docker resources after the daemon
 returns. The reset request is recorded in the same SQLite transaction as the
@@ -464,14 +478,11 @@ retains the pending request and retries after a short bounded delay. The reset
 only ever touches the fixed nested runtime targets; host Docker resources and
 `/data` (including workspace bind-mount contents and credentials) are never
 removed. See [ticket Done transitions](tickets.md#docker-containers).
-The classic image store is selected explicitly with `containerd-snapshotter=false`
-and the VFS storage driver. VFS copies complete layers, with substantially higher
-disk usage and I/O costs than copy-on-write drivers; watch the outer writable
-filesystem's capacity. No automatic resource limits or ticket cleanup are implied.
 
 The privileged image smoke covers nested builds, Compose, networking, bind mounts,
 statistics, both cleanup modes, shared-resource survival, the internal socket,
-UID 1000, restart disposal and persistent data/credentials. These require real
+UID 1000, and preservation of Forge data, credentials and host Docker resources
+across restart and ticket Done reset. These require real
 privileged Docker validation; mocked browser and service tests cannot prove them.
 
 The image includes a Forge-managed identity file from Git's system configuration.

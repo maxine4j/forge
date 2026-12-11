@@ -6,7 +6,7 @@ import { sleep } from "@forge/backend-infrastructure/sleep";
 
 import { DOCKER_SOCKET } from "./docker/docker-command.ts";
 import { applicationResetChannel, parseResetMessage } from "./docker/docker-reset-channel.ts";
-import { DockerRuntimeState, mountPoints } from "./docker/docker-runtime-state.ts";
+import { dockerDataRoot, DockerRuntimeState, mountPoints } from "./docker/docker-runtime-state.ts";
 import { DockerResetError, DockerSupervisor, type SupervisedProcess } from "./docker/docker-supervisor.ts";
 import { supervisorProcess } from "./docker/supervisor-process.ts";
 import { Lifecycle } from "./http/lifecycle.ts";
@@ -107,10 +107,10 @@ const launch = async () => {
 					"--config-file=/etc/forge-docker.json",
 					"--host=unix:///run/forge/docker.sock",
 					"--group=agent",
-					"--data-root=/var/lib/forge-docker",
+					`--data-root=${dockerDataRoot}`,
 					"--exec-root=/run/forge-docker",
 					"--pidfile=/run/forge-docker.pid",
-					"--storage-driver=vfs",
+					"--storage-driver=overlay2",
 				],
 				{},
 				sleep,

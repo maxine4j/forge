@@ -142,15 +142,40 @@ test("a stop timeout fails the reset and leaves the runtime intact", async () =>
 });
 
 test("an unsafe deletion root fails the reset before touching the daemon", async () => {
-	for (const unsafe of [
-		{ symlink: true },
-		{ mount: "/var/lib/forge-docker/overlay" },
-		{ mount: "/run/forge-docker" },
-	]) {
+	for (const unsafe of [{ symlink: true }, { mount: "/var/lib/forge-dind/docker" }, { mount: "/run/forge-docker" }]) {
 		const blocked = harness(unsafe);
 		await expect(blocked.supervisor.resetDocker()).rejects.toThrow(DockerResetError);
 		expect(blocked.calls).toEqual([]);
 	}
+});
+
+test("a reset allows the parent volume and waits for container layer mounts to clear before wiping", async () => {
+	const current = harness();
+	current.runtime.mounts = async () => [
+		"/var/lib/forge-dind",
+		...(current.calls.includes("spawn") && !current.calls.includes("stop")
+			? ["/var/lib/forge-dind/docker/overlay2/layer/merged"]
+			: []),
+	];
+	await current.supervisor.start(vi.fn());
+	await current.supervisor.resetDocker();
+	expect(current.calls).toEqual(["wipe", "spawn", "stop", "wipe", "spawn"]);
+});
+
+test("a descendant mount that remains after shutdown blocks deletion", async () => {
+	const descendant = "/var/lib/forge-dind/docker/overlay2/layer/merged";
+	const blocked = harness();
+	blocked.runtime.mounts = async () => (blocked.calls.includes("spawn") ? [descendant] : []);
+	await blocked.supervisor.start(vi.fn());
+	await expect(blocked.supervisor.resetDocker()).rejects.toMatchObject({ phase: "roots" });
+	expect(blocked.calls).toEqual(["wipe", "spawn", "stop"]);
+});
+
+test("startup refuses to clear a mounted descendant", async () => {
+	const blocked = harness({ mount: "/var/lib/forge-dind/docker/overlay2/layer/merged" });
+	await blocked.supervisor.start(vi.fn());
+	expect(blocked.calls).toEqual([]);
+	expect(blocked.runtime.warn).toHaveBeenCalledWith("Docker startup failed; Forge remains available");
 });
 
 test("a failed disposal or missing replacement readiness fails the reset", async () => {

@@ -24,6 +24,7 @@ resources:
               value: http://ollama-relay:8081
         volumes:
             - mountPath: /data
+            - mountPath: /var/lib/forge-dind
         termination:
             timeoutSeconds: 30
     ollama-relay:
