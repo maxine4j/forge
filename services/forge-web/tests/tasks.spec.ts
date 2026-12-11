@@ -3438,6 +3438,7 @@ test("ticket actions confirm recovery and refresh Done with Chat unavailable", a
 	await expect(modal.locator(".ticket-status-done")).toHaveText("Done");
 	await page.keyboard.press("Escape");
 	await modal.getByRole("button", { name: "Close ticket" }).click();
+	ticket.completedAt = new Date().toISOString();
 	await expect(
 		page.getByRole("region", { name: "Done" }).getByRole("button", { name: "TASK-1 First task" }),
 	).toBeVisible();
@@ -4317,26 +4318,67 @@ test("desktop drop zones reorder cards and move to an empty column; failures pre
 	await expect(page.getByRole("region", { name: "Backlog", exact: true }).getByText("First task")).toBeVisible();
 });
 
-test("the Done column shows the newest completions first as tickets finish", async ({ page }) => {
+test("the Done column keeps the past seven days newest first", async ({ page }) => {
+	const now = Date.parse(createdAt);
+	const completedDaysAgo = (days: number) => new Date(now - days * 86_400_000).toISOString();
+	await page.clock.install({ time: now });
 	const fixture = await setup(page);
 	const tickets = fixture.tickets();
 	const first = tickets.at(0)!;
 	const second = tickets.at(1)!;
-	const earlier = "2026-11-04T00:00:00.000Z";
-	const later = "2026-11-05T00:00:00.000Z";
 	Object.assign(first, { status: "in-progress" });
-	Object.assign(second, { status: "done", completedAt: earlier });
+	Object.assign(second, { status: "done", completedAt: completedDaysAgo(1) });
 	tickets.push(
-		{ ...second, id: "TASK-3", title: "Unknown completion", completedAt: undefined },
-		{ ...second, id: "TASK-4", title: "Simultaneous completion" },
+		{ ...second, id: "TASK-3", title: "Exact cutoff", completedAt: completedDaysAgo(7) },
+		{ ...second, id: "TASK-4", title: "Older completion", completedAt: completedDaysAgo(8) },
+		{ ...second, id: "TASK-5", title: "Unknown completion", completedAt: undefined },
+		{
+			...second,
+			id: "TASK-6",
+			title: "Future completion",
+			completedAt: new Date(now + 86_400_000).toISOString(),
+		},
+		{ ...second, id: "TASK-7", title: "Simultaneous first", completedAt: completedDaysAgo(2) },
+		{ ...second, id: "TASK-8", title: "Simultaneous second", completedAt: completedDaysAgo(2) },
 	);
 	const done = page.getByRole("region", { name: "Done", exact: true });
 	const cards = done.locator(".ticket-title");
-	await expect(cards).toHaveText(["Second task", "Simultaneous completion", "Unknown completion"]);
-	tickets.push(tickets.shift()!);
-	Object.assign(first, { status: "done", completedAt: later });
-	await expect(cards).toHaveText(["First task", "Second task", "Simultaneous completion", "Unknown completion"]);
+	await expect(cards).toHaveText(["Second task", "Simultaneous first", "Simultaneous second"]);
+	await expect(done.locator(".kanban-count")).toHaveText("3");
 	await expect(done.getByRole("button", { name: /^Drag / })).toHaveCount(0);
+	Object.assign(first, { status: "done", completedAt: new Date(now).toISOString() });
+	await page.clock.fastForward(1000);
+	await expect(cards).toHaveText(["First task", "Second task", "Simultaneous first", "Simultaneous second"]);
+	await expect(done.locator(".kanban-count")).toHaveText("4");
+});
+
+test("a Done card ages out of the open board without a reload", async ({ page }) => {
+	const now = Date.parse(createdAt);
+	await page.clock.install({ time: now });
+	const fixture = await setup(page);
+	Object.assign(fixture.tickets()[1]!, {
+		status: "done",
+		completedAt: new Date(now - 604_800_000 + 60_000).toISOString(),
+	});
+	const done = page.getByRole("region", { name: "Done", exact: true });
+	const cards = done.locator(".ticket-title");
+	await expect(cards).toHaveText(["Second task"]);
+	await expect(done.locator(".kanban-count")).toHaveText("1");
+	await page.getByRole("button", { name: "TASK-2 Second task", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "TASK-2", exact: true });
+	await expect(dialog).toBeVisible();
+	await page.clock.fastForward(60_000);
+	await expect(cards).toHaveCount(0);
+	await expect(done.locator(".kanban-count")).toHaveText("0");
+	await expect(done.locator(".kanban-empty")).toHaveText("No tickets");
+	await expect(dialog).toBeVisible();
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await expect(page).toHaveURL(backlogPath);
+	const rows = page.locator(".backlog-open");
+	await expect(rows).toHaveCount(1);
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	await page.getByRole("checkbox", { name: "Show done", exact: true }).check();
+	await expect(rows.filter({ hasText: "TASK-2" })).toHaveCount(1);
 });
 
 test("drag edge scrolling and cancellation preserve ticket state", async ({ page }) => {
@@ -4837,7 +4879,7 @@ test("reduced motion disables the desktop ticket opening transition", async ({ p
 test("opening a docked ticket reveals its column with a gap beside the panel", async ({ page }) => {
 	await page.setViewportSize({ width: 1280, height: 900 });
 	const fixture = await setup(page);
-	fixture.tickets()[1]!.status = "done";
+	Object.assign(fixture.tickets()[1]!, { status: "done", completedAt: new Date().toISOString() });
 	await page.reload();
 	const board = page.locator(".kanban-columns");
 	for (const [id, title] of [

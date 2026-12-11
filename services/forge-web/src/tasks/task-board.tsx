@@ -12,6 +12,15 @@ import { ticketLabels as labels } from "./ticket-details.tsx";
 import { TicketIndicator } from "./ticket-indicator.tsx";
 type Drop = { status: TicketStatus; beforeId?: string };
 type Drag = { ticket: Ticket; x: number; y: number; drop?: Drop };
+const doneWindow = 604_800_000;
+const completionTime = (ticket: Ticket) => Date.parse(ticket.completedAt ?? "");
+const doneColumn = (tickets: Ticket[], now: number) =>
+	tickets
+		.filter((ticket) => ticket.status === "done")
+		.map((ticket) => ({ ticket, completedAt: completionTime(ticket) }))
+		.filter(({ completedAt }) => now - doneWindow < completedAt && completedAt <= now)
+		.sort((a, b) => b.completedAt - a.completedAt)
+		.map(({ ticket }) => ticket);
 export type TaskViewProps = {
 	tickets: Ticket[];
 	busy: boolean;
@@ -54,6 +63,8 @@ export const TaskBoard = ({
 	const [drag, setDrag] = useState<Drag>();
 	const dragging = useRef<Drag | undefined>(undefined);
 	const board = useRef<HTMLDivElement>(null);
+	// oxlint-disable-next-line react/purity
+	const now = Date.now();
 	useEffect(() => {
 		const container = board.current;
 		if (!container || !selectedId) return;
@@ -175,12 +186,10 @@ export const TaskBoard = ({
 		<div className={`task-board ${drag ? "is-dragging" : ""}`}>
 			<div ref={board} className='kanban-columns' aria-label='Ticket board' aria-busy={busy || loading}>
 				{ticketStatuses.map((status) => {
-					const values = tickets.filter((ticket) => ticket.status === status);
-					if (status === "done") {
-						const completionTime = (ticket: Ticket) =>
-							ticket.completedAt ? Date.parse(ticket.completedAt) : Number.MIN_SAFE_INTEGER;
-						values.sort((a, b) => completionTime(b) - completionTime(a));
-					}
+					const values =
+						status === "done"
+							? doneColumn(tickets, now)
+							: tickets.filter((ticket) => ticket.status === status);
 					return (
 						<section
 							key={status}

@@ -297,10 +297,19 @@ membership. The board has four columns: Backlog, Ready for development, In progr
 Done. The corresponding API statuses are `backlog`, `todo`, `in-progress` and
 `done`. The bottom-left corner of each card shows its ticket icon and key,
 prefixed by the epic icon and key followed by a slash when the ticket belongs
-to an epic. Done shows the most recently completed tickets first. Tickets with
-the same completion time retain their saved order. Older tickets with no recorded
-completion time follow in saved order. The other columns support pointer and touch
-reordering, edge scrolling and cancellation. Status transitions use the board's drag controls; ticket details
+to an epic. Done shows only the past seven days: a ticket appears for seven
+elapsed 24-hour days after Forge records its move to Done, newest completions
+first, and drops off the board when its completion reaches exactly seven days old.
+The column count and empty state describe those visible cards. Tickets with the
+same completion time retain their saved order. A missing, invalid or future
+`completedAt` makes a ticket invisible in Done, so it stays discoverable in
+Backlog with **Show done**. Visibility is reevaluated on every board render,
+including the shared one-second polling, without a reload; an expired card keeps
+its open details panel and backlog entry. Forge derives `completedAt` from the
+recorded Done transition or the legacy completion record; see
+[epics and grouped backlog](#epics-and-grouped-backlog). The other columns support
+pointer and touch reordering, edge scrolling and cancellation. Status transitions use
+the board's drag controls; ticket details
 shows a labelled, read-only status pill beside the ticket key in the header.
 Eligible Ready and In progress tickets offer **Return to backlog** in **Ticket actions**.
 The ticket header keeps epic/ticket keys, right-aligned execution status and these
