@@ -56,15 +56,70 @@ export const PlanMarkdown = ({ text, linkTickets = false }: { text: string; link
 	</Suspense>
 );
 
-export function parseJsonObject(text: string): { value: Record<string, unknown>; payload: string } | undefined {
-	const fence = /^\s*```json[ \t]*\r?\n([\s\S]*?)\r?\n```\s*$/.exec(text);
-	const payload = fence ? fence[1]! : text;
-	try {
-		const value: unknown = JSON.parse(payload);
-		if (value !== null && typeof value === "object" && !Array.isArray(value))
-			return { value: value as Record<string, unknown>, payload };
-	} catch {
-		/* Render invalid candidates as Markdown. */
+export type JsonMessage = { value: Record<string, unknown>; payload: string; prose?: string };
+
+const isTrailingTrivia = (character: string): boolean => character === "`" || /\s/.test(character);
+
+// End of the meaningful text: trailing whitespace and fence markers are not content.
+const contentEnd = (text: string): number => {
+	let end = text.length;
+	while (end > 0 && isTrailingTrivia(text[end - 1]!)) end -= 1;
+	return end;
+};
+
+// Finds the brace matching the closing brace that ends the text at `end`, so that
+// free text above the object cannot hide it.
+const matchingOpenBrace = (text: string, end: number, trackStrings: boolean): number | undefined => {
+	if (end <= 0 || text[end - 1] !== "}") return undefined;
+	const opens: number[] = [];
+	let depth = 0;
+	let quoted = false;
+	let escaped = false;
+	for (let index = 0; index < end; index += 1) {
+		const character = text[index]!;
+		if (trackStrings && quoted) {
+			if (escaped) escaped = false;
+			else if (character === "\\") escaped = true;
+			else if (character === '"') quoted = false;
+			continue;
+		}
+		if (trackStrings && character === '"') {
+			quoted = true;
+			continue;
+		}
+		if (character === "{") {
+			opens[depth] = index;
+			depth += 1;
+		} else if (character === "}" && depth > 0) {
+			depth -= 1;
+			if (index === end - 1) return opens[depth];
+		}
+	}
+	return undefined;
+};
+
+// Text before the object stays visible as Markdown, without a fence opener line.
+const leadingProse = (text: string, start: number): string | undefined => {
+	const lines = text.slice(0, start).replace(/\s+$/, "").split("\n");
+	while (lines.length > 0 && /^\s*```[^\n]*$/.test(lines[lines.length - 1]!)) lines.pop();
+	const prose = lines.join("\n").trim();
+	return prose.length > 0 ? prose : undefined;
+};
+
+export function parseJsonObject(text: string): JsonMessage | undefined {
+	const end = contentEnd(text);
+	if (end === 0) return undefined;
+	for (const trackStrings of [true, false]) {
+		const start = matchingOpenBrace(text, end, trackStrings);
+		if (start === undefined) continue;
+		const payload = text.slice(start, end);
+		try {
+			const value: unknown = JSON.parse(payload);
+			if (value !== null && typeof value === "object" && !Array.isArray(value))
+				return { value: value as Record<string, unknown>, payload, prose: leadingProse(text, start) };
+		} catch {
+			/* Render invalid candidates as Markdown. */
+		}
 	}
 	return undefined;
 }
@@ -214,7 +269,14 @@ export const AgentActivity = ({
 				) : item.role === "user" ? (
 					<div>{item.text}</div>
 				) : json ? (
-					<JsonTree value={json.value} payload={json.payload} />
+					<>
+						{json.prose && (
+							<div className='agent-markdown'>
+								<PlanMarkdown text={json.prose} linkTickets />
+							</div>
+						)}
+						<JsonTree value={json.value} payload={json.payload} />
+					</>
 				) : (
 					<div className='agent-markdown'>
 						<PlanMarkdown text={item.text} linkTickets />

@@ -267,10 +267,13 @@ controls. The user's browser connects only to Forge. See
 [verification](development.md#standalone-web-preview-verification).
 
 Assistant messages render as Markdown with HTML and images disabled. Completed,
-untruncated final-answer messages containing a single JSON object display an
-expandable tree with a copy control preserving the original JSON payload. Legacy
-messages without phase metadata remain Markdown. This display marker is separate
-from managed completion-report capture; transcript text is unchanged.
+untruncated final-answer messages whose reply ends with a JSON object display an
+expandable tree with a copy control preserving the original JSON payload. The
+object may be the whole reply or the last value in it, bare or inside a JSON code
+fence; any text above stays visible as Markdown. Arrays, scalars and objects with
+trailing text after them stay Markdown. Legacy messages without phase metadata
+remain Markdown. This display marker is separate from managed completion-report
+capture; transcript text is unchanged.
 
 Request, history recovery, composer discovery and failed-turn explanations use
 [shared notifications](foundation.md#shared-notifications). Saved failures announce
