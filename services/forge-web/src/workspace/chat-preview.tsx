@@ -11,6 +11,26 @@ const statusText = {
 	unavailable: "Web preview is unavailable.",
 	failed: "Could not render the web preview.",
 };
+const streamErrorText = "Could not load the web preview stream.";
+
+const PreviewFrame = ({ src, status }: { src: string; status: AgentPreview["status"] }) => {
+	const [failed, setFailed] = useState(false);
+	const message =
+		status === "failed" || status === "unavailable"
+			? statusText[status]
+			: failed
+				? streamErrorText
+				: statusText[status];
+	return (
+		<>
+			<img src={src} alt='Live web preview' draggable={false} onError={() => setFailed(true)} />
+			{message && <p role='status'>{message}</p>}
+		</>
+	);
+};
+
+const framePath = (chatId: string, revision: number) =>
+	`/api/agents/${encodeURIComponent(chatId)}/preview/${revision}/frames`;
 
 export const ChatPreview = ({
 	chatId,
@@ -66,15 +86,11 @@ export const ChatPreview = ({
 						onLostPointerCapture={() => setDragging(false)}
 					/>
 					<div className='chat-preview-pane'>
-						<iframe
-							key={preview.revision}
-							src={`/api/agents/${encodeURIComponent(chatId)}/preview/${preview.revision}/view`}
-							title='Web preview'
-							sandbox=''
-							referrerPolicy='no-referrer'
-							tabIndex={-1}
+						<PreviewFrame
+							key={framePath(chatId, preview.revision)}
+							src={framePath(chatId, preview.revision)}
+							status={preview.status}
 						/>
-						{statusText[preview.status] && <p role='status'>{statusText[preview.status]}</p>}
 					</div>
 					{dragging && <div className='chat-preview-drag-overlay' />}
 				</>

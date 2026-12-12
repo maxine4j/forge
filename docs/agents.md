@@ -243,11 +243,18 @@ focused to adjust the chat width from 25% to 75%. Updates within the selected
 chat preserve the split, draft and scroll position. Draft chats and threads
 without a preview use the full detail area.
 
-Switching chats or leaving Chats disconnects the viewer. Returning connects to
-the chat's latest revision. Capacity and render failures appear beside the
-conversation, and reopening the chat or making a new tool call retries.
-The viewer displays rendered pixels without browser input, audio or automation
-controls. The user's browser connects only to Forge.
+The preview is a native image whose source is the chat's owner-authorized
+multipart JPEG frame stream,
+`GET /api/agents/:id/preview/:revision/frames`; no preview iframe is
+embedded. The image and its local load-error state are keyed by the complete
+frame path, so switching chats or revisions replaces the stream and clears the
+error state, and leaving Chats unmounts the image. Capacity and render failures
+appear beside the conversation, a failed image request reports that the stream
+could not load, and reopening the chat or making a new tool call retries.
+The preview displays rendered pixels without browser input, audio or automation
+controls. The user's browser connects only to Forge. See
+[preview transport and rendering](architecture.md#standalone-web-preview) and
+[verification](development.md#standalone-web-preview-verification).
 
 Assistant messages render as Markdown with HTML and images disabled. Completed,
 untruncated final-answer messages containing a single JSON object display an

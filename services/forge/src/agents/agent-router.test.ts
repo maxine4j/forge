@@ -96,10 +96,20 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 	await once(server, "listening");
 	const address = server.address();
 	if (!address || typeof address === "string") throw new Error("No port");
-	const request = (path: string, method = "GET", body?: unknown, user = "owner", origin = "https://forge.example") =>
+	const request = (
+		path: string,
+		method = "GET",
+		body?: unknown,
+		user: string | null = "owner",
+		origin = "https://forge.example",
+	) =>
 		fetch(`http://127.0.0.1:${address.port}/api/${path}`, {
 			method,
-			headers: { "x-webauth-user": user, origin, "content-type": "application/json" },
+			headers: {
+				...(user === null ? {} : { "x-webauth-user": user }),
+				origin,
+				"content-type": "application/json",
+			},
 			...(body === undefined ? {} : { body: JSON.stringify(body) }),
 		});
 	try {
@@ -162,6 +172,7 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 		previews.request(id, "http://127.0.0.1/private-fixture");
 		for (const route of ["view", "frames"]) {
 			expect((await request(`${preview}/1/${route}`, "GET", undefined, "other")).status).toBe(403);
+			expect((await request(`${preview}/1/${route}`, "GET", undefined, null)).status).toBe(403);
 			expect((await request(`agents/123e4567-e89b-42d3-a456-426614174001/preview/1/${route}`)).status).toBe(404);
 		}
 		const viewer = await request(`${preview}/1/view`);

@@ -307,7 +307,7 @@ test("integrated production bundle styles editor/terminal on desktop/mobile and 
 	}
 });
 
-test("the Forge viewer displays successive frames under the production CSP", async ({ page }) => {
+test("Chats renders successive frames directly under the production CSP", async ({ page }) => {
 	const mock = new MockApi();
 	const projectId = "123e4567-e89b-42d3-a456-426614174000";
 	const [chat] = projectChatSummariesSchema.parse(
@@ -329,6 +329,14 @@ test("the Forge viewer displays successive frames under the production CSP", asy
 	fixture.listen(0, "127.0.0.1");
 	await once(fixture, "listening");
 	const target = `http://127.0.0.1:${(fixture.address() as AddressInfo).port}`;
+	const replacementFixture = createServer((_request, response) => {
+		response
+			.writeHead(200, { "content-type": "text/html" })
+			.end(`<!doctype html><body style="background: green"></body>`);
+	});
+	replacementFixture.listen(0, "127.0.0.1");
+	await once(replacementFixture, "listening");
+	const replacementTarget = `http://127.0.0.1:${(replacementFixture.address() as AddressInfo).port}`;
 	const state = new WebPreviewState();
 	const revision = state.request(chatId, target);
 	// This test renders a trusted fixture on the browser runner.
@@ -351,6 +359,7 @@ test("the Forge viewer displays successive frames under the production CSP", asy
 	try {
 		const forge = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 		const viewerPath = `/api/agents/${chatId}/preview/${revision}`;
+		const replacementGate = Promise.withResolvers<void>();
 		const requests: string[] = [];
 		page.on("request", (request) => requests.push(request.url()));
 		await page.setExtraHTTPHeaders({ "x-webauth-user": "owner" });
@@ -358,7 +367,12 @@ test("the Forge viewer displays successive frames under the production CSP", asy
 			(url) => url.pathname.startsWith("/api/"),
 			(route) => {
 				const url = new URL(route.request().url());
-				if (url.pathname.startsWith(viewerPath)) return route.continue();
+				if (url.pathname === `${viewerPath}/frames`) return route.continue();
+				if (url.pathname.startsWith(`/api/agents/${chatId}/preview/`)) {
+					// Hold the replacement stream before its first frame arrives.
+					void replacementGate.promise.then(() => route.continue());
+					return;
+				}
 				if (url.pathname.endsWith("/events"))
 					return route.fulfill({ contentType: "text/event-stream", body: "data: preview\n\n" });
 				const value = mock.read(url);
@@ -369,15 +383,16 @@ test("the Forge viewer displays successive frames under the production CSP", asy
 		);
 		const response = await page.goto(`${forge}/projects/forge/chats?chat=${chatId}`);
 		expect(response?.headers()["content-security-policy"]).toContain("default-src 'self'");
-		const iframe = page.locator('iframe[title="Web preview"]');
-		await expect(iframe).toHaveAttribute("src", `${viewerPath}/view`);
-		await expect(iframe).toHaveAttribute("sandbox", "");
-		const image = iframe.contentFrame().getByRole("img", { name: "Live web preview" });
+		const image = page.locator(".chat-preview-pane img");
+		await expect(image).toHaveAttribute("src", `${viewerPath}/frames`);
+		await expect(image).toHaveAttribute("alt", "Live web preview");
+		await expect(image).toHaveAttribute("draggable", "false");
+		await expect(page.locator(".chat-preview-pane iframe")).toHaveCount(0);
 		await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1280);
 		await expect(page.getByText("Loading web preview…")).toHaveCount(0);
 		const decoder = await page.context().newPage();
 		const centerPixel = async () => {
-			const screenshot = (await iframe.screenshot()).toString("base64");
+			const screenshot = (await image.screenshot()).toString("base64");
 			return decoder.evaluate(async (base64) => {
 				const image = new Image();
 				image.src = `data:image/png;base64,${base64}`;
@@ -386,14 +401,30 @@ test("the Forge viewer displays successive frames under the production CSP", asy
 				canvas.width = canvas.height = 1;
 				const ctx = canvas.getContext("2d")!;
 				ctx.drawImage(image, image.width / 2, image.height / 2, 1, 1, 0, 0, 1, 1);
-				const [red, , blue] = ctx.getImageData(0, 0, 1, 1).data;
-				return red! > 240 && blue! < 10 ? "red" : blue! > 240 && red! < 10 ? "blue" : "other";
+				const [red, green, blue] = ctx.getImageData(0, 0, 1, 1).data;
+				return red! > 240 && blue! < 10
+					? "red"
+					: blue! > 240 && red! < 10
+						? "blue"
+						: green! > 100 && red! < 10 && blue! < 10
+							? "green"
+							: "other";
 			}, screenshot);
 		};
 		await expect.poll(centerPixel).toBe("red");
 		update.resolve();
 		await expect.poll(centerPixel).toBe("blue");
 		expect(requests).toContain(`${forge}${viewerPath}/frames`);
+		const replacement = state.request(chatId, replacementTarget);
+		expect(replacement).toBe(revision + 1);
+		frames.replace(chatId);
+		await expect(image).toHaveAttribute("src", `/api/agents/${chatId}/preview/${replacement}/frames`);
+		// The previous image is removed while the replacement stream is held.
+		await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(0);
+		replacementGate.resolve();
+		await expect.poll(centerPixel).toBe("green");
+		expect(requests).toContain(`${forge}/api/agents/${chatId}/preview/${replacement}/frames`);
+		expect(requests.some((url) => new URL(url).pathname.endsWith("/view"))).toBe(false);
 		expect(requests.filter((url) => new URL(url).origin !== forge)).toEqual([]);
 		await decoder.close();
 	} finally {
@@ -401,9 +432,11 @@ test("the Forge viewer displays successive frames under the production CSP", asy
 		await frames.close();
 		server.closeAllConnections();
 		fixture.closeAllConnections();
+		replacementFixture.closeAllConnections();
 		await Promise.all([
 			new Promise<void>((resolve) => server.close(() => resolve())),
 			new Promise<void>((resolve) => fixture.close(() => resolve())),
+			new Promise<void>((resolve) => replacementFixture.close(() => resolve())),
 		]);
 	}
 });

@@ -177,7 +177,14 @@ test("chat rows truncate titles to one line and highlight hover including archiv
 	expect(await background(archivedRow)).not.toBe(archivedResting);
 });
 
-test("standalone preview resizes and replaces its viewer without remounting the conversation", async ({ page }) => {
+const frameImage = Buffer.from(
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+	"base64",
+);
+
+test("standalone preview resizes and replaces its frame image without remounting the conversation", async ({
+	page,
+}) => {
 	test.setTimeout(60_000);
 	const mock = new MockApi();
 	await mockProjectReads(page, mock);
@@ -196,7 +203,7 @@ test("standalone preview resizes and replaces its viewer without remounting the 
 			}),
 	);
 	await page.route(`**/api/agents/${secondChat.id}`, (route) =>
-		route.fulfill({ json: { ...view, thread: { ...view.thread, id: secondChat.id }, requests: [] } }),
+		route.fulfill({ json: { ...view, thread: { ...view.thread, id: secondChat.id }, requests: [], preview } }),
 	);
 	const items = Array.from({ length: 70 }, (_, index) => ({
 		id: `message-${index}`,
@@ -205,33 +212,38 @@ test("standalone preview resizes and replaces its viewer without remounting the 
 	}));
 	let preview: AgentView["preview"];
 	await page.route(`**${resource}`, (route) => route.fulfill({ json: { ...view, items, preview } }));
-	await page.route(`**${resource}/preview/*/view`, (route) => route.fulfill({ body: "Viewer" }));
+	let abortFrames = false;
+	await page.route(
+		(url) => url.pathname.includes("/preview/") && url.pathname.endsWith("/frames"),
+		(route) => (abortFrames ? route.abort() : route.fulfill({ contentType: "image/png", body: frameImage })),
+	);
 	await page.goto(`${base}?chat=${chatId}`);
-	const iframe = page.locator('iframe[title="Web preview"]');
+	const image = page.locator(".chat-preview-pane img");
 	const divider = page.getByRole("separator", { name: "Chat width" });
 	const chat = page.getByRole("region", { name: "Chat conversation" });
 	const message = page.locator(".agent-draft textarea");
 	const history = chat.getByLabel("Conversation history");
 	await message.fill("Keep this draft");
-	await expect(iframe).toHaveCount(0);
+	await expect(image).toHaveCount(0);
 	await history.evaluate((element) => (element.scrollTop = 300));
 	await expect(chat.getByRole("button", { name: "Scroll to latest" })).toBeVisible();
 	preview = { revision: 1, status: "requested" };
-	await expect(iframe).toHaveAttribute("src", `${resource}/preview/1/view`);
-	await expect(iframe).toHaveAttribute("sandbox", "");
-	await expect(iframe).toHaveAttribute("referrerpolicy", "no-referrer");
+	await expect(image).toHaveAttribute("src", `${resource}/preview/1/frames`);
+	await expect(image).toHaveAttribute("alt", "Live web preview");
+	await expect(image).toHaveAttribute("draggable", "false");
+	await expect(page.locator(".chat-preview-pane iframe")).toHaveCount(0);
 	await expect(page.getByText("Loading web preview…")).toBeVisible();
 	const equalWidths = async () => {
 		await expect(divider).toHaveAttribute("aria-valuenow", "50");
 		const chatBox = (await chat.boundingBox())!;
-		const previewBox = (await iframe.boundingBox())!;
+		const previewBox = (await image.boundingBox())!;
 		expect(chatBox.width).toBeCloseTo(previewBox.width, 0);
 		expect(chatBox.y).toBe(previewBox.y);
 		expect(chatBox.x + chatBox.width).toBeLessThan(previewBox.x);
 	};
 	await equalWidths();
 	const handle = (await divider.boundingBox())!;
-	const viewer = (await iframe.boundingBox())!;
+	const viewer = (await image.boundingBox())!;
 	await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
 	await page.mouse.down();
 	await expect(page.locator(".chat-preview-drag-overlay")).toBeVisible();
@@ -243,20 +255,27 @@ test("standalone preview resizes and replaces its viewer without remounting the 
 	await divider.press("ArrowRight");
 	await expect(divider).toHaveAttribute("aria-valuenow", "75");
 	preview = { revision: 2, status: "failed" };
-	await expect(iframe).toHaveAttribute("src", `${resource}/preview/2/view`);
+	await expect(image).toHaveAttribute("src", `${resource}/preview/2/frames`);
 	await expect(page.getByText("Could not render the web preview.")).toBeVisible();
 	await expect(divider).toHaveAttribute("aria-valuenow", "75");
 	await expect(message).toHaveValue("Keep this draft");
 	await expect.poll(() => history.evaluate((element) => element.scrollTop)).toBe(300);
+	abortFrames = true;
+	preview = { revision: 3, status: "streaming" };
+	await expect(image).toHaveAttribute("src", `${resource}/preview/3/frames`);
+	await expect(page.getByText("Could not load the web preview stream.")).toBeVisible();
+	abortFrames = false;
+	preview = { revision: 4, status: "streaming" };
+	await expect(page.getByText("Could not load the web preview stream.")).toHaveCount(0);
 	await page.getByRole("button", { name: secondChat.title, exact: true }).click();
 	await expect(page.getByRole("heading", { name: secondChat.title })).toBeVisible();
-	await expect(iframe).toHaveCount(0);
+	await expect(image).toHaveAttribute("src", `/api/agents/${unused}/preview/4/frames`);
 	await page.getByRole("button", { name: "New chat", exact: true }).click();
-	await expect(iframe).toHaveCount(0);
+	await expect(image).toHaveCount(0);
 	await page.getByRole("button", { name: /Review repository navigation/ }).click();
 	await equalWidths();
 	await page.getByRole("tab", { name: "Code", exact: true }).click();
-	await expect(iframe).toHaveCount(0);
+	await expect(image).toHaveCount(0);
 	await page.setViewportSize({ width: 390, height: 740 });
 	await page.goto(`${base}?chat=${chatId}`);
 	await equalWidths();

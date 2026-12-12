@@ -73,8 +73,9 @@ the pinned Playwright Chromium before running the integration suite, as CI does.
 Unit tests cover URL validation, chat-scoped credentials, preview state, route
 authorization and bounded streaming. Integration tests exercise the pinned
 Codex runtime with controlled local inference and use the packaged Chromium
-against local fixtures. Production browser tests cover viewer policy, request
-destinations, replacement, pane resizing, chat switching and ticket exclusions.
+against local fixtures. Production browser tests cover the native Chats frame
+image, successive frames under the production CSP, held replacement streams,
+request destinations, pane resizing, chat switching and ticket exclusions.
 
 Image smoke starts a changing loopback fixture inside the running container and
 uses local synthetic inference to request it through the standalone MCP tool.

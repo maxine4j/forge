@@ -116,13 +116,16 @@ authenticates with a process-local bearer credential scoped to one standalone
 Forge chat ID. Forge keeps each chat's latest target, revision and status in
 process memory. Only the current revision can receive status updates.
 
-Owner-authorized `GET /api/agents/:id/preview/:revision/view` serves the
-sandboxed, Forge-owned viewer. The viewer loads its relative `frames` URL,
-`GET /api/agents/:id/preview/:revision/frames`, as a multipart JPEG image.
-Both routes require a standalone chat and its current revision. Target URLs
-and response bodies stay out of the API and viewer. The viewer policy permits
-images from Forge and framing by Forge. The application retains its production
-CSP.
+Owner-authorized `GET /api/agents/:id/preview/:revision/frames` serves a
+multipart JPEG image stream. The Chats preview pane renders it through a
+native image keyed by the complete frame path, so switching chats or revisions
+replaces the stream and clears its local load-error state. The standalone
+`GET /api/agents/:id/preview/:revision/view` route remains available to the
+owner: it serves the sandboxed, Forge-owned viewer page, which loads its
+relative `frames` URL. Both routes require a standalone chat and its current
+revision. Target URLs and response bodies stay out of the API and viewer. The
+viewer policy permits images from Forge and framing by Forge. The application
+retains its production CSP.
 
 The packaged, pinned headless Chromium launches lazily without its own OS sandbox
 and uses the container network, including container loopback. Installing a new
