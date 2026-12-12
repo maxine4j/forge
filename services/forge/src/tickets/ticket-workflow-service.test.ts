@@ -1480,6 +1480,65 @@ test("an OpenAI provider stops at 3 consecutive handoffs and an Ollama provider 
 	await failAt(localTicket.id, 5, f.implementer.id);
 });
 
+test("two Ollama providers of the same kind enforce independent handoff limits", async () => {
+	const f = namedFixture();
+	await f.providers.update(actor, f.implementer.id, { maxHandoffs: 1 });
+	const second = await f.providers.create(actor, {
+		name: "Local second",
+		kind: "ollama",
+		endpoint: "http://second/v1",
+		maxHandoffs: 2,
+	});
+	expect(second.maxHandoffs).toBe(2);
+	const firstAgent = await f.addAgent("First Ollama implementer", [{ providerId: f.implementer.id, model: "local" }]);
+	const secondAgent = await f.addAgent("Second Ollama implementer", [{ providerId: second.id, model: "local" }]);
+	const firstTicket = f.create("TASK-1");
+	await f.service.settings(actor, firstTicket, { skipPlanning: true, implementerAgentId: firstAgent.id });
+	const secondTicket = f.create("TASK-2");
+	await f.service.settings(actor, secondTicket, { skipPlanning: true, implementerAgentId: secondAgent.id });
+	await f.service.move(actor, firstTicket, { status: "todo" });
+	await f.service.move(actor, secondTicket, { status: "todo" });
+	await f.service.tick(actor);
+	expect(f.jobs.get(firstTicket.id)?.implementationProviderSnapshot?.providerId).toBe(f.implementer.id);
+	expect(f.jobs.get(secondTicket.id)?.implementationProviderSnapshot?.providerId).toBe(second.id);
+	f.agents.finalAnswer
+		.mockResolvedValueOnce('{"status":"handoff","handover":"First stops here"}')
+		.mockResolvedValueOnce('{"status":"handoff","handover":"Second continues"}')
+		.mockResolvedValue('{"status":"handoff","handover":"Second stops here"}');
+	f.complete(f.jobs.get(firstTicket.id)!.implementerId!);
+	await f.service.tick(actor);
+	expect(f.jobs.get(firstTicket.id)).toMatchObject({
+		state: "failed",
+		completionFailure: "handoff-loop",
+		handoffAttempts: 1,
+	});
+	expect(f.jobs.get(firstTicket.id)?.context?.handover).toBe("First stops here");
+	const dispatchesAfterFirstFailure = f.agents.dispatch.mock.calls.length;
+	await f.service.tick(actor);
+	expect(f.agents.dispatch.mock.calls.length).toBe(dispatchesAfterFirstFailure);
+	const running = f.jobs.get(secondTicket.id)!;
+	expect(running.implementerId).toBeDefined();
+	f.complete(running.implementerId!);
+	await f.service.tick(actor);
+	expect(f.jobs.get(secondTicket.id)).toMatchObject({ state: "queued", handoffAttempts: 1 });
+	await f.service.tick(actor);
+	const successor = f.jobs.get(secondTicket.id)!;
+	expect(successor.implementerId).not.toBe(running.implementerId);
+	expect(successor.workspaceId).toBe(running.workspaceId);
+	expect(successor.implementationProviderSnapshot?.providerId).toBe(second.id);
+	f.complete(successor.implementerId!);
+	await f.service.tick(actor);
+	expect(f.jobs.get(secondTicket.id)).toMatchObject({
+		state: "failed",
+		completionFailure: "handoff-loop",
+		handoffAttempts: 2,
+	});
+	expect(f.jobs.get(secondTicket.id)?.context?.handover).toBe("Second stops here");
+	const dispatchesAfterSecondFailure = f.agents.dispatch.mock.calls.length;
+	await f.service.tick(actor);
+	expect(f.agents.dispatch.mock.calls.length).toBe(dispatchesAfterSecondFailure);
+});
+
 test("a provider limit of 1 fails the first handoff and owner guidance resumes it with the handover", async () => {
 	const f = namedFixture();
 	await f.providers.update(actor, f.implementer.id, { maxHandoffs: 1 });

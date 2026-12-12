@@ -9,6 +9,7 @@ async function setup(page: Page, verified = false) {
 	let settings = { ...defaultForgeSettings };
 	const providers: ModelProvider[] = [];
 	const writes: unknown[] = [];
+	const patches: { id: string; input: Record<string, unknown> }[] = [];
 	let loginRequests = 0;
 	let login: Record<string, unknown> = verified
 		? { connection: "available", account: { name: "owner@example.test" }, login: { state: "completed" } }
@@ -79,8 +80,10 @@ async function setup(page: Page, verified = false) {
 		if (request.method() === "PATCH" && provider) {
 			const input = request.postDataJSON();
 			writes.push(input);
+			patches.push({ id: provider.id, input });
 			Object.assign(provider, input);
 			if (provider.compactionThresholdTokens === null) delete provider.compactionThresholdTokens;
+			if (provider.comparisonModel === null) delete provider.comparisonModel;
 			return route.fulfill({ json: provider });
 		}
 		if (request.method() === "DELETE" && provider) {
@@ -89,7 +92,7 @@ async function setup(page: Page, verified = false) {
 		}
 		return route.fulfill({ json: providers.filter((p) => !p.retired) });
 	});
-	return { providers, writes, settings: () => settings, loginRequests: () => loginRequests };
+	return { providers, writes, patches, settings: () => settings, loginRequests: () => loginRequests };
 }
 
 test("Disk usage protects active storage and confirms orphan deletion and Docker prune", async ({ page }) => {
@@ -544,6 +547,53 @@ test("provider slider sets max handoffs through numeric stops and Unlimited", as
 	await expect(dialog.getByRole("slider", { name: "Max handoffs" })).toHaveAttribute("aria-valuetext", "Unlimited");
 	await dialog.getByRole("button", { name: "Close", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
+});
+
+test("per-provider max handoffs edits stay on the edited provider of the same kind", async ({ page }) => {
+	const f = await setup(page);
+	f.providers.push(
+		{
+			id: "123e4567-e89b-42d3-a456-426614174001",
+			name: "Alpha local",
+			kind: "ollama",
+			endpoint: "http://ollama/v1",
+			retired: false,
+			maxConcurrentAgents: 1,
+			maxHandoffs: defaultMaxHandoffs,
+		},
+		{
+			id: "123e4567-e89b-42d3-a456-426614174002",
+			name: "Beta local",
+			kind: "ollama",
+			endpoint: "http://ollama/v2",
+			retired: false,
+			maxConcurrentAgents: 1,
+			maxHandoffs: 5,
+		},
+	);
+	await page.goto("/settings");
+	const dialog = page.getByRole("dialog", { name: "Model provider", exact: true });
+	const handoffs = dialog.getByRole("slider", { name: "Max handoffs" });
+	await page.getByRole("button", { name: "Edit Alpha local", exact: true }).click();
+	await expect(handoffs).toHaveAttribute("aria-valuetext", "3");
+	await handoffs.press("End");
+	await expect(handoffs).toHaveAttribute("aria-valuetext", "Unlimited");
+	await dialog.getByRole("button", { name: "Save provider", exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+	expect(f.patches).toHaveLength(1);
+	expect(f.patches[0]!.id).toBe(f.providers[0]!.id);
+	expect(f.patches[0]!.input).toMatchObject({ maxHandoffs: null });
+	expect(f.providers[0]!.maxHandoffs).toBeNull();
+	await page.getByRole("button", { name: "Edit Alpha local", exact: true }).click();
+	await expect(handoffs).toHaveAttribute("aria-valuetext", "Unlimited");
+	await dialog.getByRole("button", { name: "Close", exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+	await page.getByRole("button", { name: "Edit Beta local", exact: true }).click();
+	await expect(handoffs).toHaveAttribute("aria-valuetext", "5");
+	await dialog.getByRole("button", { name: "Close", exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+	expect(f.patches).toHaveLength(1);
+	expect(f.providers[1]!.maxHandoffs).toBe(5);
 });
 
 for (const width of [1280, 390]) {
