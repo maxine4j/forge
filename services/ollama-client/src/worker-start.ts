@@ -34,6 +34,7 @@ export const startWorker = async (signal: AbortSignal, clientCommit?: string): P
 		env: {
 			...env,
 			OLLAMA_HOST: config.ollamaAddress,
+			OLLAMA_KEEP_ALIVE: "-1",
 			OLLAMA_KV_CACHE_TYPE: "q8_0",
 			OLLAMA_FLASH_ATTENTION: "1",
 			OLLAMA_NUM_PARALLEL: String(parallelism),

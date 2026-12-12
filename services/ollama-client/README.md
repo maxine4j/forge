@@ -14,6 +14,8 @@ Edit `run-ollama-client.sh` to set `OLLAMA_RELAY_TOKEN`, the relay URL, a unique
 ./run-ollama-client.sh
 ```
 
+The worker starts `ollama serve` with `OLLAMA_KEEP_ALIVE=-1`, which disables time-based unloading so reusable context KV cache stays warm across idle periods. Memory or cache capacity pressure is the only automatic eviction trigger during normal operation.
+
 Run the install command again to refresh the bundle from `main` and keep your launcher settings. The download needs no GitHub token and uses no npm configuration.
 Restart the worker to load the new bundle. The installer pins the download to the
 latest commit on `main` that updated the bundle. The running client reports that
