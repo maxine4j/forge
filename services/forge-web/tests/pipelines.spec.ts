@@ -23,7 +23,7 @@ async function setup(
 	let run: PipelineRun | undefined;
 	let reads = 0;
 	let failure = false;
-	let logsExpired = false;
+	let logRequests = 0;
 	const remote = provider.kind === "github-actions";
 	const runId = "123e4567-e89b-42d3-a456-426614174001";
 	const source = {
@@ -103,6 +103,7 @@ async function setup(
 							{
 								id: "test",
 								name: "Tests",
+								...(remote && { githubJobId: 60002 }),
 								matrix: {},
 								state: "running",
 								startedAt: createdAt,
@@ -131,22 +132,10 @@ async function setup(
 					},
 				});
 			}
-			if (path.endsWith("/logs"))
-				return route.fulfill({
-					json: {
-						available: !logsExpired,
-						truncated: false,
-						lines: logsExpired
-							? []
-							: [
-									{
-										stepId: remote ? null : "first",
-										phase: remote ? "" : "Main",
-										text: "Checks complete",
-									},
-								],
-					},
-				});
+			if (path.endsWith("/logs")) {
+				logRequests++;
+				return route.fulfill({ status: 404, json: { error: "not-found" } });
+			}
 			if (path.includes("/pipeline-runs/")) {
 				reads++;
 				return route.fulfill({ json: initial.find(({ id }) => path.endsWith(`/${id}`)) ?? run });
@@ -157,9 +146,7 @@ async function setup(
 	return {
 		reads: () => reads,
 		run: () => run,
-		expireLogs: () => {
-			logsExpired = true;
-		},
+		logRequests: () => logRequests,
 		fail: () => {
 			failure = true;
 		},
@@ -227,8 +214,8 @@ test("opens a build from the dependency graph and switches builds from the flat 
 	const details = page.getByRole("region", { name: "Build details" });
 	await expect(details.getByRole("heading", { name: "Package" })).toBeVisible();
 	await builds.getByRole("button", { name: /Tests/u }).click();
-	await details.getByText("Check source", { exact: false }).click();
-	await expect(details.getByText("Checks complete")).toBeVisible();
+	await expect(details.getByText("failed · Check source")).toBeVisible();
+	expect(state.logRequests()).toBe(0);
 });
 test("branch-dependent workflows, default events, submission, live states, history and polling cleanup", async ({
 	page,
@@ -257,6 +244,9 @@ test("branch-dependent workflows, default events, submission, live states, histo
 		timeout: 6000,
 	});
 	await expect(page.getByRole("region", { name: "Selected pipeline run" })).toContainText("failed");
+	await expect(
+		page.getByRole("region", { name: "Selected pipeline run" }).getByRole("link", { name: "Open in GitHub" }),
+	).toHaveCount(0);
 	const reads = state.reads();
 	await page.waitForTimeout(2200);
 	expect(state.reads()).toBe(reads);
@@ -267,7 +257,7 @@ test("branch-dependent workflows, default events, submission, live states, histo
 	await page.waitForTimeout(2200);
 	expect(state.reads()).toBe(navigated);
 });
-test("runs GitHub Actions with push and keeps results visible after logs expire", async ({ page }) => {
+test("runs GitHub Actions with push and keeps results and GitHub links after completion", async ({ page }) => {
 	const state = await setup(page, { kind: "github-actions", repository: remoteRepository });
 	await page.goto(`/projects/${projectId}/pipelines`);
 	const dialog = await openRunDialog(page);
@@ -286,24 +276,29 @@ test("runs GitHub Actions with push and keeps results visible after logs expire"
 	const selected = page.getByRole("region", { name: "Selected pipeline run" });
 	await expect(selected.getByRole("img", { name: "running" })).toBeVisible();
 	expect(state.run()).toMatchObject({ branch: "main", workflowPath: ".github/workflows/ci.yml", event: "push" });
-	await expect(selected.getByRole("link", { name: "View GitHub run" })).toHaveCount(0);
+	await expect(selected.getByRole("link", { name: "Open in GitHub" })).toHaveCount(0);
 	state.complete();
 	await expect(selected.getByRole("img", { name: "succeeded" })).toBeVisible();
-	await expect(selected.getByRole("link", { name: "View GitHub run" })).toHaveAttribute("href", githubRunUrl);
+	await expect(selected.getByRole("link", { name: "Open in GitHub" })).toHaveAttribute("href", githubRunUrl);
 	await selected.getByRole("button", { name: /Tests.*succeeded/u }).click();
 	const details = selected.getByRole("region", { name: "Build details" });
-	await details.getByText("Build output", { exact: true }).click();
-	await expect(details.getByText("Checks complete")).toBeVisible();
-	state.expireLogs();
+	await expect(details.getByRole("link", { name: "Open in GitHub" })).toHaveAttribute(
+		"href",
+		`${githubRunUrl}/job/60002`,
+	);
+	await expect(details.getByText("succeeded · Check source")).toBeVisible();
 	await page.reload();
 	await selected.getByRole("button", { name: /Tests.*succeeded/u }).click();
-	await expect(details.getByRole("status")).toHaveText("Build logs are unavailable.");
-	await expect(details.getByText("succeeded · Check source")).toBeVisible();
+	await expect(details.getByRole("link", { name: "Open in GitHub" })).toHaveAttribute(
+		"href",
+		`${githubRunUrl}/job/60002`,
+	);
 	await page.getByRole("link", { name: "All runs" }).click();
 	const history = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "CI", exact: true }) });
 	await expect(history).toContainText("GitHub Actions");
 	await expect(history).toContainText(`Remote branch forge-ci/${state.run()!.id}`);
-	await expect(history.getByRole("link", { name: "View GitHub run" })).toHaveAttribute("href", githubRunUrl);
+	await expect(history.getByRole("link", { name: "Open in GitHub" })).toHaveAttribute("href", githubRunUrl);
+	expect(state.logRequests()).toBe(0);
 });
 
 test("failed and repaired required workflows remain in pipeline history with job details", async ({ page }) => {
@@ -322,6 +317,15 @@ test("failed and repaired required workflows remain in pipeline history with job
 			ticketId: "TASK-118",
 			requiredCheck: { policyRevision: "1:1" },
 			branch: `forge-ci/${id}`,
+			remoteRun: {
+				repository: provider.repository,
+				branch: `forge-ci/${id}`,
+				deadlineAt: "2026-11-12T01:00:00.000Z",
+				pushPhase: "pushed",
+				runId: 12346,
+				attempt: 1,
+				conclusion: state,
+			},
 			createdAt,
 			startedAt: createdAt,
 			finishedAt: createdAt,
@@ -357,6 +361,9 @@ test("failed and repaired required workflows remain in pipeline history with job
 		await row.getByRole("link", { name: "CI" }).click();
 		await page.getByRole("button", { name: new RegExp(`Verify.*${state}`, "u") }).click();
 		await expect(page.getByRole("region", { name: "Build details" })).toContainText(`${state} · Check patch`);
+		await expect(
+			page.getByRole("region", { name: "Build details" }).getByRole("link", { name: "Open in GitHub" }),
+		).toHaveAttribute("href", `https://github.com/${remoteRepository}/actions/runs/12346`);
 		await page.getByRole("link", { name: "All runs" }).click();
 	}
 });

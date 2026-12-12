@@ -7,7 +7,6 @@ import type { IGithubActionsAccess } from "./github-actions-access.ts";
 
 export interface IGithubActionsClient extends IGithubActionsAccess {
 	read<T>(path: string, schema: ZodType<T>, signal: AbortSignal): Promise<T>;
-	jobLog(repository: string, jobId: number, signal: AbortSignal): Promise<string>;
 }
 
 export class GithubActionsClient implements IGithubActionsClient {
@@ -51,23 +50,6 @@ export class GithubActionsClient implements IGithubActionsClient {
 			} catch {
 				throw new GithubReadError();
 			}
-		});
-	}
-
-	jobLog(repository: string, jobId: number, signal: AbortSignal): Promise<string> {
-		return this.bounded(signal, async (requestSignal) => {
-			const response = await this.api(`repos/${repository}/actions/jobs/${jobId}/logs`, requestSignal);
-			if (response.status !== 302) throw new GithubReadError();
-			const url = new URL(response.headers.get("location") ?? "");
-			if (url.protocol !== "https:" || url.username || url.password) throw new GithubReadError();
-			const download = await this.request(url, {
-				signal: requestSignal,
-				redirect: "error",
-				credentials: "omit",
-			});
-			if (!download.ok) throw new GithubReadError();
-			// The store applies the final text and line limits, including the truncation marker.
-			return this.body(download, 512 * 1024 + 4, true);
 		});
 	}
 

@@ -1,4 +1,4 @@
-import type { PipelineBuildLogs, PipelineJob, PipelineRun } from "@forge/contracts/pipelines";
+import type { PipelineJob, PipelineRun } from "@forge/contracts/pipelines";
 
 import type { DiscoveredWorkflow } from "./workflow.ts";
 
@@ -16,5 +16,4 @@ export interface IPipelineProvider {
 		progress: (jobs: PipelineJob[]) => void,
 	): Promise<PipelineOutcome>;
 	cleanup(runId: string): Promise<void>;
-	buildLogs(runId: string, job: PipelineJob): Promise<PipelineBuildLogs>;
 }

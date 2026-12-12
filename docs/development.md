@@ -309,9 +309,9 @@ commands against the internal socket, failed execution and recovery.
 
 Controlled tests cover GitHub submission preflight, leased branch creation,
 correlation to a run and attempt, restart recovery, rate limits, job results
-and [log retention](git-and-ci.md#github-actions-log-retention). Browser fixtures
+and [GitHub Actions logs](git-and-ci.md#github-actions-logs). Browser fixtures
 cover provider selection in settings, local and remote run forms, the matched
-GitHub run link, polled results and unavailable logs.
+GitHub run and job links, and polled results.
 
 ### Disposable GitHub repository live check
 

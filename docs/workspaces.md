@@ -577,11 +577,11 @@ GitHub run once identified. Selecting or starting a run opens
 `/projects/:projectId/pipelines/runs/:runId`, and clicking the Pipelines tab
 returns to the run list. The run page shows the immutable commit and a graph
 with dependencies and statuses for each build, including matrix variants. Open a
-build to see its ordered steps and expandable logs alongside a flat build list
-in dependency order. Logs are available after completion while retained.
-Unavailable or [expired logs](git-and-ci.md#github-actions-log-retention) leave
-build and step results visible. Active runs poll every two seconds and leaving
-the tab stops polling. Failures use [shared notifications](foundation.md#shared-notifications).
+build to see its ordered steps alongside a flat build list in dependency order.
+Matched GitHub builds link to the run or job on GitHub with **Open in GitHub**;
+Forge never stores log output (see
+[GitHub Actions logs](git-and-ci.md#github-actions-logs)). Active runs poll every
+two seconds and leaving the tab stops polling. Failures use [shared notifications](foundation.md#shared-notifications).
 See [the pipeline API](git-and-ci.md#pipeline-api) and
 [verification](development.md#pipeline-verification).
 

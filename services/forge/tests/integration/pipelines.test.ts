@@ -6,7 +6,6 @@ import { join } from "node:path";
 
 import * as files from "@forge/backend-infrastructure/file";
 import { sleep } from "@forge/backend-infrastructure/sleep";
-import { pipelineBuildLogsSchema } from "@forge/contracts/pipelines";
 import type { ForgeSettings } from "@forge/contracts/settings";
 import { afterEach, expect, test, vi } from "vitest";
 
@@ -133,13 +132,7 @@ test("owner HTTP, origin, project scoping, durable execution and restart recover
 	});
 	const process = {
 		available: async () => {},
-		run: vi.fn(async (execution: ActExecution) => {
-			await files.writeFile(
-				join(execution.root, "diagnostics.jsonl"),
-				JSON.stringify({ jobID: "test", stepID: ["0"], msg: "source output" }) + "\n",
-			);
-			return pending;
-		}),
+		run: vi.fn(async (_execution: ActExecution) => pending),
 		cleanup: vi.fn().mockResolvedValue(undefined),
 	};
 	const now = () => new Date();
@@ -222,11 +215,7 @@ test("owner HTTP, origin, project scoping, durable execution and restart recover
 	const logs = `/pipeline-runs/${run.id}/builds/0/logs`;
 	expect((await fetch(base + logs)).status).toBe(403);
 	expect((await fetch(base.replace(project.id, other.id) + logs, { headers })).status).toBe(404);
-	const response = await fetch(base + logs, { headers });
-	expect(response.status).toBe(200);
-	expect(pipelineBuildLogsSchema.parse(await response.json()).lines).toEqual([
-		{ stepId: "0", phase: "Main", text: "source output" },
-	]);
+	expect((await fetch(base + logs, { headers })).status).toBe(404);
 	const record = (await store.get(run.id))!;
 	record.state = "running";
 	await store.save(record);
@@ -271,7 +260,6 @@ test("GitHub dispatch creates only the exact ref and resumes the pinned attempt 
 		checkAvailability: vi.fn(),
 		execute: vi.fn(),
 		cleanup: vi.fn(),
-		buildLogs: vi.fn(),
 	};
 	const spawn = vi.fn(({ onOutput }: AccountProcessSpec) => {
 		onOutput("test-token\n");
@@ -289,14 +277,8 @@ test("GitHub dispatch creates only the exact ref and resumes the pinned attempt 
 		status: "in_progress",
 		conclusion: null,
 	};
-	const download = "https://logs.example.test/download?signature=example";
 	const api = vi.fn<typeof fetch>(async (input, options) => {
 		const url = new URL(String(input));
-		if (url.href === download) {
-			expect(new Headers(options?.headers).has("authorization")).toBe(false);
-			expect(options?.credentials).toBe("omit");
-			return new Response("one\r\ntwo\n");
-		}
 		expect(url.origin).toBe("https://api.github.com");
 		expect(new Headers(options?.headers).get("authorization")).toBe("Bearer test-token");
 		expect(options?.redirect).toBe("manual");
@@ -314,10 +296,7 @@ test("GitHub dispatch creates only the exact ref and resumes the pinned attempt 
 				})),
 			});
 		}
-		if (url.pathname.endsWith("/logs"))
-			return url.pathname.endsWith("/101/logs")
-				? new Response(null, { status: 302, headers: { location: download } })
-				: new Response(null, { status: 404 });
+		if (url.pathname.includes("/logs")) throw new Error(`unexpected GitHub log request: ${url.pathname}`);
 		if (url.pathname.endsWith("/attempts/2"))
 			return Response.json({ ...attempt, status: "completed", conclusion: "success" });
 		if (url.searchParams.get("per_page") === "100") {
@@ -393,16 +372,9 @@ test("GitHub dispatch creates only the exact ref and resumes the pinned attempt 
 	await vi.waitFor(async () => expect((await store.get(id))?.state).toBe("succeeded"));
 	const result = await store.get(id);
 	expect(result?.jobs.map((job) => job.githubJobId)).toEqual([101, ...Array.from({ length: 100 }, (_, i) => i + 1)]);
+	expect(result?.jobs.every((job) => job.githubConclusion === "success")).toBe(true);
+	expect(result?.remoteRun?.conclusion).toBe("success");
 	expect(result?.remoteRun?.deadlineAt).toBe(submitted.remoteRun?.deadlineAt);
-	expect(await restarted.logs(owner, project.id, id, 0)).toEqual({
-		available: true,
-		truncated: false,
-		lines: [
-			{ stepId: null, phase: "", text: "one" },
-			{ stepId: null, phase: "", text: "two" },
-		],
-	});
-	expect((await restarted.logs(owner, project.id, id, 1)).available).toBe(false);
 	expect(push).toHaveBeenCalledTimes(1);
 	expect(Object.values(local).every((method) => method.mock.calls.length === 0)).toBe(true);
 	expect(spawn.mock.calls.every(([spec]) => spec.program === "github")).toBe(true);

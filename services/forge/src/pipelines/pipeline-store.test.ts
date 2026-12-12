@@ -98,61 +98,8 @@ test("defaults legacy run rows and history to local act and recovers remote chec
 		remoteRun: { ...remote.remoteRun, pushPhase: "pushed", runId: 123, attempt: 2 },
 	};
 	await store.save(matched);
-	await store.saveRemoteLog(remote.id, 42, "persisted", new Date(remote.createdAt));
 	await db.close();
 	({ store } = await open(path));
 	expect(await store.list(projectId, 0)).toEqual([matched, { ...legacy, provider: "local-act" }]);
 	expect(await store.unfinished(legacy.id)).toEqual([matched]);
-	expect((await store.getRemoteLog(remote.id, 42, new Date(remote.createdAt))).lines[0]?.text).toBe("persisted");
-});
-
-test("keeps one log per Forge run and GitHub job and expires it at exactly 30 days", async () => {
-	const { db, store } = await open();
-	const otherRun = { ...remote, id: legacy.id };
-	await store.save(remote);
-	await store.save(otherRun);
-	const savedAt = new Date("2026-11-03T00:00:00.123Z");
-	const cutoff = new Date("2026-12-03T00:00:00.123Z");
-	const beforeCutoff = new Date(cutoff.getTime() - 1);
-	await store.saveRemoteLog(remote.id, 42, "first\r\n\nlast\n", savedAt);
-	await store.saveRemoteLog(remote.id, 42, "retry", beforeCutoff);
-	await store.saveRemoteLog(remote.id, 43, "another job", beforeCutoff);
-	await store.saveRemoteLog(otherRun.id, 42, "", beforeCutoff);
-	expect(await store.getRemoteLog(remote.id, 42, beforeCutoff)).toEqual({
-		available: true,
-		truncated: false,
-		lines: ["first", "", "last"].map((text) => ({ stepId: null, phase: "", text })),
-	});
-	expect(await store.getRemoteLog(otherRun.id, 42, cutoff)).toEqual({ available: true, truncated: false, lines: [] });
-	expect(await store.purgeRemoteLogs(beforeCutoff)).toBe(0);
-	expect(await store.getRemoteLog(remote.id, 42, cutoff)).toEqual({ available: false, truncated: false, lines: [] });
-	expect(await store.purgeRemoteLogs(cutoff)).toBe(1);
-	expect(await store.purgeRemoteLogs(cutoff)).toBe(0);
-	expect(await db.all("SELECT runId, githubJobId FROM pipeline_remote_logs ORDER BY runId")).toEqual([
-		{ runId: otherRun.id, githubJobId: 42 },
-		{ runId: remote.id, githubJobId: 43 },
-	]);
-	expect(await store.get(remote.id)).toEqual(remote);
-});
-
-test("bounds persisted log lines and UTF-16 message text", async () => {
-	const { db, store } = await open();
-	await store.save(remote);
-	const now = new Date(remote.createdAt);
-	const maxText = 128 * 1024;
-	await store.saveRemoteLog(remote.id, 42, "x\n".repeat(2001), now);
-	await store.saveRemoteLog(remote.id, 43, "🟢".repeat(maxText), now);
-	await store.saveRemoteLog(remote.id, 44, "x\n".repeat(1999) + "y".repeat(maxText - 1999), now);
-	const byLine = await store.getRemoteLog(remote.id, 42, now);
-	expect(byLine.lines).toHaveLength(2000);
-	expect(byLine.truncated).toBe(true);
-	const byText = await store.getRemoteLog(remote.id, 43, now);
-	expect(byText.lines[0]?.text).toHaveLength(maxText);
-	expect(byText.truncated).toBe(true);
-	const exact = await store.getRemoteLog(remote.id, 44, now);
-	expect(exact.lines).toHaveLength(2000);
-	expect(exact.truncated).toBe(false);
-	expect(await db.all("SELECT length(payload) AS size FROM pipeline_remote_logs WHERE githubJobId=42")).toEqual([
-		{ size: 4000 },
-	]);
 });

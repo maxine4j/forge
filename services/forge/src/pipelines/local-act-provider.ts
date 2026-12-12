@@ -4,7 +4,7 @@ import type { IActProcess } from "./act-process.ts";
 import { PipelineError } from "./errors.ts";
 import type { IActSnapshots } from "./git-snapshot-client.ts";
 import type { IPipelineProvider, PipelineOutcome } from "./pipeline-provider.ts";
-import { applyStatus, buildLogs } from "./status-parser.ts";
+import { applyStatus } from "./status-parser.ts";
 import { validateActWorkflow, type DiscoveredWorkflow } from "./workflow.ts";
 
 export class LocalActProvider implements IPipelineProvider {
@@ -55,9 +55,5 @@ export class LocalActProvider implements IPipelineProvider {
 	async cleanup(runId: string): Promise<void> {
 		await this.process.cleanup(runId);
 		await this.snapshots.remove(runId);
-	}
-
-	async buildLogs(runId: string, job: PipelineJob) {
-		return buildLogs(await this.snapshots.readDiagnostics(runId), job);
 	}
 }

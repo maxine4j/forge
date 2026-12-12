@@ -220,9 +220,10 @@ Project chat archive membership and the latest recorded owner message or reply a
 - SQLite stores projects, project foreign keys on globally keyed tickets and epics, plan revisions, PRs, reviews, jobs, execution
   state, Codex identifiers, pipeline runs/jobs/steps, and durable application events.
 - Pipeline records in `pipeline_runs` retain provider, remote dispatch intent and
-  matched GitHub run and attempt. SQLite stores bounded GitHub job logs separately
-  with a 30-day expiry. Scheduled and startup deletion of expired log payloads
-  preserves run history. See [log retention](git-and-ci.md#github-actions-log-retention)
+  matched GitHub run and attempt. Forge never stores pipeline log output; a
+  startup migration drops the retired log table and purges historical act
+  diagnostics and copied prompt log text while preserving run history. See
+  [GitHub Actions logs](git-and-ci.md#github-actions-logs)
   and [dispatch recovery](git-and-ci.md#github-actions-dispatch-and-recovery).
 - Codex owns its conversation history and execution state in its persistent home;
   SQLite stores the identifiers and normalized state needed by Forge. Do not
@@ -340,11 +341,12 @@ manual pipeline providers.
 The pipeline service authorizes requests, resolves the immutable commit through
 Git workflow discovery, and coordinates the global execution lock, deadlines and
 SQLite writes. Startup injects the local act provider, which validates workflows,
-checks Docker availability, reads build logs, and manages disposable snapshots and
-act processes. The provider returns normalized job progress and a terminal outcome.
+checks Docker availability, manages disposable snapshots and act processes, and
+parses act process output in memory. The provider returns normalized job progress
+and a terminal outcome.
 Local recovery interrupts unfinished runs and reconciles disposable resources.
-Shutdown stops owned process groups. Disposable source and bounded act
-diagnostics live under `artifacts/<runId>`.
+Shutdown stops owned process groups. Disposable source lives under
+`artifacts/<runId>`.
 
 The injected GitHub Actions provider uses the linked account for Git transport
 and GitHub API calls. It pushes the captured commit to a generated branch and

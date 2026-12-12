@@ -58,6 +58,7 @@ import { GitSnapshotClient } from "./pipelines/git-snapshot-client.ts";
 import { GithubActionsClient } from "./pipelines/github-actions-client.ts";
 import { GithubActionsProvider } from "./pipelines/github-actions-provider.ts";
 import { LocalActProvider } from "./pipelines/local-act-provider.ts";
+import { migratePipelineLogPurge } from "./pipelines/pipeline-log-purge.ts";
 import { PipelineRouter } from "./pipelines/pipeline-router.ts";
 import { PipelineService } from "./pipelines/pipeline-service.ts";
 import { PipelineStore } from "./pipelines/pipeline-store.ts";
@@ -276,6 +277,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	const projects = new ProjectService(store, repositories, access, randomUUID, () => new Date());
 	const pipelineStore = new PipelineStore(database);
 	await pipelineStore.initialize();
+	await migratePipelineLogPurge(database, config.dataDirectory, files);
 	const snapshots = new GitSnapshotClient(config.dataDirectory, git, files, repositories);
 	const now = () => new Date();
 	const githubActions = new GithubActionsProvider(
@@ -302,17 +304,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		undefined,
 		{ provider: () => settings.current().ciProvider, github: githubActions, snapshots },
 	);
-	const purgeAbort = new AbortController();
-	const purge = (async () => {
-		while (!purgeAbort.signal.aborted) {
-			await pipelines.purgeLogs();
-			await sleep(60 * 60 * 1000, purgeAbort.signal).catch(() => {});
-		}
-	})();
-	lifecycle.register(async () => {
-		purgeAbort.abort();
-		await Promise.all([pipelines.shutdown(), purge]);
-	});
+	lifecycle.register(() => pipelines.shutdown());
 	const docker = new DockerService(
 		dockerClient,
 		access,

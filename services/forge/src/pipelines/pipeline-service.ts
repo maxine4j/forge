@@ -2,7 +2,6 @@ import { createLogger } from "@forge/backend-infrastructure/logger";
 import type { ISleep } from "@forge/backend-infrastructure/sleep";
 import {
 	pipelineInputSchema,
-	type PipelineBuildLogs,
 	type PipelineInput,
 	type PipelineRun,
 	type PipelineDiscovery,
@@ -25,7 +24,6 @@ export interface IPipelineService {
 	submit(actor: Actor, projectId: string, input: PipelineInput): Promise<PipelineRun>;
 	history(actor: Actor, projectId: string, offset: number): Promise<{ runs: PipelineRunSummary[]; hasMore: boolean }>;
 	get(actor: Actor, projectId: string, runId: string): Promise<PipelineRun>;
-	logs(actor: Actor, projectId: string, runId: string, build: number): Promise<PipelineBuildLogs>;
 }
 
 export interface RequiredPipelineInput {
@@ -56,7 +54,7 @@ export class PipelineService implements IPipelineService {
 		private readonly deadlineMs = 60 * 60 * 1000,
 		private readonly ci?: {
 			provider: () => ForgeSettings["ciProvider"];
-			github: Pick<GithubActionsProvider, "check" | "execute" | "buildLogs" | "purgeLogs">;
+			github: Pick<GithubActionsProvider, "check" | "execute">;
 			snapshots: Pick<GitSnapshotClient, "readWorkflow">;
 		},
 	) {}
@@ -135,16 +133,14 @@ export class PipelineService implements IPipelineService {
 	}
 
 	async requiredDiagnostics(run: PipelineRun): Promise<string> {
-		const diagnostics = [];
+		const diagnostics: { job: string; steps: string[] }[] = [];
 		for (const job of run.jobs.filter(({ state }) => state === "failed").slice(0, 3)) {
-			const logs = await this.ci?.github.buildLogs(run.id, job.githubJobId);
 			diagnostics.push({
 				job: job.name.slice(0, 200),
 				steps: job.steps
 					.filter(({ state }) => state === "failed")
 					.slice(0, 5)
 					.map(({ name }) => name.slice(0, 200)),
-				log: logs?.lines.slice(-10).map(({ text }) => text.slice(0, 200)),
 			});
 		}
 		return JSON.stringify(diagnostics).slice(0, 2500);
@@ -288,21 +284,6 @@ export class PipelineService implements IPipelineService {
 		if (!run || run.projectId !== projectId) throw new PipelineError("pipeline-not-found");
 		return run;
 	}
-	async logs(actor: Actor, projectId: string, id: string, build: number): Promise<PipelineBuildLogs> {
-		const run = await this.get(actor, projectId, id);
-		const job = run.jobs[build];
-		if (!job) throw new PipelineError("pipeline-not-found");
-		try {
-			if (run.provider === "github-actions") {
-				if (!this.ci) throw new PipelineError("pipeline-unavailable");
-				return await this.ci.github.buildLogs(run.id, job.githubJobId);
-			}
-			return await this.provider.buildLogs(run.id, job);
-		} catch (err) {
-			this.log.error({ err, runId: run.id }, "Pipeline diagnostics unavailable");
-			throw new PipelineError("pipeline-unavailable", "Build logs are unavailable.");
-		}
-	}
 	private start(operation: (abort: AbortController) => Promise<void>): void {
 		const abort = new AbortController();
 		const done = operation(abort)
@@ -313,13 +294,6 @@ export class PipelineService implements IPipelineService {
 		this.active = { abort, done };
 	}
 
-	async purgeLogs(): Promise<void> {
-		try {
-			await this.ci?.github.purgeLogs();
-		} catch (err) {
-			this.log.warn({ err }, "Expired pipeline log purge failed");
-		}
-	}
 	storageBusy(): boolean {
 		return this.submitting || this.active !== undefined || this.maintainingStorage;
 	}

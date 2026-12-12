@@ -1,5 +1,4 @@
 import {
-	pipelineBuildLogsSchema,
 	pipelineInputSchema,
 	pipelineRunSchema,
 	pipelineDiscoverySchema,
@@ -66,13 +65,6 @@ export class PipelineRouter implements IHttpRouter {
 		router.get("/pipeline-runs/:runId", async (ctx) => {
 			ctx.body = pipelineRunSchema.parse(
 				await this.service.get(ctx.state.actor, ctx.params["id"]!, ctx.params["runId"]!),
-			);
-		});
-		router.get("/pipeline-runs/:runId/builds/:build/logs", async (ctx) => {
-			const build = z.coerce.number().int().nonnegative().safeParse(ctx.params["build"]);
-			if (!build.success) throw new PipelineError("pipeline-invalid");
-			ctx.body = pipelineBuildLogsSchema.parse(
-				await this.service.logs(ctx.state.actor, ctx.params["id"]!, ctx.params["runId"]!, build.data),
 			);
 		});
 		return router;

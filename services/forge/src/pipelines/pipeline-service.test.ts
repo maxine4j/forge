@@ -42,7 +42,6 @@ function setup(deadlineMs = 1000, ci?: ConstructorParameters<typeof PipelineServ
 	);
 	const snapshots = {
 		discover: vi.fn().mockResolvedValue({ commit: run.commit, workflows: [workflow] }),
-		readDiagnostics: vi.fn().mockResolvedValue(undefined),
 		create: vi.fn().mockResolvedValue({
 			root: "/tmp/run",
 			source: "/tmp/run/source",
@@ -93,8 +92,6 @@ test("discovers only push workflows and queues required checks in the shared slo
 		execute: vi.fn<NonNullable<ConstructorParameters<typeof PipelineService>[8]>["github"]["execute"]>(
 			async (_run, _dispatch, signal) => sleep(60_000, signal).catch(() => {}),
 		),
-		buildLogs: vi.fn(),
-		purgeLogs: vi.fn(),
 	};
 	const workflow = parseWorkflow("name: Pinned CI\non: {push: {branches: [main]}}", input.workflowPath);
 	const readWorkflow = vi.fn(async () => workflow);
@@ -197,22 +194,9 @@ test("a required run persists the GitHub cancellation without retrying its push"
 							],
 						},
 			),
-		jobLog: vi.fn(),
 	};
 	const now = () => new Date(f.run.createdAt);
-	const provider = new GithubActionsProvider(
-		"/data",
-		{ run: push },
-		peer,
-		{
-			...f.store,
-			getRemoteLog: vi.fn(),
-			saveRemoteLog: vi.fn(),
-			purgeRemoteLogs: vi.fn(),
-		},
-		now,
-		sleep,
-	);
+	const provider = new GithubActionsProvider("/data", { run: push }, peer, f.store, now, sleep);
 	const service = new PipelineService(
 		{ get: vi.fn().mockResolvedValue({ status: "ready" }) },
 		f.store,
@@ -241,32 +225,30 @@ test("a required run persists the GitHub cancellation without retrying its push"
 	await service.shutdown();
 });
 
-test("exposes only the requested matrix build logs after project authorization", async () => {
-	const { service, saved, snapshots, provider, run } = setup();
-	const actor = { username: "owner" };
-	const job = provider.validate(
-		parseWorkflow("on: push\njobs: {test: {runs-on: ubuntu-latest, steps: [{run: ok}]}}", run.workflowPath),
-	).jobs[0]!;
-	run.jobs = [{ ...job, matrix: { runtime: 24 } }];
-	saved.set(run.id, run);
-	snapshots.readDiagnostics.mockResolvedValue(
-		[
-			{ msg: "unscoped diagnostics" },
-			{ jobID: "test", matrix: { runtime: 22 }, msg: "other build" },
-			{ jobID: "test", matrix: { runtime: 24 }, stepID: ["0", "child"], stage: "Main", msg: "test output" },
-		]
-			.map((record) => JSON.stringify(record))
-			.join("\n"),
-	);
-	await expect(service.logs(actor, "another-project", run.id, 0)).rejects.toMatchObject({
-		code: "pipeline-not-found",
-	});
-	expect(snapshots.readDiagnostics).not.toHaveBeenCalled();
-	await expect(service.logs(actor, run.projectId, run.id, 0)).resolves.toEqual({
-		available: true,
-		truncated: false,
-		lines: [{ stepId: "0", phase: "Main", text: "test output" }],
-	});
+test("required diagnostics report bounded failed-job metadata without log text", async () => {
+	const { service, run } = setup();
+	const step = (name: string, state: "succeeded" | "failed") => ({ name, state });
+	const jobs = [
+		{ name: "Lint", state: "succeeded", steps: [step("check source", "succeeded")] },
+		{ name: "Tests", state: "failed", steps: [step("run tests", "failed"), step("upload", "succeeded")] },
+	];
+	const diagnostics = JSON.parse(await service.requiredDiagnostics({ ...run, jobs } as unknown as PipelineRun)) as {
+		job: string;
+		steps: string[];
+	}[];
+	expect(diagnostics).toEqual([{ job: "Tests", steps: ["run tests"] }]);
+	const many = Array.from({ length: 5 }, (_, index) => ({
+		name: `Job ${index}`,
+		state: "failed",
+		steps: Array.from({ length: 7 }, (_, order) => step(`Step ${order}`, "failed")),
+	}));
+	const bounded = JSON.parse(await service.requiredDiagnostics({ ...run, jobs: many } as unknown as PipelineRun)) as {
+		job: string;
+		steps: string[];
+	}[];
+	expect(bounded).toHaveLength(3);
+	expect(bounded[0]!.steps).toHaveLength(5);
+	expect(JSON.parse(await service.requiredDiagnostics({ ...run, jobs: [] } as unknown as PipelineRun))).toEqual([]);
 });
 test("global conflict and timeout terminate even with no status output", async () => {
 	const { service, run, saved, process } = setup(15);

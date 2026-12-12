@@ -59,7 +59,7 @@ function RunProvider({ run }: { run: PipelineRunSummary }) {
 			{remote?.runId && (
 				<span>
 					{" · "}
-					<a href={`https://github.com/${remote.repository}/actions/runs/${remote.runId}`}>View GitHub run</a>
+					<a href={`https://github.com/${remote.repository}/actions/runs/${remote.runId}`}>Open in GitHub</a>
 				</span>
 			)}
 		</>
@@ -203,7 +203,7 @@ function RunPage({
 						<RunProvider run={run} />
 						{run.requiredCheck && <span>Required merge check · {run.ticketId}</span>}
 					</p>
-					<PipelineBuilds run={run} api={api} base={base} />
+					<PipelineBuilds run={run} />
 				</section>
 			) : (
 				<p role='status'>{error ? "Pipeline run is unavailable." : "Loading pipeline run…"}</p>

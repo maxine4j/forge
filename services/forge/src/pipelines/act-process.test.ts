@@ -22,17 +22,13 @@ test("argument arrays pin workflows and internal socket and disable automatic in
 	expect(args.join(" ")).toContain("--container-daemon-socket unix:///run/forge/docker.sock");
 	expect(args.filter((v) => v.includes("=catthehacker/ubuntu@sha256:"))).toHaveLength(4);
 });
-test("retains complete records after oversized output with a curated environment", async () => {
+test("streams complete records to the status callback without persisting output", async () => {
 	const root = await files.realpath(await files.mkdtemp(join(tmpdir(), "forge-act-stream-")));
 	try {
-		const retained: Buffer[] = [];
 		const adapter = new ActProcess(
 			{ run: vi.fn() },
 			{
 				...files,
-				writeFile: async (_path, data) => {
-					retained.push(Buffer.from(data));
-				},
 			},
 			sleep,
 			process.env["PATH"] ?? "",
@@ -52,7 +48,6 @@ test("retains complete records after oversized output with a curated environment
 		expect(code).toBe(0);
 		expect(records).toHaveLength(1);
 		expect(JSON.parse(records[0]!).stepResult).toBe("success");
-		expect(retained[0]?.toString()).toBe(records[0] + "\n");
 	} finally {
 		await files.rm(root, { recursive: true, force: true });
 	}
@@ -65,12 +60,7 @@ test("cleanup removes only resources with this run's exact prefix", async () => 
 			args[1] === "ls" ? `${own}\nact-forge-other-test\nrepository\ncredentials` : "",
 		),
 	};
-	const adapter = new ActProcess(
-		command,
-		{ writeFile: vi.fn(), readFile: vi.fn(), readdir: vi.fn().mockResolvedValue([]) },
-		sleep,
-		"",
-	);
+	const adapter = new ActProcess(command, { readFile: vi.fn(), readdir: vi.fn().mockResolvedValue([]) }, sleep, "");
 	await adapter.cleanup(id);
 	expect(command.run.mock.calls.filter(([args]) => args[1] === "rm").map(([args]) => args.at(-1))).toEqual([
 		own,
@@ -90,12 +80,7 @@ test.each([true, false])("cleanup retries a Docker removal failure, resource gon
 		}),
 	};
 	const delay = vi.fn(async () => {});
-	const adapter = new ActProcess(
-		command,
-		{ writeFile: vi.fn(), readFile: vi.fn(), readdir: vi.fn().mockResolvedValue([]) },
-		delay,
-		"",
-	);
+	const adapter = new ActProcess(command, { readFile: vi.fn(), readdir: vi.fn().mockResolvedValue([]) }, delay, "");
 	if (removed) await expect(adapter.cleanup(id)).resolves.toBeUndefined();
 	else await expect(adapter.cleanup(id)).rejects.toThrow("docker-unavailable");
 	const removals = command.run.mock.calls.filter(([args]) => args[1] === "rm");

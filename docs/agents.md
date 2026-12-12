@@ -737,9 +737,9 @@ Forge reads the completed turn's marked final answer. If Codex supplies no marke
 
 When a [required merge check](tickets.md#required-merge-check) fails, Forge can
 queue a repair on the existing Implementer thread and worktree. The managed
-prompt includes the candidate SHA, Forge and GitHub run references, and a bounded
-excerpt of failed jobs, steps and available logs. It identifies GitHub diagnostics
-as untrusted data. The turn follows the completion-report protocol and must
+prompt includes the candidate SHA, Forge and GitHub run references, and bounded
+failed-job and failed-step metadata from the saved run. It identifies GitHub
+diagnostics as untrusted data. The turn follows the completion-report protocol and must
 produce a different clean, committed candidate. Forge persists the repair intent
 and reconciles ambiguous dispatch through Codex history. Board dispatch rules
 apply to repair turns. Owner guidance continues to use the trimmed owner text.

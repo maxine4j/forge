@@ -23,13 +23,12 @@ export interface IActSnapshots {
 		workflow: DiscoveredWorkflow,
 	): Promise<ActExecution>;
 	remove(runId: string): Promise<void>;
-	readDiagnostics(runId: string): Promise<string | undefined>;
 }
 export class GitSnapshotClient implements IWorkflowDiscovery, IActSnapshots {
 	constructor(
 		private readonly data: string,
 		private readonly git: IGitTransport,
-		private readonly files: Pick<typeof Files, "mkdir" | "writeFile" | "rm" | "readFile">,
+		private readonly files: Pick<typeof Files, "mkdir" | "writeFile" | "rm">,
 		private readonly repositories: IRepositoryClient,
 	) {}
 	private repository(id: string): string {
@@ -130,8 +129,5 @@ export class GitSnapshotClient implements IWorkflowDiscovery, IActSnapshots {
 	async remove(runId: string): Promise<void> {
 		for (const name of ["source", "home", "actions", "workflow.yml", "event.json"])
 			await this.files.rm(join(this.root(runId), name), { recursive: true, force: true });
-	}
-	async readDiagnostics(runId: string): Promise<string | undefined> {
-		return this.files.readFile(join(this.root(runId), "diagnostics.jsonl"));
 	}
 }

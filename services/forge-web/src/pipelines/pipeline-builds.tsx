@@ -1,12 +1,5 @@
-import {
-	pipelineBuildLogsSchema,
-	type PipelineBuildLogs,
-	type PipelineJob,
-	type PipelineRun,
-} from "@forge/contracts/pipelines";
-import { useEffect, useState } from "react";
-
-import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import type { PipelineJob, PipelineRun } from "@forge/contracts/pipelines";
+import { useState } from "react";
 
 const nodeWidth = 208;
 const columnWidth = 264;
@@ -104,89 +97,36 @@ function PipelineGraph({ nodes, onSelect }: { nodes: BuildNode[]; onSelect: (ind
 }
 
 const stepKey = (id: string | null, phase: string) => JSON.stringify([id, phase]);
-const phaseOrder = new Map([
-	["Pre", 0],
-	["Main", 1],
-	["Post", 2],
-]);
 
-function BuildDetails({
-	run,
-	index,
-	api,
-	base,
-}: {
-	run: PipelineRun;
-	index: number;
-	api: IWorkspaceApi;
-	base: string;
-}) {
-	const [logs, setLogs] = useState<PipelineBuildLogs>();
-	const [failed, setFailed] = useState(false);
-	const active = run.state === "pending" || run.state === "running";
-	useEffect(() => {
-		if (active) return;
-		const abort = new AbortController();
-		void api
-			.read(
-				`${base}/pipeline-runs/${run.id}/builds/${index}/logs`,
-				pipelineBuildLogsSchema,
-				"GET",
-				undefined,
-				abort.signal,
-			)
-			.then(setLogs)
-			.catch(() => {
-				if (!abort.signal.aborted) setFailed(true);
-			});
-		return () => abort.abort();
-	}, [api, base, index, run.id, active]);
+function githubUrl(run: PipelineRun, job: PipelineJob): string | undefined {
+	const remote = run.remoteRun;
+	if (run.provider !== "github-actions" || remote?.runId === undefined) return undefined;
+	return job.githubJobId === undefined
+		? `https://github.com/${remote.repository}/actions/runs/${remote.runId}`
+		: `https://github.com/${remote.repository}/actions/runs/${remote.runId}/job/${job.githubJobId}`;
+}
+
+function BuildDetails({ run, index }: { run: PipelineRun; index: number }) {
 	const job = run.jobs[index]!;
-	const steps = [...job.steps].sort(
-		(a, b) => (phaseOrder.get(a.phase) ?? 1) - (phaseOrder.get(b.phase) ?? 1) || a.order - b.order,
-	);
-	const output = new Map<string, string[]>();
-	for (const line of logs?.lines ?? []) {
-		const key = stepKey(line.stepId, line.phase);
-		const lines = output.get(key);
-		if (lines) lines.push(line.text);
-		else output.set(key, [line.text]);
-	}
-	const jobOutput = output.get(stepKey(null, ""));
-	const unavailable = failed || logs?.available === false;
-	const emptyLog = active
-		? "Logs are available after the run finishes."
-		: logs
-			? "No output recorded."
-			: "Loading logs…";
+	const steps = [...job.steps].sort((a, b) => a.order - b.order);
+	const link = githubUrl(run, job);
 	return (
 		<section aria-label='Build details' className='pipeline-build-details'>
 			<h4>{job.name}</h4>
 			<p className={`pipeline-state state-${job.state}`}>{job.state}</p>
-			{logs?.truncated && <p>Log output was truncated.</p>}
-			{jobOutput && (
-				<details>
-					<summary>Build output</summary>
-					<pre>{jobOutput.join("\n")}</pre>
-				</details>
+			{link && (
+				<p>
+					<a href={link}>Open in GitHub</a>
+				</p>
 			)}
 			{steps.length === 0 && <p>No steps recorded.</p>}
-			{unavailable && <p role='status'>Build logs are unavailable.</p>}
-			{!unavailable && !steps.length && !jobOutput && <p>{emptyLog}</p>}
 			<ol>
 				{steps.map((step) => (
 					<li key={stepKey(step.id, step.phase)}>
-						<details>
-							<summary>
-								<span className={`pipeline-state state-${step.state}`}>{step.state}</span>
-								{" · "}
-								{step.name}
-								{step.phase && step.phase !== "Main" && ` · ${step.phase}`}
-							</summary>
-							{!unavailable && (
-								<pre>{output.get(stepKey(step.id, step.phase))?.join("\n") ?? emptyLog}</pre>
-							)}
-						</details>
+						<span className={`pipeline-state state-${step.state}`}>{step.state}</span>
+						{" · "}
+						{step.name}
+						{step.phase && step.phase !== "Main" && ` · ${step.phase}`}
 					</li>
 				))}
 			</ol>
@@ -194,7 +134,7 @@ function BuildDetails({
 	);
 }
 
-export function PipelineBuilds({ run, api, base }: { run: PipelineRun; api: IWorkspaceApi; base: string }) {
+export function PipelineBuilds({ run }: { run: PipelineRun }) {
 	const [index, setIndex] = useState<number>();
 	const nodes = layout(run.jobs);
 	if (!nodes.length) return <p>No builds recorded.</p>;
@@ -223,7 +163,7 @@ export function PipelineBuilds({ run, api, base }: { run: PipelineRun; api: IWor
 						</button>
 					))}
 				</nav>
-				<BuildDetails key={index} run={run} index={index} base={base} api={api} />
+				<BuildDetails key={index} run={run} index={index} />
 			</div>
 		</>
 	);

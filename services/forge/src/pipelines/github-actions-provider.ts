@@ -7,7 +7,7 @@ import { z } from "zod";
 import { GitError, type IGitTransport } from "../repositories/git-transport.ts";
 import { GithubReadError } from "./errors.ts";
 import type { IGithubActionsClient } from "./github-actions-client.ts";
-import type { IPipelineStore, IRemotePipelineLogStore } from "./pipeline-store.ts";
+import type { IPipelineStore } from "./pipeline-store.ts";
 
 const runStatus = z.object({ status: z.string(), conclusion: z.string().nullable() });
 const timestamps = {
@@ -59,22 +59,13 @@ export class GithubActionsProvider {
 		private readonly dataDirectory: string,
 		private readonly git: IGitTransport,
 		private readonly client: IGithubActionsClient,
-		private readonly store: Pick<IPipelineStore, "save" | "cleaned"> & IRemotePipelineLogStore,
+		private readonly store: Pick<IPipelineStore, "save" | "cleaned">,
 		private readonly now: () => Date,
 		private readonly sleep: ISleep,
 	) {}
 
 	check(repository: string): Promise<void> {
 		return this.client.check(repository);
-	}
-
-	buildLogs(runId: string, jobId: number | undefined) {
-		if (jobId === undefined) return { available: false, truncated: false, lines: [] };
-		return this.store.getRemoteLog(runId, jobId, this.now());
-	}
-
-	purgeLogs(): Promise<number> {
-		return this.store.purgeRemoteLogs(this.now());
 	}
 
 	async execute(run: RemoteRun, dispatch: boolean, shutdown: AbortSignal): Promise<void> {
@@ -109,10 +100,7 @@ export class GithubActionsProvider {
 						}
 						run.jobs = await this.jobs(run, signal);
 						await this.store.save(run);
-						if (conclusion) {
-							await this.collectLogs(run, signal);
-							break;
-						}
+						if (conclusion) break;
 					}
 					delay = 10_000;
 				} catch (error) {
@@ -250,6 +238,7 @@ export class GithubActionsProvider {
 				jobs.set(String(job.id), {
 					id: String(job.id),
 					githubJobId: job.id,
+					githubConclusion: job.conclusion ?? null,
 					name: job.name,
 					matrix: {},
 					state: state(job),
@@ -272,20 +261,5 @@ export class GithubActionsProvider {
 		}
 		const added = [...jobs.values()].filter((job) => !existing.has(job.id));
 		return [...run.jobs.map((job) => jobs.get(job.id)!), ...added.sort((a, b) => a.githubJobId! - b.githubJobId!)];
-	}
-
-	private async collectLogs(run: RemoteRun, signal: AbortSignal): Promise<void> {
-		for (const job of run.jobs) {
-			if (signal.aborted) break;
-			const id = job.githubJobId;
-			if (id === undefined || job.state === "pending" || job.state === "running") continue;
-			try {
-				if ((await this.store.getRemoteLog(run.id, id, this.now())).available) continue;
-				const log = await this.client.jobLog(run.remoteRun.repository, id, signal);
-				await this.store.saveRemoteLog(run.id, id, log, this.now());
-			} catch {
-				// Missing diagnostics do not affect GitHub's conclusion.
-			}
-		}
 	}
 }

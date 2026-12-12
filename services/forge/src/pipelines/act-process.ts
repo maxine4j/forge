@@ -57,7 +57,7 @@ export function actArguments(execution: ActExecution, input: PipelineInput): str
 export class ActProcess implements IActProcess {
 	constructor(
 		private readonly docker: IDockerCommand,
-		private readonly files: Pick<typeof Files, "writeFile" | "readFile" | "readdir">,
+		private readonly files: Pick<typeof Files, "readFile" | "readdir">,
 		private readonly sleep: ISleep,
 		private readonly path: string,
 		private readonly executable = "act",
@@ -92,17 +92,7 @@ export class ActProcess implements IActProcess {
 				GIT_ASKPASS: "/bin/false",
 			},
 		});
-		const diagnostics: Buffer[] = [];
-		let retained = 0;
-		const receive = (line: string) => {
-			if (retained < 10 * 1024 * 1024) {
-				const bytes = Buffer.from(line + "\n");
-				retained += bytes.length;
-				if (retained <= 10 * 1024 * 1024) diagnostics.push(bytes);
-			}
-			record(line);
-		};
-		const streams = [new ActLines(receive), new ActLines(receive)];
+		const streams = [new ActLines(record), new ActLines(record)];
 		let failure: unknown;
 		const kill = (signal: NodeJS.Signals) => {
 			if (child.pid) {
@@ -135,7 +125,6 @@ export class ActProcess implements IActProcess {
 				child.on("close", (code) => resolve(code ?? -1));
 			});
 			for (const stream of streams) stream.end();
-			await this.files.writeFile(join(execution.root, "diagnostics.jsonl"), Buffer.concat(diagnostics));
 			if (failure) throw failure;
 			return code;
 		} finally {

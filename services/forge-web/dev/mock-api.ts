@@ -396,8 +396,15 @@ export class MockApi implements IMockApi {
 			const workflowPath = ".github/workflows/ci.yml";
 			const completed = { startedAt: date, finishedAt: "2026-11-02T00:08:27.000Z" };
 			const builds: Omit<PipelineRun["jobs"][number], keyof typeof completed | "steps">[] = [
-				{ id: "lint", name: "Lint", needs: [], matrix: {}, state: "succeeded" },
-				{ id: "test", name: "Tests", needs: ["lint"], matrix: { node: 22 }, state: "succeeded" },
+				{ id: "lint", name: "Lint", needs: [], matrix: {}, state: "succeeded", githubJobId: 60001 },
+				{
+					id: "test",
+					name: "Tests",
+					needs: ["lint"],
+					matrix: { node: 22 },
+					state: "succeeded",
+					githubJobId: 60002,
+				},
 				{ id: "test", name: "Tests", needs: ["lint"], matrix: { node: 24 }, state: "failed" },
 				{ id: "package", name: "Package", needs: ["test"], matrix: {}, state: "skipped" },
 			];
@@ -413,6 +420,16 @@ export class MockApi implements IMockApi {
 				state: "failed",
 				createdAt: date,
 				failure: null,
+				provider: "github-actions",
+				remoteRun: {
+					repository: "example/pipelines",
+					branch: "forge-ci/main",
+					deadlineAt: "2026-11-02T01:00:00.000Z",
+					pushPhase: "pushed",
+					runId: 12345,
+					attempt: 1,
+					conclusion: "failure",
+				},
 				jobs: builds.map((job) => ({
 					...job,
 					...completed,
@@ -467,30 +484,6 @@ export class MockApi implements IMockApi {
 			for (const run of runs) {
 				const runRoute = `${projectRoot}/pipeline-runs/${run.id}`;
 				this.routes.set(runRoute, () => run);
-				run.jobs.forEach((job, index) => {
-					this.routes.set(`${runRoute}/builds/${index}/logs`, () => ({
-						available: true,
-						truncated: false,
-						lines:
-							job.state === "skipped"
-								? []
-								: [
-										{
-											stepId: "0",
-											phase: "Main",
-											text: "Checked out source at " + run.commit.slice(0, 7),
-										},
-										{
-											stepId: "1",
-											phase: "Main",
-											text:
-												job.state === "failed"
-													? "FAIL repository navigation\nExpected 3 entries, received 2."
-													: `${job.name} completed successfully.`,
-										},
-									],
-					}));
-				});
 			}
 			const agent = {
 				id: project.id.replace(/0$/, "5"),

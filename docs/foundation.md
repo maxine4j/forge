@@ -223,9 +223,9 @@ cleanup. Host Docker images and logs are managed by the deployment platform.
 Each destructive action requires confirmation. **Delete all unused** covers
 eligible pipeline directories and worktrees. **Delete orphaned** restricts that
 action to directories with no associated record. Both recheck eligibility before
-removal. Pipeline file removal includes diagnostics and retains run history.
-Pending/running pipelines are protected. GitHub job logs expire separately under
-the [SQLite log retention policy](git-and-ci.md#github-actions-log-retention).
+removal. Pipeline file removal retains run history.
+Pending/running pipelines are protected. Forge never stores GitHub job logs;
+see [GitHub Actions logs](git-and-ci.md#github-actions-logs).
 Ready worktrees require archiving first.
 Active agents, terminals and unfinished tickets protect their checkouts.
 Running Docker bind mounts protect affected paths. File cleanup pauses when

@@ -1,4 +1,4 @@
-import type { PipelineBuildLogs, PipelineJob, PipelineRun } from "@forge/contracts/pipelines";
+import type { PipelineRun } from "@forge/contracts/pipelines";
 import { z } from "zod";
 
 import { matrixKey } from "./workflow.ts";
@@ -25,26 +25,6 @@ function parseRecord(line: string) {
 	}
 }
 
-export function buildLogs(source: string | undefined, job: PipelineJob): PipelineBuildLogs {
-	const result: PipelineBuildLogs = { available: source !== undefined, truncated: false, lines: [] };
-	if (source === undefined) return result;
-	const matrix = matrixKey(job.matrix);
-	let size = 0;
-	for (const line of source.split("\n")) {
-		const record = parseRecord(line);
-		if (!record?.msg || record.jobID !== job.id || matrixKey(record.matrix ?? {}) !== matrix) continue;
-		const phase = record.stage ?? "Main";
-		const id = record.stepID?.[0];
-		const step = job.steps.find((step) => step.id === id && step.phase === phase);
-		size += record.msg.length;
-		if (size > 128 * 1024 || result.lines.length === 2000) {
-			result.truncated = true;
-			break;
-		}
-		result.lines.push({ stepId: step?.id ?? null, phase: step?.phase ?? "", text: record.msg });
-	}
-	return result;
-}
 /** v0.2.97 logger.go / step.go / job_executor.go. Raw workflow output never drives states. */
 export function applyStatus(run: PipelineRun, line: string, at: string): boolean {
 	const record = parseRecord(line);

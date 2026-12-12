@@ -1429,7 +1429,6 @@ async function runTicketLifecycle() {
 						: { total_count: 1, workflow_runs: [observed] },
 				);
 			},
-			jobLog: async () => "Controlled GitHub job output",
 		};
 		const linkedDirectory = process.env["FORGE_LINKED_CI_DATA_DIRECTORY"] ?? "/data";
 		const processes = new AccountProcess(
