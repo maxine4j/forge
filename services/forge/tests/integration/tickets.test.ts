@@ -234,6 +234,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 	expect(historyResponse.status).toBe(200);
 	expect(ticketHistorySchema.parse(await historyResponse.json()).events).toEqual([
 		expect.objectContaining({ type: "status", status: "backlog" }),
+		expect.objectContaining({ type: "ticket-created", status: "backlog" }),
 	]);
 	for (const query of ["after=-1", "after=abc", "after=1.5", "after=1&after=2", "other=1"])
 		expect((await request(`tickets/${ticket.id}/history?${query}`)).status).toBe(400);
@@ -258,6 +259,11 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 			})
 		).status,
 	).toBe(200);
+	expect(
+		ticketHistorySchema
+			.parse(await (await request(`tickets/${ticket.id}/history`)).json())
+			.events.map(({ type }) => type),
+	).toEqual(["status", "ticket-created", "title-updated", "description-updated"]);
 	const executionSettings = { permissions: "full-access", skipPlanning: false, acceptRecommendations: true };
 	expect((await request(`tickets/${ticket.id}/settings`, "PATCH", executionSettings)).status).toBe(200);
 	expect((await (await request(`tickets/${ticket.id}`)).json()).executionSettings).toEqual({
@@ -309,6 +315,20 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 	expect(
 		(await request(`tickets/${ticket.id}/move`, "POST", { status: "backlog", beforeId: destination.id })).status,
 	).toBe(200);
+	expect(
+		ticketHistorySchema
+			.parse(await (await request(`tickets/${ticket.id}/history`)).json())
+			.events.map(({ type, outcome, status }) => [type, outcome, status]),
+	).toEqual([
+		["status", "completed", "backlog"],
+		["ticket-created", "completed", "backlog"],
+		["title-updated", "completed", "backlog"],
+		["description-updated", "completed", "backlog"],
+		["status", "completed", "todo"],
+		["planning", "canceled", "todo"],
+		["canceled", "canceled", "todo"],
+		["status", "completed", "backlog"],
+	]);
 	expect((await store.list()).map((value) => value.id)).toEqual([ticket.id, destination.id]);
 	expect((await workflowStore.get(ticket.id))?.state).toBe("idle");
 	await request(`tickets/${ticket.id}/move`, "POST", { status: "todo" });

@@ -4725,7 +4725,7 @@ summary {
 .state-succeeded {
 	color: #3fb950;
 }
-/* Status visits and milestones share a single timeline. */
+/* Phase groups and their recorded events share a single timeline. */
 .ticket-history-panel {
 	overflow: auto;
 	min-height: 0;
@@ -4734,7 +4734,6 @@ summary {
 	padding: 1rem;
 	overflow-wrap: anywhere;
 }
-.history-recorded,
 .history-entry time,
 .history-state {
 	color: var(--text-muted, #8c94a4);
@@ -4745,31 +4744,50 @@ summary {
 	padding: 0;
 	margin: 0;
 }
-.history-timeline > li {
+.history-phase {
 	border-left: 2px solid #596274;
 	margin-left: 18px;
+	padding: 0 0 6px 28px;
 }
-.history-visit {
-	padding: 0 0 24px 28px;
-}
-.history-timeline > li:last-child {
+.history-phase:last-child {
 	border-color: transparent;
 }
-.history-entry {
-	position: relative;
-	padding-bottom: 12px;
-}
-.history-entry h3 {
+.history-phase-toggle {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	padding: 4px 0;
 	margin: 0;
-	font-size: 1.1rem;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.history-phase-toggle strong {
+	font-size: 1.05rem;
 	font-weight: 750;
 }
+.history-chevron {
+	width: 16px;
+	height: 16px;
+	margin-left: auto;
+	flex-shrink: 0;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	transition: transform 150ms ease;
+}
+.history-phase-toggle[aria-expanded="true"] .history-chevron {
+	transform: rotate(180deg);
+}
 .history-node {
-	position: absolute;
-	left: -47px;
-	top: 0;
-	width: 36px;
-	height: 36px;
+	flex-shrink: 0;
+	width: 18px;
+	height: 18px;
+	margin-top: 2px;
 	border-radius: 50%;
 	background: #192a24;
 	color: #79b998;
@@ -4778,11 +4796,31 @@ summary {
 	border: 1px solid currentColor;
 }
 .history-node svg {
-	width: 20px;
-	height: 20px;
+	width: 12px;
+	height: 12px;
 	fill: none;
 	stroke: currentColor;
 	stroke-width: 2;
+}
+.history-phase-toggle .history-node {
+	width: 24px;
+	height: 24px;
+	margin-top: 0;
+}
+.history-phase-toggle .history-node svg {
+	width: 14px;
+	height: 14px;
+}
+.history-events {
+	list-style: none;
+	padding: 4px 0 0 22px;
+	margin: 0;
+}
+.history-entry {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	padding-bottom: 12px;
 }
 .history-entry time,
 .history-state {
@@ -4792,20 +4830,14 @@ summary {
 .history-entry p {
 	margin: 6px 0;
 }
-.history-milestone {
-	padding-left: 38px;
-}
-.history-milestone .history-node {
-	width: 18px;
-	height: 18px;
-	left: -48px;
-}
-.history-milestone .history-node svg {
-	width: 14px;
-	height: 14px;
-}
-.history-milestone strong {
+.history-entry strong {
 	font-size: 0.9rem;
+}
+.history-empty {
+	list-style: none;
+	color: var(--text-muted, #8c94a4);
+	font-size: 0.8rem;
+	padding-bottom: 12px;
 }
 .history-working .history-node {
 	background: #192b42;
@@ -4836,6 +4868,9 @@ summary {
 @media (prefers-reduced-motion: reduce) {
 	.history-spinner {
 		animation: none;
+	}
+	.history-chevron {
+		transition: none;
 	}
 }
 

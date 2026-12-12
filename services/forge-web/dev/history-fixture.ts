@@ -1,5 +1,25 @@
 import type { TicketHistory, TicketHistoryEvent } from "@forge/contracts/tickets";
 
+/** Mirrors the server's phase projection: contiguous visitId runs keyed by their first event ID. */
+export function projectPhases(events: TicketHistoryEvent[]): Record<string, TicketHistoryEvent["outcome"]> {
+	const phaseOutcomes: Record<string, TicketHistoryEvent["outcome"]> = {};
+	const children = new Map<number, TicketHistoryEvent["outcome"]>();
+	const rows = new Map<number, TicketHistoryEvent["outcome"]>();
+	let run: { id: number; visitId: number } | undefined;
+	for (const event of events) {
+		if (!run || event.visitId !== run.visitId) {
+			run = { id: event.id, visitId: event.visitId };
+			phaseOutcomes[String(run.id)] = "completed";
+		}
+		event.phaseId = run.id;
+		if (event.type === "status") rows.set(run.id, event.outcome);
+		else children.set(run.id, event.outcome);
+	}
+	for (const key of Object.keys(phaseOutcomes))
+		phaseOutcomes[key] = children.get(Number(key)) ?? rows.get(Number(key)) ?? "completed";
+	return phaseOutcomes;
+}
+
 /** Controlled history for mock development and browser state coverage. */
 export function historyFixture(ticketId: string, currentStatus?: TicketHistoryEvent["status"]): TicketHistory {
 	const events: TicketHistoryEvent[] = [];
@@ -8,8 +28,7 @@ export function historyFixture(ticketId: string, currentStatus?: TicketHistoryEv
 	const add = (
 		type: TicketHistoryEvent["type"],
 		outcome: TicketHistoryEvent["outcome"],
-		revision?: number,
-		reason?: string,
+		extra?: { revision?: number; subtaskNumber?: number; reason?: string },
 	) => {
 		const id = events.length + 1;
 		if (type === "status") visitId = id;
@@ -21,25 +40,23 @@ export function historyFixture(ticketId: string, currentStatus?: TicketHistoryEv
 			type,
 			outcome,
 			at: `2026-11-13T12:${String(id).padStart(2, "0")}:00.000Z`,
-			...(revision && { revision }),
-			...(reason && { reason }),
+			...extra,
 		});
 	};
 	add("status", "completed");
+	add("ticket-created", "completed");
+	add("workflow-selected", "completed", { reason: "planner-implementer" });
+	add("agent-assigned", "completed", { reason: "Planner: Atlas" });
+	add("agent-assigned", "completed", { reason: "Implementer: Mercury" });
 	status = "todo";
 	add("status", "completed");
+	add("model-provider-assigned", "completed", { reason: "OpenAI" });
 	status = "in-progress";
 	add("status", "completed");
-	add("planning", "completed");
-	add("plan-created", "completed", 1);
-	add("awaiting-approval", "completed");
-	add("planning", "completed");
-	add("plan-adjusted", "completed", 2);
-	add("awaiting-approval", "completed");
-	add("plan-approved", "completed", 2);
-	add("implementing", "failed");
-	add("failure", "failed", undefined, "Agent turn failed. Review Chat and retry.");
-	add("retry", "completed");
+	add("worktree-created", "completed");
+	add("planning", "failed");
+	add("failure", "failed", { reason: "Execution failed. Review Chat and retry." });
+	add("retry", "queued");
 	add("implementing", "canceled");
 	add("canceled", "canceled");
 	status = "backlog";
@@ -48,22 +65,28 @@ export function historyFixture(ticketId: string, currentStatus?: TicketHistoryEv
 	add("status", "completed");
 	status = "in-progress";
 	add("status", currentStatus === undefined || currentStatus === "in-progress" ? "queued" : "completed");
-	add("plan-approved", "completed", 2);
-	add(
-		"implementing",
-		currentStatus === "done" ? "completed" : currentStatus && currentStatus !== status ? "canceled" : "queued",
-	);
+	add("plan-approved", "completed", { revision: 2 });
 	if (currentStatus === "done") {
-		add("implementing", "completed");
+		add("implementing-subtask", "completed", { subtaskNumber: 1 });
+		add("implementing-subtask", "completed", { subtaskNumber: 2 });
 		add("implemented", "completed");
 		add("merge-queued", "completed");
 		add("merged", "completed");
 		status = "done";
 		add("status", "completed");
 	} else if (currentStatus && currentStatus !== status) {
+		add("implementing", "canceled");
 		add("canceled", "canceled");
 		status = currentStatus;
 		add("status", status === "todo" ? "queued" : "completed");
+	} else {
+		add("implementing", "queued");
 	}
-	return { recordedFrom: events[0]!.at, bootstrapped: false, events, outcomeUpdates: [] };
+	return {
+		recordedFrom: events[0]!.at,
+		bootstrapped: false,
+		events,
+		outcomeUpdates: [],
+		phaseOutcomes: projectPhases(events),
+	};
 }

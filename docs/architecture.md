@@ -251,7 +251,9 @@ Project chat archive membership and the latest recorded owner message or reply a
 - Ticket history is append-only SQLite data, initialized additively. Status visits
   and workflow milestones share the transactions that persist their state.
   Existing tickets receive only their known status at recording start; historical
-  transitions are not inferred. See [ticket history](tickets.md#ticket-history).
+  transitions are not inferred. The read projection groups contiguous status
+  visits into phases and summarizes each by its latest child. See
+  [ticket history](tickets.md#ticket-history).
 - Use SQLite WAL mode, foreign keys, bounded transactions, and serialized writes
   on a local filesystem. Expose an asynchronous database contract. Evaluate the
   pinned Node release's built-in SQLite support before selecting an adapter.

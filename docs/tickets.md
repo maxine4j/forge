@@ -815,8 +815,8 @@ planning workflows only; One shot hides it and ignores the saved value, and
 switching back to a planning workflow restores the saved preference. When enabled,
 a newly completed, valid proposal is approved as soon as the scheduler processes
 the completed turn, even with Ticket Details closed: the revision is saved with the
-matching approval in one transition, the History timeline records plan creation or
-adjustment and approval without an awaiting-approval milestone, and implementation
+matching approval in one transition, the History timeline records Plan accepted
+without an awaiting-approval milestone, and implementation
 is queued through the existing scheduler so provider capacity and dispatch rules
 still decide when the implementer starts. Planner + implementer receives the full
 saved plan; Planner + subtasks starts with the first ordered subtask. Invalid,
@@ -939,21 +939,50 @@ See [quota attribution](agents.md#quota-cost-attribution),
 ### Ticket History
 
 The read-only History tab uses the existing labelled panels, arrow/Home/End
-navigation and remembered selection, between Chat and Cost. Status visits and
-milestones share one ordered list. Status visits use large connected nodes with
-bold headings. Returning to Backlog or Ready adds a visit. Milestones use smaller
-nodes, indented text and muted timestamps. Completed steps stay green with a check, active work is blue
-with a spinner, failures are red with a safe reason, actions are orange with a solid
-dot and explicit label, queued work uses a muted clock, and cancellation a stopped
-indicator. Reduced motion disables rotation; text wraps on narrow screens.
+navigation and remembered selection, between Chat and Cost. The timeline is a
+chronological audit log grouped into top-level phase visits named after the board
+status: Backlog, Ready for development, In progress and Done. Each phase header
+is a keyboard-operable disclosure control showing the outcome of its latest
+child; children form a nested, indented ordered list. A late event for an earlier
+visit renders as a continuation group for that phase at the end of the log, so
+append order stays authoritative. Settled phases (completed or stopped) start
+collapsed while working, failed, queued and action-required phases start
+expanded; a phase that newly becomes working or failed opens automatically, and
+reader expansion choices survive ordinary polling and pagination. Cancellation
+reads as Stopped, and subtask rows carry their assigned subtask number.
+Completed steps stay green with a check, active work is blue with a spinner,
+failures are red with a safe reason, actions are orange with a solid dot and
+explicit label, queued work uses a muted clock, and cancellation a stopped
+indicator. Reduced motion disables spinner rotation and chevron transitions;
+text wraps on narrow screens.
 
-Milestones include planning, created/adjusted plan revisions, awaiting approval,
-approval, implementation, implemented candidates, merge queue, rebase, merge,
-failure, retry, action requests/resumption, recovery, cancellation and cleanup.
-Failures survive retries. Leaving In progress cancels unfinished execution work.
+Milestones include planning and revising-plan attempts, plan creation, plan
+acceptance, awaiting approval, implementation, implemented candidates, merge
+queue, rebase, merge, failure, retry, action requests/resumption, recovery,
+cancellation and cleanup. The first saved proposal records Plan created; each
+feedback revision opens its own Revising plan attempt whose work row checks when
+the revision is saved, so plan validation adds no separate revision marker. Plan
+accepted records manual approval or the auto-approve transition; a retained
+approval copied during scheduling or reset creates no acceptance event, and
+one-shot execution records no planning or approval events. A failed planning
+attempt settles its own row failed and a retry opens a fresh attempt. Failures
+survive retries. Leaving In progress cancels unfinished execution work.
 Workspace cleanup can continue after the status changes. Approval,
 feedback and recovery remain in the existing controls; history excludes scope and
 settings edits, conversation/tool contents, plan text and private runtime identities.
+
+Implementation recording follows the same rule: each fresh attempt opens one work
+row and its outcome settles that row. Direct execution records a single
+Implementing row, ordered work records one numbered Implementing subtask row per
+assigned subtask, and a rebase records a Rebasing row that starts when the rebase
+dispatches. Report-only clarifications and automatic incomplete-report follow-ups
+continue the row already spinning; an owner-directed turn, a retry and a successor
+Implementer each open a new one. Forge checks the current row when a verified
+candidate is saved, when a successful report advances to the next subtask, and on
+an accepted handoff, which appends a checked Handed off marker before the
+successor starts. A rejected handoff follows the failure path instead, and
+owner-driven reassignment of a running ticket records Handed off when it retires
+the Implementer.
 
 `ticket_history` stores ordered event IDs, ticket ID, UTC timestamp, status visit,
 milestone, outcome, optional revision and normalized reason. Creation and actual
@@ -973,14 +1002,20 @@ superseded turns cannot advance the current timeline. See
 
 Storage initializes additively. Existing tickets, including archived tickets, get
 one idempotent snapshot of their known current status at initialization time.
-“History recorded from…” identifies this boundary; no earlier transition or date
-is invented. History remains after plans clear, abandonment, worktree removal,
-archive and application restart.
+Older tickets therefore keep incomplete recordings, and the tab stays readable
+without inventing earlier transitions or dates or marking a recording boundary.
+History remains after plans clear, abandonment, worktree removal, archive and
+application restart.
 
 Owner-authorized `GET /api/tickets/:id/history?after=<eventId>` returns
-`{recordedFrom,bootstrapped,events,outcomeUpdates,nextCursor?}` using shared Zod
-contracts from `@forge/contracts/tickets`. The history service projects milestone
-and status outcomes against the full recording before slicing the page.
+`{recordedFrom,bootstrapped,events,outcomeUpdates,phaseOutcomes?,nextCursor?}`
+using shared Zod contracts from `@forge/contracts/tickets`. The history service
+projects milestone and status outcomes against the full recording before slicing
+the page. It keys each contiguous status visit as a phase by its first event ID,
+stamps every event with its `phaseId`, and returns `phaseOutcomes` keyed by that
+ID with the phase’s latest child outcome, falling back to its recorded status
+row. The tab applies the response’s phase outcome to the group header, using the
+latest loaded child only as a compatibility fallback for older responses.
 Events are ascending by append ID, including when timestamps tie or a late
 milestone refers to an earlier visit. Each page contains up to 100 events.
 `nextCursor` identifies the last returned event when another page exists. Omitted

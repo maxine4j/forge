@@ -19,6 +19,7 @@ import { ModelProviderService, type IModelProviderService } from "../model-provi
 import type { RequiredPipelineInput } from "../pipelines/pipeline-service.ts";
 import { TaskAgentService, type ITaskAgents } from "../task-agents/task-agent-service.ts";
 import { BoardConcurrencyService } from "./board-concurrency-service.ts";
+import type { WorkflowHistoryIntent } from "./ticket-history-store.ts";
 import { TicketPrompts, ticketCompletionInstructions } from "./ticket-prompts.ts";
 import { TicketWorkflowService } from "./ticket-workflow-service.ts";
 import { providerCapacityCheck } from "./ticket-workflow-store.ts";
@@ -618,6 +619,156 @@ test("plan feedback rejects stale and approved revisions without queuing a turn"
 	await f.service.message(actor, current, "Change scope", undefined, 1);
 	expect(f.jobs.get(ticket.id)?.state).toBe("queued");
 	await expect(f.service.message(actor, current, "Duplicate", undefined, 1)).rejects.toThrow("ticket-conflict");
+});
+
+test("planning dispatch names the attempt kind and approvals accept the plan", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	const intents = () => f.store.save.mock.calls.map(([, , intent]) => intent);
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	// The first planning dispatch opens a "planning" attempt; a queued message opens no work row.
+	expect(intents()).toContainEqual({ planningAttempt: "planning" });
+	f.complete(f.jobs.get(ticket.id)!.plannerId!, "# Plan");
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "idle" });
+	expect(intents().filter((intent) => intent?.planApproved)).toHaveLength(0);
+	// Accepted feedback is processed against the saved proposal as a "revising-plan" attempt.
+	await f.service.message(actor, f.tickets.get(ticket.id)!, "Adjust plan", undefined, 1);
+	expect(f.jobs.get(ticket.id)?.state).toBe("queued");
+	await f.service.tick(actor);
+	expect(intents()).toContainEqual({ planningAttempt: "revising-plan" });
+	f.complete(f.jobs.get(ticket.id)!.plannerId!, "# Revised plan");
+	await f.service.tick(actor);
+	await f.service.approve(actor, f.tickets.get(ticket.id)!, 2);
+	expect(intents()).toContainEqual({ planApproved: true });
+});
+
+test("auto-approval accepts the plan through the same intent", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { autoApprovePlan: true });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	f.complete(f.jobs.get(ticket.id)!.plannerId!, "# Plan");
+	await f.service.tick(actor);
+	const job = f.jobs.get(ticket.id)!;
+	expect(job).toMatchObject({ phase: "implementation", approvedRevision: 1 });
+	expect(f.store.save.mock.calls.some(([, , intent]) => intent?.planApproved)).toBe(true);
+});
+
+test("one-shot implementation dispatch opens a fresh work row and never plans", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { workflowPreset: "one-shot" });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const intents = () => f.store.save.mock.calls.map(([, , intent]) => intent);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ phase: "implementation", state: "running" });
+	expect(intents()).toContainEqual({ implementationAttempt: "starting" });
+	expect(intents().some((intent) => intent?.planningAttempt)).toBe(false);
+});
+
+test("an invalid completion report continues the spinning attempt instead of opening another", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const id = f.jobs.get(ticket.id)!.implementerId!;
+	f.agents.finalAnswer.mockResolvedValueOnce("not a report");
+	f.complete(id);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued" });
+	// The report follow-up reuses the attempt that is already recorded; no second work row opens.
+	await f.service.tick(actor);
+	const intents = () => f.store.save.mock.calls.map(([, , intent]) => intent);
+	expect(intents()).toContainEqual({ implementationAttempt: "starting" });
+	expect(intents()).toContainEqual({ implementationAttempt: "continuing" });
+	expect(intents().filter((intent) => intent?.implementationAttempt === "starting")).toHaveLength(1);
+	// The follow-up completes normally and persists a verified candidate for the merge.
+	f.complete(f.jobs.get(ticket.id)!.implementerId!);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "merge-queued" });
+	expect(f.jobs.get(ticket.id)?.resultSha).toBe("b".repeat(40));
+});
+
+test("planner-subtasks dispatch names the assigned subtask as the index advances", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { workflowPreset: "planner-subtasks", autoApprovePlan: true });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	f.agents.plan.mockResolvedValueOnce(subtaskPlan);
+	f.complete(f.jobs.get(ticket.id)!.plannerId!);
+	await f.service.tick(actor);
+	await f.service.tick(actor);
+	const intents = () => f.store.save.mock.calls.map(([, , intent]) => intent);
+	expect(intents()).toContainEqual({ implementationAttempt: "starting", subtaskNumber: 1 });
+	expect(f.jobs.get(ticket.id)).toMatchObject({ phase: "implementation", state: "running" });
+	const first = f.jobs.get(ticket.id)!;
+	expect(first.implementerId).toBeDefined();
+	f.agents.finalAnswer.mockResolvedValueOnce('{"status":"complete","summary":"First done"}');
+	f.complete(first.implementerId!);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", subtaskIndex: 1 });
+	await f.service.tick(actor);
+	expect(intents()).toContainEqual({ implementationAttempt: "starting", subtaskNumber: 2 });
+	const second = f.jobs.get(ticket.id)!;
+	expect(second.implementerId).not.toBe(first.implementerId);
+	expect(second.workspaceId).toBe(first.workspaceId);
+	// The last subtask's complete report persists the verified candidate for the merge.
+	f.complete(second.implementerId!);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "merge-queued", subtaskIndex: 1 });
+});
+
+test("accepted handoffs retire the attempt before the successor starts", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	f.agents.finalAnswer.mockResolvedValue('{"status":"handoff","handover":"Keep investigating"}');
+	for (const attempts of [1, 2]) {
+		const current = f.jobs.get(ticket.id)!;
+		f.complete(current.implementerId!);
+		await f.service.tick(actor);
+		expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", handoffAttempts: attempts });
+		await f.service.tick(actor);
+		expect(f.jobs.get(ticket.id)!.implementerId).not.toBe(current.implementerId);
+	}
+	const intents = () => f.store.save.mock.calls.map(([, , intent]) => intent);
+	// Each accepted handoff is recorded exactly once; the successor still opens a fresh work row.
+	expect(intents().filter((intent) => intent?.handedOff)).toHaveLength(2);
+	expect(intents().filter((intent) => intent?.implementationAttempt === "starting")).toHaveLength(3);
+	const third = f.jobs.get(ticket.id)!;
+	f.complete(third.implementerId!);
+	await f.service.tick(actor);
+	// The report that exhausts the handoff limit follows the failure path and adds no handoff record.
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "failed", completionFailure: "handoff-loop" });
+	expect(intents().filter((intent) => intent?.handedOff)).toHaveLength(2);
+});
+
+test("an owner-driven Implementer swap records a handoff when it retires one", async () => {
+	const f = namedFixture();
+	const local = await f.addAgent("Local implementer", [{ providerId: f.implementer.id, model: "local" }], 3);
+	await f.providers.update(actor, f.implementer.id, { maxConcurrentAgents: 3 });
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: local.id });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const first = f.jobs.get(ticket.id)!;
+	expect(first).toMatchObject({ phase: "implementation", state: "running" });
+	// The attempt fails, then the owner swaps its Implementer; the swap retires the failed thread.
+	f.jobs.set(ticket.id, { ...first, state: "failed" });
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: (await f.addAgent("Next")).id });
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", implementerId: undefined });
+	const intents = () => f.store.save.mock.calls.map(([, , intent]) => intent);
+	expect(intents().filter((intent) => intent?.handedOff)).toHaveLength(1);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)!.implementerId).not.toBe(first.implementerId);
+	expect(intents().filter((intent) => intent?.handedOff)).toHaveLength(1);
 });
 
 test("queued settings select direct implementation and recovery never dispatches twice", async () => {
@@ -1768,10 +1919,16 @@ const fixture = (
 		list: async () => [...jobs.values()].map((job) => structuredClone(job)),
 		pendingCleanup: async () =>
 			[...jobs.values()].filter((job) => tickets.get(job.ticketId)?.status === "done" && !job.workspaceCleaned),
-		save: vi.fn(async (job: TicketWorkflowRecord, move?: { status: Ticket["status"] }) => {
-			jobs.set(job.ticketId, structuredClone(job));
-			if (move) tickets.get(job.ticketId)!.status = move.status;
-		}),
+		save: vi.fn(
+			async (
+				job: TicketWorkflowRecord,
+				move?: { status: Ticket["status"] },
+				_history?: WorkflowHistoryIntent,
+			) => {
+				jobs.set(job.ticketId, structuredClone(job));
+				if (move) tickets.get(job.ticketId)!.status = move.status;
+			},
+		),
 		pendingDockerResets: async () => [],
 		completeDockerReset: async () => {},
 	};

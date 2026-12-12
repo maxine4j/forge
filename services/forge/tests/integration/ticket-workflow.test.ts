@@ -819,6 +819,18 @@ async function runTicketLifecycle() {
 		expect((await ticketStore.get(ticket.id))?.status).toBe("done");
 		// The automatic merge's committed Done transition queued exactly one nested Docker reset.
 		expect(await jobs.pendingDockerResets()).toEqual([ticket.id]);
+		// The automatic merge records exactly one Merged child under the Done visit.
+		const lifecycleEvents = (await new TicketHistoryStore(db).read(ticket.id)).events;
+		expect(lifecycleEvents.filter(({ type }) => type === "merged")).toHaveLength(1);
+		expect(lifecycleEvents.find(({ type }) => type === "merged")).toMatchObject({ status: "done" });
+		// Every implementation work row settles: a finished lifecycle leaves no spinning attempt.
+		const workRows = lifecycleEvents.filter(({ type }) =>
+			["implementing", "implementing-subtask", "rebasing"].includes(type),
+		);
+		expect(workRows.length).toBeGreaterThan(0);
+		expect(workRows.filter(({ outcome }) => outcome === "working")).toEqual([]);
+		expect(workRows.some(({ type, outcome }) => type === "implementing" && outcome === "completed")).toBe(true);
+		expect(workRows.some(({ type }) => type === "rebasing")).toBe(true);
 		expect((await jobs.get(ticket.id))?.resultSha).toBe(completed.resultSha);
 		expect((await jobs.get(ticket.id))?.mergedSha).toBe(squashed);
 		const repository = join(root, "repositories", `${project.id}.git`);

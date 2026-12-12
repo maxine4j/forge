@@ -3446,7 +3446,7 @@ test("ticket actions confirm recovery and refresh Done with Chat unavailable", a
 
 test("History appends live milestones from earlier visits and preserves reading position", async ({ page }) => {
 	await setup(page, false, true);
-	const history = historyFixture("TASK-1");
+	const history = historyFixture("TASK-1", "done");
 	let reads = 0;
 	await page.route("**/api/tickets/TASK-1/history?*", (route) => {
 		reads++;
@@ -3457,38 +3457,61 @@ test("History appends live milestones from earlier visits and preserves reading 
 	const modal = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await modal.getByRole("tab", { name: "History", exact: true }).click();
 	const panel = modal.getByRole("tabpanel", { name: "History", exact: true });
-	await expect(panel.getByText(/History recorded from/u)).toBeVisible();
-	await expect(panel.locator(".history-visit")).toHaveCount(6);
-	for (const state of ["completed", "failed", "queued", "canceled"])
-		await expect(panel.locator(`.history-${state}`).first()).toBeAttached();
-	await expect(panel.getByText("Plan adjusted · Revision 2")).toHaveCount(1);
+	// The recording boundary is gone and settled phases start collapsed.
+	await expect(panel.getByText(/History recorded from/u)).toHaveCount(0);
+	const phases = panel.locator(".history-phase");
+	await expect(phases).toHaveCount(7);
+	await expect(panel.locator(".history-events")).toHaveCount(0);
+	await expect(phases.filter({ hasText: "Stopped" })).toHaveCount(1);
 	await page.screenshot({ path: "../../artifacts/forge-browser/ticket-history-desktop.png" });
 	await expect(panel.locator(".history-spinner")).toHaveCount(0);
+	// Disclosure controls are keyboard-operable and reveal nested rows.
+	const backlog = phases.first().getByRole("button");
+	await backlog.focus();
+	await backlog.press("Enter");
+	await expect(backlog).toHaveAttribute("aria-expanded", "true");
+	await expect(panel.getByText("Ticket created")).toBeVisible();
+	await backlog.press("Space");
+	await expect(backlog).toHaveAttribute("aria-expanded", "false");
+	await expect(panel.getByText("Ticket created")).toHaveCount(0);
+	// Expanding the stopped visit exposes its failed attempt; the working successor visit stays collapsed.
+	await phases.nth(2).getByRole("button").click();
+	await expect(phases.nth(2).locator(".history-events li")).toHaveCount(6);
+	await expect(phases.nth(2).getByText("Execution failed. Review Chat and retry.")).toBeVisible();
+	await phases.nth(5).getByRole("button").click();
+	await expect(phases.nth(5)).toContainText("Plan accepted · Revision 2");
+	await expect(phases.nth(5)).toContainText("Implementing subtask · Subtask 1");
+	await expect(phases.nth(5)).toContainText("Implementing subtask · Subtask 2");
+	await phases.nth(6).getByRole("button").click();
+	await expect(phases.nth(6).getByText("No recorded activity.")).toBeVisible();
+	// A late cleanup opens its own continuation group with a live spinner that settles in place.
 	const last = history.events.at(-1)!;
-	const earlierVisit = history.events.find((event) => event.type === "status" && event.status === "in-progress")!;
-	const rows = panel.getByRole("list", { name: "Ticket history", exact: true }).getByRole("listitem");
-	history.events.push({ ...earlierVisit, id: last.id + 1, type: "cleanup", outcome: "working" });
-	await expect(rows.nth(-2)).toContainText("Implementing");
-	await expect(rows.last()).toContainText("Cleanup");
-	await expect(rows.last().locator(".history-spinner")).toHaveCount(1);
+	const inProgress = history.events.find((event) => event.type === "status" && event.status === "in-progress")!;
+	history.events.push({ ...inProgress, id: last.id + 1, type: "cleanup", outcome: "working", phaseId: last.id + 1 });
+	await expect(phases).toHaveCount(8);
+	// The working continuation shows its spinner on both the phase header and the open row.
+	await expect(panel.locator(".history-spinner")).toHaveCount(2);
 	await page.emulateMedia({ reducedMotion: "reduce" });
-	await expect(rows.last().locator(".history-spinner")).toHaveCSS("animation-name", "none");
+	await expect(panel.locator(".history-spinner").first()).toHaveCSS("animation-name", "none");
 	await panel.evaluate((element) => {
 		element.scrollTop = 180;
 	});
 	const scroll = await panel.evaluate((element) => element.scrollTop);
-	const count = await panel.locator("li").count();
 	const previousReads = reads;
 	await expect.poll(() => reads).toBeGreaterThan(previousReads);
-	await expect(panel.locator("li")).toHaveCount(count);
 	expect(await panel.evaluate((element) => element.scrollTop)).toBe(scroll);
 	history.outcomeUpdates.push({ id: last.id + 1, outcome: "completed" });
-	history.events.push({ ...earlierVisit, id: last.id + 2, type: "cleanup", outcome: "completed" });
-	await expect(rows).toHaveCount(count + 1);
-	await expect(rows.nth(-2)).toContainText("Completed");
-	await expect(rows.last()).toContainText("Cleanup");
+	history.events.push({
+		...inProgress,
+		id: last.id + 2,
+		type: "cleanup",
+		outcome: "completed",
+		phaseId: last.id + 1,
+	});
+	await expect(phases).toHaveCount(8);
+	await expect(phases.last()).toContainText("In progress");
+	await expect(phases.last()).toContainText("Completed");
 	await expect(panel.locator(".history-spinner")).toHaveCount(0);
-	await expect(panel.getByText("Agent turn failed. Review Chat and retry.")).toHaveCount(1);
 	// Issue both clicks before React commits the first selection.
 	const historyLength = await page.evaluate(() => window.history.length);
 	await modal
@@ -3522,10 +3545,6 @@ test("History exposes loading, retryable errors, empty data and cursor pages", a
 		release = resolve;
 	});
 	const history = historyFixture("TASK-1");
-	const visit = history.events.at(2)!;
-	const cleanup = { ...visit, id: 9, type: "cleanup", outcome: "completed", at: "2026-11-14T11:12:38.000Z" } as const;
-	const backlog = { ...visit, id: 10, visitId: 10, status: "backlog", at: cleanup.at } as const;
-	history.events.splice(8, Infinity, cleanup, backlog, { ...cleanup, id: 11, at: "2026-11-14T11:12:41.000Z" });
 	let empty = true;
 	await page.route("**/api/tickets/TASK-1/history?*", async (route) => {
 		await hold;
@@ -3546,18 +3565,21 @@ test("History exposes loading, retryable errors, empty data and cursor pages", a
 	await panel.getByRole("button", { name: "Retry", exact: true }).click();
 	await expect(panel.getByText("No history recorded.")).toBeVisible();
 	empty = false;
-	const rows = panel.getByRole("list", { name: "Ticket history", exact: true }).getByRole("listitem");
+	const phases = panel.locator(".history-phase");
 	const loadMore = panel.getByRole("button", { name: "Load more history" });
 	await expect(loadMore).toBeAttached();
-	await expect(rows.nth(-2)).toContainText("Cleanup");
-	await expect(rows.nth(-2)).toContainText("Completed");
-	await expect(rows.last()).toContainText("Backlog");
+	// The first page cuts the In progress visit mid-phase at its settled outcome.
+	await expect(phases).toHaveCount(3);
+	await expect(phases.filter({ hasText: "In progress" })).toHaveCount(1);
+	const inProgress = phases.nth(2);
+	await inProgress.getByRole("button").click();
+	await expect(inProgress.locator(".history-events li")).toHaveCount(2);
 	await loadMore.click();
-	await expect(rows).toHaveCount(11);
-	await expect(rows.nth(-2)).toContainText("Backlog");
-	await expect(rows.last()).toContainText("Cleanup");
+	// The continuation extends the phase in place without duplicating it across the page boundary.
+	await expect(phases).toHaveCount(6);
+	await expect(inProgress.locator(".history-events li")).toHaveCount(6);
+	await expect(phases.filter({ hasText: "In progress" })).toHaveCount(2);
 	await expect(loadMore).toHaveCount(0);
-	await expect(panel.getByText("Plan adjusted · Revision 2")).toHaveCount(1);
 });
 
 for (const threshold of [64000, undefined, 128000, 256000]) {

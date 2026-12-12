@@ -37,6 +37,7 @@ import type { IBoardConcurrency } from "./board-concurrency-service.ts";
 import type { BoardSettingsStore } from "./board-settings-store.ts";
 import { capHandoffText, completionReportRequirements, parseCompletionReport } from "./completion-report.ts";
 import { TicketError } from "./errors.ts";
+import type { WorkflowHistoryIntent } from "./ticket-history-store.ts";
 import { parseTicketPlan } from "./ticket-plan-format.ts";
 import {
 	assignedSubtask,
@@ -201,19 +202,25 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 	/** Retire the current Implementer thread so the new assignee resumes the worktree on a fresh thread. */
 	private async requeueImplementer(job: TicketWorkflowRecord): Promise<void> {
 		if (!job.implementerId && job.phase === "planning") return;
-		await this.store.save({
-			...job,
-			implementerId: undefined,
-			previousImplementerIds: [
-				...(job.previousImplementerIds ?? []),
-				...(job.implementerId ? [job.implementerId] : []),
-			],
-			turnId: undefined,
-			previousTurnId: undefined,
-			reservation: undefined,
-			implementationProviderSnapshot: undefined,
-			state: "queued",
-		});
+		// Only an owner-directed reassignment that retires an Implementer records a handoff.
+		const handedOff = !!job.implementerId;
+		await this.store.save(
+			{
+				...job,
+				implementerId: undefined,
+				previousImplementerIds: [
+					...(job.previousImplementerIds ?? []),
+					...(job.implementerId ? [job.implementerId] : []),
+				],
+				turnId: undefined,
+				previousTurnId: undefined,
+				reservation: undefined,
+				implementationProviderSnapshot: undefined,
+				state: "queued",
+			},
+			undefined,
+			handedOff ? { handedOff: true } : undefined,
+		);
 	}
 	private async validateAssignees(
 		actor: Actor,
@@ -508,7 +515,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			)
 				throw new TicketError("ticket-conflict");
 			const next = this.approvedTransition(job, revision);
-			await this.store.save(next);
+			await this.store.save(next, undefined, { planApproved: true });
 			this.wake();
 			return this.summary(next);
 		});
@@ -1114,6 +1121,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		const planning = job.phase === "planning";
 		const emergencyReport = job.context?.stage === "report";
 		const finalizing = emergencyReport || !!job.reportRetrySourceTurnId;
+		// Captured before the dispatch rewrites the job context, which erases the report stage.
+		const automaticFollowUp = finalizing || !!job.incompleteRetry?.pendingSourceTurnId;
 		const requirements = completionReportRequirements(hasNextSubtask(current, job), emergencyReport);
 		let id = planning ? job.plannerId : job.implementerId;
 		this.settingUp.add(current.id);
@@ -1218,7 +1227,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			const retryBeforeDispatch = job.incompleteRetry;
 			if (continuation && retryBeforeDispatch)
 				job.incompleteRetry = { threadId: id, attempts: retryBeforeDispatch.attempts + 1 };
-			await this.store.save(job);
+			await this.store.save(job, undefined, this.dispatchHistory(job, current, automaticFollowUp));
 			let view;
 			try {
 				view = await this.agents.dispatch(
@@ -1243,6 +1252,18 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		} finally {
 			this.settingUp.delete(current.id);
 		}
+	}
+	/** Names the work row a dispatch opens: a planning attempt, a fresh implementation attempt, or none. */
+	private dispatchHistory(
+		job: TicketWorkflowRecord,
+		ticket: Ticket,
+		automaticFollowUp: boolean,
+	): WorkflowHistoryIntent | undefined {
+		if (job.phase === "planning") return { planningAttempt: job.plan ? "revising-plan" : "planning" };
+		// An automatic report follow-up continues the attempt already spinning; everything else starts a new one.
+		if (automaticFollowUp) return { implementationAttempt: "continuing" };
+		const subtask = assignedSubtask(ticket, job);
+		return { implementationAttempt: "starting", ...(subtask && { subtaskNumber: subtask.number }) };
 	}
 	private phaseSnapshot(job: TicketWorkflowRecord, phase: TicketAgentPhase) {
 		return phase === "planning" ? job.planningProviderSnapshot : job.implementationProviderSnapshot;
@@ -1411,22 +1432,26 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 					});
 					return;
 				}
-				await this.store.save({
-					...job,
-					handoffAttempts: attempts,
-					implementerId: undefined,
-					previousImplementerIds: [...(job.previousImplementerIds ?? []), id],
-					turnId: undefined,
-					previousTurnId: undefined,
-					message: undefined,
-					state: "queued",
-					context: {
-						prompt: job.context?.prompt,
-						handover: report.handover,
-						previousSubtaskSummary: job.context?.previousSubtaskSummary,
-						stage: "work",
+				await this.store.save(
+					{
+						...job,
+						handoffAttempts: attempts,
+						implementerId: undefined,
+						previousImplementerIds: [...(job.previousImplementerIds ?? []), id],
+						turnId: undefined,
+						previousTurnId: undefined,
+						message: undefined,
+						state: "queued",
+						context: {
+							prompt: job.context?.prompt,
+							handover: report.handover,
+							previousSubtaskSummary: job.context?.previousSubtaskSummary,
+							stage: "work",
+						},
 					},
-				});
+					undefined,
+					{ handedOff: true },
+				);
 				this.wake();
 				return;
 			}
@@ -1451,7 +1476,9 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			}
 			const plan = { revision: (job.plan?.revision ?? 0) + 1, text, structured };
 			if (settings?.autoApprovePlan && resolveTicketWorkflowPreset(settings) !== "one-shot") {
-				await this.store.save(this.approvedTransition({ ...job, plan }, plan.revision));
+				await this.store.save(this.approvedTransition({ ...job, plan }, plan.revision), undefined, {
+					planApproved: true,
+				});
 				this.wake();
 			} else {
 				await this.store.save({ ...job, plan, state: "idle", message: undefined });

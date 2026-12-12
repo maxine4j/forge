@@ -31,6 +31,7 @@ import {
 	ticketSchema,
 	ticketWorkflowSchema,
 	ticketHistorySchema,
+	type TicketHistoryEvent,
 	ticketNotificationsSchema,
 	ticketAgentMetricsSchema,
 } from "@forge/contracts/tickets";
@@ -144,6 +145,28 @@ test("mock history exposes safe ordered events and cursor reads", async () => {
 	);
 	const tail = ticketHistorySchema.parse(await read(`/api/tickets/${ticket.id}/history?after=10`));
 	expect(tail.events.every((event) => event.id > 10)).toBe(true);
+	// Contiguous phase runs are keyed by their first event ID and summarized by their latest child.
+	const phases = new Map<number, TicketHistoryEvent[]>();
+	let previousVisit: number | undefined;
+	for (const event of history.events) {
+		expect(event.phaseId).toBeTypeOf("number");
+		expect(event.visitId === previousVisit || event.visitId > (previousVisit ?? 0)).toBe(true);
+		previousVisit = event.visitId;
+		const run = phases.get(event.phaseId!) ?? [];
+		run.push(event);
+		phases.set(event.phaseId!, run);
+	}
+	let lastPhase: number | undefined;
+	for (const [phaseId, run] of phases) {
+		expect(phaseId).toBe(run[0]!.id);
+		expect(lastPhase === undefined || phaseId > lastPhase!).toBe(true);
+		lastPhase = phaseId;
+		expect(history.phaseOutcomes?.[String(phaseId)]).toBe(
+			run.filter((event) => event.type !== "status").at(-1)?.outcome
+				?? run.find((event) => event.type === "status")?.outcome
+				?? "completed",
+		);
+	}
 });
 
 test("mock commit pages expose validated parent links, structured patches and whitespace filtering", async () => {

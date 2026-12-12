@@ -18,6 +18,26 @@ const isPending = (event: TicketHistoryEvent): boolean =>
 	["working", "queued", "action-required"].includes(event.outcome);
 const isActivePhase = (event: TicketHistoryEvent): boolean =>
 	["planning", "implementing", "rebasing"].includes(event.type) && event.outcome === "working";
+/** Explicitly tracked rows carry their own settlement; legacy broad matching never settles them. */
+const trackedTypes: ReadonlySet<TicketHistoryEvent["type"]> = new Set([
+	"ticket-created",
+	"workflow-selected",
+	"agent-assigned",
+	"description-updated",
+	"title-updated",
+	"model-provider-assigned",
+	"worktree-created",
+	"worktree-cleaned-up",
+	"revising-plan",
+	"implementing-subtask",
+	"handed-off",
+]);
+interface PhaseRun {
+	id: number;
+	visitId: number;
+	child?: TicketHistoryEvent["outcome"];
+	status?: TicketHistoryEvent["outcome"];
+}
 
 export class TicketHistoryService implements ITicketHistoryService {
 	constructor(private readonly store: ITicketHistoryStore) {}
@@ -27,6 +47,7 @@ export class TicketHistoryService implements ITicketHistoryService {
 		const ordered = recorded.toSorted((left, right) => left.id - right.id);
 		const timeline = ordered.map((event) => ({ ...event }));
 		this.resolveOutcomes(timeline);
+		const phases = this.projectPhases(timeline);
 
 		const events: TicketHistoryEvent[] = [];
 		const outcomeUpdates: TicketHistory["outcomeUpdates"] = [];
@@ -44,7 +65,42 @@ export class TicketHistoryService implements ITicketHistoryService {
 				break;
 			}
 		}
-		return { ...metadata, events, outcomeUpdates, ...(nextCursor !== undefined && { nextCursor }) };
+		// Group headers reflect the latest child of every run intersecting loaded or returned rows,
+		// even when that child has not been paged in yet.
+		const bound = events.at(-1)?.id ?? after;
+		const phaseOutcomes: Record<string, TicketHistoryEvent["outcome"]> = {};
+		let grouped = false;
+		for (const [id, outcome] of phases) {
+			if (id <= bound) {
+				phaseOutcomes[String(id)] = outcome;
+				grouped = true;
+			}
+		}
+		return {
+			...metadata,
+			events,
+			outcomeUpdates,
+			...(grouped && { phaseOutcomes }),
+			...(nextCursor !== undefined && { nextCursor }),
+		};
+	}
+
+	/** Keys each contiguous visitId run by its first event ID; headers follow the latest child. */
+	private projectPhases(timeline: TicketHistoryEvent[]): Map<number, TicketHistoryEvent["outcome"]> {
+		const outcomes = new Map<number, TicketHistoryEvent["outcome"]>();
+		const runs: PhaseRun[] = [];
+		let current: PhaseRun | undefined;
+		for (const event of timeline) {
+			if (!current || event.visitId !== current.visitId) {
+				current = { id: event.id, visitId: event.visitId };
+				runs.push(current);
+			}
+			event.phaseId = current.id;
+			if (event.type === "status") current.status = event.outcome;
+			else current.child = event.outcome;
+		}
+		for (const run of runs) outcomes.set(run.id, run.child ?? run.status ?? "completed");
+		return outcomes;
 	}
 
 	private resolveOutcomes(timeline: TicketHistoryEvent[]): void {
@@ -55,7 +111,7 @@ export class TicketHistoryService implements ITicketHistoryService {
 				if (current) this.closeVisit(current, event);
 				current = { status: event, pending: [] };
 				visits.set(event.id, current);
-			} else {
+			} else if (!trackedTypes.has(event.type)) {
 				const visit = visits.get(event.visitId);
 				if (visit) this.recordMilestone(visit, event);
 			}

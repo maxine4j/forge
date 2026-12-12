@@ -7,6 +7,7 @@ import { afterEach, expect, test } from "vitest";
 import { SqliteDatabase } from "../database/sqlite-database.ts";
 import { EpicStore } from "../epics/epic-store.ts";
 import { ProjectStore } from "../projects/project-store.ts";
+import { TicketHistoryStore } from "./ticket-history-store.ts";
 import { TicketStore } from "./ticket-store.ts";
 import { TicketWorkflowStore } from "./ticket-workflow-store.ts";
 
@@ -298,4 +299,141 @@ test("counts only non-archived tickets on the In progress column", async () => {
 	expect(await store.countInProgress()).toBe(1);
 	await store.move(a.id, { status: "done" });
 	expect(await store.countInProgress()).toBe(0);
+});
+
+test("creation and configuration edits append history facts exactly once", async () => {
+	const db = new SqliteDatabase(":memory:");
+	cleanups.push(() => db.close());
+	await db.initialize();
+	const projects = new ProjectStore(db);
+	await projects.initialize();
+	await projects.insert({ id: projectId, name: "Project", status: "ready", createdAt });
+	const store = new TicketStore(db, () => new Date(createdAt));
+	await store.initialize();
+	const history = new TicketHistoryStore(db, () => new Date(createdAt));
+	const plannerId = "123e4567-e89b-42d3-a456-426614174101";
+	const implementerId = "123e4567-e89b-42d3-a456-426614174102";
+	const ticket = await store.insert(
+		{
+			projectId,
+			title: "Task",
+			description: "Scope",
+			executionSettings: {
+				workflowPreset: "one-shot",
+				plannerAgentId: plannerId,
+				implementerAgentId: implementerId,
+			},
+		},
+		createdAt,
+	);
+	const facts = async () =>
+		(await history.read(ticket.id)).events.map(({ type, reason }) => `${type}:${reason ?? ""}`);
+	expect(await facts()).toEqual([
+		"status:",
+		"ticket-created:",
+		"workflow-selected:one-shot",
+		`agent-assigned:Planner: ${plannerId}`,
+		`agent-assigned:Implementer: ${implementerId}`,
+	]);
+	// No-op and rejected mutations append nothing.
+	await store.update(ticket.id, { projectId, title: "Task", description: "Scope" });
+	await store.updateSettings(ticket.id, {
+		workflowPreset: "one-shot",
+		plannerAgentId: plannerId,
+		implementerAgentId: implementerId,
+	});
+	await expect(store.update("TASK-9999", { projectId, title: "Renamed", description: "" })).rejects.toThrow(
+		"ticket-not-found",
+	);
+	await expect(store.updateSettings("TASK-9999", {})).rejects.toThrow("ticket-not-found");
+	expect(await facts()).toHaveLength(5);
+	// Only the fields that actually changed are recorded.
+	await store.update(ticket.id, { projectId, title: "Renamed", description: "Scope" });
+	expect(await facts()).toEqual([
+		"status:",
+		"ticket-created:",
+		"workflow-selected:one-shot",
+		`agent-assigned:Planner: ${plannerId}`,
+		`agent-assigned:Implementer: ${implementerId}`,
+		"title-updated:",
+	]);
+	await store.update(ticket.id, { projectId, title: "Renamed", description: "Rescoped" });
+	expect(await facts()).toHaveLength(7);
+	// A preset change and an agent removal are recorded together; an agent addition too.
+	await store.updateSettings(ticket.id, { workflowPreset: "planner-implementer", plannerAgentId: plannerId });
+	expect(await facts()).toHaveLength(9);
+	expect(await facts()).toEqual([
+		"status:",
+		"ticket-created:",
+		"workflow-selected:one-shot",
+		`agent-assigned:Planner: ${plannerId}`,
+		`agent-assigned:Implementer: ${implementerId}`,
+		"title-updated:",
+		"description-updated:",
+		"workflow-selected:planner-implementer",
+		"agent-assigned:Implementer: removed",
+	]);
+	await store.updateSettings(ticket.id, { workflowPreset: "planner-subtasks", implementerAgentId: plannerId });
+	expect(await facts()).toEqual([
+		"status:",
+		"ticket-created:",
+		"workflow-selected:one-shot",
+		`agent-assigned:Planner: ${plannerId}`,
+		`agent-assigned:Implementer: ${implementerId}`,
+		"title-updated:",
+		"description-updated:",
+		"workflow-selected:planner-implementer",
+		"agent-assigned:Implementer: removed",
+		"workflow-selected:planner-subtasks",
+		`agent-assigned:Planner: removed`,
+		`agent-assigned:Implementer: ${plannerId}`,
+	]);
+	// Reassignment while In progress stays on the current visit.
+	await store.move(ticket.id, { status: "in-progress" });
+	await store.updateSettings(ticket.id, {});
+	const events = (await history.read(ticket.id)).events;
+	const start = events.findLastIndex(({ type, status }) => type === "status" && status === "in-progress");
+	expect(start).toBeGreaterThanOrEqual(0);
+	expect(events.slice(start + 1).every(({ visitId }) => visitId === events[start]!.id)).toBe(true);
+	expect(events.slice(start + 1).map(({ type }) => type)).toEqual(["workflow-selected", "agent-assigned"]);
+});
+
+test("returning to Backlog settles the previous visit and same-column reorder records nothing", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-ticket-visits-"));
+	cleanups.push(() => rm(root, { recursive: true, force: true }));
+	const path = join(root, "forge.sqlite");
+	const db = new SqliteDatabase(path);
+	cleanups.push(() => db.close());
+	await db.initialize();
+	const projects = new ProjectStore(db);
+	await projects.initialize();
+	await projects.insert({ id: projectId, name: "Project", status: "ready", createdAt });
+	const store = new TicketStore(db, () => new Date(createdAt));
+	await store.initialize();
+	const history = new TicketHistoryStore(db, () => new Date(createdAt));
+	const ticket = await store.insert({ projectId, title: "Task", description: "" }, createdAt);
+	const other = await store.insert({ projectId, title: "Other", description: "" }, createdAt);
+	await store.move(ticket.id, { status: "in-progress" });
+	await store.move(ticket.id, { status: "backlog" });
+	await store.move(ticket.id, { status: "backlog", beforeId: other.id });
+	const events = (await history.read(ticket.id)).events;
+	expect(events.map(({ type, outcome, status }) => [type, outcome, status])).toEqual([
+		["status", "completed", "backlog"],
+		["ticket-created", "completed", "backlog"],
+		["status", "completed", "in-progress"],
+		["canceled", "canceled", "in-progress"],
+		["status", "completed", "backlog"],
+	]);
+	const backlogVisits = events
+		.filter(({ type, status }) => type === "status" && status === "backlog")
+		.map(({ visitId }) => visitId);
+	expect(backlogVisits).toHaveLength(2);
+	expect(backlogVisits[0]).not.toBe(backlogVisits[1]);
+	expect((await store.list()).map(({ id }) => id)).toEqual([ticket.id, other.id]);
+	await db.close();
+	const reopened = new SqliteDatabase(path);
+	cleanups.push(() => reopened.close());
+	await reopened.initialize();
+	const persisted = new TicketHistoryStore(reopened, () => new Date(createdAt));
+	expect((await persisted.read(ticket.id)).events).toEqual(events);
 });

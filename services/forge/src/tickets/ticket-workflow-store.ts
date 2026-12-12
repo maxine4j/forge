@@ -5,7 +5,15 @@ import type { IDatabase } from "../database/sqlite-database.ts";
 import type { SqlStatement } from "../database/types.ts";
 import { TicketError } from "./errors.ts";
 import type { INotificationStore } from "./notification-store.ts";
-import { historyMilestoneStatements, workflowMilestones } from "./ticket-history-store.ts";
+import {
+	historyMilestoneStatements,
+	mergedMilestoneStatement,
+	implementationAttemptSettlements,
+	planningAttemptSettlements,
+	providerAssignmentStatement,
+	workflowMilestones,
+	type WorkflowHistoryIntent,
+} from "./ticket-history-store.ts";
 import { boardMoveStatements, ticketCompletionsTable } from "./ticket-store.ts";
 import { normalizeTicketWorkflow, ticketWorkflowRecordSchema, type TicketWorkflowRecord } from "./types.ts";
 
@@ -42,7 +50,7 @@ export interface ITicketWorkflowStore {
 	countReservations(providerId: string): Promise<number>;
 	countAgentReservations(agentId: string): Promise<number>;
 	/** Persists job intent and any board move in one transaction. */
-	save(record: TicketWorkflowRecord, move?: MoveTicket): Promise<void>;
+	save(record: TicketWorkflowRecord, move?: MoveTicket, history?: WorkflowHistoryIntent): Promise<void>;
 	/** Pending nested daemon resets in insertion order. */
 	pendingDockerResets(limit?: number): Promise<string[]>;
 	/** Removes one acknowledged reset request. */
@@ -172,8 +180,8 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 			if (page.length < 500) return jobs;
 		}
 	}
-	async save(record: TicketWorkflowRecord, move?: MoveTicket): Promise<void> {
-		const operation = this.saveTail.then(() => this.persist(record, move));
+	async save(record: TicketWorkflowRecord, move?: MoveTicket, history?: WorkflowHistoryIntent): Promise<void> {
+		const operation = this.saveTail.then(() => this.persist(record, move, history));
 		this.saveTail = operation.catch(() => {});
 		return operation;
 	}
@@ -187,7 +195,11 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 	async completeDockerReset(ticketId: string): Promise<void> {
 		await this.database.run("DELETE FROM docker_reset_queue WHERE ticketId=?", [ticketId]);
 	}
-	private async persist(record: TicketWorkflowRecord, move?: MoveTicket): Promise<void> {
+	private async persist(
+		record: TicketWorkflowRecord,
+		move?: MoveTicket,
+		history?: WorkflowHistoryIntent,
+	): Promise<void> {
 		try {
 			const value = ticketWorkflowRecordSchema.parse(record);
 			const previous = await this.get(value.ticketId);
@@ -204,18 +216,16 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 				 AND (SELECT status FROM ticket_history WHERE id=excluded.visitId)='in-progress'`,
 				parameters: [workspaceId ?? null, workspaceId ?? null, value.ticketId],
 			};
+			// Record only a newly committed assignment, on the visit the ticket occupies when it lands.
+			const providerAssigned =
+				value.reservation !== undefined && value.reservation !== previous?.reservation
+					? providerAssignmentStatement(value.ticketId, value.reservation, at)
+					: undefined;
 			await this.database.transaction([
+				// Append the assignment before the move so the first reservation lands on the Ready visit.
+				...(providerAssigned ? [providerAssigned] : []),
 				// Capture the known execution visit before abandonment moves the ticket.
 				associateVisit,
-				...(move?.status === "done"
-					? historyMilestoneStatements(
-							value.ticketId,
-							[{ type: "merged", outcome: "completed" }],
-							at,
-							attempt,
-							workspaceId,
-						)
-					: []),
 				{
 					sql: "INSERT INTO ticket_workflows(ticketId,record) VALUES(?,?) ON CONFLICT(ticketId) DO UPDATE SET record=excluded.record",
 					parameters: [value.ticketId, JSON.stringify(value)],
@@ -238,15 +248,21 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 							...boardMoveStatements(value.ticketId, move, at),
 						]
 					: []),
+				// Bind the single successful merge to the committed Done visit.
+				...(move?.status === "done" ? [mergedMilestoneStatement(value.ticketId, at)] : []),
 				// Associate allocated workspaces with the admitted In progress visit.
 				associateVisit,
 				...historyMilestoneStatements(
 					value.ticketId,
-					workflowMilestones(previous, value),
+					workflowMilestones(previous, value, history),
 					at,
 					attempt,
 					workspaceId,
 				),
+				// Settle tracked planning attempt rows from the same persisted facts.
+				...planningAttemptSettlements(value.ticketId, previous, value, move),
+				// Settle tracked implementation work rows from the same persisted facts.
+				...implementationAttemptSettlements(value.ticketId, previous, value, move, history),
 			]);
 			if (move?.status === "done") this.dockerResetWake?.(value.ticketId);
 			await this.notifications?.syncWorkflow(value, at);

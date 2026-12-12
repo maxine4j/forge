@@ -1,4 +1,8 @@
-import { ticketExecutionSettingsSchema, type TicketExecutionSettings } from "@forge/contracts/tickets";
+import {
+	resolveTicketWorkflowPreset,
+	ticketExecutionSettingsSchema,
+	type TicketExecutionSettings,
+} from "@forge/contracts/tickets";
 import {
 	createTicketSchema,
 	ticketSchema,
@@ -37,6 +41,20 @@ const decode = (row: unknown): Ticket => {
 	const { archivedAt, completedAt, ...ticket } = rowSchema.parse(row);
 	return ticketSchema.parse({ ...ticket, ...(archivedAt && { archivedAt }), ...(completedAt && { completedAt }) });
 };
+
+type ConfigurationEvent = "workflow-selected" | "agent-assigned" | "title-updated" | "description-updated";
+/** Appends one configuration fact to the ticket's current visit; a missing visit falls back to its own row. */
+const configurationChange = (
+	id: string,
+	status: Ticket["status"],
+	at: string,
+	type: ConfigurationEvent,
+	reason?: string,
+): SqlStatement => ({
+	sql: `INSERT INTO ticket_history(ticketId,at,visitId,status,type,outcome,reason)
+	 SELECT ?,?,(SELECT MAX(id) FROM ticket_history WHERE ticketId=? AND type='status'),?,?,'completed',?`,
+	parameters: [id, at, id, status, type, reason ?? null],
+});
 
 /** Shared global column ordering for owner moves and workflow transitions. */
 export const boardMoveStatements = (id: string, input: MoveTicket, at: string): SqlStatement[] => [
@@ -102,6 +120,13 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 				},
 			]),
 		);
+		await this.guard(async () => {
+			// Legacy databases may predate execution settings; the creation trigger reads the column.
+			const columns = await this.database.all(
+				"SELECT name FROM pragma_table_info('tickets') WHERE name='executionSettings'",
+			);
+			if (!columns.length) await this.database.run("ALTER TABLE tickets ADD COLUMN executionSettings TEXT");
+		});
 		await this.guard(() => migrateTicketProjects(this.database));
 	}
 	async insert(input: CreateTicket, createdAt: string): Promise<Ticket> {
@@ -197,8 +222,19 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 	async update(id: string, input: CreateTicket): Promise<void> {
 		await this.guard(async () => {
 			const fields = createTicketSchema.parse(input);
-			if (!(await this.get(id))) throw new TicketError("ticket-not-found");
+			const current = await this.get(id);
+			if (!current) throw new TicketError("ticket-not-found");
+			const at = this.now().toISOString();
+			const changes = [
+				...(current.title === fields.title
+					? []
+					: [configurationChange(id, current.status, at, "title-updated")]),
+				...(current.description === fields.description
+					? []
+					: [configurationChange(id, current.status, at, "description-updated")]),
+			];
 			await this.database.transaction([
+				...changes,
 				{
 					sql: "UPDATE tickets SET title=?,description=?,projectId=? WHERE id=?",
 					parameters: [fields.title, fields.description, fields.projectId, id],
@@ -211,13 +247,37 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 	}
 	async updateSettings(id: string, settings: TicketExecutionSettings): Promise<void> {
 		await this.guard(async () => {
-			if (
-				(await this.database.run("UPDATE tickets SET executionSettings=? WHERE id=?", [
-					JSON.stringify(ticketExecutionSettingsSchema.parse(settings)),
-					id,
-				])) !== 1
-			)
-				throw new TicketError("ticket-not-found");
+			const parsed = ticketExecutionSettingsSchema.parse(settings);
+			const current = await this.get(id);
+			if (!current) throw new TicketError("ticket-not-found");
+			const at = this.now().toISOString();
+			const preset = resolveTicketWorkflowPreset(parsed);
+			const agent = (role: "Planner" | "Implementer", previous?: string, next?: string) =>
+				previous === next
+					? []
+					: [
+							configurationChange(
+								id,
+								current.status,
+								at,
+								"agent-assigned",
+								next ? `${role}: ${next}` : `${role}: removed`,
+							),
+						];
+			const changes = [
+				...(resolveTicketWorkflowPreset(current.executionSettings) === preset
+					? []
+					: [configurationChange(id, current.status, at, "workflow-selected", preset)]),
+				...agent("Planner", current.executionSettings?.plannerAgentId, parsed.plannerAgentId),
+				...agent("Implementer", current.executionSettings?.implementerAgentId, parsed.implementerAgentId),
+			];
+			await this.database.transaction([
+				...changes,
+				{
+					sql: "UPDATE tickets SET executionSettings=? WHERE id=?",
+					parameters: [JSON.stringify(parsed), id],
+				},
+			]);
 		});
 	}
 	async move(id: string, input: MoveTicket): Promise<void> {

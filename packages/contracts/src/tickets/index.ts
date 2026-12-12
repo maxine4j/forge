@@ -81,9 +81,23 @@ export const ticketHistoryEventSchema = z.strictObject({
 		"canceled",
 		"cleanup",
 		"recovery",
+		"ticket-created",
+		"workflow-selected",
+		"agent-assigned",
+		"description-updated",
+		"title-updated",
+		"model-provider-assigned",
+		"worktree-created",
+		"worktree-cleaned-up",
+		"revising-plan",
+		"implementing-subtask",
+		"handed-off",
 	]),
 	outcome: z.enum(["completed", "working", "failed", "action-required", "queued", "canceled"]),
 	revision: z.number().int().positive().optional(),
+	subtaskNumber: z.number().int().positive().optional(),
+	/** Projection-only identity of the contiguous visit run; never persisted. */
+	phaseId: z.number().int().positive().optional(),
 	reason: z.string().max(500).optional(),
 });
 export const ticketHistoryQuerySchema = z.strictObject({
@@ -94,6 +108,8 @@ export const ticketHistorySchema = z.strictObject({
 	bootstrapped: z.boolean(),
 	events: z.array(ticketHistoryEventSchema).max(100),
 	outcomeUpdates: z.array(ticketHistoryEventSchema.pick({ id: true, outcome: true })),
+	/** Group header outcomes keyed by projected phase ID, computed before pagination. */
+	phaseOutcomes: z.record(z.string(), ticketHistoryEventSchema.shape.outcome).optional(),
 	nextCursor: z.number().int().positive().optional(),
 });
 export type TicketHistoryEvent = z.infer<typeof ticketHistoryEventSchema>;
