@@ -13,7 +13,7 @@ import { useModalDialog } from "../navigation/controller.tsx";
 
 type Confirmation = { title: string; warning: string } & (
 	| { cleanup: DiskCleanup }
-	| { docker: "prune" | "prune-volumes" }
+	| { docker: "prune" | "prune-volumes" | "reset" }
 );
 const statuses: Record<DiskEntry["status"], string> = {
 	"in-use": "In use",
@@ -43,6 +43,21 @@ const total = (entries: DiskEntry[]) => {
 	return entries.some((entry) => entry.bytes === null) ? `${formatBytes(bytes)} measured` : formatBytes(bytes);
 };
 const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
+const operationText = (operation: DockerOperation) => {
+	if (operation.target === "reset")
+		return operation.status === "running"
+			? operation.progress
+			: operation.status === "completed"
+				? operation.reclaimedBytes === null || operation.reclaimedBytes === undefined
+					? "Docker storage reset completed. Reclaimed storage could not be measured."
+					: `Docker storage reset completed. Reclaimed ${formatBytes(operation.reclaimedBytes)}.`
+				: `Docker storage reset failed. ${operation.failures.join(". ")}.`;
+	return operation.status === "running"
+		? operation.progress
+		: operation.status === "completed"
+			? "Docker prune completed."
+			: `Docker prune was incomplete. ${operation.failures.join(". ")}.`;
+};
 
 export const DiskUsageSettings = ({ api }: { api: IWorkspaceApi }) => {
 	const [usage, setUsage] = useState<DiskUsage>();
@@ -105,6 +120,7 @@ export const DiskUsageSettings = ({ api }: { api: IWorkspaceApi }) => {
 					(error: unknown) => {
 						if (controller.signal.aborted) return;
 						setOperation(undefined);
+						setRevision((value) => value + 1);
 						setFeedback(message(error, "Docker operation status is unavailable."));
 					},
 				);
@@ -121,6 +137,10 @@ export const DiskUsageSettings = ({ api }: { api: IWorkspaceApi }) => {
 		setBusy(true);
 		try {
 			if ("docker" in action) {
+				if (action.docker === "reset") {
+					setOperation(await api.read("settings/disk-usage/docker-reset", dockerOperationSchema, "POST", {}));
+					return;
+				}
 				setOperation(
 					await api.read("settings/disk-usage/docker-prune", dockerOperationSchema, "POST", {
 						target: action.docker,
@@ -145,7 +165,9 @@ export const DiskUsageSettings = ({ api }: { api: IWorkspaceApi }) => {
 			);
 			setRevision((value) => value + 1);
 		} catch (error) {
-			setFeedback(message(error, "Disk cleanup failed."));
+			const reset = "docker" in action && action.docker === "reset";
+			if (reset) setRevision((value) => value + 1);
+			setFeedback(message(error, reset ? "Docker storage reset failed." : "Disk cleanup failed."));
 		} finally {
 			setBusy(false);
 		}
@@ -299,17 +321,26 @@ export const DiskUsageSettings = ({ api }: { api: IWorkspaceApi }) => {
 							>
 								Prune unused Docker volumes
 							</button>
+							<button
+								type='button'
+								disabled={cleaning || usage.pipelineBusy || usage.dockerResetSupported !== true}
+								onClick={() =>
+									setConfirmation({
+										title: "Reset Docker storage?",
+										warning:
+											"This permanently removes all nested Docker images, containers, volumes, and build cache. Running nested containers will be interrupted.",
+										docker: "reset",
+									})
+								}
+							>
+								Reset Docker storage
+							</button>
 						</div>
 						{usage.pipelineBusy && <p>Docker prune is available when the pipeline finishes.</p>}
-						{operation && (
-							<p role='status'>
-								{operation.status === "running"
-									? operation.progress
-									: operation.status === "completed"
-										? "Docker prune completed."
-										: `Docker prune was incomplete. ${operation.failures.join(". ")}.`}
-							</p>
+						{usage.dockerResetSupported !== true && (
+							<p>Docker storage reset is unavailable in this deployment.</p>
 						)}
+						{operation && <p role='status'>{operationText(operation)}</p>}
 						<p>
 							Host Docker logs and host images are managed outside Forge. Their usage is unavailable here.
 						</p>
@@ -335,7 +366,11 @@ export const DiskUsageSettings = ({ api }: { api: IWorkspaceApi }) => {
 								Cancel
 							</button>
 							<button type='button' className='danger' onClick={() => void apply(confirmation)}>
-								{"docker" in confirmation ? "Prune" : "Delete"}
+								{"docker" in confirmation
+									? confirmation.docker === "reset"
+										? "Reset"
+										: "Prune"
+									: "Delete"}
 							</button>
 						</div>
 					</>

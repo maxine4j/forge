@@ -16,7 +16,10 @@ export class DiskUsageRouter implements IHttpRouter {
 	create(): Router<{ actor: Actor }> {
 		const router = new Router<{ actor: Actor }>({ prefix: "/api/settings/disk-usage" });
 		router.get("/", async (ctx) => {
-			ctx.body = diskUsageSchema.parse(await this.service.read(ctx.state.actor));
+			ctx.body = diskUsageSchema.parse({
+				...(await this.service.read(ctx.state.actor)),
+				dockerResetSupported: this.docker.resetSupported(),
+			});
 		});
 		router.post("/cleanup", async (ctx) => {
 			ctx.body = diskCleanupResultSchema.parse(await this.service.cleanup(ctx.state.actor, ctx.request.body));
@@ -25,6 +28,11 @@ export class DiskUsageRouter implements IHttpRouter {
 			const input = z.strictObject({ target: z.enum(["prune", "prune-volumes"]) }).safeParse(ctx.request.body);
 			if (!input.success) throw new DiskUsageError("invalid-request");
 			ctx.body = dockerOperationSchema.parse(this.docker.cleanup(ctx.state.actor, input.data.target));
+			ctx.status = 202;
+		});
+		router.post("/docker-reset", (ctx) => {
+			if (!z.strictObject({}).safeParse(ctx.request.body).success) throw new DiskUsageError("invalid-request");
+			ctx.body = dockerOperationSchema.parse(this.docker.reset(ctx.state.actor));
 			ctx.status = 202;
 		});
 		return router;

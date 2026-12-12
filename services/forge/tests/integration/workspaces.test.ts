@@ -10,7 +10,11 @@ import { afterEach, expect, test } from "vitest";
 import { AgentThreadStore } from "../../src/agents/agent-thread-store.ts";
 import { AccessService } from "../../src/auth/access-service.ts";
 import { SqliteDatabase } from "../../src/database/sqlite-database.ts";
-import { HttpApplication } from "../../src/http/http-application.ts";
+import type { IDockerClient } from "../../src/docker/docker-client.ts";
+import type { IDockerResetChannel } from "../../src/docker/docker-reset-channel.ts";
+import { DockerRouter } from "../../src/docker/docker-router.ts";
+import { DockerService } from "../../src/docker/docker-service.ts";
+import { HttpApplication, type IHttpRouter } from "../../src/http/http-application.ts";
 import { PipelineStore } from "../../src/pipelines/pipeline-store.ts";
 import { ProjectRouter } from "../../src/projects/project-router.ts";
 import { ProjectService } from "../../src/projects/project-service.ts";
@@ -116,7 +120,14 @@ test("Config checkout cleanup is origin-protected and removes the linked checkou
 	const unavailable = () => {
 		throw new Error("Docker unavailable");
 	};
-	const router = new DiskUsageRouter(disk, { cleanup: unavailable, operation: unavailable, overview: unavailable });
+	const router = new DiskUsageRouter(disk, {
+		cleanup: unavailable,
+		operation: unavailable,
+		overview: unavailable,
+		reset: unavailable,
+		resetSupported: () => false,
+		ticketReset: unavailable,
+	});
 	const app = new HttpApplication(new ProjectRouter(projects), access).create([router]);
 	const server = createServer(app.callback());
 	server.listen(0, "127.0.0.1");
@@ -783,4 +794,169 @@ test("branch diffs exclude main-only changes and staging includes nested file de
 	await files.rm(join(secondPath, "nested"), { recursive: true });
 	await service.stage(owner, second.id, { paths: ["nested/main-only"] });
 	expect((await service.diff(owner, second.id)).staged.patch).toContain("-second");
+});
+
+test("the settings Docker reset endpoint enforces origin and owner, validates payloads, and reports outcomes", async () => {
+	const { access, db, projects, root, store, service, client } = await setup();
+	await new TicketStore(db).initialize();
+	await new TicketWorkflowStore(db).initialize();
+	await new AgentThreadStore(db).initialize();
+	await new PipelineStore(db).initialize();
+	const unavailable = () => {
+		throw new Error("Docker unavailable");
+	};
+	let pipelineBusy = false;
+	const resetRequests: string[] = [];
+	const pending: { resolve(outcome: { reclaimedBytes: number | null }): void; reject(error: Error): void }[] = [];
+	const channel = {
+		reset: (ticketId: string) => {
+			resetRequests.push(ticketId);
+			return new Promise<{ reclaimedBytes: number | null }>((resolve, reject) => {
+				pending.push({ resolve, reject });
+			});
+		},
+		close: () => {},
+	} satisfies IDockerResetChannel;
+	const dockerClient = {
+		containers: unavailable,
+		inspect: unavailable,
+		stats: unavailable,
+		resources: unavailable,
+		remove: unavailable,
+		imageTags: unavailable,
+		prune: unavailable,
+		pruneVolumes: unavailable,
+	} satisfies IDockerClient;
+	const docker = new DockerService(
+		dockerClient,
+		access,
+		randomUUID,
+		() => new Date(),
+		(work) => work(),
+		() => pipelineBusy,
+		channel,
+	);
+	const disk = new DiskUsageService(
+		access,
+		new DiskFiles(root, files),
+		new DiskCatalog(db),
+		{
+			list: () => store.list(),
+			get: (id) => store.get(id),
+			exclusive: (work) => service.withStorageMaintenance(work),
+			purge: (record) => client.purgeCheckout(record),
+		},
+		{ storageBusy: () => pipelineBusy, withStorageMaintenance: (work) => work() },
+		{ liveWorkspaceIds: () => new Set(), withStorageMaintenance: (work) => work(new Set()) },
+		async () => [],
+		() => false,
+		async () => [],
+	);
+	const serve = async (router: IHttpRouter): Promise<string> => {
+		const app = new HttpApplication(new ProjectRouter(projects), access).create([router]);
+		const server = createServer(app.callback());
+		server.listen(0, "127.0.0.1");
+		await once(server, "listening");
+		cleanup.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+		const address = server.address();
+		if (!address || typeof address === "string") throw new Error("No listener");
+		return `http://127.0.0.1:${address.port}`;
+	};
+	const base = await serve(new DiskUsageRouter(disk, docker));
+	const operations = await serve(new DockerRouter(docker));
+	const headers = { "x-webauth-user": owner.username, "content-type": "application/json" };
+	const post = (body: string, origin = "https://forge.example") =>
+		fetch(`${base}/api/settings/disk-usage/docker-reset`, {
+			method: "POST",
+			headers: { ...headers, origin },
+			body,
+		});
+	// The inventory advertises supervisor support independently of Docker statistics.
+	expect((await (await fetch(`${base}/api/settings/disk-usage`, { headers })).json()).dockerResetSupported).toBe(
+		true,
+	);
+	// Foreign origins and non-owner callers are refused before any reset request reaches the channel.
+	expect((await post("{}", "https://elsewhere.example")).status).toBe(403);
+	expect(
+		(
+			await fetch(`${base}/api/settings/disk-usage/docker-reset`, {
+				method: "POST",
+				headers: {
+					"x-webauth-user": "guest",
+					"content-type": "application/json",
+					origin: "https://forge.example",
+				},
+				body: "{}",
+			})
+		).status,
+	).toBe(403);
+	expect(resetRequests).toHaveLength(0);
+	// Payloads other than an empty JSON object are rejected without contacting the channel.
+	expect((await post('{"unexpected":true}')).status).toBe(400);
+	expect(resetRequests).toHaveLength(0);
+	// Active pipeline storage work blocks the reset with an actionable conflict.
+	pipelineBusy = true;
+	const pipelineConflict = await post("{}");
+	expect(pipelineConflict.status).toBe(409);
+	expect(await pipelineConflict.json()).toEqual({ error: "docker-reset-pipeline-busy" });
+	pipelineBusy = false;
+	expect(resetRequests).toHaveLength(0);
+	// A confirmed reset is accepted, conflicts with a concurrent request, and polls to completion.
+	const accepted = await post("{}");
+	expect(accepted.status).toBe(202);
+	const operation = (await accepted.json()) as { id: string; target: string; status: string };
+	expect(operation.target).toBe("reset");
+	expect(operation.status).toBe("running");
+	expect(resetRequests).toHaveLength(1);
+	const inProgress = await post("{}");
+	expect(inProgress.status).toBe(409);
+	expect(await inProgress.json()).toEqual({ error: "docker-reset-in-progress" });
+	pending.at(-1)!.resolve({ reclaimedBytes: 3072 });
+	const settled = await (async () => {
+		for (let attempt = 0; ; attempt++) {
+			const current = (await (
+				await fetch(`${operations}/api/board/docker/operations/${operation.id}`, { headers })
+			).json()) as {
+				status: string;
+			};
+			if (current.status !== "running") return current;
+			if (attempt > 500) throw new Error("operation never settled");
+			await new Promise((resolve) => setTimeout(resolve, 2));
+		}
+	})();
+	expect(settled).toMatchObject({ status: "completed", reclaimedBytes: 3072 });
+	// A failed reset publishes a sanitized partial result and releases the slot for the next attempt.
+	const retry = await post("{}");
+	expect(retry.status).toBe(202);
+	const failedId = ((await retry.json()) as { id: string }).id;
+	pending.at(-1)!.reject(new Error("secret internal detail"));
+	const failed = await (async () => {
+		for (let attempt = 0; ; attempt++) {
+			const current = (await (
+				await fetch(`${operations}/api/board/docker/operations/${failedId}`, { headers })
+			).json()) as {
+				status: string;
+			};
+			if (current.status !== "running") return current;
+			if (attempt > 500) throw new Error("operation never settled");
+			await new Promise((resolve) => setTimeout(resolve, 2));
+		}
+	})();
+	expect(failed.status).toBe("partial");
+	expect(JSON.stringify(failed)).not.toContain("secret");
+	// An unsupervised instance reports the reset as unavailable instead of accepting requests.
+	const unsupervised = await serve(
+		new DiskUsageRouter(disk, new DockerService(dockerClient, access, randomUUID, () => new Date())),
+	);
+	expect((await fetch(`${unsupervised}/api/settings/disk-usage`, { headers })).status).toBe(200);
+	expect(
+		(await (await fetch(`${unsupervised}/api/settings/disk-usage`, { headers })).json()).dockerResetSupported,
+	).toBe(false);
+	const unsupported = await fetch(`${unsupervised}/api/settings/disk-usage/docker-reset`, {
+		method: "POST",
+		headers: { ...headers, origin: "https://forge.example" },
+		body: "{}",
+	});
+	expect(unsupported.status).toBe(503);
+	expect(await unsupported.json()).toEqual({ error: "docker-unavailable" });
 });

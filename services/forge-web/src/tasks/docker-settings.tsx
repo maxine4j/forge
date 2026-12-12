@@ -143,7 +143,8 @@ export const DockerSettings = ({ api }: { api: IWorkspaceApi }) => {
 			{operation && (
 				<div role='status'>
 					<p>
-						Cleanup {operation.status}: {operation.progress}
+						{operation.target === "reset" ? "Docker storage reset" : "Cleanup"} {operation.status}:{" "}
+						{operation.progress}
 					</p>
 					{operation.retained.length > 0 && (
 						<>
@@ -163,7 +164,7 @@ export const DockerSettings = ({ api }: { api: IWorkspaceApi }) => {
 							{operation.remaining.buildCache.join(", ") || "none"}.
 						</p>
 					)}
-					{operation.status === "partial" && (
+					{operation.status === "partial" && operation.target !== "reset" && (
 						<button
 							type='button'
 							disabled={cleaning || !overview?.available}

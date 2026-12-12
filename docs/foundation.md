@@ -244,11 +244,31 @@ unused named and anonymous volumes. Both share the [Board Docker operation
 lock and progress API](tickets.md#docker-containers) and are gated on pipeline
 idleness.
 
+**Reset Docker storage** performs the full nested daemon reset behind owner
+confirmation: it stops the nested dockerd, removes its data root, runtime state
+and socket, and waits for the replacement daemon to answer. It permanently
+removes all nested Docker images, containers, volumes, and build cache and
+interrupts running nested containers. It shares one application-level
+reservation with the [ticket Done reset](tickets.md#docker-containers) and
+Docker cleanup: an overlapping manual request returns HTTP 409 naming the
+blocking pipeline work, cleanup, or reset, and performs no deletion. An
+unsupervised deployment reports the action unavailable. Progress and the
+terminal result stay in Disk usage and poll through the shared [Board Docker
+operation API](tickets.md#docker-containers); disk measurements reload when the
+attempt ends. A successful operation reports `reclaimedBytes`, the nonnegative
+difference between allocated bytes below the nested data root measured after the
+retired daemon stops and after the replacement answers. A null value is an
+unavailable measurement, distinct from a measured zero; Docker's reclaimable
+estimate and Forge's `/data` filesystem figures do not enter the calculation.
+Persistent Forge data, workspace bind-mount contents and credentials stay outside
+the deletion boundary.
+
 | Owner route                                  | Contract                                                                                                                                               |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `GET /api/settings/disk-usage`               | Inventory, sizes, statuses, removal eligibility and Docker usage.                                                                                      |
 | `POST /api/settings/disk-usage/cleanup`      | Single item `{mode:"item",target:{kind,id}}` or bulk `{mode:"unused"}` / `{mode:"orphaned"}`. Returns removal and skip counts plus failed item labels. |
 | `POST /api/settings/disk-usage/docker-prune` | `{target:"prune"}` or `{target:"prune-volumes"}`. Returns a Docker operation with HTTP 202.                                                            |
+| `POST /api/settings/disk-usage/docker-reset` | `{}`. Returns a Docker operation targeting `reset` with HTTP 202; busy responses return 409.                                                           |
 
 Mutations require the configured origin. Requests use fixed identifiers and never
 accept filesystem paths. See [workspace storage](workspaces.md#slice-2-manual-workspace-foundation)

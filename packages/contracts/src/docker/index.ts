@@ -31,6 +31,7 @@ export const dockerOperationSchema = z.object({
 	failures: z.array(z.string()),
 	retained: z.array(z.string()),
 	remaining: dockerResourcesSchema.nullable(),
+	reclaimedBytes: z.int().nonnegative().nullable().optional(),
 });
 export const dockerOverviewSchema = z.object({
 	available: z.boolean(),

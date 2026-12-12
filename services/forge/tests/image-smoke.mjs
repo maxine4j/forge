@@ -731,6 +731,82 @@ try {
 	);
 	assert.equal(JSON.parse(request("/api/accounts", { headers }).body).github.connection, "available");
 	await previewSmoke(project.id);
+	// The confirmed Settings → Disk usage reset performs the same guarded full nested reset as a
+	// ticket reaching Done. Seed an image, a running container, a data-bearing volume and build
+	// cache, then verify the measured reclaim, the replaced daemon and complete removal.
+	const settingsResetDaemonId = nested("info", "--format", "{{.ID}}");
+	assert.equal(
+		execute(
+			"import {writeFile} from '@forge/backend-infrastructure/file'; await writeFile('/data/settings-reset-sentinel.txt','keep me byte-for-byte\\n');",
+		),
+		"",
+	);
+	nested("volume", "create", "settings-reset-volume");
+	nested(
+		"run",
+		"--rm",
+		"-v",
+		"settings-reset-volume:/payload",
+		"busybox:1.37.0",
+		"sh",
+		"-c",
+		"dd if=/dev/zero of=/payload/fixture.bin bs=1048576 count=32",
+	);
+	nested("run", "-d", "--name", "settings-reset-workload", "busybox:1.37.0", "sleep", "300");
+	nested("build", "-t", "settings-reset:cache", "/data/worktrees/docker-smoke");
+	const settingsResetResponse = request("/api/settings/disk-usage/docker-reset", {
+		method: "POST",
+		headers,
+		body: "{}",
+	});
+	assert.equal(settingsResetResponse.status, 202);
+	const settingsResetOperation = JSON.parse(settingsResetResponse.body);
+	assert.equal(settingsResetOperation.target, "reset");
+	assert.equal(settingsResetOperation.status, "running");
+	// The supervisor stops the retired daemon, wipes the nested storage and readiness-checks the
+	// replacement; allow generous time for that cycle under load.
+	let settingsReset;
+	const settingsResetDeadline = Date.now() + 180_000;
+	while (!settingsReset && Date.now() < settingsResetDeadline) {
+		try {
+			const current = JSON.parse(
+				request(`/api/board/docker/operations/${settingsResetOperation.id}`, { headers }).body,
+			);
+			if (current.status !== "running") {
+				assert.equal(current.status, "completed", JSON.stringify(current));
+				settingsReset = current;
+			}
+		} catch {
+			// Tolerate transient request failures while the nested daemon cycles; the deadline decides.
+		}
+		if (!settingsReset) await pause(250);
+	}
+	assert.ok(settingsReset, "the settings reset operation must settle");
+	assert.deepEqual(settingsReset.failures, []);
+	assert.ok(settingsReset.reclaimedBytes > 0, "the reset must report measured reclaimed bytes");
+	// The replacement daemon accepts commands, every seeded nested resource is gone, and Forge,
+	// /data and the host Docker sentinel survive.
+	assert.notEqual(nested("info", "--format", "{{.ID}}"), settingsResetDaemonId);
+	checkNestedStorage();
+	assert.equal(request("/health").status, 200);
+	assert.equal(JSON.parse(request("/api/board/docker", { headers }).body).available, true);
+	assert.equal(nested("ps", "-aq"), "");
+	assert.equal(nested("volume", "ls", "-q"), "");
+	assert.equal(nested("image", "ls", "-aq"), "");
+	assert.equal(nested("run", "--rm", "busybox:1.37.0", "echo", "reset-complete"), "reset-complete");
+	assert.equal(
+		execute(
+			"import {readFile} from '@forge/backend-infrastructure/file'; console.log(await readFile('/data/settings-reset-sentinel.txt'));",
+		),
+		"keep me byte-for-byte",
+	);
+	assert.equal(
+		execute(
+			"import {readFile} from '@forge/backend-infrastructure/file'; console.log(await readFile('/data/codex/persistence-probe'));",
+		),
+		"test-only",
+	);
+	assert.equal(docker("volume", "inspect", hostSentinel), hostVolume);
 	// A committed Done transition resets the shared nested daemon: the previous daemon is
 	// replaced, every seeded workload disappears and Forge stays healthy throughout.
 	const doneResetDaemonId = nested("info", "--format", "{{.ID}}");
@@ -930,7 +1006,7 @@ try {
 		(error) => error.status === 1,
 	);
 	console.log(
-		"Forge image smoke passed: private HTTP boundary, assets, Git/SQLite persistence, restricted nonroot data, nvm login-shell execution, real Codex account protocol, sandboxed web preview, gh flags, tini orphan reaping, graceful signal and partial/fatal startup.",
+		"Forge image smoke passed: private HTTP boundary, assets, Git/SQLite persistence, restricted nonroot data, nvm login-shell execution, real Codex account protocol, sandboxed web preview, gh flags, tini orphan reaping, confirmed settings and ticket Done nested resets, graceful signal and partial/fatal startup.",
 	);
 } catch (error) {
 	console.error(docker("logs", name));

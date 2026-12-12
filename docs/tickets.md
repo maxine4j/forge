@@ -733,7 +733,13 @@ Owner-only routes (mutations also require the configured origin):
 | `POST /api/board/docker/cleanup`                | Kill all and clean Docker; returns operation immediately (202).                           |
 | `GET /api/board/docker/operations/:id`          | Progress, completion/partial failures, retained shared resources and remaining resources. |
 
-Only one cleanup runs at a time; overlapping requests return `docker-busy` (409).
+One application-level reservation serializes Docker cleanup, the confirmed manual
+[Docker storage reset](foundation.md#disk-usage) and ticket-completion resets, so
+only one runs at a time. Overlapping manual requests return `docker-busy`,
+`docker-reset-in-progress` or `docker-reset-pipeline-busy` (409) naming the
+blocker; a blocked manual request performs no deletion, while ticket-completion
+resets keep their durable retry. The confirmed manual reset additionally waits
+for pipeline idleness; running nested containers are eligible for its removal.
 Operations run independently of browser connections. The latest 100 operations
 and up to 100 target snapshots for retry are held in memory; application restart
 forgets them and rereads the daemon. Inspection output, environment variables,
@@ -776,6 +782,11 @@ merge result intact, retains the pending request and retries after a short
 bounded delay. The reset only ever removes the fixed nested runtime targets;
 `/data` (including workspace bind-mount contents and credentials) and host Docker
 resources are never touched.
+
+A confirmed **Reset Docker storage** under [Disk usage](foundation.md#disk-usage)
+runs the same guarded stop, wipe, restart and readiness sequence on owner
+confirmation, reports its measured reclaimed bytes through the same operation
+API, and shares the reservation above.
 
 See [deployment and storage](development.md#docker-workloads), the
 [trust boundary](architecture.md) and [deferred execution attribution](agents.md).

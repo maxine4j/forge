@@ -18,6 +18,10 @@ interface HarnessOptions {
 	symlink?: boolean;
 	mount?: string;
 	sleep?: () => Promise<void>;
+	/** Data-root measurements served in order; the last value repeats once the list is exhausted. */
+	usage?: (number | null)[];
+	/** The injected measurement throws instead of answering. */
+	usageThrows?: boolean;
 }
 /** Yield to the macrotask queue so a resolving stop beats the sleep-based stop timeout, as in production. */
 const yieldToEventLoop = async (): Promise<void> => {
@@ -27,6 +31,7 @@ const yieldToEventLoop = async (): Promise<void> => {
 const harness = (options: HarnessOptions = {}) => {
 	const calls: string[] = [];
 	let serving = options.ready ?? true;
+	const measurements = [...(options.usage ?? [])];
 	const runtime: ISupervisorRuntime = {
 		reset: async () => {
 			calls.push("wipe");
@@ -42,6 +47,12 @@ const harness = (options: HarnessOptions = {}) => {
 		mounts: async () => (options.mount === undefined ? [] : [options.mount]),
 		isSymbolicLink: async () => options.symlink ?? false,
 		ready: async () => serving,
+		measure: async () => {
+			calls.push("measure");
+			if (options.usageThrows) throw new Error("read only");
+			if (!measurements.length) return null;
+			return measurements.length > 1 ? measurements.shift()! : measurements[0]!;
+		},
 		sleep: options.sleep ?? yieldToEventLoop,
 	};
 	async function stopDaemon(): Promise<void> {
@@ -52,7 +63,6 @@ const harness = (options: HarnessOptions = {}) => {
 	const supervisor = new DockerSupervisor(runtime);
 	return { supervisor, calls, runtime };
 };
-
 test("resets ephemeral state first; Docker failure leaves Forge alive; shutdown orders Forge before Docker", async () => {
 	const calls: string[] = [];
 	let dockerExit!: (code: number) => void;
@@ -85,6 +95,7 @@ test("resets ephemeral state first; Docker failure leaves Forge alive; shutdown 
 		mounts: async () => [],
 		isSymbolicLink: async () => false,
 		ready: async () => false,
+		measure: async () => null,
 		sleep: async () => {},
 	});
 	await supervisor.start(exit);
@@ -108,6 +119,7 @@ test("Docker preparation failure still launches Forge; early shutdown prevents l
 		mounts: async () => [],
 		isSymbolicLink: async () => false,
 		ready: async () => false,
+		measure: async () => null,
 		sleep: async () => {},
 	};
 	const supervisor = new DockerSupervisor(runtime);
@@ -126,8 +138,19 @@ test("each committed completion replaces the daemon in order and only after the 
 	await first.supervisor.start(vi.fn());
 	first.calls.length = 0;
 	const cycles = await Promise.all([first.supervisor.resetDocker(), first.supervisor.resetDocker()]);
-	expect(cycles).toEqual([undefined, undefined]);
-	expect(first.calls).toEqual(["stop", "wipe", "spawn", "stop", "wipe", "spawn"]);
+	expect(cycles).toEqual([null, null]);
+	expect(first.calls).toEqual([
+		"stop",
+		"measure",
+		"wipe",
+		"spawn",
+		"measure",
+		"stop",
+		"measure",
+		"wipe",
+		"spawn",
+		"measure",
+	]);
 	await first.supervisor.stop();
 	expect(first.calls.slice(-2)).toEqual(["forge-stop", "stop"]);
 });
@@ -159,7 +182,7 @@ test("a reset allows the parent volume and waits for container layer mounts to c
 	];
 	await current.supervisor.start(vi.fn());
 	await current.supervisor.resetDocker();
-	expect(current.calls).toEqual(["wipe", "spawn", "stop", "wipe", "spawn"]);
+	expect(current.calls).toEqual(["wipe", "spawn", "stop", "measure", "wipe", "spawn", "measure"]);
 });
 
 test("a descendant mount that remains after shutdown blocks deletion", async () => {
@@ -185,7 +208,7 @@ test("a failed disposal or missing replacement readiness fails the reset", async
 	await unreadiness.supervisor.start(vi.fn());
 	unreadiness.calls.length = 0;
 	await expect(unreadiness.supervisor.resetDocker()).rejects.toMatchObject({ phase: "readiness" });
-	expect(unreadiness.calls).toEqual(["stop", "wipe", "spawn"]);
+	expect(unreadiness.calls).toEqual(["stop", "measure", "wipe", "spawn"]);
 });
 
 test("shutdown during a reset stops requesting replacements", async () => {
@@ -203,6 +226,7 @@ test("shutdown during a reset stops requesting replacements", async () => {
 		mounts: async () => [],
 		isSymbolicLink: async () => false,
 		ready: async () => false,
+		measure: async () => null,
 		sleep: async () => {
 			if (++polls === 3) void supervisor.stop();
 			await yieldToEventLoop();
@@ -216,4 +240,52 @@ test("shutdown during a reset stops requesting replacements", async () => {
 	await supervisor.stop();
 	expect(calls.filter((call) => call === "spawn")).toHaveLength(spawned);
 	expect(calls.slice(-2)).toEqual(["forge-stop", "stop"]);
+});
+
+test("the reset measures the data root after quiescence and once the replacement is ready", async () => {
+	const current = harness({ usage: [4096, 1024] });
+	const supervisor = current.supervisor;
+	await supervisor.start(vi.fn());
+	current.calls.length = 0;
+	expect(await supervisor.resetDocker()).toBe(3072);
+	expect(current.calls).toEqual(["stop", "measure", "wipe", "spawn", "measure"]);
+	await supervisor.stop();
+});
+
+test("progress reports the stop, wipe and restart stages in order", async () => {
+	const current = harness({ usage: [0, 0] });
+	const supervisor = current.supervisor;
+	await supervisor.start(vi.fn());
+	current.calls.length = 0;
+	const progress: string[] = [];
+	expect(await supervisor.resetDocker((phase) => progress.push(phase))).toBe(0);
+	expect(progress).toEqual(["stop", "wipe", "restart"]);
+	await supervisor.stop();
+});
+
+test("a measured shrink of the data root never reports a negative delta", async () => {
+	const supervisor = harness({ usage: [1024, 8192] }).supervisor;
+	await supervisor.start(vi.fn());
+	expect(await supervisor.resetDocker()).toBe(0);
+	await supervisor.stop();
+});
+
+test("an unavailable, missing or unusable measurement reports null and keeps the reset", async () => {
+	for (const usage of [[null, null], [null, 1024], [1024, null], [], [-1, 1024], [Number.NaN, 0]]) {
+		const current = harness({ usage });
+		const supervisor = current.supervisor;
+		await supervisor.start(vi.fn());
+		expect(await supervisor.resetDocker()).toBeNull();
+		expect(current.calls).toContain("wipe");
+		await supervisor.stop();
+	}
+});
+
+test("a throwing measurement is logged and reported as unavailable", async () => {
+	const current = harness({ usageThrows: true });
+	const supervisor = current.supervisor;
+	await supervisor.start(vi.fn());
+	expect(await supervisor.resetDocker()).toBeNull();
+	expect(current.runtime.warn).toHaveBeenCalledWith("Docker data root measurement failed: Error: read only");
+	await supervisor.stop();
 });

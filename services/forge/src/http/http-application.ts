@@ -44,6 +44,8 @@ export class HttpApplication implements IHttpApplication {
 				if (err instanceof DockerError) {
 					ctx.status =
 						err.code === "docker-busy"
+						|| err.code === "docker-reset-in-progress"
+						|| err.code === "docker-reset-pipeline-busy"
 							? 409
 							: err.code === "invalid-request"
 								? 400

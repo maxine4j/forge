@@ -172,6 +172,182 @@ test("Disk usage protects active storage and confirms orphan deletion and Docker
 	expect(actions).toEqual([{ mode: "orphaned" }, { target: "prune" }]);
 });
 
+test("a confirmed Docker storage reset confirms once, shows progress, and remeasures disk usage", async ({ page }) => {
+	await setup(page);
+	let inventoryRequests = 0;
+	const resetBodies: unknown[] = [];
+	const operation = {
+		id: "123e4567-e89b-42d3-a456-426614174002",
+		target: "reset",
+		status: "running",
+		progress: "Removing nested Docker storage",
+		failures: [],
+		retained: [],
+		remaining: null,
+		reclaimedBytes: null,
+	};
+	let polls = 0;
+	await page.route("**/api/settings/disk-usage", (route) => {
+		inventoryRequests++;
+		return route.fulfill({
+			json: {
+				filesystem: { total: 8192, available: 4096 },
+				entries: [],
+				docker: null,
+				pipelineBusy: false,
+				mountCheckAvailable: true,
+				dockerResetSupported: true,
+			},
+		});
+	});
+	await page.route("**/api/settings/disk-usage/docker-reset", (route) => {
+		resetBodies.push(route.request().postDataJSON());
+		return route.fulfill({ status: 202, json: operation });
+	});
+	await page.route(`**/api/board/docker/operations/${operation.id}`, (route) => {
+		polls++;
+		return route.fulfill({
+			json:
+				polls === 1
+					? operation
+					: {
+							...operation,
+							status: "completed",
+							progress: "Docker storage reset complete",
+							reclaimedBytes: 512,
+						},
+		});
+	});
+	await page.goto("/settings?view=disk");
+	const disk = page.getByRole("region", { name: "Disk usage" });
+	const reset = disk.getByRole("button", { name: "Reset Docker storage" });
+	await expect(disk.getByText("Forge Docker usage is unavailable.")).toBeVisible();
+	await expect(disk.getByText("Docker storage reset is unavailable in this deployment.")).toHaveCount(0);
+	await expect(reset).toBeEnabled();
+	await reset.click();
+	const dialog = page.getByRole("dialog", { name: "Reset Docker storage?" });
+	await expect(
+		dialog.getByText(
+			"This permanently removes all nested Docker images, containers, volumes, and build cache. Running nested containers will be interrupted.",
+		),
+	).toBeVisible();
+	await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+	await dialog.getByRole("button", { name: "Cancel" }).click();
+	expect(resetBodies).toEqual([]);
+	const settled = inventoryRequests;
+	await reset.click();
+	await dialog.getByRole("button", { name: "Reset" }).click();
+	await expect(disk.getByText("Removing nested Docker storage")).toBeVisible();
+	await expect(disk.getByText("Docker storage reset completed. Reclaimed 512 B.")).toBeVisible();
+	expect(resetBodies).toEqual([{}]);
+	await expect.poll(() => inventoryRequests).toBeGreaterThan(settled);
+});
+
+test("busy, failed, and measured Docker storage reset outcomes reach the owner", async ({ page }) => {
+	await setup(page);
+	const resetBodies: unknown[] = [];
+	let conflict: { status: number; error: string } | undefined = {
+		status: 409,
+		error: "docker-reset-pipeline-busy",
+	};
+	let outcome: Record<string, unknown> = {};
+	const operation = {
+		id: "123e4567-e89b-42d3-a456-426614174003",
+		target: "reset",
+		status: "running",
+		progress: "Removing nested Docker storage",
+		failures: [],
+		retained: [],
+		remaining: null,
+		reclaimedBytes: null,
+	};
+	await page.route("**/api/settings/disk-usage", (route) =>
+		route.fulfill({
+			json: {
+				filesystem: null,
+				entries: [],
+				docker: null,
+				pipelineBusy: false,
+				mountCheckAvailable: true,
+				dockerResetSupported: true,
+			},
+		}),
+	);
+	await page.route("**/api/settings/disk-usage/docker-reset", (route) => {
+		resetBodies.push(route.request().postDataJSON());
+		return conflict
+			? route.fulfill({ status: conflict.status, json: { error: conflict.error } })
+			: route.fulfill({ status: 202, json: operation });
+	});
+	await page.route(`**/api/board/docker/operations/${operation.id}`, (route) => route.fulfill({ json: outcome }));
+	await page.goto("/settings?view=disk");
+	const disk = page.getByRole("region", { name: "Disk usage" });
+	const reset = disk.getByRole("button", { name: "Reset Docker storage" });
+	await expect(reset).toBeEnabled();
+	const submit = async () => {
+		await reset.click();
+		await page
+			.getByRole("dialog", { name: "Reset Docker storage?" })
+			.getByRole("button", { name: "Reset" })
+			.click();
+	};
+	conflict = { status: 409, error: "docker-reset-pipeline-busy" };
+	await submit();
+	await expect(
+		disk.getByText("A pipeline is running. Wait for it to finish before resetting Docker storage."),
+	).toBeVisible();
+	conflict = { status: 409, error: "docker-reset-in-progress" };
+	await submit();
+	await expect(
+		disk.getByText("A Docker storage reset is already in progress. Refresh to follow its progress."),
+	).toBeVisible();
+	conflict = { status: 409, error: "docker-busy" };
+	await submit();
+	await expect(disk.getByText("Docker cleanup is already running. Refresh to follow its progress.")).toBeVisible();
+	conflict = undefined;
+	outcome = { ...operation, status: "partial", failures: ["Docker reset failed while restarting the nested daemon"] };
+	await submit();
+	await expect(
+		disk.getByText("Docker storage reset failed. Docker reset failed while restarting the nested daemon."),
+	).toBeVisible();
+	outcome = { ...operation, status: "completed", reclaimedBytes: 0 };
+	await submit();
+	await expect(disk.getByText("Docker storage reset completed. Reclaimed 0 B.")).toBeVisible();
+	outcome = { ...operation, status: "completed", reclaimedBytes: null };
+	await submit();
+	await expect(
+		disk.getByText("Docker storage reset completed. Reclaimed storage could not be measured."),
+	).toBeVisible();
+	expect(resetBodies).toEqual([{}, {}, {}, {}, {}, {}]);
+});
+
+test("Docker storage reset is unavailable without supervisor support or while the pipeline is busy", async ({
+	page,
+}) => {
+	await setup(page);
+	await page.goto("/settings?view=disk");
+	const disk = page.getByRole("region", { name: "Disk usage" });
+	const reset = disk.getByRole("button", { name: "Reset Docker storage" });
+	await expect(reset).toBeDisabled();
+	await expect(disk.getByText("Docker storage reset is unavailable in this deployment.")).toBeVisible();
+	await page.route("**/api/settings/disk-usage", (route) =>
+		route.fulfill({
+			json: {
+				filesystem: null,
+				entries: [],
+				docker: null,
+				pipelineBusy: true,
+				mountCheckAvailable: true,
+				dockerResetSupported: true,
+			},
+		}),
+	);
+	await page.reload();
+	await expect(reset).toBeDisabled();
+	await expect(disk.getByText("Docker storage reset is unavailable in this deployment.")).toHaveCount(0);
+	await expect(disk.getByText("Docker prune is available when the pipeline finishes.")).toBeVisible();
+});
+
 test("a replacement OpenAI provider reuses a verified account without starting another login", async ({ page }) => {
 	const f = await setup(page, true);
 	await page.goto("/settings");

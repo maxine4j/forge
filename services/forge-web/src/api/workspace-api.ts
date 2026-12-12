@@ -88,6 +88,10 @@ export class WorkspaceApi implements IWorkspaceApi {
 				"pipeline-not-found": "Pipeline run no longer exists. Refresh recent runs.",
 				"pipeline-unavailable": "Pipelines are unavailable. Retry after Forge restarts.",
 				"docker-busy": "Docker cleanup is already running. Refresh to follow its progress.",
+				"docker-reset-in-progress":
+					"A Docker storage reset is already in progress. Refresh to follow its progress.",
+				"docker-reset-pipeline-busy":
+					"A pipeline is running. Wait for it to finish before resetting Docker storage.",
 				"disk-usage-busy": "Disk cleanup is already running.",
 				"disk-usage-unavailable": "Forge could not access disk usage or cleanup state.",
 				"docker-unavailable": "Docker is unavailable. Refresh and retry.",

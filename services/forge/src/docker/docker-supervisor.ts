@@ -12,6 +12,8 @@ const readyTimeoutMs = 60_000;
 const pollIntervalMs = 250;
 
 export type DockerResetPhase = "shutdown" | "roots" | "stop" | "quiescent" | "wipe" | "readiness";
+/** Reset stages a caller may observe while a replacement daemon is prepared. */
+export type DockerResetProgress = "stop" | "wipe" | "restart";
 export class DockerResetError extends Error {
 	constructor(
 		readonly phase: DockerResetPhase,
@@ -33,6 +35,8 @@ export interface ISupervisorRuntime {
 	isSymbolicLink(path: string): Promise<boolean>;
 	/** True once the nested daemon socket answers a request. */
 	ready(): Promise<boolean>;
+	/** Allocated bytes below the nested data root; null when the measurement is unavailable. */
+	measure(): Promise<number | null>;
 	sleep: ISleep;
 }
 /** Docker loss never stops Forge. Shutdown drains Forge before stopping the daemon. */
@@ -58,12 +62,12 @@ export class DockerSupervisor {
 			if (!this.stopping) onExit(code);
 		});
 	}
-	/** Serialized replacement of the nested daemon. */
-	async resetDocker(): Promise<void> {
+	/** Serialized replacement of the nested daemon; resolves with reclaimed bytes or null. */
+	async resetDocker(progress?: (phase: DockerResetProgress) => void): Promise<number | null> {
 		if (this.stopping) throw new DockerResetError("shutdown", "Docker shutdown started");
 		const operation = this.resetting.then(
-			() => this.performReset(),
-			() => this.performReset(),
+			() => this.performReset(progress),
+			() => this.performReset(progress),
 		);
 		this.resetting = operation.then(
 			() => {},
@@ -85,14 +89,17 @@ export class DockerSupervisor {
 			if (!this.stopping) this.runtime.warn("Docker unavailable; Forge remains available");
 		});
 	}
-	private async performReset(): Promise<void> {
+	private async performReset(progress?: (phase: DockerResetProgress) => void): Promise<number | null> {
 		this.assertRunning();
+		progress?.("stop");
 		await this.verifyRoots({ includeDescendants: false });
 		const current = this.docker;
 		if (current) await this.stopDaemon(current);
 		this.assertRunning();
 		await this.awaitQuiescence();
 		await this.verifyRoots({ includeDescendants: true });
+		progress?.("wipe");
+		const before = await this.usage();
 		try {
 			await this.runtime.reset();
 		} catch (error) {
@@ -102,7 +109,21 @@ export class DockerSupervisor {
 		const replacement = this.runtime.docker();
 		this.docker = replacement;
 		this.observe(replacement);
+		progress?.("restart");
 		await this.awaitReadiness();
+		const after = await this.usage();
+		return before === null || after === null ? null : Math.max(0, before - after);
+	}
+	/** An unusable measurement reports unavailable rather than failing the reset. */
+	private async usage(): Promise<number | null> {
+		try {
+			const measured = await this.runtime.measure();
+			if (measured === null || !Number.isFinite(measured) || measured < 0) return null;
+			return measured;
+		} catch (error) {
+			this.runtime.warn(`Docker data root measurement failed: ${String(error)}`);
+			return null;
+		}
 	}
 	private assertRunning(): void {
 		if (this.stopping) throw new DockerResetError("shutdown", "Docker shutdown started");

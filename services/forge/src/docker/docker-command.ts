@@ -9,6 +9,8 @@ export class DockerError extends Error {
 		readonly code:
 			| "docker-unavailable"
 			| "docker-busy"
+			| "docker-reset-in-progress"
+			| "docker-reset-pipeline-busy"
 			| "invalid-request"
 			| "docker-operation-not-found"
 			| "docker-resource-missing" = "docker-unavailable",

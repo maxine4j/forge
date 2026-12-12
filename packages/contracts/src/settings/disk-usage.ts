@@ -28,6 +28,7 @@ export const diskUsageSchema = z.object({
 	docker: z.array(dockerDiskRowSchema).nullable(),
 	pipelineBusy: z.boolean(),
 	mountCheckAvailable: z.boolean(),
+	dockerResetSupported: z.boolean().optional(),
 });
 export const diskCleanupSchema = z.discriminatedUnion("mode", [
 	z.strictObject({ mode: z.literal("item"), target }),

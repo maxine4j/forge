@@ -479,12 +479,23 @@ retains the pending request and retries after a short bounded delay. The reset
 only ever touches the fixed nested runtime targets; host Docker resources and
 `/data` (including workspace bind-mount contents and credentials) are never
 removed. See [ticket Done transitions](tickets.md#docker-containers).
+Both reset callers — the confirmed [Docker storage reset](foundation.md#disk-usage) and the
+ticket Done transition — measure the allocated bytes below the nested data root, once after
+the retired daemon stops and once more after the replacement answers, and report the
+nonnegative difference. Each hard-linked inode counts once, symlink targets are
+skipped and entries on another device are left out; a missing data root measures
+zero, while an incomplete scan reports an unavailable measurement (`null`) instead
+of bytes.
 
 The privileged image smoke covers nested builds, Compose, networking, bind mounts,
 statistics, both cleanup modes, shared-resource survival, the internal socket,
 UID 1000, and preservation of Forge data, credentials and host Docker resources
-across restart and ticket Done reset. These require real
-privileged Docker validation; mocked browser and service tests cannot prove them.
+across restart. It exercises both full nested resets: the confirmed settings
+reset seeds an image, a running container, a data-bearing volume and build cache,
+then checks the positive measured reclaimed bytes, the replaced daemon, complete
+removal and a successful subsequent nested command; the ticket Done reset remains
+a regression check. These require real privileged Docker validation; mocked
+browser and service tests cannot prove them.
 
 The image includes a Forge-managed identity file from Git's system configuration.
 Saving a name and email in [Settings → Git](foundation.md#forge-settings) updates the

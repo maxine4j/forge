@@ -5,8 +5,13 @@ import { createLogger } from "@forge/backend-infrastructure/logger";
 import { sleep } from "@forge/backend-infrastructure/sleep";
 
 import { DOCKER_SOCKET } from "./docker/docker-command.ts";
-import { applicationResetChannel, parseResetMessage } from "./docker/docker-reset-channel.ts";
-import { dockerDataRoot, DockerRuntimeState, mountPoints } from "./docker/docker-runtime-state.ts";
+import {
+	applicationResetChannel,
+	type DockerResetMessage,
+	type DockerResetPhase,
+	parseResetMessage,
+} from "./docker/docker-reset-channel.ts";
+import { dockerDataRoot, dockerDataRootUsage, DockerRuntimeState, mountPoints } from "./docker/docker-runtime-state.ts";
 import { DockerResetError, DockerSupervisor, type SupervisedProcess } from "./docker/docker-supervisor.ts";
 import { supervisorProcess } from "./docker/supervisor-process.ts";
 import { Lifecycle } from "./http/lifecycle.ts";
@@ -51,25 +56,44 @@ const daemonReady = async (socketPath: string): Promise<boolean> => {
 	});
 	return response !== undefined;
 };
-const reportResetFailure = (ticketId: string, error: unknown) =>
-	log.warn(
-		{ ticketId, phase: error instanceof DockerResetError ? error.phase : undefined, err: error },
-		"Nested Docker reset failed",
-	);
-/** Answers one application reset request only after the replacement daemon is serving. */
+/** Failure phases cross the channel as the three reset stages; the raw error stays in the log. */
+const resetStage = (error: unknown): DockerResetPhase => {
+	const phase = error instanceof DockerResetError ? error.phase : undefined;
+	if (phase === "wipe" || phase === "roots") return "wipe";
+	if (phase === "readiness") return "restart";
+	return "stop";
+};
+/** Raw failure diagnostics stay in the supervisor log. */
+const reportResetFailure = (message: Extract<DockerResetMessage, { type: "docker-reset" }>, error: unknown) =>
+	log.warn({ requestId: message.requestId, ticketId: message.ticketId, err: error }, "Nested Docker reset failed");
+/** Answers one application reset request with progress and one terminal message per request ID. */
 const answerResetRequest = (child: SupervisedProcess, supervisor: DockerSupervisor) => (value: unknown) => {
 	const message = parseResetMessage(value);
 	if (message?.type !== "docker-reset") return;
-	void supervisor.resetDocker().then(
-		() => {
-			if (!child.send?.({ type: "docker-reset-complete", ticketId: message.ticketId }))
-				log.warn({ ticketId: message.ticketId }, "Docker reset acknowledgement lost");
-		},
-		(error: unknown) => {
-			reportResetFailure(message.ticketId, error);
-			child.send?.({ type: "docker-reset-failed", ticketId: message.ticketId });
-		},
-	);
+	const reply = (outgoing: DockerResetMessage) => {
+		if (!child.send?.(outgoing))
+			log.warn({ requestId: message.requestId, ticketId: message.ticketId }, "Docker reset acknowledgement lost");
+	};
+	void supervisor
+		.resetDocker((phase) => reply({ type: "docker-reset-progress", requestId: message.requestId, phase }))
+		.then(
+			(reclaimedBytes) =>
+				reply({
+					type: "docker-reset-complete",
+					requestId: message.requestId,
+					ticketId: message.ticketId,
+					reclaimedBytes,
+				}),
+			(error: unknown) => {
+				reportResetFailure(message, error);
+				reply({
+					type: "docker-reset-failed",
+					requestId: message.requestId,
+					ticketId: message.ticketId,
+					phase: resetStage(error),
+				});
+			},
+		);
 };
 const launch = async () => {
 	if (!process.argv.includes("--supervise-docker"))
@@ -82,7 +106,7 @@ const launch = async () => {
 							? process.env["FORGE_SUPERVISED_CONTAINER_LIFETIME"]
 							: undefined,
 						dockerReset: applicationResetChannel(
-							(message) => void process.send?.(message),
+							(message) => process.send?.(message) ?? false,
 							(handler) => {
 								const listen = (value: unknown) => {
 									const message = parseResetMessage(value);
@@ -91,6 +115,15 @@ const launch = async () => {
 								process.on("message", listen);
 								return () => {
 									process.off("message", listen);
+								};
+							},
+							(handler) => {
+								const listen = () => handler();
+								process.on("disconnect", listen);
+								process.on("error", listen);
+								return () => {
+									process.off("disconnect", listen);
+									process.off("error", listen);
 								};
 							},
 						),
@@ -162,6 +195,7 @@ const launch = async () => {
 			}
 		},
 		ready: () => daemonReady(DOCKER_SOCKET),
+		measure: () => dockerDataRootUsage(files),
 		sleep,
 	});
 	lifecycle.register(() => supervisor.stop());

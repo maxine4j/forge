@@ -311,6 +311,8 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		randomUUID,
 		() => new Date(),
 		(work) => pipelines.withStorageMaintenance(work),
+		() => pipelines.storageBusy(),
+		options.dockerReset,
 	);
 	recovery = projects.recover();
 	await recovery;
@@ -407,7 +409,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	);
 	await workflowStore.initialize();
 	// One serialized consumer drains committed Done transitions, including entries retained by earlier runs.
-	const dockerResetLoop = options.dockerReset
+	const dockerResetLoop = docker.resetSupported()
 		? (async () => {
 				while (!dockerResetAbort.signal.aborted) {
 					const [ticketId] = await workflowStore.pendingDockerResets(1);
@@ -427,7 +429,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 					}
 					try {
 						if (!acknowledgedResets.has(ticketId)) {
-							await options.dockerReset!.reset(ticketId);
+							await docker.ticketReset(ticketId);
 							acknowledgedResets.add(ticketId);
 						}
 						await workflowStore.completeDockerReset(ticketId);
