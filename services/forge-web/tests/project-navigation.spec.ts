@@ -1,6 +1,87 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { MockApi } from "../dev/mock-api.ts";
+
+const mockApiRoutes = async (page: Page) => {
+	const api = new MockApi();
+	await page.route(
+		(url) => url.pathname.startsWith("/api/"),
+		(route) => {
+			const url = new URL(route.request().url());
+			if (url.pathname.endsWith("/events"))
+				return route.fulfill({ contentType: "text/event-stream", body: "data: connected\n\n" });
+			const value = api.read(url);
+			return value === undefined ? route.fulfill({ status: 404, json: {} }) : route.fulfill({ json: value });
+		},
+	);
+};
+
+const switcherGroup = (page: Page) => page.getByRole("group", { name: "Switch project" });
+
+test("the project switcher keeps the selected tab for every project section", async ({ page }) => {
+	await mockApiRoutes(page);
+	const sections: [string, string][] = [
+		["code", "Code"],
+		["chats", "Chats"],
+		["board", "Board"],
+		["backlog", "Backlog"],
+		["pipelines", "Pipelines"],
+		["terminals", "Terminals"],
+	];
+	for (const [section, tab] of sections) {
+		await page.goto(`/projects/forge/${section}`);
+		await expect(page.getByRole("tab", { name: tab, exact: true })).toHaveAttribute("aria-selected", "true");
+		await page.getByRole("button", { name: "Switch project" }).click();
+		await expect(switcherGroup(page).getByRole("link", { name: "Homelab dashboard", exact: true })).toHaveAttribute(
+			"href",
+			`/projects/homelab-dashboard/${section}`,
+		);
+		await expect(switcherGroup(page).getByRole("link", { name: "Forge", exact: true })).toHaveAttribute(
+			"href",
+			`/projects/forge/${section}`,
+		);
+		await switcherGroup(page).getByRole("link", { name: "Homelab dashboard", exact: true }).click();
+		await expect(page).toHaveURL(`/projects/homelab-dashboard/${section}`);
+		await expect(page.getByRole("tab", { name: tab, exact: true })).toHaveAttribute("aria-selected", "true");
+		await expect(page.getByRole("tabpanel", { name: tab, exact: true })).toBeVisible();
+	}
+});
+
+test("a project switch drops the source query, fragment and nested pipeline run selection", async ({ page }) => {
+	await mockApiRoutes(page);
+	await page.goto("/projects/homelab-dashboard/board?ticket=TASK-13#tickets");
+	await expect(page.getByRole("tab", { name: "Board", exact: true })).toHaveAttribute("aria-selected", "true");
+	await page.getByRole("button", { name: "Switch project" }).click();
+	await switcherGroup(page).getByRole("link", { name: "Forge", exact: true }).click();
+	await expect(page).toHaveURL("/projects/forge/board");
+	await expect(page.getByRole("tab", { name: "Board", exact: true })).toHaveAttribute("aria-selected", "true");
+	await page.goBack();
+	await expect(page).toHaveURL(/\/projects\/homelab-dashboard\/board\?ticket=TASK-13(&tab=\w+)?#tickets$/);
+	await expect(page.getByRole("tab", { name: "Board", exact: true })).toHaveAttribute("aria-selected", "true");
+	await page.goForward();
+	await expect(page).toHaveURL("/projects/forge/board");
+	await expect(page.getByRole("tab", { name: "Board", exact: true })).toHaveAttribute("aria-selected", "true");
+	await page.goto("/projects/homelab-dashboard/pipelines/runs/123e4567-e89b-42d3-a456-426614174018");
+	await expect(page.getByRole("region", { name: "Selected pipeline run" })).toBeVisible();
+	await page.getByRole("button", { name: "Switch project" }).click();
+	await switcherGroup(page).getByRole("link", { name: "Forge", exact: true }).click();
+	await expect(page).toHaveURL("/projects/forge/pipelines");
+	await expect(page.getByRole("tab", { name: "Pipelines", exact: true })).toHaveAttribute("aria-selected", "true");
+	await expect(page.getByRole("region", { name: "Selected pipeline run" })).toHaveCount(0);
+});
+
+test("the project switcher opens Code from a global page", async ({ page }) => {
+	await mockApiRoutes(page);
+	await page.goto("/projects/forge/board");
+	await expect(page.getByRole("tab", { name: "Board", exact: true })).toHaveAttribute("aria-selected", "true");
+	await page.getByRole("link", { name: "Settings", exact: true }).click();
+	await expect(page).toHaveURL("/settings");
+	await page.getByRole("button", { name: "Switch project" }).click();
+	await switcherGroup(page).getByRole("link", { name: "Homelab dashboard", exact: true }).click();
+	await expect(page).toHaveURL("/projects/homelab-dashboard/code");
+	await expect(page.getByRole("tab", { name: "Code", exact: true })).toHaveAttribute("aria-selected", "true");
+	await expect(page.getByRole("tabpanel", { name: "Code", exact: true })).toBeVisible();
+});
 
 test("repository slugs are shareable and legacy paths preserve the section, query and fragment", async ({ page }) => {
 	const api = new MockApi();

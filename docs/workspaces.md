@@ -26,6 +26,9 @@ leave files and metadata for cleanup retry. See [agent tools](agents.md#worktree
 Global destinations, repository sections, editor file tabs, commit details and
 history use React Router URLs. Selecting the displayed section or file does not
 add a duplicate history step. Back/Forward retraces deliberate selections.
+Switching projects from the global switcher keeps the selected project section:
+the destination opens at that section's base URL without the source project's
+selection, and Back/Forward restore the source and destination URLs and tabs.
 Editor drafts require commit
 or discard before leaving their retained repository; the shared
 [application guard](foundation.md#navigation) preserves this restriction.

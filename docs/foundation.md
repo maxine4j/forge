@@ -9,7 +9,7 @@ Projects handles repository creation, import and retry. A project opens at Code 
 offers Code, Board, [Backlog](tickets.md#agentic-ticket-board), Pipelines, Terminals and
 [Chats](workspaces.md#project-chats) tabs. Settings offers
 Model providers, Agents, [Costs](agents.md#cost-and-usage), Git, CI providers and Disk usage tabs.
-The Projects navigation control displays the current ready project, or the first ready project when none is selected. Its name opens that project at Code; its chevron opens a searchable switcher and a separate View all projects link. With no ready projects, Projects opens the project list.
+The Projects navigation control displays the current ready project, or the first ready project when none is selected. Its name opens that project at Code; its chevron opens a searchable switcher and a separate View all projects link. Switching to another ready project from the switcher keeps the selected project tab: the destination opens at the same section's base URL, without the source project's ticket, chat, branch, file, pipeline run or fragment. On global pages such as Projects, Settings and Notifications the switcher opens Code. With no ready projects, Projects opens the project list. See [project navigation details](workspaces.md#navigation-history).
 
 Project browser URLs use the local repository name, for example
 `/projects/homelab-dashboard/code`. Slugs use lowercase ASCII letters, digits,

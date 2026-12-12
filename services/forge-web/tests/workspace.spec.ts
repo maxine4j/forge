@@ -26,7 +26,15 @@ test("existing file edits remain local, navigation guards drafts, and typing dur
 			}
 			if (url.pathname === "/api/projects")
 				return route.fulfill({
-					json: [{ id: projectId, name: "Project", status: "ready", createdAt: "2026-11-02T00:00:00.000Z" }],
+					json: [
+						{ id: projectId, name: "Project", status: "ready", createdAt: "2026-11-02T00:00:00.000Z" },
+						{
+							id: "123e4567-e89b-42d3-a456-426614174001",
+							name: "Homelab",
+							status: "ready",
+							createdAt: "2026-11-02T00:00:00.000Z",
+						},
+					],
 				});
 			if (url.pathname.endsWith("/branches")) return route.fulfill({ json: [{ name: "main", sha: head }] });
 			if (url.pathname.endsWith("/tree")) {
@@ -71,6 +79,19 @@ test("existing file edits remain local, navigation guards drafts, and typing dur
 	await page.getByRole("tab", { name: "index.ts*", exact: true }).click();
 	await expect(editor).toContainText("first snapshot");
 	expect(mutations).toEqual([]);
+	await page.getByRole("tab", { name: "Board", exact: true }).click();
+	await expect(page).toHaveURL("/projects/project/board");
+	await page.getByRole("button", { name: "Switch project" }).click();
+	await page
+		.getByRole("group", { name: "Switch project" })
+		.getByRole("link", { name: "Homelab", exact: true })
+		.click();
+	await expect(page.getByRole("alert").filter({ hasText: "Uncommitted drafts remain" })).toBeVisible();
+	await expect(page).toHaveURL("/projects/project/board");
+	await page.getByRole("tab", { name: "Code", exact: true }).click();
+	await expect(page).toHaveURL("/projects/project/code");
+	await page.getByRole("tab", { name: "index.ts*", exact: true }).click();
+	await expect(editor).toContainText("first snapshot");
 	await page.getByRole("link", { name: /^Notifications/ }).click();
 	await expect(page).toHaveURL("/notifications");
 	await page.goBack();

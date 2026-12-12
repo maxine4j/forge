@@ -26,7 +26,7 @@ import {
 	resolveRoute,
 	settingsPath,
 } from "./navigation/routes.ts";
-import type { ProjectRouteIndex } from "./navigation/types.ts";
+import type { ProjectRouteIndex, ProjectSection } from "./navigation/types.ts";
 import { SectionTab, SectionTabs } from "./section-tabs.tsx";
 import { DiskUsageSettings } from "./settings/disk-usage.tsx";
 import { ModelProviders } from "./settings/model-providers.tsx";
@@ -228,6 +228,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 	const [projectSearch, setProjectSearch] = useState("");
 	const projectRoutes = useMemo(() => indexProjectRoutes(projects ?? []), [projects]);
 	const projectRoute = route.page === "project" ? projectRoutes.get(route.projectKey) : undefined;
+	const switcherSection: ProjectSection = route.page === "project" ? route.section : "code";
 	const redirect =
 		route.page === "project" && projectRoute && route.projectKey !== projectRoute.slug
 			? (route.pipelineRunId
@@ -440,7 +441,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 														key={project.id}
 														to={projectPath(
 															projectRoutes.get(project.id)?.slug ?? project.id,
-															"code",
+															switcherSection,
 														)}
 														aria-current={
 															project.id === navigationProject.id ? "page" : undefined
