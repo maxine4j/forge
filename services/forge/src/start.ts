@@ -69,6 +69,10 @@ import { PullRequestClient } from "./pull-requests/pull-request-client.ts";
 import { PullRequestRouter } from "./pull-requests/pull-request-router.ts";
 import { PullRequestService } from "./pull-requests/pull-request-service.ts";
 import { PullRequestStore } from "./pull-requests/pull-request-store.ts";
+import { PushDispatcher } from "./push/push-dispatcher.ts";
+import { PushRouter } from "./push/push-router.ts";
+import { PushStore } from "./push/push-store.ts";
+import { WebPushSender } from "./push/web-push-sender.ts";
 import { GitDiffClient } from "./repositories/git-diff-client.ts";
 import { GitTransport } from "./repositories/git-transport.ts";
 import { RepositoryBrowserClient } from "./repositories/repository-browser-client.ts";
@@ -392,6 +396,8 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	const accounts = new AccountService(access, codex, github);
 	const notificationStore = new NotificationStore(database, () => new Date());
 	await notificationStore.initialize();
+	const pushStore = new PushStore(database);
+	await pushStore.initialize();
 	const agentStore = new AgentThreadStore(database, notificationStore);
 	await agentStore.initialize();
 	const providerStore = new ModelProviderStore(database);
@@ -650,6 +656,25 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		await upstreamRecovery.close();
 		await startupRecovery;
 	});
+	// Browser push dispatch begins after startup recovery and drains before the database closes.
+	const pushAbort = new AbortController();
+	const pushDispatcher = new PushDispatcher(
+		notifications,
+		actor,
+		pushStore,
+		new WebPushSender(fetch, sleep, config.origin, await pushStore.keyPair(), pushAbort.signal, log),
+		sleep,
+		log,
+	);
+	void startupRecovery
+		.then(() => pushDispatcher.start())
+		.catch((error: unknown) =>
+			log.warn({ err: error }, "Browser push dispatch unavailable after recovery failure"),
+		);
+	lifecycle.register(async () => {
+		pushAbort.abort();
+		await pushDispatcher.close();
+	});
 	const workflowAbort = new AbortController();
 	const workflowLoop = (async () => {
 		await startupRecovery;
@@ -762,6 +787,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 			),
 			new TerminalRouter(terminals),
 			new PullRequestRouter(pullRequests),
+			new PushRouter(pushStore, config.origin),
 		],
 		assets,
 	);

@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import * as files from "@forge/backend-infrastructure/file";
 import { sleep } from "@forge/backend-infrastructure/sleep";
 import { projectChatSummariesSchema } from "@forge/contracts/agents";
-import { chromium, expect, test } from "@playwright/test";
+import { chromium, expect, test, type Page } from "@playwright/test";
 import { build } from "vite";
 
 import { AgentRouter } from "../../forge/src/agents/agent-router.ts";
@@ -196,6 +196,7 @@ test("integrated production bundle styles editor/terminal on desktop/mobile and 
 			["/assets/icon-512.png", 512],
 			["/assets/icon_maskable_512.png", 512],
 			["/assets/apple_touch_icon.png", 180],
+			["/assets/notification-badge.png", 96],
 		] as const) {
 			const url = new URL(path, page.url()).href;
 			const asset = await page.request.get(url, { headers: { "x-webauth-user": "owner" } });
@@ -215,6 +216,7 @@ test("integrated production bundle styles editor/terminal on desktop/mobile and 
 			"/assets/icon-512.png",
 			"/assets/icon_maskable_512.png",
 			"/assets/apple_touch_icon.png",
+			"/sw.js",
 		]) {
 			const url = new URL(path, page.url()).href;
 			const authorized = await page.request.get(url, { headers: { "x-webauth-user": "owner" } });
@@ -438,5 +440,169 @@ test("Chats renders successive frames directly under the production CSP", async 
 			new Promise<void>((resolve) => fixture.close(() => resolve())),
 			new Promise<void>((resolve) => replacementFixture.close(() => resolve())),
 		]);
+	}
+});
+
+interface WorkerEvent {
+	notification?: { close(): Promise<void> };
+	data?: { json(): unknown };
+	waitUntil(promise: Promise<void>): void;
+}
+
+const workerSource = async (page: Page, origin: string): Promise<string> => {
+	const response = await page.request.get(`${origin}/sw.js`, { headers: { "x-webauth-user": "owner" } });
+	expect(response.status()).toBe(200);
+	expect(response.headers()["content-type"]).toContain("text/javascript");
+	return response.text();
+};
+
+const runWorker = (
+	source: string,
+	clients: { url: string; focus(): Promise<void>; postMessage(message: unknown): void }[],
+	opened: string[],
+	shown: Record<string, unknown>[],
+) => {
+	const handlers = new Map<string, (event: WorkerEvent) => void>();
+	const fakeSelf = {
+		addEventListener: (type: string, handler: (event: WorkerEvent) => void) => void handlers.set(type, handler),
+		skipWaiting: () => Promise.resolve(),
+		clients: {
+			matchAll: async () => clients,
+			openWindow: async (url: string) => void opened.push(url),
+		},
+		registration: {
+			showNotification: async (_title: string, options: Record<string, unknown>) => void shown.push(options),
+		},
+	};
+	new Function("self", source)(fakeSelf);
+	return handlers;
+};
+
+test("root worker registers at the site scope, delivers synthetic push and routes taps to /notifications", async ({
+	page,
+	browser,
+}) => {
+	const app = new HttpApplication(
+		projects,
+		new AccessService({ owner: "owner", origin: "https://forge.example.com" }),
+	).create([], new StaticAssets(directory, files));
+	const server = createServer(app.callback());
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	// The worker script fetch made during registration bypasses page-level
+	// interception entirely, so authorize it with browser-level request interception.
+	const cdp = await browser.newBrowserCDPSession();
+	cdp.on("Fetch.requestPaused", (event: { requestId: string; request: { headers?: unknown } }) => {
+		const headers = Array.isArray(event.request.headers)
+			? event.request.headers.map((entry: { name: string; value: string }) => ({
+					name: entry.name,
+					value: entry.value,
+				}))
+			: [];
+		void cdp
+			.send("Fetch.continueRequest", {
+				requestId: event.requestId,
+				headers: [...headers, { name: "x-webauth-user", value: "owner" }],
+			})
+			.catch(() => undefined);
+	});
+	await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/sw.js" }] });
+	try {
+		const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+		await page.setExtraHTTPHeaders({ "x-webauth-user": "owner" });
+		await page.addInitScript(() => {
+			Object.assign(window, { pushMessages: [] });
+			navigator.serviceWorker?.addEventListener("message", (event) => {
+				(window as unknown as { pushMessages: unknown[] }).pushMessages.push(event.data);
+			});
+		});
+		const client = await page.context().newCDPSession(page);
+		await client.send("ServiceWorker.enable");
+		const registered = new Promise<string>((resolve) => {
+			client.on(
+				"ServiceWorker.workerRegistrationUpdated",
+				(event: { registrations?: { registrationId: string }[] }) => {
+					const id = event.registrations?.at(-1)?.registrationId;
+					if (id) resolve(id);
+				},
+			);
+		});
+		await page.goto(`${origin}/notifications`);
+		await page.evaluate(() => navigator.serviceWorker.register("/sw.js"));
+		const registrationId = await registered;
+		const scope = await page.evaluate(async () => {
+			const registration = await navigator.serviceWorker.getRegistration();
+			return { scope: registration?.scope ?? "", scriptURL: registration?.active?.scriptURL ?? "" };
+		});
+		expect(scope).toEqual({ scope: `${origin}/`, scriptURL: `${origin}/sw.js` });
+		const payload = JSON.stringify({ tag: "TASK-168", title: "ignored", body: "ignored", url: "/elsewhere" });
+		await client.send("ServiceWorker.deliverPushMessage", { origin, registrationId, data: payload });
+		await expect
+			.poll(() => page.evaluate(() => (window as unknown as { pushMessages: unknown[] }).pushMessages))
+			.toEqual([{ title: "Forge", body: "New notification in Forge.", tag: "TASK-168" }]);
+
+		const source = await workerSource(page, origin);
+		const posted: unknown[] = [];
+		const opened: string[] = [];
+		const shown: Record<string, unknown>[] = [];
+		const focused: string[] = [];
+		const clientFor = (url: string) => ({
+			url,
+			focus: async () => void focused.push(url),
+			postMessage: (message: unknown) => void posted.push(message),
+		});
+		let closed = 0;
+		const handlers = runWorker(
+			source,
+			[clientFor(`${origin}/projects`), clientFor(`${origin}/notifications`)],
+			opened,
+			shown,
+		);
+		let clickSettled: Promise<void> | undefined;
+		handlers.get("notificationclick")!({
+			notification: { close: async () => void closed++ },
+			waitUntil: (promise) => void (clickSettled = promise),
+		});
+		await clickSettled;
+		// The click closed the alert and focused the existing /notifications window.
+		await expect.poll(() => focused).toEqual([`${origin}/notifications`]);
+		expect(opened).toEqual([]);
+		expect(closed).toBe(1);
+
+		const openHandlers = runWorker(source, [clientFor(`${origin}/projects`)], opened, shown);
+		openHandlers.get("notificationclick")!({
+			notification: { close: async () => undefined },
+			waitUntil: (promise) => void (clickSettled = promise),
+		});
+		await clickSettled;
+		expect(opened).toEqual(["/notifications"]);
+
+		// Absent and malformed push data still show the generic Forge copy.
+		const pushHandlers = runWorker(source, [clientFor(`${origin}/projects`)], opened, shown);
+		for (const data of [
+			undefined,
+			{
+				json: () => {
+					throw new Error("malformed");
+				},
+			},
+		]) {
+			posted.length = 0;
+			shown.length = 0;
+			let settled: Promise<void> | undefined;
+			pushHandlers.get("push")!({ data, waitUntil: (promise) => void (settled = promise) });
+			await settled;
+			expect(posted).toEqual([{ title: "Forge", body: "New notification in Forge.", tag: null }]);
+			expect(shown).toHaveLength(1);
+			expect(shown[0]).toMatchObject({
+				body: "New notification in Forge.",
+				badge: "/assets/notification-badge.png",
+			});
+			expect(shown[0]!["tag"]).toBeUndefined();
+		}
+	} finally {
+		await cdp.send("Fetch.disable").catch(() => undefined);
+		server.closeAllConnections();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
 	}
 });

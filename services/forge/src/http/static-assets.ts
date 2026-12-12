@@ -38,7 +38,7 @@ export class StaticAssets implements IStaticAssets {
 		const asset = path.startsWith("/assets/");
 		const relative = asset
 			? path.slice(1)
-			: path === "/favicon.ico" || path === "/manifest.webmanifest"
+			: path === "/favicon.ico" || path === "/manifest.webmanifest" || path === "/sw.js"
 				? path.slice(1)
 				: extname(path)
 					? undefined

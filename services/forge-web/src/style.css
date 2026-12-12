@@ -5168,6 +5168,25 @@ summary {
 	width: 100%;
 	box-sizing: border-box;
 }
+.push-controls {
+	display: grid;
+	gap: 8px;
+	justify-items: start;
+	box-sizing: border-box;
+	width: min(100%, 56rem);
+	margin-inline: auto;
+	border: 1px solid #30363d;
+	border-radius: 10px;
+	background: #161b22;
+	padding: clamp(12px, 2vw, 20px);
+}
+.push-controls h3 {
+	margin: 0;
+	font-size: 16px;
+}
+.push-controls p {
+	margin: 0;
+}
 @media (prefers-reduced-motion: reduce) {
 	.notifications-pulse {
 		animation: none;

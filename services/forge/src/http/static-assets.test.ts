@@ -22,10 +22,12 @@ test("serves only owned built files, falls back for navigation, and never masks 
 		expect(await assets.read("/manifest.webmanifest")).toBeUndefined();
 		await rm(join(root, "manifest.webmanifest"));
 		await writeFile(join(root, "manifest.webmanifest"), "{}");
+		await writeFile(join(root, "sw.js"), 'self.addEventListener("install", () => {});');
 		expect(await assets.read("/manifest.webmanifest")).toMatchObject({
 			type: "application/manifest+json",
 			immutable: false,
 		});
+		expect(await assets.read("/sw.js")).toMatchObject({ type: "text/javascript", immutable: false });
 		expect(await assets.read("/projects/one")).toMatchObject({ type: "text/html", immutable: false });
 		expect(await assets.read("/assets/app-12345678.js")).toMatchObject({
 			type: "text/javascript",
@@ -41,6 +43,8 @@ test("serves only owned built files, falls back for navigation, and never masks 
 			"/%2e%2e/private.txt",
 			"/assets%2fapp-123.js",
 			"/private.txt",
+			"/sw.js/extra.js",
+			"/sw.jsx",
 			"/bad%",
 			"/a\\b",
 		])

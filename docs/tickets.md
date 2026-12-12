@@ -99,6 +99,38 @@ draft map and survive tab changes and failed submissions. Notifications
 has no creation or backlog-filter toolbar. See [agent request lifecycle](agents.md#notification-request-lifecycle)
 and [metadata persistence](architecture.md#notification-metadata).
 
+## Browser push notifications
+
+Every entry `NotificationService.list` returns for the bell feed — plan review,
+implementation review, execution/cleanup recovery, ticket agent requests and
+standalone chat requests — can trigger a browser push notification on each opted-in
+installation, including while no Forge page is open. After startup recovery, Forge
+reads the bell feed once per second while at least one installation is enrolled and
+sends only for IDs added since the preceding successful snapshot. The first snapshot
+after startup and after each enrollment is a baseline and never replays historical
+IDs. Unchanged snapshots and removals send nothing; a condition that recurs with a
+fresh identity sends again. Delivery is best-effort: no historical backfill, no
+replay after downtime, and no delivery guarantee. Provider `404`/`410` removes only
+the matching subscription; other failures leave subscriptions intact and later
+delivery attempts continue. Delivery runs independently of bell reads and actions.
+
+Enrollment is owner-only and per installation. The Notifications page offers
+explicit enable and disable controls for the current installation and reports the
+state (off, on, blocked for the site, or unsupported context). Denied permission,
+unsupported contexts and enrollment failures leave the in-app feed fully usable and
+show the relevant status. Disabling one installation leaves the others enabled. On
+iOS 16.4 or later, Web Push reaches only the Safari-installed Home Screen app; the
+page shows Add to Home Screen guidance in that context.
+
+The delivered alert is fixed: title “Forge”, body “New notification in Forge.”, the
+occurrence ID as the notification tag, and a fixed `/notifications` click target
+that focuses an open window or opens the route. Ticket titles, chat content and
+approval details never appear in system previews. Push notifications do not add
+toast notifications, offline caching or launcher unread counts; see
+[browser push delivery](architecture.md#browser-push-delivery) for persistence and
+[browser push verification](development.md#browser-push-verification) for what
+automation covers and which device behaviors remain unverified.
+
 ## Task navigation
 
 Legacy Tasks and Backlog links redirect to the corresponding view. Saved ticket

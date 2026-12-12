@@ -686,6 +686,126 @@ test("notifications identity arrivals pulse at unchanged count, errors retain sn
 	await expect(page.getByRole("link", { name: "Notifications (0)", exact: true })).toBeVisible();
 });
 
+interface PushEnvironment {
+	permission: "granted" | "denied" | "default";
+	secure?: boolean;
+	userAgent?: string;
+}
+
+/** Headless Chromium denies notifications and cannot subscribe, so the push APIs stay stubbed. */
+const stubBrowserPushEnvironment = async (page: Page, environment: PushEnvironment) => {
+	await page.addInitScript((fixture: PushEnvironment) => {
+		Object.defineProperty(window, "isSecureContext", { value: fixture.secure ?? true, configurable: true });
+		if (fixture.userAgent)
+			Object.defineProperty(navigator, "userAgent", { value: fixture.userAgent, configurable: true });
+		Object.defineProperty(Notification, "permission", { get: () => fixture.permission, configurable: true });
+		Notification.requestPermission = async () => fixture.permission;
+		const events: string[] = [];
+		(window as unknown as { pushEvents: string[] }).pushEvents = events;
+		let subscribed = false;
+		const subscription = {
+			endpoint: "https://push.example.com/installation-1",
+			toJSON: () => ({
+				endpoint: subscription.endpoint,
+				keys: { p256dh: "fixture-p256dh", auth: "fixture-auth" },
+			}),
+			unsubscribe: async () => {
+				subscribed = false;
+				events.push("unsubscribe");
+			},
+		};
+		const registration = {
+			pushManager: {
+				subscribe: async () => {
+					subscribed = true;
+					events.push("subscribe");
+					return subscription;
+				},
+				getSubscription: async () => (subscribed ? subscription : undefined),
+			},
+		};
+		navigator.serviceWorker.register = async () => registration as unknown as ServiceWorkerRegistration;
+		navigator.serviceWorker.getRegistration = async () => registration as unknown as ServiceWorkerRegistration;
+	}, environment);
+};
+
+const stubPushEndpoints = async (page: Page, state: { operations: string[]; gate?: Promise<void> }) => {
+	let subscribed = false;
+	await page.route("**/api/notifications/push/config", (route) =>
+		route.fulfill({ json: { publicKey: "fixture-public-key" } }),
+	);
+	await page.route("**/api/notifications/push/status", (route) => route.fulfill({ json: { enabled: subscribed } }));
+	await page.route("**/api/notifications/push/subscription", async (route) => {
+		const method = route.request().method();
+		state.operations.push(method);
+		if (method === "PUT") {
+			subscribed = true;
+			return route.fulfill({ status: 204 });
+		}
+		if (state.gate) await state.gate;
+		subscribed = false;
+		return route.fulfill({ status: 204 });
+	});
+};
+
+test("browser push controls enable and disable the current installation in order", async ({ page }) => {
+	await stubBrowserPushEnvironment(page, { permission: "granted" });
+	await setup(page);
+	const state = { operations: [] as string[], gate: undefined as Promise<void> | undefined };
+	await stubPushEndpoints(page, state);
+	await page.goto("/notifications");
+	await expect(page.locator(".push-guidance")).toHaveCount(0);
+	await expect(page.getByRole("status").filter({ hasText: "Browser push is off" })).toBeVisible();
+	await page.getByRole("button", { name: "Enable browser push", exact: true }).click();
+	await expect(page.getByRole("status").filter({ hasText: "Browser push is on" })).toBeVisible();
+	expect(state.operations).toEqual(["PUT"]);
+	// Disabling removes the server enrollment before dropping the local subscription.
+	let releaseGate = () => {};
+	state.gate = new Promise<void>((resolve) => {
+		releaseGate = resolve;
+	});
+	await page.getByRole("button", { name: "Disable browser push", exact: true }).click();
+	await expect.poll(() => state.operations).toEqual(["PUT", "DELETE"]);
+	expect(await page.evaluate(() => (window as unknown as { pushEvents: string[] }).pushEvents)).toEqual([
+		"subscribe",
+	]);
+	releaseGate();
+	await expect
+		.poll(() => page.evaluate(() => (window as unknown as { pushEvents: string[] }).pushEvents))
+		.toEqual(["subscribe", "unsubscribe"]);
+	await expect(page.getByRole("status").filter({ hasText: "Browser push is off" })).toBeVisible();
+});
+
+test("denied notification permission surfaces the blocked status and keeps the feed usable", async ({ page }) => {
+	await stubBrowserPushEnvironment(page, { permission: "denied" });
+	await setup(page);
+	await page.goto("/notifications");
+	await expect(page.getByRole("status").filter({ hasText: "Notifications are blocked" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Enable browser push", exact: true })).toHaveCount(0);
+	await expect(page.getByRole("heading", { name: "No pending notifications" })).toBeVisible();
+});
+
+test("an insecure context reports unsupported push without breaking the feed", async ({ page }) => {
+	await stubBrowserPushEnvironment(page, { permission: "granted", secure: false });
+	await setup(page);
+	await page.goto("/notifications");
+	await expect(page.getByRole("status").filter({ hasText: "does not support push notifications" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Enable browser push", exact: true })).toHaveCount(0);
+	await expect(page.getByRole("heading", { name: "No pending notifications" })).toBeVisible();
+});
+
+test("iPhone Safari visitors get Add to Home Screen guidance for browser push", async ({ page }) => {
+	await stubBrowserPushEnvironment(page, {
+		permission: "granted",
+		userAgent:
+			"Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
+	});
+	await setup(page);
+	await page.goto("/notifications");
+	await expect(page.locator(".push-guidance")).toContainText("Add to Home Screen");
+	await expect(page.getByRole("status").filter({ hasText: "Browser push is off" })).toBeVisible();
+});
+
 for (const width of [1280, 390]) {
 	test(`modal history retraces tabs, dismisses to parent and restores explicit sections at ${width}px`, async ({
 		page,

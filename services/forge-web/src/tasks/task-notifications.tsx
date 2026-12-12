@@ -13,6 +13,7 @@ import { PlanReviewControls } from "../agents/plan-review-controls.tsx";
 import { RequestCard } from "../agents/request-card.tsx";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { projectPath } from "../navigation/routes.ts";
+import { PushControls } from "../push/push-controls.tsx";
 import { EpicIcon } from "./epic-icon.tsx";
 import { TicketIndicator } from "./ticket-indicator.tsx";
 import { ticketLabels } from "./ticket-labels.ts";
@@ -284,6 +285,7 @@ export const TaskNotifications = ({
 			}}
 		>
 			<h1>Notifications</h1>
+			<PushControls api={props.api} />
 			{loading && <p role='status'>Loading notifications…</p>}
 			{error && (
 				<p role='alert'>

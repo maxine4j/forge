@@ -1,0 +1,150 @@
+import { createLogger } from "@forge/backend-infrastructure/logger";
+import type { ISleep } from "@forge/backend-infrastructure/sleep";
+
+import type { Actor } from "../auth/types.ts";
+import type { IPushStore } from "./push-store.ts";
+import type { IWebPushSender, PushSubscription } from "./web-push-sender.ts";
+
+/** Poll the bell feed once per second while any installation is enrolled. */
+const pollIntervalMs = 1_000;
+/** Bounded fan-out keeps provider traffic predictable while the feed changes. */
+const maximumConcurrentSends = 4;
+
+/** The occurrence ID identifies the event; branding and the click target stay fixed. */
+export const pushPayload = (id: string): string =>
+	JSON.stringify({ tag: id, title: "Forge", body: "New notification in Forge.", url: "/notifications" });
+
+export interface INotificationFeed {
+	list(actor: Actor): Promise<Array<{ id: string }>>;
+}
+
+interface DispatchTask {
+	id: string;
+	subscription: PushSubscription;
+}
+
+/**
+ * Diffs the notification bell feed against per-installation baselines and dispatches
+ * new occurrence IDs. Enrollment and baseline updates are serialized with snapshot
+ * selection; dispatch runs outside that lock with bounded concurrency.
+ */
+export class PushDispatcher {
+	private readonly abort = new AbortController();
+	/** Feed IDs already seen per endpoint; enrollment baselines and idempotent upserts preserve it. */
+	private readonly baselines = new Map<string, Set<string>>();
+	private readonly queue: DispatchTask[] = [];
+	private readonly inflight = new Set<Promise<void>>();
+	private active = 0;
+	private loop?: Promise<void>;
+
+	constructor(
+		private readonly feed: INotificationFeed,
+		private readonly actor: Actor,
+		private readonly store: IPushStore,
+		private readonly sender: IWebPushSender,
+		private readonly sleep: ISleep,
+		private readonly log: ReturnType<typeof createLogger> = createLogger("PushDispatcher"),
+	) {}
+
+	start(): void {
+		this.loop ??= this.run();
+	}
+
+	/** Abort the poll loop and drain dispatch so SQLite stays open until sends settle. */
+	async close(): Promise<void> {
+		this.abort.abort();
+		await this.loop;
+		const pending = [...this.inflight];
+		this.queue.length = 0;
+		await Promise.allSettled(pending);
+	}
+
+	private async run(): Promise<void> {
+		while (!this.abort.signal.aborted) {
+			try {
+				await this.poll();
+			} catch (error) {
+				this.log.warn({ err: error }, "Push dispatch poll failed");
+			}
+			if (this.abort.signal.aborted) return;
+			try {
+				await this.sleep(pollIntervalMs, this.abort.signal);
+			} catch {
+				// Shutdown ends the wait.
+			}
+		}
+	}
+
+	private async poll(): Promise<void> {
+		const subscriptions = await this.store.list(this.actor.username);
+		const endpoints = new Set(subscriptions.map((subscription) => subscription.endpoint));
+		for (const endpoint of this.baselines.keys()) if (!endpoints.has(endpoint)) this.baselines.delete(endpoint);
+		if (subscriptions.length === 0) return;
+		let feedIds: string[];
+		try {
+			feedIds = (await this.feed.list(this.actor)).map((notification) => notification.id);
+		} catch (error) {
+			// A failed read keeps the last successful snapshot; delivery resumes on the next success.
+			this.log.warn({ err: error }, "Notification feed read failed; retaining the last snapshot");
+			return;
+		}
+		const tasks: DispatchTask[] = [];
+		for (const subscription of subscriptions) {
+			const seen = this.baselines.get(subscription.endpoint);
+			this.baselines.set(subscription.endpoint, new Set(feedIds));
+			if (!seen) continue; // Enrollment baseline: never replay historical IDs.
+			for (const id of feedIds) if (!seen.has(id)) tasks.push({ id, subscription });
+		}
+		this.enqueue(tasks);
+	}
+
+	private enqueue(tasks: DispatchTask[]): void {
+		if (this.abort.signal.aborted) return;
+		this.queue.push(...tasks);
+		this.pump();
+	}
+
+	private pump(): void {
+		while (!this.abort.signal.aborted && this.active < maximumConcurrentSends && this.queue.length > 0) {
+			const task = this.queue.shift();
+			if (!task) return;
+			this.active += 1;
+			const work = this.deliver(task).finally(() => {
+				this.active -= 1;
+				this.inflight.delete(work);
+				this.pump();
+			});
+			this.inflight.add(work);
+		}
+	}
+
+	private async deliver(task: DispatchTask): Promise<void> {
+		if (this.abort.signal.aborted) return;
+		try {
+			// A queued send may outlive its enrollment; recheck membership before delivering.
+			if (!(await this.store.enabled(this.actor.username, task.subscription.endpoint))) return;
+			const outcome = await this.sender.send(task.subscription, pushPayload(task.id));
+			this.log.debug({ id: task.id, outcome }, "Web Push notification dispatched");
+			if (outcome === "expired") await this.expire(task.subscription);
+		} catch (error) {
+			this.log.warn({ err: error, id: task.id }, "Web Push delivery failed");
+		}
+	}
+
+	/** Provider expiry removes the subscription only while the sent version is still current. */
+	private async expire(subscription: PushSubscription): Promise<void> {
+		try {
+			const current = (await this.store.list(this.actor.username)).find(
+				(item) => item.endpoint === subscription.endpoint,
+			);
+			if (
+				current
+				&& current.keys.p256dh === subscription.keys.p256dh
+				&& current.keys.auth === subscription.keys.auth
+			)
+				await this.store.remove(this.actor.username, subscription.endpoint);
+		} catch (error) {
+			this.log.warn({ err: error }, "Expired push subscription cleanup failed");
+		}
+	}
+}

@@ -18,6 +18,14 @@ and use Share → Add to Home Screen. In Android Chrome, use the browser menu to
 install the app. The installed app may prompt for ingress authentication separately.
 See the [installation contract](foundation.md#navigation).
 
+Browser push follows each platform's installation guidance. Chrome on Android
+serves Web Push to both the installed app and ordinary tabs once the site is
+installed or the user enables notifications; enroll from the Notifications page
+after installing. iOS 16.4 or later delivers Web Push only to the Safari-installed
+Home Screen app: install with Share → Add to Home Screen, then open Forge from the
+Home Screen and enable browser push there. Plain Safari tabs cannot enroll. See the
+[browser push contract](tickets.md#browser-push-notifications).
+
 Physical device acceptance remains pending until tested on both devices. Record
 device, OS and browser versions, then confirm the Forge name and icon, standalone
 launch and authentication if prompted. Verify Tasks opens, navigation and reload
@@ -25,6 +33,40 @@ work, and ordinary browser access still works. In the installed Android app,
 check the header and ticket composer against the status bar and gesture area,
 including opening and closing the keyboard. Chromium automation does not prove
 device installation or ingress authentication. Forge requires network access.
+Real-device installation, visual presentation of delivered alerts, and background
+delivery on physical devices remain unverified.
+
+### Browser push verification
+
+Automated checks use temporary SQLite, controlled clocks, synthetic subscriptions
+and an injected `fetch`; they never call a live push provider and never touch
+production Forge.
+
+Unit tests cover the pinned `web-push` request output (aes128gcm encryption,
+five-minute TTL, VAPID signature keyed by the stored pair), HTTPS VAPID subject
+validation, the provider-host endpoint allowlist, response classification
+(accepted/expired/failed), the delivery deadline, shutdown cancellation, VAPID key
+pair persistence, subscription upserts and isolation, invalid endpoint/key
+rejection, startup and enrollment baselines, bounded fan-out, recurrence with a
+fresh identity, removal silence, provider-failure retention, expired-subscription
+cleanup and queued-send membership rechecks.
+
+Integration tests (`services/forge/tests/integration/browser-push.test.ts`) cover
+the owner-only public key (hidden for insecure origins), enrollment, status and
+removal idempotency, cross-origin and non-owner rejection, VAPID keys and
+subscriptions surviving a restart, new bell IDs reaching every enrolled
+installation with startup and enrollment baselines, and in-flight drain on shutdown.
+
+Playwright checks cover the root service worker registering at the site scope,
+synthetic push display with the fixed “Forge”/“New notification in Forge.” branding
+and occurrence tag, tap routing to `/notifications` (focus or open), the manifest
+and artwork metadata including the monochrome notification badge, the enable and
+disable controls for the current installation, denied-permission and insecure-context
+statuses leaving the feed usable, and iOS Add to Home Screen guidance fixtures.
+Run them with `pnpm check && pnpm test && pnpm test:integration && pnpm build &&
+pnpm test:browser` from the repository root. See
+[browser push delivery](architecture.md#browser-push-delivery) for persistence and
+egress requirements.
 
 ### TypeScript MCP verification
 

@@ -60,12 +60,18 @@ The global header and browser favicon share the Forge hammer mark.
 Forge can be installed from iPhone Safari or Android Chrome through browser controls.
 Its owner-authorized manifest uses credentialed fetching, launches `/projects` in a
 standalone window, and provides hammer icons matching the favicon, including an
-Android maskable icon and an Apple touch icon. The app opts into edge-to-edge
+Android maskable icon, a monochrome notification badge and an Apple touch icon.
+The app opts into edge-to-edge
 layout with `viewport-fit=cover` and uses the safe-area insets reported by the
 browser to keep controls clear of system bars and cutouts. Installation requires
 authenticated HTTPS ingress and network access. An installed app may need a
-separate ingress login. No offline cache or service worker is provided. See
-[installation and device verification](development.md#phone-installation).
+separate ingress login. Opted-in installations receive browser push notifications
+through a root service worker with owner-only enrollment on the Notifications
+page; every new bell-feed entry triggers a best-effort push on each enabled
+installation and Forge provides no offline cache. See
+[browser push notifications](tickets.md#browser-push-notifications),
+[installation and device verification](development.md#phone-installation) and
+[browser push verification](development.md#browser-push-verification).
 The Costs tab's Cost tracking section uses the owner-only settings API to persist local
 currency and monthly plan price (AUD and A$30 by default). Validate a supported
 currency and a finite, nonnegative amount. Changes affect future turns. Cost APIs are owner-only and
