@@ -200,7 +200,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		},
 		sleep,
 	);
-	const connection = new CodexConnection(processes, sleep);
+	const connection = new CodexConnection(processes, sleep, undefined, undefined, options.containerLifetime);
 	lifecycle.register(() => connection.close());
 	const exchangeStore = new ExchangeRateCacheStore(database);
 	await exchangeStore.initialize();
@@ -642,7 +642,14 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	await agents.seed(actor);
 	const startupRecovery = (async () => {
 		await upstreamRecovery.recover(actor);
-		await agents.recover(actor);
+		const resetting = new Set(
+			(await workflowStore.list()).flatMap((job) =>
+				job.state === "resetting"
+					? [job.abandonment?.plannerId, job.abandonment?.implementerId].filter((id): id is string => !!id)
+					: [],
+			),
+		);
+		await agents.recover(actor, resetting);
 		await workflow.recover(actor);
 	})();
 	lifecycle.register(async () => {

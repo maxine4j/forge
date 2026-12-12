@@ -68,7 +68,9 @@ describe("AccountProcess", () => {
 				onOutput: () => ready(),
 			});
 			await started;
+			expect(child.groupExited?.()).toBe(false);
 			await child.stop();
+			expect(child.groupExited?.()).toBe(true);
 			expect(warn).not.toHaveBeenCalled();
 		} finally {
 			await rm(directory, { recursive: true, force: true });

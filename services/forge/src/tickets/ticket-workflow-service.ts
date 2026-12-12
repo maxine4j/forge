@@ -968,9 +968,31 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			const abandoned = job.abandonment;
 			if (job.resetStage !== "cleanup") {
 				const ids = [abandoned?.plannerId, abandoned?.implementerId].filter((id): id is string => !!id);
-				if (!(await this.agents.stopTicket(actor, ids))) return;
-				job = { ...job, reservation: undefined, resetStage: "cleanup", resetError: undefined };
-				await this.serialize(() => this.store.save(job));
+				let failed = false;
+				const stopped = await this.agents.stopTicket(actor, ids, (id, reason) => {
+					if (reason !== "turn-active") failed = true;
+					this.log.warn(
+						{
+							ticketId: job.ticketId,
+							role: id === abandoned?.plannerId ? "planning" : "implementation",
+							stage: "stopping",
+							reason,
+						},
+						"Abandoned ticket agent settlement is pending",
+					);
+				});
+				if (!stopped) {
+					if (failed) throw new TicketError("ticket-unavailable");
+					return;
+				}
+				const settled = {
+					...job,
+					reservation: undefined,
+					resetStage: "cleanup" as const,
+					resetError: undefined,
+				};
+				await this.serialize(() => this.store.save(settled));
+				job = settled;
 				this.wake();
 			}
 			if (abandoned?.workspaceId) {
@@ -990,14 +1012,22 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				});
 			});
 			this.wake();
-		} catch (err) {
-			this.log.error({ err, ticketId: job.ticketId }, "Abandoned ticket cleanup is pending");
-			await this.serialize(() =>
-				this.store.save({
-					...job,
-					resetError: "Could not finish cancellation or cleanup. Will retry automatically.",
-				}),
+		} catch {
+			const stage = job.resetStage ?? "stopping";
+			this.log.error(
+				{ ticketId: job.ticketId, stage, reason: stage === "cleanup" ? "cleanup-failed" : "settlement-failed" },
+				"Abandoned ticket cleanup is pending",
 			);
+			await this.serialize(async () => {
+				const current = await this.record(job.ticketId);
+				// A follow-up notification write can fail after the workflow transaction commits.
+				if (stage === "stopping" && current.resetStage === "cleanup") this.wake();
+				if (current.state === "resetting")
+					await this.store.save({
+						...current,
+						resetError: "Could not finish cancellation or cleanup. Will retry automatically.",
+					});
+			});
 		}
 	}
 	private summary(job: TicketWorkflowRecord): TicketWorkflow {

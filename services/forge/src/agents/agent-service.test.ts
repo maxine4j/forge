@@ -79,6 +79,7 @@ const setup = (
 		})),
 	};
 	const client = {
+		executionState: undefined as ICodexAgentClient["executionState"],
 		reconcile: vi.fn<(key?: string) => Promise<ExecutionReconciliation>>(async (key) => {
 			const view = key ? views.get(key) : undefined;
 			return view && ["running", "waiting"].includes(view.status)
@@ -118,7 +119,7 @@ const setup = (
 					},
 		),
 		files: vi.fn(async () => ["src/main.ts"]),
-		start: vi.fn(async () => {
+		start: vi.fn<ICodexAgentClient["start"]>(async () => {
 			const key = `codex-${views.size + 1}`;
 			views.set(key, { status: "idle", items: [], requests: [], truncated: false });
 			return key;
@@ -824,10 +825,12 @@ test("ticket cancellation retains capacity until settlement and leaves other exe
 	await f.service.dispatch(owner, ticket.thread.id, "Plan");
 	await f.service.dispatch(owner, other.thread.id, "Implement");
 	await f.service.send(owner, chat.thread.id, "Work");
+	f.records.get(ticket.thread.id)!.executionOwner = "container/current";
+	f.client.executionState = () => "current";
 	await expect(f.service.stopTicket({ username: "outsider" }, [ticket.thread.id])).rejects.toThrow("Access denied");
 	expect(await f.service.stopTicket(owner, [ticket.thread.id])).toBe(false);
 	expect(f.pool.activeIds()).toContain(ticket.thread.id);
-	expect(f.client.interrupt.mock.calls).toEqual([["codex-1", "turn"]]);
+	expect(f.client.interrupt.mock.calls).toEqual([["codex-1", "turn", "container/current"]]);
 	expect(f.records.get(ticket.thread.id)?.abandoned).toBe(true);
 	await expect(f.service.dispatch(owner, ticket.thread.id, "Late work")).rejects.toThrow("agent-conflict");
 	await expect(f.service.steer(owner, ticket.thread.id, "turn", "Late feedback")).rejects.toThrow("agent-conflict");
@@ -837,6 +840,56 @@ test("ticket cancellation retains capacity until settlement and leaves other exe
 	expect(f.pool.activeIds()).toEqual(expect.arrayContaining([other.thread.id, chat.thread.id]));
 	expect(await f.service.stopTicket(owner, [ticket.thread.id])).toBe(true);
 	await f.service.shutdown();
+});
+
+test.each(["old-container/old-process", undefined])(
+	"startup settles a canceled execution only after lifecycle confirmation (owner %s)",
+	async (executionOwner) => {
+		const f = setup();
+		const ticket = await f.service.createTicketThread(owner, projectId, "Canceled ticket");
+		const record = f.records.get(ticket.thread.id)!;
+		Object.assign(record, { executionOwner, codexId: "unresumable", status: "uncertain" });
+		const state = vi.fn<NonNullable<ICodexAgentClient["executionState"]>>(() => "unknown");
+		f.client.executionState = state;
+		f.client.reconcile.mockResolvedValue({ state: "unavailable" });
+		await f.service.seed(owner);
+		await f.service.recover(owner, new Set([record.id]));
+		expect(f.client.reconcile).not.toHaveBeenCalled();
+		expect(await f.service.stopTicket(owner, [record.id])).toBe(false);
+		expect(f.pool.activeIds()).toContain(record.id);
+		f.client.reconcile.mockClear();
+		vi.mocked(f.workspaces.resolve).mockClear();
+		vi.mocked(f.workspaces.resolve).mockRejectedValue(new Error("Missing worktree"));
+		state.mockReturnValue("terminated");
+		expect(await f.service.stopTicket(owner, [record.id])).toBe(true);
+		expect(state).toHaveBeenLastCalledWith(...(executionOwner ? [executionOwner] : []));
+		expect(f.records.get(record.id)).toMatchObject({ status: "interrupted", codexId: "unresumable" });
+		expect(f.pool.activeIds()).not.toContain(record.id);
+		expect(f.client.reconcile).not.toHaveBeenCalled();
+		expect(f.workspaces.resolve).not.toHaveBeenCalled();
+	},
+);
+
+test("ambiguous managed creation records ownership before a thread ID exists", async () => {
+	const f = setup();
+	const state = vi.fn<NonNullable<ICodexAgentClient["executionState"]>>(() => "current");
+	f.client.executionState = state;
+	const { thread } = await f.service.createTicketThread(owner, projectId, "Canceled ticket");
+	f.client.start.mockImplementationOnce(async (_path, _provider, _project, _chat, recordOwner) => {
+		await recordOwner!("container/process");
+		expect(f.records.get(thread.id)).toMatchObject({ executionOwner: "container/process", status: "creating" });
+		expect(f.records.get(thread.id)?.codexId).toBeUndefined();
+		throw new AgentError("agent-unavailable");
+	});
+	await expect(f.service.dispatch(owner, thread.id, "Work")).rejects.toThrow("agent-unavailable");
+	expect(await f.service.stopTicket(owner, [thread.id])).toBe(false);
+	state.mockReturnValue("unknown");
+	expect(await f.service.stopTicket(owner, [thread.id])).toBe(false);
+	state.mockReturnValue("terminated");
+	expect(await f.service.stopTicket(owner, [thread.id])).toBe(true);
+	expect(f.records.get(thread.id)?.status).toBe("interrupted");
+	expect(f.client.reconcile).not.toHaveBeenCalled();
+	expect(f.client.send).not.toHaveBeenCalled();
 });
 
 test("a ticket stop blocks an approval already waiting on workspace access", async () => {

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { createLogger } from "@forge/backend-infrastructure/logger";
 import type { ISleep } from "@forge/backend-infrastructure/sleep";
 import { z } from "zod";
@@ -28,13 +30,20 @@ export interface ICodexConnection {
 	/** Explicit user retry/cancel can reset an uncertain connection; never replays old work. */
 	restart(): Promise<void>;
 	/** Private allowlisted operations only. Throws CodexConnectionError or structured CodexRpcError. */
-	request(method: string, params: unknown): Promise<unknown>;
+	request(method: string, params: unknown, execution?: CodexRequestExecution): Promise<unknown>;
 	subscribe(listener: AccountNotification): () => void;
 	close(): Promise<void>;
+}
+export interface CodexRequestExecution {
+	/** Refuse the request if this process no longer owns the connection. */
+	owner?: string;
+	/** Persist dispatch intent before the request is written to the selected process. */
+	recordOwner?: (owner: string) => Promise<void>;
 }
 export interface ICodexAgentConnection extends ICodexConnection {
 	/** Monotonic identity of the owned process; zero before its first spawn. */
 	executionEpoch(): number;
+	executionState?(owner?: string): "current" | "terminated" | "unknown";
 	/** A handler returns true only after accepting ownership of the request. */
 	subscribeRequests(listener: (id: string | number, method: string, params: unknown) => boolean): () => void;
 	/** Replies exactly once to a pending server request; reset invalidates outstanding IDs. */
@@ -174,11 +183,14 @@ const methods = new Map<string, z.ZodType>([
 export class CodexConnection implements ICodexAgentConnection {
 	private handle: AccountProcessHandle | undefined;
 	private initialization: Promise<void> | undefined;
+	private attempt: symbol | undefined;
 	private stopping: Promise<void> = Promise.resolve();
 	private closed = false;
 	private buffer = "";
 	private sequence = 0;
 	private processEpoch = 0;
+	private owner: string | undefined;
+	private readonly terminated = new Set<string>();
 	private readonly pending = new Map<number, PendingRequest>();
 	private readonly expiredQuotaRequests = new Set<number>();
 	private readonly listeners = new Set<AccountNotification>();
@@ -189,22 +201,38 @@ export class CodexConnection implements ICodexAgentConnection {
 		private readonly sleep: ISleep,
 		private readonly deadlineMs: number = 15_000,
 		private readonly log: IAccountDiagnostics = createLogger(CodexConnection.name),
+		private readonly containerLifetime?: string,
+		private readonly generateId: () => string = randomUUID,
 	) {}
 	executionEpoch(): number {
 		return this.processEpoch;
 	}
+	executionState(owner?: string): "current" | "terminated" | "unknown" {
+		if (!owner) return this.containerLifetime ? "terminated" : "unknown";
+		if (owner === this.owner) return "current";
+		const lifetime = owner.split("/")[0];
+		if (this.containerLifetime && lifetime && lifetime !== this.containerLifetime) return "terminated";
+		return this.terminated.has(owner) ? "terminated" : "unknown";
+	}
 	async initialize(): Promise<void> {
 		if (this.closed) throw new CodexConnectionError();
-		this.initialization ??= this.connect();
+		if (!this.initialization) {
+			this.attempt = Symbol();
+			this.initialization = this.connect(this.attempt);
+		}
 		return this.initialization;
 	}
-	async request(method: string, params: unknown): Promise<unknown> {
+	async request(method: string, params: unknown, execution?: CodexRequestExecution): Promise<unknown> {
 		const schema = methods.get(method);
 		if (!schema) throw new Error("Unsupported Codex operation");
 		const parsed = schema.safeParse(params);
 		if (!parsed.success) throw new Error("Invalid Codex operation input");
-		if (!this.handle || !this.initialization) throw new CodexConnectionError();
+		const { handle, owner } = this;
+		if (!handle || !owner || !this.initialization) throw new CodexConnectionError();
 		await this.initialization;
+		if (execution?.owner && execution.owner !== owner) throw new CodexConnectionError();
+		if (execution?.recordOwner) await execution.recordOwner(owner);
+		if (this.handle !== handle || this.owner !== owner) throw new CodexConnectionError();
 		return this.send(method, parsed.data);
 	}
 	subscribe(listener: AccountNotification): () => void {
@@ -234,12 +262,12 @@ export class CodexConnection implements ICodexAgentConnection {
 		this.disconnect(new Error("Forge shutting down"), true);
 		await this.stopping;
 	}
-	private async connect(): Promise<void> {
+	private async connect(attempt: symbol): Promise<void> {
 		await this.stopping;
-		if (this.closed) throw new CodexConnectionError();
+		if (this.attempt !== attempt) throw new CodexConnectionError();
 		try {
 			await this.processes.initialize();
-			if (this.closed) throw new CodexConnectionError();
+			if (this.attempt !== attempt) throw new CodexConnectionError();
 			const handle = this.processes.spawn({
 				program: "codex",
 				arguments: [
@@ -256,6 +284,7 @@ export class CodexConnection implements ICodexAgentConnection {
 				},
 			});
 			this.handle = handle;
+			this.owner = `${this.containerLifetime ?? ""}/${this.generateId()}`;
 			this.processEpoch++;
 			this.buffer = "";
 			void handle.done.then(
@@ -275,7 +304,7 @@ export class CodexConnection implements ICodexAgentConnection {
 			if (this.handle !== handle) throw new CodexConnectionError();
 			handle.write(JSON.stringify({ method: "initialized" }) + "\n");
 		} catch (cause) {
-			this.disconnect(cause);
+			if (this.attempt === attempt) this.disconnect(cause);
 			throw new CodexConnectionError({ cause });
 		}
 	}
@@ -373,8 +402,10 @@ export class CodexConnection implements ICodexAgentConnection {
 		}
 	}
 	private disconnect(cause: unknown, expected = false): void {
-		const handle = this.handle;
+		const { handle, owner } = this;
 		this.handle = undefined;
+		this.owner = undefined;
+		this.attempt = undefined;
 		this.initialization = undefined;
 		this.buffer = "";
 		for (const pending of this.pending.values()) {
@@ -386,10 +417,15 @@ export class CodexConnection implements ICodexAgentConnection {
 		this.serverRequests.clear();
 		if (handle) {
 			if (!expected) this.log.warn({ err: cause }, "Codex disconnected; pending work will not be replayed");
+			this.stopping = handle
+				.stop()
+				.then(() => {
+					if (owner && handle.groupExited?.()) this.terminated.add(owner);
+				})
+				.catch((err: unknown) => {
+					this.log.error({ err }, "Codex process cleanup failed");
+				});
 			if (!this.closed) for (const listener of this.listeners) listener("connection/lost", {});
-			this.stopping = handle.stop().catch((err: unknown) => {
-				this.log.error({ err }, "Codex process cleanup failed");
-			});
 		}
 	}
 }

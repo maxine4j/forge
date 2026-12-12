@@ -19,6 +19,8 @@ export interface AccountProcessHandle {
 	write(data: string): void;
 	/** TERM, bounded grace, KILL entire process group, await stream closure. */
 	stop(): Promise<void>;
+	/** True only when the private process group is confirmed absent. Call after stop. */
+	groupExited?(): boolean;
 }
 export interface AccountProcessConfiguration {
 	codexArguments?: string[];

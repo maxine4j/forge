@@ -51,7 +51,7 @@ import { TicketRouter } from "../../src/tickets/ticket-router.ts";
 import { TicketService } from "../../src/tickets/ticket-service.ts";
 import { TicketStore } from "../../src/tickets/ticket-store.ts";
 import { TicketWorkflowService } from "../../src/tickets/ticket-workflow-service.ts";
-import { TicketWorkflowStore } from "../../src/tickets/ticket-workflow-store.ts";
+import { providerCapacityCheck, TicketWorkflowStore } from "../../src/tickets/ticket-workflow-store.ts";
 import { WorkspaceClient } from "../../src/workspaces/workspace-client.ts";
 import { WorkspaceDiffClient } from "../../src/workspaces/workspace-diff-client.ts";
 import { WorkspaceMergeClient } from "../../src/workspaces/workspace-merge-client.ts";
@@ -98,6 +98,152 @@ const input = (text: string) => [{ type: "text", text, text_elements: [] }];
 const reportOnly = ticketFinalizationPrompt(completionReportRequirements());
 const linkedCI = process.env["FORGE_LINKED_CI_TEST_REPOSITORY"];
 const lifecycleTimeout = linkedCI ? 300_000 : 60_000;
+
+test("a verified replacement releases a persisted Backlog reservation before workspace cleanup", async () => {
+	const root = await files.mkdtemp(join(tmpdir(), "forge-abandonment-"));
+	const open = async () => {
+		const db = new SqliteDatabase(join(root, "forge.sqlite"));
+		await db.initialize();
+		return db;
+	};
+	let db = await open();
+	const owner = { username: "owner" };
+	const access = new AccessService({ owner: owner.username, origin: "https://forge.example" });
+	const createdAt = new Date().toISOString();
+	const project = { id: randomUUID(), name: "Project", status: "ready" as const, createdAt };
+	const workspaceId = randomUUID();
+	const agentId = randomUUID();
+	const providerId = randomUUID();
+	const resolveWorkspace = vi.fn(async () => {
+		throw new Error("Workspace cannot be resolved");
+	});
+	const cleanupAbandoned = vi.fn<WorkspaceService["cleanupAbandoned"]>().mockRejectedValue(new Error("Disk busy"));
+	const spawn = vi.fn(() => {
+		throw new Error("Saved Codex thread cannot be resumed");
+	});
+	const makeConnection = (containerLifetime?: string) =>
+		new CodexConnection({ initialize: async () => {}, spawn }, sleep, undefined, undefined, containerLifetime);
+	const coldStart = (connection: CodexConnection) => {
+		const records = new AgentThreadStore(db);
+		const tickets = new TicketStore(db);
+		const jobs = new TicketWorkflowStore(db);
+		const agents = new AgentService(
+			records,
+			new CodexAgentClient(connection, files.realpath, randomUUID),
+			{ get: vi.fn(), create: vi.fn(), retry: vi.fn(), resolve: resolveWorkspace, tree: vi.fn() },
+			{
+				get: async () => project,
+				list: async () => [project],
+				create: vi.fn(),
+				retry: vi.fn(),
+				recover: vi.fn(),
+			},
+			access,
+			randomUUID,
+			() => new Date(),
+			new AgentExecutionTracker(),
+		);
+		const workflow = new TicketWorkflowService(
+			jobs,
+			tickets,
+			agents,
+			{ merge: vi.fn(), isMerged: vi.fn(), candidate: vi.fn(), base: vi.fn() },
+			{ cleanupMerged: vi.fn() },
+			new TicketPrompts(),
+			access,
+			undefined,
+			() => "stopped",
+			{ cleanupAbandoned },
+		);
+		return { records, tickets, jobs, agents, workflow, capacity: providerCapacityCheck(jobs, records) };
+	};
+	const unverified = makeConnection();
+	const replacement = makeConnection("replacement-container");
+	const rpc = vi.spyOn(replacement, "request");
+	let run = coldStart(unverified);
+	try {
+		const projects = new ProjectStore(db);
+		const workspaces = new WorkspaceStore(db);
+		await projects.initialize();
+		await projects.insert(project);
+		await workspaces.initialize();
+		await workspaces.insert({
+			id: workspaceId,
+			projectId: project.id,
+			name: "Old work",
+			branch: `forge/workspace/${workspaceId}`,
+			status: "failed",
+			createdAt,
+		});
+		await run.tickets.initialize();
+		await run.records.initialize();
+		await run.jobs.initialize();
+		const ticket = await run.tickets.insert(
+			{ title: "Canceled", description: "", projectId: project.id },
+			createdAt,
+		);
+		await run.records.insert({
+			id: agentId,
+			projectId: project.id,
+			workspaceId,
+			managed: true,
+			managedRole: "implementation",
+			title: "Canceled execution",
+			createdAt,
+			status: "uncertain",
+			codexId: "unresumable",
+			requests: [],
+			executionOwner: `previous-container/${randomUUID()}`,
+		});
+		const plan = { revision: 1, text: "Retained plan" };
+		await run.jobs.save({
+			ticketId: ticket.id,
+			phase: "implementation",
+			state: "resetting",
+			resetStage: "stopping",
+			mergeAttempts: 0,
+			abandonment: { workspaceId, implementerId: agentId },
+			reservation: providerId,
+			plan,
+		});
+		expect(ticket.status).toBe("backlog");
+		await run.agents.seed(owner);
+		await run.workflow.recover(owner, ticket.id);
+		expect(await run.capacity(providerId, 1)).toBe(false);
+		expect(cleanupAbandoned).not.toHaveBeenCalled();
+
+		const restart = async () => {
+			await run.agents.shutdown();
+			await db.close();
+			db = await open();
+			run = coldStart(replacement);
+			await run.records.recover();
+			await run.agents.seed(owner);
+			await run.agents.recover(owner, new Set([agentId]));
+			await run.workflow.recover(owner, ticket.id);
+		};
+		await restart();
+		expect(await run.records.get(agentId)).toMatchObject({ codexId: "unresumable", status: "interrupted" });
+		expect(await run.jobs.get(ticket.id)).toMatchObject({ state: "resetting", resetStage: "cleanup", plan });
+		expect(await run.capacity(providerId, 1)).toBe(true);
+		expect(cleanupAbandoned).toHaveBeenCalledOnce();
+		await restart();
+		expect(await run.capacity(providerId, 1)).toBe(true);
+		expect(cleanupAbandoned).toHaveBeenCalledTimes(2);
+		cleanupAbandoned.mockResolvedValue(undefined);
+		await run.workflow.recover(owner, ticket.id);
+		expect(await run.jobs.get(ticket.id)).toMatchObject({ state: "idle", plan });
+		expect(resolveWorkspace).not.toHaveBeenCalled();
+		expect(rpc).not.toHaveBeenCalled();
+		expect(spawn).not.toHaveBeenCalled();
+	} finally {
+		await run.agents.shutdown();
+		await unverified.close();
+		await replacement.close();
+		await db.close();
+		await files.rm(root, { recursive: true, force: true });
+	}
+}, 15_000);
 
 test(
 	"real Git, SQLite and controlled app-server execute the ticket lifecycle and recover a committed merge",
@@ -167,7 +313,10 @@ async function runTicketLifecycle() {
 		);
 		const rpc = vi.spyOn(connection, "request");
 		const turns = (offset = 0) =>
-			rpc.mock.calls.slice(offset).filter(([method]) => method === "turn/start" || method === "turn/steer");
+			rpc.mock.calls
+				.slice(offset)
+				.filter(([method]) => method === "turn/start" || method === "turn/steer")
+				.map(([method, params]) => [method, params] as const);
 		const codexId = async (id: string) => (await agentStore.get(id))!.codexId;
 		const expectAssignment = (text: string, nonfinal = false) => {
 			expect(text.split(reportIntro)).toHaveLength(2);
@@ -369,7 +518,7 @@ async function runTicketLifecycle() {
 		const extraChat = await agents.create(owner, other.id, "At board capacity");
 		await agents.send(owner, extraChat.thread.id, "Keep working");
 		dispatch = "paused";
-		expect(rpc).toHaveBeenCalledWith(
+		expect(turns()).toContainEqual([
 			"turn/start",
 			expect.objectContaining({
 				model: "gpt-5.4",
@@ -379,7 +528,7 @@ async function runTicketLifecycle() {
 					settings: { model: "gpt-5.4", reasoning_effort: "high", developer_instructions: null },
 				},
 			}),
-		);
+		]);
 		defaults = { defaultModel: "gpt-5.4", defaultReasoningEffort: "medium" };
 		await workflow.message(owner, (await ticketStore.get(ticket.id))!, "Include filtering");
 		dispatch = "stopped";

@@ -340,8 +340,11 @@ Workspace allocation records its ID in workflow intent before preparation, so se
 failure before agent creation can still be abandoned and cleaned safely.
 Cancellation is requested promptly for only these ticket agents. Reconciliation
 never replays ambiguous dispatches and retains execution tracking until confirmed
-settlement. Returning to Ready or Backlog releases the provider reservation once
-execution is confirmed settled. The returned ticket cannot restart until its
+settlement. Returning to Ready or Backlog releases the provider reservation in
+the same save that advances the reset to cleanup. Forge wakes dispatch after
+that save, so another ticket can use the slot while workspace cleanup retries.
+Startup can settle abandoned agents from [verified lifecycle evidence](agents.md#ticket-cancellation)
+before resolving the workspace or resuming a saved thread. The returned ticket cannot restart until its
 reset completes. Workflow dispatch, feedback, approval and merge reject pending resets;
 late results cannot advance the abandoned execution.
 

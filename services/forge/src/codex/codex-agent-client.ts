@@ -11,8 +11,8 @@ import {
 import type { InferenceProvider } from "@forge/contracts/settings";
 import { z } from "zod";
 
-import type { ICodexAgentConnection } from "../accounts/codex-connection.ts";
-import { CodexRpcError } from "../accounts/codex-connection.ts";
+import type { CodexRequestExecution, ICodexAgentConnection } from "../accounts/codex-connection.ts";
+import { CodexConnectionError, CodexRpcError } from "../accounts/codex-connection.ts";
 import { AgentError } from "../agents/errors.ts";
 import type { BacklogMcpOptions } from "../backlog-mcp/types.ts";
 import { modelRates } from "../cost/api-pricing.ts";
@@ -22,6 +22,17 @@ import type { ICodexUsageTracker } from "./codex-usage-client.ts";
 import type { AgentRuntimeView as RuntimeView, ExecutionReconciliation, TurnContextSample } from "./types.ts";
 
 type AgentRuntimeView = RuntimeView & { displayTitle?: string };
+export type ReconciliationFailure =
+	| "connection-unavailable"
+	| "rpc-rejected"
+	| "invalid-state"
+	| "workspace-unavailable";
+export interface ReconciliationOptions {
+	owner?: string;
+	unverifiedLegacy?: boolean;
+	onActiveOwner?: (owner: string) => void;
+	report?: (reason: ReconciliationFailure) => void;
+}
 
 function displayTitle(value?: string | null): string | undefined {
 	return (
@@ -40,9 +51,17 @@ export interface ICodexAgentClient {
 		provider?: InferenceProvider,
 		projectId?: string,
 		chatId?: string,
+		execution?: ReconciliationOptions,
 	): Promise<ExecutionReconciliation>;
+	executionState?(owner?: string): "current" | "terminated" | "unknown";
 	/** Uses persistent Codex history. Failures throw AgentError; requests are never replayed. */
-	start(path: string, provider?: InferenceProvider, projectId?: string, chatId?: string): Promise<string>;
+	start(
+		path: string,
+		provider?: InferenceProvider,
+		projectId?: string,
+		chatId?: string,
+		recordOwner?: CodexRequestExecution["recordOwner"],
+	): Promise<string>;
 	resume(
 		id: string,
 		path: string,
@@ -54,10 +73,17 @@ export interface ICodexAgentClient {
 	loadHistory(id: string): Promise<AgentRuntimeView>;
 	read(id: string): AgentRuntimeView;
 	contextSample?(id: string, turnId: string): TurnContextSample | undefined;
-	send(id: string, path: string, text: string, settings?: AgentSettings, usage?: UsageScope): Promise<void>;
+	send(
+		id: string,
+		path: string,
+		text: string,
+		settings?: AgentSettings,
+		usage?: UsageScope,
+		recordOwner?: CodexRequestExecution["recordOwner"],
+	): Promise<void>;
 	options(path?: string, provider?: InferenceProvider): Promise<AgentOptions>;
 	files(path: string, query: string): Promise<string[]>;
-	interrupt(id: string, turnId: string): Promise<void>;
+	interrupt(id: string, turnId: string, owner?: string): Promise<void>;
 	steer(id: string, turnId: string, text: string, path?: string): Promise<void>;
 	reply(id: string, input: AgentReply): void;
 	subscribe(listener: (id: string, schedulingUpdate?: boolean) => void): () => void;
@@ -94,14 +120,28 @@ export class CodexAgentClient implements ICodexAgentClient {
 		connection.subscribe((method, params) => this.notification(method, params));
 		connection.subscribeRequests((id, method, params) => this.serverRequest(id, method, params));
 	}
-	async start(path: string, provider?: InferenceProvider, projectId?: string, chatId?: string): Promise<string> {
+	executionState(owner?: string) {
+		return this.connection.executionState?.(owner) ?? "unknown";
+	}
+	async start(
+		path: string,
+		provider?: InferenceProvider,
+		projectId?: string,
+		chatId?: string,
+		recordOwner?: CodexRequestExecution["recordOwner"],
+	): Promise<string> {
 		return this.guard(async () => {
 			path = await this.realpath(path);
 			await this.connection.initialize();
 			const creation = {};
 			this.creations.set(creation, this.connection.executionEpoch());
 			const result = threadResponse.parse(
-				await this.runtimeRequest(path, "thread/start", this.runtimeOptions(path, provider, projectId, chatId)),
+				await this.runtimeRequest(
+					path,
+					"thread/start",
+					this.runtimeOptions(path, provider, projectId, chatId),
+					recordOwner && { recordOwner },
+				),
 			);
 			if (result.thread.cwd !== path) throw new Error("Codex workspace identity mismatch");
 			this.rememberRouting(result, provider);
@@ -117,7 +157,13 @@ export class CodexAgentClient implements ICodexAgentClient {
 		provider?: InferenceProvider,
 		projectId?: string,
 		chatId?: string,
+		execution?: ReconciliationOptions,
 	): Promise<ExecutionReconciliation> {
+		let owner = execution?.owner;
+		const unavailable = (reason: ReconciliationFailure): ExecutionReconciliation => {
+			execution?.report?.(reason);
+			return { state: "unavailable" };
+		};
 		try {
 			await this.connection.initialize(); // also awaits cleanup of a lost process
 			if (!id)
@@ -129,15 +175,29 @@ export class CodexAgentClient implements ICodexAgentClient {
 							: "inactive",
 				};
 			if (!path) return { state: "unavailable" };
-			path = await this.realpath(path);
+			try {
+				path = await this.realpath(path);
+			} catch {
+				return unavailable("workspace-unavailable");
+			}
 			let thread: z.infer<typeof threadSchema>;
 			try {
 				const result = threadResponse.parse(
-					await this.runtimeRequest(path, "thread/resume", {
-						threadId: id,
-						...this.runtimeOptions(path, provider, projectId, chatId),
-						excludeTurns: true,
-					}),
+					await this.runtimeRequest(
+						path,
+						"thread/resume",
+						{
+							threadId: id,
+							...this.runtimeOptions(path, provider, projectId, chatId),
+							excludeTurns: true,
+						},
+						execution && {
+							owner,
+							recordOwner: async (id) => {
+								owner = id;
+							},
+						},
+					),
 				);
 				if (result.thread.id !== id || result.thread.cwd !== path)
 					throw new Error("Codex workspace identity mismatch");
@@ -150,6 +210,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 					&& error.code === -32600
 					&& error.message === `no rollout found for thread id ${id}`
 				) {
+					if (execution?.unverifiedLegacy) return unavailable("rpc-rejected");
 					this.settle(id);
 					return { state: "missing" };
 				}
@@ -157,21 +218,27 @@ export class CodexAgentClient implements ICodexAgentClient {
 			}
 			const title = displayTitle(thread.name) ?? displayTitle(thread.preview);
 			if (thread.status.type === "idle") {
+				if (execution?.unverifiedLegacy) return unavailable("invalid-state");
 				this.settle(id);
 				if (title) this.views.get(id)!.displayTitle = title;
 				return { state: "inactive" };
 			}
-			if (thread.status.type !== "active") return { state: "unavailable" };
+			if (thread.status.type !== "active") return unavailable("invalid-state");
 			const page = z.object({ data: z.array(turnSchema), nextCursor: z.string().nullable() }).parse(
-				await this.connection.request("thread/turns/list", {
-					threadId: id,
-					limit: 20,
-					sortDirection: "desc",
-					itemsView: "notLoaded",
-				}),
+				await this.connection.request(
+					"thread/turns/list",
+					{
+						threadId: id,
+						limit: 20,
+						sortDirection: "desc",
+						itemsView: "notLoaded",
+					},
+					owner ? { owner } : undefined,
+				),
 			);
 			const turn = page.data.find((turn) => turn.status === "inProgress");
-			if (!turn) return { state: "unavailable" };
+			if (!turn) return unavailable("invalid-state");
+			if (owner) execution?.onActiveOwner?.(owner);
 			this.settled.delete(id);
 			const view = this.views.get(id) ?? this.hydrate(thread);
 			if (title) view.displayTitle = title;
@@ -181,8 +248,15 @@ export class CodexAgentClient implements ICodexAgentClient {
 			this.views.set(id, view);
 			return { state: "active", turnId: turn.id };
 		} catch (err) {
-			this.log.warn(projectId === undefined ? { err } : {}, "Could not establish Codex execution state");
-			return { state: "unavailable" };
+			if (!execution?.report)
+				this.log.warn(projectId === undefined ? { err } : {}, "Could not establish Codex execution state");
+			return unavailable(
+				err instanceof CodexRpcError
+					? "rpc-rejected"
+					: err instanceof CodexConnectionError
+						? "connection-unavailable"
+						: "invalid-state",
+			);
 		}
 	}
 	private settle(id: string): void {
@@ -402,7 +476,14 @@ export class CodexAgentClient implements ICodexAgentClient {
 			].slice(0, 100);
 		});
 	}
-	async send(id: string, path: string, text: string, settings?: AgentSettings, usage?: UsageScope): Promise<void> {
+	async send(
+		id: string,
+		path: string,
+		text: string,
+		settings?: AgentSettings,
+		usage?: UsageScope,
+		recordOwner?: CodexRequestExecution["recordOwner"],
+	): Promise<void> {
 		await this.guard(async () => {
 			const view = this.views.get(id);
 			if (!view || ["running", "waiting", "uncertain"].includes(view.status))
@@ -432,35 +513,42 @@ export class CodexAgentClient implements ICodexAgentClient {
 				if (usage)
 					await this.usageTracker?.track(id, { ...usage, providerKind: ollama ? "ollama" : "openai" }, model);
 				const result = z.object({ turn: turnSchema }).parse(
-					await this.runtimeRequest(path, "turn/start", {
-						threadId: id,
-						cwd: path,
-						...(usage?.phase === "planning"
-							? {
-									collaborationMode: {
-										mode: "plan",
-										settings: {
-											model,
-											...(!ollama ? { reasoning_effort: settings?.reasoningEffort ?? null } : {}),
-											developer_instructions: null,
+					await this.runtimeRequest(
+						path,
+						"turn/start",
+						{
+							threadId: id,
+							cwd: path,
+							...(usage?.phase === "planning"
+								? {
+										collaborationMode: {
+											mode: "plan",
+											settings: {
+												model,
+												...(!ollama
+													? { reasoning_effort: settings?.reasoningEffort ?? null }
+													: {}),
+												developer_instructions: null,
+											},
 										},
-									},
-								}
-							: {}),
-						...(settings
-							? {
-									...(model ? { model } : {}),
-									...(!ollama ? { effort: settings.reasoningEffort ?? null } : {}),
-									approvalPolicy: settings.permissions === "full-access" ? "never" : "on-request",
-									approvalsReviewer:
-										settings.permissions === "approve-for-me" ? "auto_review" : "user",
-								}
-							: {}),
-						input: [
-							{ type: "text", text, text_elements: [] },
-							...selectedSkills.map(({ name, path }) => ({ type: "skill", name, path })),
-						],
-					}),
+									}
+								: {}),
+							...(settings
+								? {
+										...(model ? { model } : {}),
+										...(!ollama ? { effort: settings.reasoningEffort ?? null } : {}),
+										approvalPolicy: settings.permissions === "full-access" ? "never" : "on-request",
+										approvalsReviewer:
+											settings.permissions === "approve-for-me" ? "auto_review" : "user",
+									}
+								: {}),
+							input: [
+								{ type: "text", text, text_elements: [] },
+								...selectedSkills.map(({ name, path }) => ({ type: "skill", name, path })),
+							],
+						},
+						recordOwner && { recordOwner },
+					),
 				);
 				if (usage) await this.usageTracker?.bind?.(id, result.turn.id);
 				// Completion notifications can precede the RPC response. Do not resurrect a finished turn.
@@ -499,10 +587,10 @@ export class CodexAgentClient implements ICodexAgentClient {
 			if (result.turnId !== turnId) throw new AgentError("agent-conflict");
 		});
 	}
-	async interrupt(id: string, turnId: string): Promise<void> {
+	async interrupt(id: string, turnId: string, owner?: string): Promise<void> {
 		await this.guard(async () => {
-			await this.connection.request("turn/interrupt", { threadId: id, turnId });
-		});
+			await this.connection.request("turn/interrupt", { threadId: id, turnId }, ...(owner ? [{ owner }] : []));
+		}, owner !== undefined);
 	}
 	reply(id: string, input: AgentReply): void {
 		const parsed = agentReplySchema.safeParse(input);
@@ -638,11 +726,18 @@ export class CodexAgentClient implements ICodexAgentClient {
 			if (!alreadyReleased) this.releasedWorktrees.delete(path);
 		}
 	}
-	private async runtimeRequest(path: string, method: string, params: unknown): Promise<unknown> {
+	private async runtimeRequest(
+		path: string,
+		method: string,
+		params: unknown,
+		execution?: CodexRequestExecution,
+	): Promise<unknown> {
 		if (this.releasedWorktrees.has(path)) throw new AgentError("agent-unavailable");
 		const pending = this.runtimeRequests.get(path) ?? new Set<Promise<unknown>>();
 		this.runtimeRequests.set(path, pending);
-		const request = this.connection.request(method, params);
+		const request = execution
+			? this.connection.request(method, params, execution)
+			: this.connection.request(method, params);
 		pending.add(request);
 		try {
 			return await request;

@@ -7,6 +7,71 @@ import type { AccountProcessSpec } from "./types.ts";
 
 describe("CodexConnection", () => {
 	it.each([false, true])(
+		"binds dispatch to its recorded process even during reconnect (confirmed: %s)",
+		async (confirmed) => {
+			const writes = vi.fn();
+			const processes: IAccountProcess = {
+				initialize: async () => {},
+				spawn: (spec) => ({
+					done: new Promise(() => {}),
+					stop: async () => {},
+					groupExited: () => confirmed,
+					write: (data) => {
+						const message = JSON.parse(data);
+						writes(message.method);
+						if (message.method === "initialize")
+							spec.onOutput(
+								JSON.stringify({
+									id: message.id,
+									result: {
+										userAgent: "test",
+										codexHome: "/data",
+										platformFamily: "unix",
+										platformOs: "linux",
+									},
+								}) + "\n",
+							);
+					},
+				}),
+			};
+			const connection = new CodexConnection(processes, sleep, undefined, undefined, "container");
+			await connection.initialize();
+			const entered = Promise.withResolvers<string>();
+			const persisted = Promise.withResolvers<void>();
+			const request = connection.request(
+				"turn/start",
+				{
+					threadId: "thread",
+					cwd: "/worktree",
+					input: [{ type: "text", text: "Work", text_elements: [] }],
+				},
+				{
+					recordOwner: async (owner) => {
+						entered.resolve(owner);
+						await persisted.promise;
+					},
+				},
+			);
+			const rejected = expect(request).rejects.toThrow("Codex connection unavailable");
+			const owner = await entered.promise;
+			expect(connection.executionState(owner)).toBe("current");
+			await connection.restart();
+			persisted.resolve();
+			await rejected;
+			expect(writes).not.toHaveBeenCalledWith("turn/start");
+			expect(connection.executionState(owner)).toBe(confirmed ? "terminated" : "unknown");
+			const reopened = new CodexConnection(processes, sleep, undefined, undefined, "container");
+			expect(reopened.executionState(owner)).toBe("unknown");
+			const replacement = new CodexConnection(processes, sleep, undefined, undefined, "replacement");
+			expect(replacement.executionState(owner)).toBe("terminated");
+			expect(replacement.executionState()).toBe("terminated");
+			await connection.close();
+			await reopened.close();
+			await replacement.close();
+		},
+	);
+
+	it.each([false, true])(
 		"accepts large history frames and completion notifications (chunked: %s), but rejects over 16 MiB",
 		async (chunked) => {
 			let output: (chunk: string) => void = () => {};

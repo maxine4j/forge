@@ -78,6 +78,9 @@ const launch = async () => {
 			typeof process.send === "function"
 				? {
 						...options,
+						containerLifetime: options.containerGitConfig
+							? process.env["FORGE_SUPERVISED_CONTAINER_LIFETIME"]
+							: undefined,
 						dockerReset: applicationResetChannel(
 							(message) => void process.send?.(message),
 							(handler) => {
@@ -96,6 +99,24 @@ const launch = async () => {
 		);
 	if (process.getuid?.() !== 0) throw new Error("Docker supervisor requires root");
 	process.setgroups?.([]);
+	// Tini launches this supervisor once. The supervisor launches one Forge child
+	// and exits with it, so this startup cannot inherit a live Forge from this namespace.
+	const containerLifetime =
+		options.containerGitConfig && process.ppid === 1
+			? await Promise.all([
+					files.readFile("/proc/1/stat"),
+					files.readFile("/proc/sys/kernel/random/boot_id"),
+					files.stat("/proc/self/ns/pid"),
+				])
+					.then(([init, boot, namespace]) => {
+						const started = /^1 \(tini\) [A-Z] (?:\S+ ){18}(\d+) /.exec(init ?? "")?.[1];
+						const bootId = boot?.trim();
+						if (started && bootId && /^[\da-f-]{36}$/.test(bootId))
+							return `${bootId}:${namespace.ino}:${started}`;
+						return undefined;
+					})
+					.catch(() => undefined)
+			: undefined;
 	const runtimeState = new DockerRuntimeState(files);
 	const supervisor = new DockerSupervisor({
 		reset: () => runtimeState.reset(),
@@ -119,7 +140,12 @@ const launch = async () => {
 			const child = supervisorProcess(
 				process.execPath,
 				[process.argv[1]!, ...process.argv.slice(2).filter((arg) => arg !== "--supervise-docker")],
-				{ uid: 1000, gid: 1000, channel: true },
+				{
+					uid: 1000,
+					gid: 1000,
+					channel: true,
+					env: { ...process.env, FORGE_SUPERVISED_CONTAINER_LIFETIME: containerLifetime },
+				},
 				sleep,
 			);
 			child.onMessage?.(answerResetRequest(child, supervisor));

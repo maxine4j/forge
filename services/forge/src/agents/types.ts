@@ -2,6 +2,8 @@ import type { AgentContextWindow, AgentThread, AgentRequest } from "@forge/contr
 import type { InferenceProvider } from "@forge/contracts/settings";
 export interface AgentThreadRecord extends AgentThread {
 	codexId?: string;
+	/** Private dispatch owner. Null means there was no dispatch and absent predates ownership tracking. */
+	executionOwner?: string | null;
 	requests: AgentRequest[];
 	managed?: boolean;
 	managedRole?: "planning" | "implementation";

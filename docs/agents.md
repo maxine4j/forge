@@ -191,9 +191,19 @@ before requesting ticket-scoped cancellation through the injected agent interfac
 Only the recorded managed planner and implementer are interrupted; unrelated
 tickets keep running. Agents retain a private abandonment
 flag rejecting further dispatch, steering and approval replies. Reconciliation
-uses the same termination evidence as Stop all agents, without replaying ambiguous
-turns. Interrupt acknowledgment alone does not settle execution or allow worktree
-removal. Confirmed settlement permits [owned workspace cleanup](workspaces.md#ticket-abandonment-cleanup).
+records the app-server instance on the managed execution before writing a thread
+creation or turn dispatch request. The connection checks that the same instance
+still owns the transport after the record is saved. The ownership record
+survives ambiguous requests, including creation failures without a thread ID.
+An abandoned execution can settle without accessing its workspace or resuming
+its thread when Forge has confirmed process-group exit or verified replacement
+of the owning supervised container under the [single-instance recreate policy](foundation.md).
+A verified first Forge launch under the
+image's PID 1 supervisor chain also settles legacy startup records that predate
+ownership tracking. Other restarts retain uncertain ownership. Live executions
+use ticket-scoped interruption and confirmation. Interrupt acknowledgment alone
+does not settle execution or allow worktree removal. Recovery never replays a
+turn. Confirmed settlement permits [owned workspace cleanup](workspaces.md#ticket-abandonment-cleanup).
 Agent records, conversations and historical cost attribution survive abandonment.
 
 ## Codex harness and lifecycle

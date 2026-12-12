@@ -226,6 +226,7 @@ const recordSchema = agentThreadSchema.extend({
 	upstreamRecovery: z.literal(true).optional(),
 	abandoned: z.boolean().optional(),
 	codexId: z.string().min(1).max(256).optional(),
+	executionOwner: z.string().min(1).max(256).nullable().optional(),
 	requests: z.array(agentRequestSchema).max(32),
 	contextWindow: agentContextWindowSchema.optional(),
 	provider: inferenceProviderSchema.optional(),

@@ -3609,6 +3609,69 @@ test.each(["todo", "backlog"] as const)("return to %s holds capacity until cance
 	expect(f.cleanupAbandoned).not.toHaveBeenCalled();
 });
 
+test("startup releases a Backlog reservation before retrying failed workspace cleanup", async () => {
+	const f = namedFixture();
+	const abandoned = f.create();
+	const next = f.create("TASK-2");
+	await f.ready(next, await f.addAgent("Planner"));
+	f.jobs.set(abandoned.id, {
+		ticketId: abandoned.id,
+		state: "resetting",
+		resetStage: "stopping",
+		phase: "implementation",
+		abandonment: { workspaceId: "old-workspace", implementerId: "old-agent" },
+		reservation: f.planner.id,
+		mergeAttempts: 0,
+		plan: { revision: 1, text: "Retained plan" },
+	});
+	f.agents.stopTicket.mockResolvedValueOnce(false);
+	await f.service.tick(actor);
+	expect(next.status).toBe("todo");
+	expect(f.jobs.get(abandoned.id)?.reservation).toBe(f.planner.id);
+
+	f.cleanupAbandoned.mockRejectedValue(new Error("Workspace unavailable"));
+	await f.makeService().recover(actor, abandoned.id);
+	expect(f.jobs.get(abandoned.id)).toMatchObject({ state: "resetting", resetStage: "cleanup" });
+	expect(f.jobs.get(abandoned.id)?.reservation).toBeUndefined();
+	const restarted = f.makeService();
+	await restarted.recover(actor, abandoned.id);
+	await restarted.tick(actor);
+	expect(f.jobs.get(next.id)).toMatchObject({ state: "running", reservation: f.planner.id });
+	expect(f.jobs.get(abandoned.id)?.reservation).toBeUndefined();
+	expect(f.agents.stopTicket).toHaveBeenCalledTimes(2);
+
+	f.cleanupAbandoned.mockResolvedValue(undefined);
+	await restarted.recover(actor, abandoned.id);
+	expect(f.jobs.get(abandoned.id)).toMatchObject({ state: "idle", plan: { text: "Retained plan" } });
+});
+
+test("a post-commit notification failure still wakes dispatch after releasing the reservation", async () => {
+	const f = namedFixture();
+	const ticket = f.create();
+	f.jobs.set(ticket.id, {
+		ticketId: ticket.id,
+		state: "resetting",
+		resetStage: "stopping",
+		phase: "implementation",
+		mergeAttempts: 0,
+		abandonment: { workspaceId: "old-workspace", implementerId: "old-agent" },
+		reservation: f.planner.id,
+	});
+	f.store.save.mockImplementationOnce(async (job) => {
+		f.jobs.set(job.ticketId, job);
+		throw new Error("Notification write failed");
+	});
+
+	await f.service.recover(actor, ticket.id);
+
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "resetting", resetStage: "cleanup" });
+	expect(f.jobs.get(ticket.id)?.reservation).toBeUndefined();
+	expect(f.wake).toHaveBeenCalledOnce();
+	await f.makeService().recover(actor, ticket.id);
+	expect(f.agents.stopTicket).toHaveBeenCalledOnce();
+	expect(f.jobs.get(ticket.id)?.state).toBe("idle");
+});
+
 test("failure, stop and rebases retain implementation capacity until Done", async () => {
 	let mode: "running" | "stopped" = "running";
 	const f = namedFixture(() => mode);

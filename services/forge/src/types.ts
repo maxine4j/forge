@@ -5,6 +5,8 @@ export interface StartOptions {
 	git?: IGitRuntime;
 	/** Identity file included by the container's system Git configuration. */
 	containerGitConfig?: string;
+	/** Kernel identity of the supervised container's PID namespace lifetime. */
+	containerLifetime?: string;
 	/** Private parent-child channel that requests nested Docker resets in supervised runs. */
 	dockerReset?: IDockerResetChannel;
 }

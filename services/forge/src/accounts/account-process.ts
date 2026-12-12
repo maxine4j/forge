@@ -176,8 +176,18 @@ export class AccountProcess implements IAccountProcess {
 		});
 		// Callers may observe completion after stream events; prevent premature unhandled rejection.
 		void done.catch(() => {});
+		const groupExited = () => {
+			if (!exited || !child.pid) return false;
+			try {
+				process.kill(-child.pid, 0);
+				return false;
+			} catch (err) {
+				return isFileError(err, "ESRCH");
+			}
+		};
 		return {
 			done,
+			groupExited,
 			write: (data) => {
 				if (exited || !child.stdin.writable) throw new AccountProcessError();
 				child.stdin.write(data);
@@ -192,6 +202,10 @@ export class AccountProcess implements IAccountProcess {
 						signalGroup("SIGKILL");
 					}
 					await done.catch(() => {});
+					// Descendants can still be reaped after the leader's streams close.
+					if (codex && child.pid) {
+						for (let attempt = 0; attempt < 10 && !groupExited(); attempt++) await this.sleep(100);
+					}
 				})();
 				return stopPromise;
 			},
