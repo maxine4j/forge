@@ -298,9 +298,19 @@ Project chat archive membership and the latest recorded owner message or reply a
 - Store larger attachments and execution artifacts outside SQLite.
 - Epics have an independent SQLite key sequence (`EPIC-n`); tickets use `TASK-n`
   and an indexed nullable foreign key to an epic. Epic completion is derived from
-  non-archived children, never persisted. Epic store/service/router modules live
-  under `src/epics`; membership updates use the ticket workflow serialization and
-  scope transaction. See [epic contracts](tickets.md#epics-and-grouped-backlog) and
+  non-archived children, never persisted. Epics carry an optional `archivedAt`
+  timestamp; startup adds the nullable column to legacy epics tables through an
+  idempotent column check, leaving existing epics active. Epic archive is one
+  bounded SQLite transaction that stamps the epic and its current unarchived
+  children with the same timestamp; `COALESCE` keeps earlier stamps on retries,
+  so the operation is idempotent. A read-only preflight inside the ticket
+  workflow serialization boundary conflicts on any child with unsettled work
+  before anything is written. The owner-only parent-only route changes only
+  `tickets.epicId` in that same boundary, at every ticket stage including
+  archived tickets, never touching status, position, completion time or history.
+  Epic store/service/router modules live under `src/epics`; membership updates use
+  the ticket workflow serialization and scope transaction.
+  See [epic contracts](tickets.md#epics-and-grouped-backlog) and
   [development database care](development.md#development-databases).
 - Ticket history is append-only SQLite data. Ticket storage applies additive
   history schema upgrades before startup recovery can write milestones. Status visits

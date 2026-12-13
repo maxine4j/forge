@@ -83,7 +83,9 @@ test("migrates legacy ownership without changing ticket keys or epic membership"
 		["TASK-2", projectId, "EPIC-1"],
 		["TASK-3", otherId, "EPIC-3"],
 	]);
-	expect((await new EpicStore(db).list()).map((epic) => epic.projectId)).toEqual([projectId, projectId, otherId]);
+	const epics = new EpicStore(db);
+	await epics.initialize();
+	expect((await epics.list()).map((epic) => epic.projectId)).toEqual([projectId, projectId, otherId]);
 	expect(await db.all("PRAGMA foreign_key_check")).toEqual([]);
 	expect(await db.all("SELECT name FROM sqlite_schema WHERE name='ticket_repositories'")).toEqual([]);
 	expect((await tickets.insert({ projectId, title: "Next", description: "" }, createdAt)).id).toBe("TASK-4");

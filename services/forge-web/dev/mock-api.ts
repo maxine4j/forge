@@ -163,7 +163,7 @@ const epics = [
 		description: "Improve how people browse and navigate repositories.",
 	},
 	{ id: "EPIC-2", title: "Dashboard foundations", description: "Build the first set of Homelab dashboard features." },
-].map((epic, index) => ({ ...epic, projectId: projects.at(index)!.id }));
+].map((epic, index) => ({ ...epic, projectId: projects.at(index)!.id, archivedAt: undefined as string | undefined }));
 const navigationPlan = {
 	revision: 1,
 	text: "## Repository navigation\n\n- Keep the active section visible on mobile.\n- Preserve links to each section when the layout changes.",
@@ -1028,7 +1028,9 @@ export class MockApi implements IMockApi {
 			this.routes.set(`/api/epics/${epic.id}`, () => detail);
 			return summary;
 		});
-		this.routes.set("/api/epics", () => summaries);
+		this.routes.set("/api/epics", (url) =>
+			summaries.filter((epic) => !epic.archivedAt || url.searchParams.get("includeArchived") === "true"),
+		);
 	}
 
 	read(url: URL): unknown {

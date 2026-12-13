@@ -52,7 +52,7 @@ export async function backlogFixture(path: string) {
 		wake,
 	);
 	const tickets = new TicketService(ticketStore, projects, access, now, workflow, epicStore);
-	const epics = new EpicService(epicStore, ticketStore, access, now, projects);
+	const epics = new EpicService(epicStore, tickets, access, now, projects);
 	try {
 		await db.initialize();
 		await projects.initialize();

@@ -72,7 +72,7 @@ const useController = (api: IWorkspaceApi) => {
 	const readCollection = useCallback(async (): Promise<Collection> => {
 		const [tickets, epics, feed] = await Promise.all([
 			api.read("tickets?includeArchived=true", ticketsSchema),
-			api.read("epics", epicsSchema),
+			api.read("epics?includeArchived=true", epicsSchema),
 			api.read("tickets/notifications", ticketNotificationsSchema).then(
 				(notifications) => ({ notifications }),
 				(cause: unknown) => ({
@@ -155,6 +155,12 @@ const useController = (api: IWorkspaceApi) => {
 			});
 			setNotice(`${id} moved to ${labels[updated.status]}.`);
 		});
+	const setParent = async (id: string, epicId: string | null) =>
+		mutate(async () => {
+			await api.read(`tickets/${encodeURIComponent(id)}/parent`, ticketSchema, "PATCH", { epicId });
+			if (!active.current) return;
+			setNotice(epicId ? `${id} belongs to ${epicId} now.` : `${id} no longer belongs to an epic.`);
+		});
 
 	return {
 		api,
@@ -182,6 +188,7 @@ const useController = (api: IWorkspaceApi) => {
 		load,
 		mutate,
 		move,
+		setParent,
 	};
 };
 const TicketContext = createContext<ReturnType<typeof useController> | null>(null);
@@ -226,6 +233,7 @@ export const TicketHost = ({ projectRoutes }: { projectRoutes: ProjectRouteIndex
 		mutate,
 		move,
 		setNotice,
+		setParent,
 	} = useTickets();
 	const location = useLocation();
 	const navigate = useNavigate();
@@ -275,6 +283,7 @@ export const TicketHost = ({ projectRoutes }: { projectRoutes: ProjectRouteIndex
 			openEpic={openEpic}
 			refreshBoard={load}
 			move={move}
+			setParent={(epicId) => setParent(linkedId, epicId)}
 			archive={() =>
 				mutate(async () => {
 					await api.read(`tickets/${linkedId}/archive`, ticketSchema, "POST");

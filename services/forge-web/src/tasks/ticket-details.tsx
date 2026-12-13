@@ -74,6 +74,7 @@ export const TicketDetails = ({
 	reading,
 	epics,
 	openEpic,
+	setParent,
 }: {
 	presentation: TicketPresentation;
 	ticket: Ticket;
@@ -83,6 +84,7 @@ export const TicketDetails = ({
 	archive: () => Promise<void>;
 	save: (input: UpdateTicket) => Promise<void>;
 	move: (id: string, input: MoveTicket) => Promise<void>;
+	setParent: (epicId: string | null) => Promise<void>;
 	refreshBoard: () => void;
 	drafts: Map<string, string>;
 	reading: Map<string, TicketReadingState>;
@@ -151,6 +153,7 @@ export const TicketDetails = ({
 	}, [navigation.modal?.owner]);
 	const [pendingProject, setPendingProject] = useState<string>();
 	const [, setScopeError] = useErrorState();
+	const [, setParentError] = useErrorState();
 	const editDescription = useRef<HTMLDivElement>(null);
 	const descriptionInput = useRef<HTMLTextAreaElement>(null);
 	const restoreDescriptionFocus = useRef(false);
@@ -177,7 +180,11 @@ export const TicketDetails = ({
 		}
 	};
 	const chooseEpic = (id: string | null) => {
-		if (id !== parentId) void saveScope({ epicId: id });
+		if (id === parentId) return;
+		setParentError("");
+		void setParent(id).catch((err: unknown) =>
+			setParentError(err instanceof Error ? err.message : "Cannot save epic. Retry."),
+		);
 	};
 	const changeProject = async (id: string) => {
 		setPendingProject(id);
@@ -513,35 +520,35 @@ export const TicketDetails = ({
 								</button>
 							</>
 						)}
-						{editable && (
-							<Dropdown
-								aria-label={parentId ? "Change epic" : "Add epic"}
-								className='ticket-epic-trigger'
-								emptyLabel='No epics available.'
-								disabled={busy}
-								value={parentId ?? ""}
-								onChange={(id) => chooseEpic(id || null)}
-								trigger={parentId ? <span aria-hidden='true' /> : "+ Add"}
-								options={[
-									...epics
-										.filter((epic) => epic.projectId === ticket.projectId || epic.id === parentId)
-										.map(({ id, title }) => ({
-											value: id,
-											label: `${id} · ${title}`,
-											matchingLabel: `${id}\n${title}`,
-											icon: <EpicIcon />,
-										})),
-									...(parentId
-										? [{ value: "", label: "Remove epic", matchingLabel: "Remove epic" }]
-										: []),
-								]}
-							/>
-						)}
-						{(parentId || editable) && (
-							<span className='ticket-breadcrumb-divider' aria-hidden='true'>
-								/
-							</span>
-						)}
+						<Dropdown
+							aria-label={parentId ? "Change epic" : "Add epic"}
+							className='ticket-epic-trigger'
+							emptyLabel='No epics available.'
+							disabled={busy}
+							value={parentId ?? ""}
+							onChange={(id) => chooseEpic(id || null)}
+							trigger={parentId ? <span aria-hidden='true' /> : "+ Add"}
+							options={[
+								...epics
+									.filter(
+										(epic) =>
+											(epic.projectId === ticket.projectId && !epic.archivedAt)
+											|| epic.id === parentId,
+									)
+									.map(({ id, title }) => ({
+										value: id,
+										label: `${id} · ${title}`,
+										matchingLabel: `${id}\n${title}`,
+										icon: <EpicIcon />,
+									})),
+								...(parentId
+									? [{ value: "", label: "Remove epic", matchingLabel: "Remove epic" }]
+									: []),
+							]}
+						/>
+						<span className='ticket-breadcrumb-divider' aria-hidden='true'>
+							/
+						</span>
 						<h2 id='ticket-details-title'>
 							<span
 								className={`ticket-type ${ticket.status === "done" ? "ticket-complete" : ""}`}

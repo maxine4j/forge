@@ -2,7 +2,7 @@ import type { Epic, Ticket } from "@forge/contracts/tickets";
 import { expect, test, vi } from "vitest";
 
 import { AccessService } from "../auth/access-service.ts";
-import type { ITicketStore } from "../tickets/ticket-store.ts";
+import type { ITicketService } from "../tickets/ticket-service.ts";
 import { EpicService } from "./epic-service.ts";
 import type { IEpicStore } from "./epic-store.ts";
 
@@ -17,21 +17,18 @@ const fixture = () => {
 	};
 	const children: Ticket[] = [];
 	const store = {
-		list: vi.fn(async () => [epic]),
+		list: vi.fn(async (includeArchived = false) => [epic].filter((value) => includeArchived || !value.archivedAt)),
 		get: vi.fn(async (id: string) => (id === epic.id ? epic : undefined)),
 		insert: vi.fn(async () => epic),
 		update: vi.fn(),
+		archive: vi.fn(),
 	} satisfies IEpicStore;
 	const tickets = {
-		list: vi.fn(async () => children),
-		get: vi.fn(),
-		insert: vi.fn(),
-		update: vi.fn(),
-		move: vi.fn(),
-		archive: vi.fn(),
-		updateSettings: vi.fn(),
-		countInProgress: vi.fn(async () => 0),
-	} satisfies ITicketStore;
+		list: vi.fn(async (_actor, includeArchived = false) =>
+			children.filter((ticket) => includeArchived || !ticket.archivedAt),
+		),
+		archiveEpic: vi.fn(),
+	} satisfies Pick<ITicketService, "list" | "archiveEpic">;
 	const service = new EpicService(
 		store,
 		tickets,
@@ -114,4 +111,56 @@ test("service validates scope and identity and authorizes every operation before
 	);
 	await service.create(owner, { projectId, title: "  Trimmed  " });
 	expect(store.insert).toHaveBeenCalledWith({ projectId, title: "Trimmed", description: "" }, epic.createdAt);
+});
+
+test("archive authorizes and validates before cascading and returns the archived detail", async () => {
+	const { service, store, tickets, epic } = fixture();
+	const stranger = { username: "guest" };
+	await expect(service.archive(stranger, epic.id)).rejects.toThrow("Access denied");
+	expect(store.get).not.toHaveBeenCalled();
+	expect(tickets.archiveEpic).not.toHaveBeenCalled();
+	await expect(service.archive(owner, "TASK-1")).rejects.toThrow("invalid-request");
+	await expect(service.archive(owner, "EPIC-999")).rejects.toThrow("epic-not-found");
+	const archivedAt = "2026-11-04T00:00:00.000Z";
+	const clock = { value: epic.createdAt };
+	const timed = new EpicService(
+		store,
+		tickets,
+		new AccessService({ owner: "owner", origin: "https://forge.example.com" }),
+		() => new Date(clock.value),
+		{
+			get: vi.fn(async () => ({
+				id: projectId,
+				status: "ready" as const,
+				createdAt: epic.createdAt,
+				name: "Project",
+			})),
+			list: vi.fn(),
+			insert: vi.fn(),
+			setStatus: vi.fn(),
+		},
+	);
+	expect(await timed.archive(owner, epic.id)).toMatchObject({ id: epic.id });
+	expect(tickets.archiveEpic).toHaveBeenCalledWith(owner, epic.id, epic.createdAt);
+	clock.value = archivedAt;
+	expect(await timed.archive(owner, epic.id)).toMatchObject({ id: epic.id });
+	expect(tickets.archiveEpic).toHaveBeenCalledWith(owner, epic.id, archivedAt);
+});
+
+test("archived epics retain every current child while summary counts follow active children", async () => {
+	const { service, children, child, epic } = fixture();
+	const archivedAt = "2026-11-04T00:00:00.000Z";
+	children.push(child(1, "done"), child(2, "backlog"));
+	let detail = await service.get(owner, epic.id);
+	expect(detail).toMatchObject({ total: 2, done: 1, complete: false });
+	expect(detail.children.map((ticket) => ticket.id)).toEqual(["TASK-1", "TASK-2"]);
+	expect(detail).not.toHaveProperty("archivedAt");
+	epic.archivedAt = archivedAt;
+	detail = await service.get(owner, epic.id);
+	expect(detail).toMatchObject({ archivedAt, total: 2, done: 1, complete: false, counts: { backlog: 1 } });
+	expect(detail.children.map((ticket) => ticket.id)).toEqual(["TASK-1", "TASK-2"]);
+	for (const ticket of detail.children) ticket.archivedAt = archivedAt;
+	expect(await service.get(owner, epic.id)).toMatchObject({ total: 0, complete: false });
+	expect(await service.list(owner)).toEqual([]);
+	expect(await service.list(owner, true)).toMatchObject([{ id: epic.id, archivedAt, total: 0 }]);
 });

@@ -2163,13 +2163,22 @@ const fixture = (
 			tickets.get(id)!.executionSettings = structuredClone(settings);
 		}),
 		get: async (id: string) => structuredClone(tickets.get(id)),
-		list: vi.fn(async () => [...tickets.values()].map((ticket) => structuredClone(ticket))),
+		list: vi.fn(async (includeArchived = false) =>
+			[...tickets.values()]
+				.filter((ticket) => includeArchived || !ticket.archivedAt)
+				.map((ticket) => structuredClone(ticket)),
+		),
 		insert: vi.fn(),
 		update: vi.fn(async (id: string, input) => {
 			Object.assign(tickets.get(id)!, input);
 		}),
 		archive: vi.fn(async (id: string, archivedAt: string) => {
 			tickets.get(id)!.archivedAt ??= archivedAt;
+		}),
+		updateParent: vi.fn(async (id: string, epicId: string | null) => {
+			const ticket = tickets.get(id);
+			if (!ticket) throw new Error("ticket-not-found");
+			ticket.epicId = epicId;
 		}),
 		move: vi.fn(),
 		countInProgress: vi.fn(
@@ -4283,4 +4292,63 @@ test("workflow mutations reject nonowners before touching the board", async () =
 	const ticket = f.create();
 	await expect(f.service.move({ username: "outsider" }, ticket, { status: "todo" })).rejects.toThrow("Access denied");
 	expect(ticket.status).toBe("backlog");
+});
+
+test("epic archive preflight conflicts on unsettled child work without reconciling records", async () => {
+	const f = fixture();
+	const stranger = { username: "outsider" };
+	await expect(f.service.assertEpicArchiveable(stranger, "EPIC-1")).rejects.toThrow("Access denied");
+	// Empty epics and children without workflow records are archiveable.
+	await expect(f.service.assertEpicArchiveable(actor, "EPIC-1")).resolves.toBeUndefined();
+	await expect(f.service.assertEpicArchiveable(actor, "EPIC-2")).resolves.toBeUndefined();
+	const idle = f.create("TASK-1");
+	idle.epicId = "EPIC-1";
+	idle.status = "done";
+	const queued = f.create("TASK-2");
+	queued.epicId = "EPIC-1";
+	f.jobs.set(queued.id, { ticketId: queued.id, phase: "planning", state: "queued", mergeAttempts: 0 });
+	const archived = f.create("TASK-3");
+	archived.epicId = "EPIC-1";
+	archived.archivedAt = "2026-11-03T00:00:00.000Z";
+	f.jobs.set(archived.id, { ticketId: archived.id, phase: "planning", state: "running", mergeAttempts: 0 });
+	await expect(f.service.assertEpicArchiveable(actor, "EPIC-1")).resolves.toBeUndefined();
+	const otherProject = f.create("TASK-4");
+	otherProject.epicId = "EPIC-2";
+	otherProject.projectId = "123e4567-e89b-42d3-a456-426614174001";
+	await expect(f.service.assertEpicArchiveable(actor, "EPIC-2")).resolves.toBeUndefined();
+	for (const state of ["running", "dispatching", "uncertain", "merge-queued", "resetting"] as const) {
+		f.jobs.set(idle.id, { ticketId: idle.id, phase: "planning", state, mergeAttempts: 0 });
+		await expect(f.service.assertEpicArchiveable(actor, "EPIC-1")).rejects.toMatchObject({
+			code: "ticket-conflict",
+		});
+	}
+	f.jobs.delete(idle.id);
+	await expect(f.service.assertEpicArchiveable(actor, "EPIC-1")).resolves.toBeUndefined();
+	for (const record of [
+		{
+			ticketId: idle.id,
+			phase: "planning" as const,
+			state: "idle" as const,
+			mergeAttempts: 0,
+			manualMergeSha: "b".repeat(40),
+		},
+		{
+			ticketId: idle.id,
+			phase: "planning" as const,
+			state: "idle" as const,
+			mergeAttempts: 0,
+			manualCleanupThreads: ["123e4567-e89b-42d3-a456-426614174002"],
+		},
+	]) {
+		f.jobs.set(idle.id, record);
+		await expect(f.service.assertEpicArchiveable(actor, "EPIC-1")).rejects.toMatchObject({
+			code: "ticket-conflict",
+		});
+	}
+	// Preflight never mutates workflow records.
+	const before = structuredClone(f.jobs.get(idle.id));
+	await expect(f.service.assertEpicArchiveable(actor, "EPIC-1")).rejects.toMatchObject({ code: "ticket-conflict" });
+	expect(f.store.save).not.toHaveBeenCalled();
+	expect(f.jobs.get(idle.id)).toEqual(before);
+	expect(f.wake).not.toHaveBeenCalled();
 });

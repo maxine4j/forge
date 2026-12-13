@@ -6,6 +6,7 @@ import {
 	ticketMessageSchema,
 	approveTicketPlanSchema,
 	moveTicketSchema,
+	updateTicketParentSchema,
 	ticketSchema,
 	ticketsSchema,
 	ticketWorkflowSchema,
@@ -152,6 +153,11 @@ export class TicketRouter implements IHttpRouter {
 			const input = updateTicketSchema.safeParse(ctx.request.body);
 			if (!input.success) throw new TicketError("invalid-request");
 			ctx.body = ticketSchema.parse(await this.service.update(ctx.state.actor, ctx.params["id"]!, input.data));
+		});
+		router.patch("/api/tickets/:id/parent", async (ctx) => {
+			const input = updateTicketParentSchema.safeParse(ctx.request.body);
+			if (!input.success) throw new TicketError("invalid-request");
+			ctx.body = ticketSchema.parse(await this.service.setParent(ctx.state.actor, ctx.params["id"]!, input.data));
 		});
 		router.post("/api/tickets/:id/archive", async (ctx) => {
 			ctx.body = ticketSchema.parse(await this.service.archive(ctx.state.actor, ctx.params["id"]!));

@@ -297,7 +297,9 @@ across reloads and view switches; missing or invalid preferences default both to
 false, and storage failures leave controls usable in memory. With both off,
 only non-archived unfinished tickets appear. Show done includes non-archived Done
 tickets; Show archived adds every archived ticket, including archived Done tickets,
-independently of Show done. Both on shows all tickets. Counts, region labels and
+independently of Show done. Show archived additionally reveals archived epic groups,
+displayed with their archived children even when Show done is off. Both on shows
+all tickets. Counts, region labels and
 empty states describe visible tickets. Archived rows display a yellow Archived status
 pill; their stored workflow status still determines ordering and the completion icon. Its visible
 count and row ordering follow shared one-second polling. Within each section,
@@ -605,6 +607,7 @@ Browser contracts are exported from `@forge/contracts/tickets`:
 | `GET/POST /api/tickets`                                             | Ordered active tickets with attention flags and optional derived `agentStatus` / create scope and required project ownership.                                                       |
 | `GET/PATCH /api/tickets/:id`                                        | Read by ticket ID / edit scope and references in Backlog.                                                                                                                           |
 | `POST /api/tickets/:id/archive`                                     | Archive an eligible ticket and return it with `archivedAt`. Safe to retry.                                                                                                          |
+| `PATCH /api/tickets/:id/parent`                                     | Add, change or remove a ticket's parent epic at any stage, including archived tickets; requires `{ epicId: string \| null }`. Membership only.                                      |
 | `POST /api/tickets/:id/move`                                        | Reorder, start Backlog, return Ready/In progress to Backlog, or abandon In progress to Ready, with optional beforeId.                                                               |
 | `POST /api/tickets/:id/clear-plan`                                  | Clear plan and approval on a settled Backlog ticket; returns workflow. Idempotent.                                                                                                  |
 | `GET /api/tickets/:id/model-options?phase=planning\|implementation` | Optional phase selects that phase's thread, routing snapshot or configured provider. Omission uses the current phase. Independent of repository readiness.                          |
@@ -688,28 +691,59 @@ or the legacy workflow completion record. Archived tickets receive no workflow i
 enrichment. Retained archives may take the collection beyond the 1,000 active-ticket
 capacity; the response schema does not cap the combined collection. Tasks polls `tickets?includeArchived=true` for immediate local
 filtering without requests on checkbox changes. Epic-detail child lists retain
-only non-archived children.
+only non-archived children for active epics; archived-epic details retain every
+current child.
 
 Epics belong to a single project and have globally increasing `EPIC-n` keys, a trimmed 1–120 character title,
 a plain-text description up to 4000 characters (default empty) and creation time.
 They remain editable after completion. They never enter Kanban or scheduling.
-No deletion, archiving, nesting or custom epic ordering is supported.
+No deletion, unarchive, nesting or custom epic ordering is supported. Archived
+epics carry an `archivedAt` timestamp and remain readable by ID.
 
 Owner-only `GET/POST /api/epics` list or create epics; `GET/PATCH /api/epics/:id`
-read or edit an epic. Mutations require the configured origin. Create and edit
+read or edit an epic; owner-only `POST /api/epics/:id/archive` archives the epic
+and its current children. Mutations require the configured origin. The epic list
+accepts optional `includeArchived=true|false`, defaulting to false, with the same
+400 invalid-request validation as the ticket list. Create and edit
 accept `{title, description?}` and creation also requires `projectId`. Lists return `counts` by ticket status, `total`,
 `done` and derived `complete`; detail responses add non-archived `children` in
 ticket order, including Done children. Empty epics are incomplete; an epic is
 complete only when all its non-archived children are Done. Archived children
 never contribute. Adding or moving an unfinished draft can change completion.
 
+`POST /api/epics/:id/archive` archives the epic and every current unarchived child
+ticket in one SQLite transaction, stamping the same `archivedAt` on each. It is
+idempotent: repeats preserve the original timestamps, and empty epics can be
+archived. Existing child archive timestamps, parent links, status, board
+positions, history and workflow records are preserved. A read-only preflight runs
+inside the ticket workflow serialization boundary and returns the 409
+`ticket-conflict` response when any current unarchived child has unsettled work
+(running, dispatching, uncertain, merge-queued or resetting) or an unresolved
+manual merge or cleanup; the conflict leaves the epic and every child unarchived
+and the owner can retry. Archive, ticket creation and parent changes share that
+serialization boundary, so a concurrent assignment or creation cannot leave an
+unarchived ticket attached to an archived epic.
+
+Owner-only `PATCH /api/tickets/:id/parent` changes only a ticket's membership,
+requiring `{ epicId: string | null }`. It works at every ticket stage, including
+Done and archived tickets, whose parent can change while they remain archived. An
+ID must name an active epic in the ticket's project; `null` detaches the ticket.
+The route preserves status, completion time, board position, history and archive
+state and serializes with the other membership writes. Direct attempts to assign
+an archived, missing or other-project epic return the existing 400
+invalid-request response. Scope-edit eligibility is unchanged.
+
 Ticket create/edit accepts optional nullable `epicId`. Omission during editing
 preserves membership, `null` removes it, and an existing epic ID assigns or moves
-it. Unknown IDs are rejected. Only non-archived Backlog tickets can change scope
-or membership. Both persist atomically inside the workflow serialization boundary
-shared with Ready transitions. Membership never changes ticket positions.
+it. Unknown, archived or other-project epic IDs are rejected. Only non-archived
+Backlog tickets can change scope or membership. Both persist atomically inside the
+workflow serialization boundary shared with Ready transitions. Membership never
+changes ticket positions.
 
-Backlog shows No epic first, then every epic in increasing numeric order,
+Backlog hides archived epic groups unless Show archived is enabled, and archived
+epic groups offer no Create ticket action; the inclusive epic list still backs
+Backlog grouping and deep links, so archived epic links still open directly.
+Backlog shows No epic first, then every visible epic in increasing numeric order,
 including empty and completed epics. Each section has its own table and preserves
 the selected Backlog filters and the sorting contract above, including archived children
 when enabled. Collapsed sections remain collapsed across filter changes.
@@ -731,14 +765,21 @@ successful poll. Errors remain retryable in open dialogs.
 Create epic opens an editable dialog. Existing epics open in a centered dialog
 with inline title and description editing and a child work items table with
 progress and links to all non-archived children, including Done, using the same
-sorting contract as Backlog regardless of its filters. The status
+sorting contract as Backlog regardless of its filters. Active epics offer an
+Archive epic action behind a nested confirmation with cancel and retry;
+confirmation archives the epic and its current children in one operation.
+Archived epics show the Archived status pill, disable title and description
+editing and child creation, and retain every current child in the table. The status
 shows Done when complete, In progress when any child is In progress or Done
 and work remains, Ready for development when any remaining child is Ready
 and work has yet to start, and Backlog otherwise. The URL
 `/projects/:projectId/backlog?epic=EPIC-n` restores it on reload and Back/Forward. Ticket
 creation offers an optional Epic selector. In ticket details, the header shows a
-linked breadcrumb for an assigned epic. Backlog drafts can add, change or remove
-their parent there and save it immediately. Create ticket in an epic header or its details
+linked breadcrumb for an assigned epic. Ticket details can add, change or remove
+the parent at any stage through the parent-only route, including on archived
+tickets. Every parent selector excludes archived and other-project epics, even
+when Show archived is on, and the creation editor clears a stale epic
+preselection when the epic becomes unavailable. Create ticket in an epic header or its details
 preselects that epic. Create ticket in No epic starts without an epic selected.
 Creation and details use the [shared dropdown interaction contract](foundation.md#shared-selection-dropdowns).
 Epic options show the existing decorative epic icon and key/title, and creation's

@@ -124,6 +124,7 @@ export const createTicketSchema = z.strictObject({
 	description: z.string().max(4000).default(""),
 });
 export const updateTicketSchema = createTicketSchema.omit({ executionSettings: true });
+export const updateTicketParentSchema = z.strictObject({ epicId: epicIdSchema.nullable() });
 export const moveTicketSchema = z.strictObject({ status: ticketStatusSchema, beforeId: ticketIdSchema.optional() });
 export const approveTicketPlanSchema = z.strictObject({ revision: z.number().int().positive() });
 export const ticketMessageSchema = z.strictObject({
@@ -156,6 +157,7 @@ export const epicSchema = editEpicSchema.extend({
 	id: epicIdSchema,
 	projectId: z.uuid().nullable(),
 	createdAt: z.iso.datetime(),
+	archivedAt: z.iso.datetime().optional(),
 });
 export const epicSummarySchema = epicSchema.extend({
 	counts: z.strictObject({
@@ -173,6 +175,7 @@ export const epicDetailSchema = epicSummarySchema.extend({ children: ticketsSche
 export type Epic = z.infer<typeof epicSchema>;
 export type CreateEpic = z.input<typeof createEpicSchema>;
 export type EditEpic = z.input<typeof editEpicSchema>;
+export type UpdateTicketParent = z.input<typeof updateTicketParentSchema>;
 export type EpicSummary = z.infer<typeof epicSummarySchema>;
 export type EpicDetail = z.infer<typeof epicDetailSchema>;
 export const ticketWorkflowSchema = z.strictObject({

@@ -114,13 +114,15 @@ export const TaskBacklog = ({
 									)}
 								</h3>
 								{epic && <EpicProgress done={epic.done} total={epic.total} />}
-								<button
-									className='backlog-epic-create'
-									disabled={busy}
-									onClick={epic ? () => createInEpic(epic.id) : createUnassigned}
-								>
-									<span aria-hidden='true'>+</span> Create ticket
-								</button>
+								{(!epic || !epic.archivedAt) && (
+									<button
+										className='backlog-epic-create'
+										disabled={busy}
+										onClick={epic ? () => createInEpic(epic.id) : createUnassigned}
+									>
+										<span aria-hidden='true'>+</span> Create ticket
+									</button>
+								)}
 							</div>
 							<TicketTable
 								id={childrenId}

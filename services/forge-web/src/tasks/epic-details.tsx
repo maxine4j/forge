@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
-import { useDialogDismissal, useModalDialog, useModalDraft } from "../navigation/controller.tsx";
+import { useDialogDismissal, useModalDialog, useModalDraft, useModalNavigation } from "../navigation/controller.tsx";
 import { useErrorState } from "../toasts/toasts.tsx";
 import { EpicIcon } from "./epic-icon.tsx";
 import { InlineTicketDescription, InlineTicketTitle } from "./inline-ticket-fields.tsx";
@@ -95,10 +95,12 @@ const useEpicField = <Element extends HTMLElement>(
 const EpicFields = ({
 	epic,
 	busy,
+	editable,
 	save,
 }: {
 	epic: EpicSummary;
 	busy: boolean;
+	editable: boolean;
 	save: (input: EditEpic) => Promise<void>;
 }) => {
 	const title = useEpicField<HTMLInputElement>(epic.title, busy, async (value) => {
@@ -111,9 +113,9 @@ const EpicFields = ({
 	);
 	return (
 		<>
-			<InlineTicketTitle {...title.props} invalid={!!title.error} />
+			<InlineTicketTitle {...title.props} editable={editable} invalid={!!title.error} />
 
-			<InlineTicketDescription {...description.props} />
+			<InlineTicketDescription {...description.props} editable={editable} />
 		</>
 	);
 };
@@ -130,6 +132,7 @@ export const EpicDetails = ({
 	save,
 	create,
 	open,
+	archive,
 }: {
 	api: IWorkspaceApi;
 	initialProject: string | null;
@@ -142,14 +145,20 @@ export const EpicDetails = ({
 	save: (input: EditEpic | CreateEpic) => Promise<void>;
 	create: () => void;
 	open: (ticket: Ticket) => void;
+	archive?: () => Promise<void>;
 }) => {
 	const dialog = useRef<HTMLDialogElement>(null);
+	const archiveDialog = useRef<HTMLDialogElement>(null);
+	const navigation = useModalNavigation();
 	const [title, setTitle] = useState("");
 	const [projectId, setProjectId] = useState(initialProject);
 	const [description, setDescription] = useState("");
 	const [failure, setFailure] = useErrorState();
+	const [archiveFailure, setArchiveFailure] = useErrorState();
 	const release = useModalDraft(!epic && !!(title || description || projectId !== initialProject), busy);
 	const dismissal = useDialogDismissal(busy);
+	const archiveDismissal = useDialogDismissal(busy);
+	const archived = !!epic?.archivedAt;
 	const status = epic?.complete
 		? "done"
 		: epic?.counts["in-progress"] || epic?.done
@@ -158,6 +167,10 @@ export const EpicDetails = ({
 				? "todo"
 				: "backlog";
 	useModalDialog(dialog);
+	useEffect(() => {
+		if (navigation.modal?.owner === "archive") archiveDialog.current?.showModal();
+		else archiveDialog.current?.close();
+	}, [navigation.modal?.owner]);
 	return (
 		<dialog
 			ref={dialog}
@@ -172,9 +185,26 @@ export const EpicDetails = ({
 							<EpicIcon />
 							{epic.id}
 						</h2>
-						<span className={`ticket-status-select epic-status ticket-status-${status}`}>
-							{ticketLabels[status]}
+						<span
+							className={`ticket-status-select epic-status ticket-status-${
+								archived ? "archived" : status
+							}`}
+						>
+							{archived ? "Archived" : ticketLabels[status]}
 						</span>
+						{epic && !archived && archive && (
+							<button
+								type='button'
+								className='epic-archive-button'
+								disabled={busy}
+								onClick={() => {
+									setArchiveFailure("");
+									navigation.open("archive");
+								}}
+							>
+								Archive epic
+							</button>
+						)}
 					</div>
 				) : (
 					<h2 id='epic-dialog-title'>Create epic</h2>
@@ -191,7 +221,7 @@ export const EpicDetails = ({
 				</p>
 			)}
 			{epic ? (
-				<EpicFields epic={epic} busy={busy} save={save} />
+				<EpicFields epic={epic} busy={busy} editable={!archived} save={save} />
 			) : (
 				<form
 					onSubmit={(event) => {
@@ -254,9 +284,11 @@ export const EpicDetails = ({
 					<div className='backlog-section-header'>
 						<h3 id='epic-children-title'>Child work items</h3>
 						<EpicProgress done={epic.done} total={epic.total} />
-						<button className='backlog-epic-create' disabled={busy} onClick={create}>
-							<span aria-hidden='true'>+</span> Create ticket
-						</button>
+						{!archived && (
+							<button className='backlog-epic-create' disabled={busy} onClick={create}>
+								<span aria-hidden='true'>+</span> Create ticket
+							</button>
+						)}
 					</div>
 					<TicketTable
 						className='compact-ticket-table'
@@ -267,6 +299,42 @@ export const EpicDetails = ({
 						emptyMessage='No tickets in this epic.'
 					/>
 				</section>
+			)}
+			{epic && !archived && archive && (
+				<dialog
+					ref={archiveDialog}
+					className='ticket-dialog ticket-archive-dialog'
+					aria-labelledby='epic-archive-title'
+					aria-describedby='epic-archive-description'
+					{...archiveDismissal}
+				>
+					<h2 id='epic-archive-title'>Archive {epic.id}?</h2>
+					<p id='epic-archive-description'>
+						This archives the epic and every current child ticket, hiding them from the backlog while
+						keeping their details and history.
+					</p>
+					{archiveFailure && <p role='alert'>{archiveFailure}</p>}
+					<div className='ticket-dialog-actions'>
+						<button type='button' disabled={busy} onClick={navigation.dismiss}>
+							Cancel
+						</button>
+						<button
+							type='button'
+							className='primary'
+							disabled={busy}
+							onClick={() => {
+								setArchiveFailure("");
+								void archive()
+									.then(() => navigation.dismiss())
+									.catch((err: unknown) =>
+										setArchiveFailure(err instanceof Error ? err.message : "Cannot archive epic."),
+									);
+							}}
+						>
+							Archive epic
+						</button>
+					</div>
+				</dialog>
 			)}
 		</dialog>
 	);

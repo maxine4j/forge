@@ -3,9 +3,12 @@ import { expect, test } from "vitest";
 import {
 	createTicketSchema,
 	updateTicketSchema,
+	updateTicketParentSchema,
 	moveTicketSchema,
 	ticketSchema,
 	ticketsSchema,
+	epicSchema,
+	epicSummarySchema,
 	ticketStatuses,
 	ticketExecutionSettingsSchema,
 	ticketPhaseSettings,
@@ -173,4 +176,43 @@ test("tickets require one project and reject the legacy repository field", () =>
 		{ title: "Legacy", projectId, repositoryIds: [projectId] },
 	])
 		expect(createTicketSchema.safeParse(value).success).toBe(false);
+});
+
+test("epic responses expose an optional archive timestamp and stay strict", () => {
+	const epic = {
+		id: "EPIC-1",
+		title: "Epic",
+		description: "",
+		projectId: null,
+		createdAt: "2026-11-03T00:00:00.000Z",
+	};
+	expect(epicSchema.parse(epic)).not.toHaveProperty("archivedAt");
+	const archivedAt = "2026-11-04T00:00:00.000Z";
+	expect(epicSchema.parse({ ...epic, archivedAt }).archivedAt).toBe(archivedAt);
+	const summary = epicSummarySchema.parse({
+		...epic,
+		archivedAt,
+		counts: { backlog: 0, todo: 0, "in-progress": 0, done: 0 },
+		total: 0,
+		done: 0,
+		complete: false,
+	});
+	expect(summary.archivedAt).toBe(archivedAt);
+	for (const invalid of [null, "yesterday", "", 1])
+		expect(epicSchema.safeParse({ ...epic, archivedAt: invalid }).success).toBe(false);
+	expect(epicSchema.safeParse({ ...epic, extra: true }).success).toBe(false);
+});
+
+test("parent change requires a strict nullable epic key", () => {
+	expect(updateTicketParentSchema.parse({ epicId: "EPIC-1" })).toEqual({ epicId: "EPIC-1" });
+	expect(updateTicketParentSchema.parse({ epicId: null })).toEqual({ epicId: null });
+	for (const value of [
+		{},
+		{ epicId: undefined },
+		{ epicId: "EPIC-0" },
+		{ epicId: "TASK-1" },
+		{ epicId: "" },
+		{ epicId: null, extra: 1 },
+	])
+		expect(updateTicketParentSchema.safeParse(value).success).toBe(false);
 });

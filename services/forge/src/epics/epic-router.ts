@@ -11,7 +11,10 @@ export class EpicRouter implements IHttpRouter {
 	create(): Router<{ actor: Actor }> {
 		const router = new Router<{ actor: Actor }>();
 		router.get("/api/epics", async (ctx) => {
-			ctx.body = epicsSchema.parse(await this.service.list(ctx.state.actor));
+			const includeArchived = ctx.query["includeArchived"];
+			if (includeArchived !== undefined && includeArchived !== "true" && includeArchived !== "false")
+				throw new EpicError("invalid-request");
+			ctx.body = epicsSchema.parse(await this.service.list(ctx.state.actor, includeArchived === "true"));
 		});
 		router.get("/api/epics/:id", async (ctx) => {
 			ctx.body = epicDetailSchema.parse(await this.service.get(ctx.state.actor, ctx.params["id"]!));
@@ -28,6 +31,9 @@ export class EpicRouter implements IHttpRouter {
 			ctx.body = epicDetailSchema.parse(
 				await this.service.update(ctx.state.actor, ctx.params["id"]!, input.data),
 			);
+		});
+		router.post("/api/epics/:id/archive", async (ctx) => {
+			ctx.body = epicDetailSchema.parse(await this.service.archive(ctx.state.actor, ctx.params["id"]!));
 		});
 		return router;
 	}

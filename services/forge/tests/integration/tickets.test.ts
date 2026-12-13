@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { mkdtemp, rm } from "@forge/backend-infrastructure/file";
 import { ticketAgentMetricsSchema, ticketHistorySchema } from "@forge/contracts/tickets";
+import Router from "@koa/router";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { AccessService } from "../../src/auth/access-service.ts";
@@ -75,7 +76,6 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 	);
 	const epics = new EpicStore(db);
 	await epics.initialize();
-	const epicService = new EpicService(epics, store, access, () => new Date("2026-11-03T00:00:00.000Z"), projects);
 	const service = new TicketService(
 		store,
 		projects,
@@ -84,6 +84,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 		workflow,
 		epics,
 	);
+	const epicService = new EpicService(epics, service, access, () => new Date("2026-11-03T00:00:00.000Z"), projects);
 	const projectService = new ProjectService(
 		projects,
 		{
@@ -634,4 +635,275 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 	expect(lastPage.events[0]!.id).toBeGreaterThan(firstPage.nextCursor!);
 	expect(lastPage.nextCursor).toBeUndefined();
 	expect(lastPage.recordedFrom).toBe(firstPage.recordedFrom);
+});
+
+test("epic archive cascade and parent-only writes enforce authorization, validation, atomicity, and races", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-epic-parent-http-"));
+	cleanups.push(() => rm(root, { recursive: true, force: true }));
+	const db = new SqliteDatabase(join(root, "forge.sqlite"));
+	cleanups.push(() => db.close());
+	await db.initialize();
+	const projects = new ProjectStore(db);
+	await projects.initialize();
+	await projects.insert({ id: projectId, name: "Forge", status: "ready", createdAt: "2026-11-03T00:00:00.000Z" });
+	const otherProjectId = "223e4567-e89b-42d3-a456-426614174000";
+	await projects.insert({
+		id: otherProjectId,
+		name: "Other",
+		status: "ready",
+		createdAt: "2026-11-03T00:00:00.000Z",
+	});
+	const store = new TicketStore(db);
+	await store.initialize();
+	const access = new AccessService({ owner: "owner", origin: "https://forge.example.com" });
+	const workflowStore = new TicketWorkflowStore(db);
+	await workflowStore.initialize();
+	const workflow = new TicketWorkflowService(
+		workflowStore,
+		store,
+		{
+			stopTicket: vi.fn(async () => true),
+			assertRepositoryReady: vi.fn(async () => {}),
+			catalogOptions: vi.fn(async () => ({ models: [], skills: [] })),
+			createTicketThread: vi.fn(),
+			dispatch: vi.fn(),
+			steer: vi.fn(),
+			get: vi.fn(),
+			resume: vi.fn(),
+			plan: vi.fn(),
+		},
+		{
+			isMerged: vi.fn(async () => false),
+			merge: vi.fn(),
+			base: vi.fn(),
+			candidate: vi.fn(),
+		},
+		{ cleanupMerged: vi.fn() },
+		new TicketPrompts(),
+		access,
+	);
+	const epics = new EpicStore(db);
+	await epics.initialize();
+	const wake = vi.fn();
+	const service = new TicketService(
+		store,
+		projects,
+		access,
+		() => new Date("2026-11-03T00:00:00.000Z"),
+		workflow,
+		epics,
+		wake,
+	);
+	const epicService = new EpicService(epics, service, access, () => new Date("2026-11-03T00:00:00.000Z"), projects);
+	const server = createServer(
+		new HttpApplication(
+			{ create: () => new Router() } as unknown as ConstructorParameters<typeof HttpApplication>[0],
+			access,
+		)
+			.create([
+				new TicketRouter(service, workflow, new TicketHistoryService(new TicketHistoryStore(db))),
+				new EpicRouter(epicService),
+			])
+			.callback(),
+	);
+	cleanups.push(
+		() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+	);
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("No listener");
+	const request = (path: string, method = "GET", body?: unknown, headers?: Record<string, string>) =>
+		fetch(`http://127.0.0.1:${address.port}/api/${path}`, {
+			method,
+			headers: {
+				"x-webauth-user": "owner",
+				origin: "https://forge.example.com",
+				"content-type": "application/json",
+				...headers,
+			},
+			...(body === undefined ? {} : { body: JSON.stringify(body) }),
+		});
+	const stranger = { "x-webauth-user": "stranger" };
+	const foreignOrigin = { origin: "https://other.example.com" };
+	const createEpic = async (title: string, ep = projectId) => {
+		const response = await request("epics", "POST", { projectId: ep, title });
+		expect(response.status).toBe(201);
+		return response.json() as Promise<{ id: string }>;
+	};
+	const createTicket = async (body: Record<string, unknown>) => {
+		const response = await request("tickets", "POST", { projectId, ...body });
+		expect(response.status).toBe(201);
+		return response.json() as Promise<{ id: string }>;
+	};
+
+	// Authorization and origin enforcement on both new owner routes.
+	const emptyEpic = await createEpic("Empty");
+	expect((await request(`epics/${emptyEpic.id}/archive`, "POST", undefined, stranger)).status).toBe(403);
+	expect((await request(`epics/${emptyEpic.id}/archive`, "POST", undefined, foreignOrigin)).status).toBe(403);
+	expect((await request(`tickets/TASK-1/parent`, "PATCH", { epicId: null }, stranger)).status).toBe(403);
+	expect((await request(`tickets/TASK-1/parent`, "PATCH", { epicId: null }, foreignOrigin)).status).toBe(403);
+
+	// Epic listing validation and filtering.
+	for (const query of ["", "1", "TRUE", "True", "true&includeArchived=false"])
+		expect((await request(`epics?includeArchived=${query}`)).status).toBe(400);
+	expect((await request("epics", "GET", undefined, stranger)).status).toBe(403);
+	expect((await request("epics?includeArchived=true")).status).toBe(200);
+	expect((await request("epics")).status).toBe(200);
+
+	// Empty epic archives through the owner route and stays readable by ID.
+	const archivedEmpty = await request(`epics/${emptyEpic.id}/archive`, "POST");
+	expect(archivedEmpty.status).toBe(200);
+	const archivedEmptyBody = await archivedEmpty.json();
+	expect(archivedEmptyBody).toMatchObject({ id: emptyEpic.id, archivedAt: "2026-11-03T00:00:00.000Z", total: 0 });
+	const archivedIds = ((await (await request("epics?includeArchived=true")).json()) as { id: string }[]).map(
+		(value) => value.id,
+	);
+	expect(archivedIds).toEqual([emptyEpic.id]);
+	expect(await (await request("epics")).json()).toEqual([]);
+	expect((await request(`epics/${emptyEpic.id}`)).status).toBe(200);
+	// Repeating the request preserves the original timestamps.
+	expect((await (await request(`epics/${emptyEpic.id}/archive`, "POST")).json()).archivedAt).toBe(
+		archivedEmptyBody.archivedAt,
+	);
+
+	// Parent-only writes work in every workflow state and for archived tickets.
+	const epic = await createEpic("Milestone");
+	const doneTicket = await createTicket({ title: "Done ticket" });
+	await store.move(doneTicket.id, { status: "done" });
+	const todoTicket = await createTicket({ title: "Todo ticket" });
+	await store.move(todoTicket.id, { status: "todo" });
+	const inProgressTicket = await createTicket({ title: "In progress ticket" });
+	await store.move(inProgressTicket.id, { status: "in-progress" });
+	for (const ticket of [doneTicket, todoTicket, inProgressTicket]) {
+		const patched = await request(`tickets/${ticket.id}/parent`, "PATCH", { epicId: epic.id });
+		expect(patched.status).toBe(200);
+		expect(await patched.json()).toMatchObject({ id: ticket.id, epicId: epic.id });
+	}
+	const archivedTicket = await createTicket({ title: "Archived ticket" });
+	expect((await request(`tickets/${archivedTicket.id}/archive`, "POST")).status).toBe(200);
+	const archivedParent = await request(`tickets/${archivedTicket.id}/parent`, "PATCH", { epicId: epic.id });
+	expect(archivedParent.status).toBe(200);
+	expect(await archivedParent.json()).toMatchObject({
+		id: archivedTicket.id,
+		epicId: epic.id,
+		archivedAt: "2026-11-03T00:00:00.000Z",
+	});
+	// Only membership changes: status, position, and archive state survive the write.
+	expect(await store.get(doneTicket.id)).toMatchObject({ status: "done", epicId: epic.id });
+	// Removal detaches while keeping every other field, including for archived tickets.
+	expect(
+		(await (await request(`tickets/${doneTicket.id}/parent`, "PATCH", { epicId: null })).json()).epicId,
+	).toBeNull();
+	expect(await store.get(doneTicket.id)).toMatchObject({ status: "done" });
+	expect(
+		(await (await request(`tickets/${archivedTicket.id}/parent`, "PATCH", { epicId: null })).json()).epicId,
+	).toBeNull();
+	expect((await (await request(`tickets/${archivedTicket.id}`, "GET")).json()).archivedAt).toBe(
+		"2026-11-03T00:00:00.000Z",
+	);
+	// The epic list reflects the new grouping counts.
+	const summaries = ((await (await request("epics")).json()) as { id: string; total: number }[]).filter(
+		(value) => value.id === epic.id,
+	);
+	expect(summaries[0]?.total).toBe(2);
+
+	// Strict body validation, same-project enforcement, and archived destinations.
+	for (const body of [{}, { epicId: null, extra: true }, { epicId: 5 }, { epicId: "epic-1" }, { epicId: "EPIC-0" }])
+		expect((await request(`tickets/${todoTicket.id}/parent`, "PATCH", body)).status).toBe(400);
+	expect((await request(`tickets/TASK-999/parent`, "PATCH", { epicId: null })).status).toBe(404);
+	expect((await request(`tickets/nope/parent`, "PATCH", { epicId: null })).status).toBe(400);
+	expect((await request(`tickets/${todoTicket.id}/parent`, "PATCH", { epicId: "EPIC-4242" })).status).toBe(400);
+	expect((await request(`tickets/${todoTicket.id}/parent`, "PATCH", { epicId: emptyEpic.id })).status).toBe(400);
+	const foreignEpic = await createEpic("Foreign", otherProjectId);
+	expect((await request(`tickets/${todoTicket.id}/parent`, "PATCH", { epicId: foreignEpic.id })).status).toBe(400);
+	// Creating a ticket under an archived epic is rejected.
+	expect((await request("tickets", "POST", { title: "Stale", projectId, epicId: emptyEpic.id })).status).toBe(400);
+	// Detaching then reattaching an active epic still works after the rejections.
+	expect((await (await request(`tickets/${todoTicket.id}/parent`, "PATCH", { epicId: epic.id })).json()).epicId).toBe(
+		epic.id,
+	);
+
+	// Archive cascade: preflight blocks unsettled children without touching anything, then retries.
+	const cascade = await createEpic("Cascade");
+	const queuedChild = await createTicket({ title: "Queued child", epicId: cascade.id });
+	const doneChild = await createTicket({ title: "Done child", epicId: cascade.id });
+	await store.move(doneChild.id, { status: "done" });
+	await workflowStore.save({ ticketId: queuedChild.id, phase: "planning", state: "running", mergeAttempts: 0 });
+	const blocked = await request(`epics/${cascade.id}/archive`, "POST");
+	expect(blocked.status).toBe(409);
+	expect(await blocked.json()).toEqual({ error: "ticket-conflict" });
+	// Nothing changed: the epic is still active and its children keep their previous state.
+	expect(((await (await request("epics")).json()) as { id: string }[]).map((value) => value.id)).toContain(
+		cascade.id,
+	);
+	expect(((await (await request("tickets")).json()) as { id: string }[]).map((value) => value.id)).toContain(
+		queuedChild.id,
+	);
+	expect(await store.get(queuedChild.id)).toMatchObject({ epicId: cascade.id });
+	// A manual merge is likewise an unresolved blocker.
+	await workflowStore.save({
+		ticketId: queuedChild.id,
+		phase: "planning",
+		state: "idle",
+		mergeAttempts: 0,
+		manualMergeSha: "a".repeat(40),
+	});
+	expect((await request(`epics/${cascade.id}/archive`, "POST")).status).toBe(409);
+	// Settling the child lets the retry archive the epic and every current child atomically.
+	await workflowStore.save({ ticketId: queuedChild.id, phase: "planning", state: "idle", mergeAttempts: 0 });
+	const cascadeArchive = await request(`epics/${cascade.id}/archive`, "POST");
+	expect(cascadeArchive.status).toBe(200);
+	const cascadeBody = await cascadeArchive.json();
+	expect(cascadeBody).toMatchObject({ id: cascade.id, archivedAt: "2026-11-03T00:00:00.000Z" });
+	expect(wake).toHaveBeenCalled();
+	const cascadeChildren = (cascadeBody.children as { id: string; archivedAt?: string }[]).map((value) => [
+		value.id,
+		value.archivedAt,
+	]);
+	expect(cascadeChildren).toEqual([
+		[queuedChild.id, "2026-11-03T00:00:00.000Z"],
+		[doneChild.id, "2026-11-03T00:00:00.000Z"],
+	]);
+	// The board hides archived children; the inclusive list shows them with the same timestamp.
+	const board = ((await (await request("tickets")).json()) as { id: string }[]).map((value) => value.id);
+	expect(board).not.toContain(queuedChild.id);
+	expect(board).not.toContain(doneChild.id);
+	const inclusive = ((await (await request("tickets?includeArchived=true")).json()) as { id: string }[]).map(
+		(value) => value.id,
+	);
+	expect(inclusive).toContain(queuedChild.id);
+	expect(inclusive).toContain(doneChild.id);
+	// Archived epic details retain every current child while the summary counts only active children.
+	const archivedDetail = (await (await request(`epics/${cascade.id}`)).json()) as {
+		archivedAt?: string;
+		total: number;
+		children: unknown[];
+	};
+	expect(archivedDetail.archivedAt).toBe("2026-11-03T00:00:00.000Z");
+	expect(archivedDetail.total).toBe(0);
+	expect(archivedDetail.children).toHaveLength(2);
+	expect((await request(`epics/${cascade.id}/archive`, "POST", undefined)).status).toBe(200);
+
+	// Races: concurrent creation and parent assignment cannot leave an unarchived ticket on an archived epic.
+	const racedEpic = await createEpic("Race");
+	const racedChild = await createTicket({ title: "Race child", epicId: racedEpic.id });
+	const [racedArchive, racedCreate, racedParent] = await Promise.all([
+		request(`epics/${racedEpic.id}/archive`, "POST"),
+		request("tickets", "POST", { title: "Late creation", projectId, epicId: racedEpic.id }),
+		request(`tickets/${racedChild.id}/parent`, "PATCH", { epicId: racedEpic.id }),
+	]);
+	expect(racedArchive.status).toBe(200);
+	// Each racing write either lands before the cascade (and gets archived with it) or is rejected.
+	expect([201, 400]).toContain(racedCreate.status);
+	expect([200, 400]).toContain(racedParent.status);
+	const afterRace = (await (await request("tickets?includeArchived=true")).json()) as {
+		id: string;
+		epicId?: string;
+		archivedAt?: string;
+	}[];
+	for (const ticket of afterRace.filter((value) => value.epicId === racedEpic.id))
+		expect(ticket.archivedAt).toBeTypeOf("string");
+	const racedDetail = (await (await request(`epics/${racedEpic.id}`)).json()) as { archivedAt?: string };
+	expect(racedDetail.archivedAt).toBe("2026-11-03T00:00:00.000Z");
 });

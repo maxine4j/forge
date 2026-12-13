@@ -54,6 +54,15 @@ import type { ITicketStore } from "./ticket-store.ts";
 import type { ITicketWorkflowStore, ProviderCapacityCheck } from "./ticket-workflow-store.ts";
 import { ticketWorkflowSummary, type TicketWorkflowRecord } from "./types.ts";
 
+/** Workflow states with live or unsettled work that block archiving. */
+const archiveBlockedStates: TicketWorkflowRecord["state"][] = [
+	"running",
+	"dispatching",
+	"uncertain",
+	"merge-queued",
+	"resetting",
+];
+
 export interface ITicketWorkflowService {
 	agentMetrics(actor: Actor): Promise<TicketAgentMetrics>;
 	update(actor: Actor, id: string, input: CreateTicket): Promise<void>;
@@ -62,6 +71,11 @@ export interface ITicketWorkflowService {
 	settings(actor: Actor, ticket: Ticket, settings: TicketExecutionSettings): Promise<void>;
 	/** Archives between scheduler operations. Active or unresolved execution and pending merges conflict. */
 	archive(actor: Actor, ticket: Ticket, archivedAt: string): Promise<void>;
+	/**
+	 * Cascade preflight for epic archive: any current unarchived child with unsettled work conflicts.
+	 * Unresolved manual merges or cleanup conflict without reconciling child workflow records.
+	 */
+	assertEpicArchiveable(actor: Actor, epicId: string): Promise<void>;
 	move(actor: Actor, ticket: Ticket, input: MoveTicket): Promise<void>;
 	clearPlan(actor: Actor, ticket: Ticket): Promise<TicketWorkflow>;
 	capabilities(actor: Actor, ticket: Ticket): Promise<Pick<Ticket, "assignee" | "canReturnToBacklog" | "resetting">>;
@@ -319,11 +333,27 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		this.access.assertOwner(actor);
 		await this.serialize(async () => {
 			const job = await this.mutableRecord(actor, ticket.id);
-			if (["running", "dispatching", "uncertain", "merge-queued", "resetting"].includes(job.state))
-				throw new TicketError("ticket-conflict");
+			if (archiveBlockedStates.includes(job.state)) throw new TicketError("ticket-conflict");
 			await this.tickets.archive(ticket.id, archivedAt);
 		});
 		this.wake();
+	}
+	async assertEpicArchiveable(actor: Actor, epicId: string): Promise<void> {
+		this.access.assertOwner(actor);
+		await this.serialize(async () => {
+			const children = (await this.tickets.list()).filter((ticket) => ticket.epicId === epicId);
+			for (const ticket of children) {
+				// Read-only preflight: unsettled records conflict instead of being reconciled.
+				const job = await this.store.get(ticket.id);
+				if (
+					job
+					&& (archiveBlockedStates.includes(job.state)
+						|| job.manualMergeSha
+						|| job.manualCleanupThreads?.length)
+				)
+					throw new TicketError("ticket-conflict");
+			}
+		});
 	}
 	async move(actor: Actor, ticket: Ticket, input: MoveTicket): Promise<void> {
 		this.access.assertOwner(actor);

@@ -1225,6 +1225,7 @@ const setup = async (
 	let pickupOnReturn = false;
 	const epics: Epic[] = [];
 	let failArchive = false;
+	let failEpicArchives = false;
 	let failSave = false;
 	let failList = false;
 	let hold: Promise<void> | undefined;
@@ -1254,13 +1255,6 @@ const setup = async (
 			if (path === "/api/settings") return route.fulfill({ json: defaultForgeSettings });
 			if (path === "/api/tickets/notifications") return route.fulfill({ json: [] });
 			if (path === "/api/epics" || path.startsWith("/api/epics/")) {
-				if (method !== "GET" && failSave)
-					return route.fulfill({ status: 503, json: { error: "epic-unavailable" } });
-				let epic = epics.find((value) => value.id === path.split("/")[3]);
-				if (method === "POST") {
-					epic = { ...route.request().postDataJSON(), id: `EPIC-${epics.length + 1}`, projectId, createdAt };
-					epics.push(epic!);
-				} else if (method === "PATCH" && epic) Object.assign(epic, route.request().postDataJSON());
 				const summarize = (value: Epic) => {
 					const children = tickets.filter((ticket) => !ticket.archivedAt && ticket.epicId === value.id);
 					const counts = { backlog: 0, todo: 0, "in-progress": 0, done: 0 };
@@ -1273,13 +1267,46 @@ const setup = async (
 						complete: children.length > 0 && counts.done === children.length,
 					};
 				};
-				if (method === "GET" && path === "/api/epics") return route.fulfill({ json: epics.map(summarize) });
+				if (path.endsWith("/archive") && method === "POST") {
+					const target = epics.find((value) => value.id === path.split("/")[3]);
+					if (!target) return route.fulfill({ status: 404, json: { error: "epic-not-found" } });
+					if (failEpicArchives) return route.fulfill({ status: 409, json: { error: "ticket-conflict" } });
+					operations.push("archive-epic");
+					target.archivedAt = createdAt;
+					for (const ticket of tickets)
+						if (ticket.epicId === target.id && !ticket.archivedAt) ticket.archivedAt = createdAt;
+					return route.fulfill({
+						json: {
+							...summarize(target),
+							children: tickets.filter((ticket) => ticket.epicId === target.id),
+						},
+					});
+				}
+				if (method !== "GET" && failSave)
+					return route.fulfill({ status: 503, json: { error: "epic-unavailable" } });
+				let epic = epics.find((value) => value.id === path.split("/")[3]);
+				if (method === "POST") {
+					epic = { ...route.request().postDataJSON(), id: `EPIC-${epics.length + 1}`, projectId, createdAt };
+					epics.push(epic!);
+				} else if (method === "PATCH" && epic) Object.assign(epic, route.request().postDataJSON());
+				if (method === "GET" && path === "/api/epics")
+					return route.fulfill({
+						json: epics
+							.filter(
+								(value) =>
+									!value.archivedAt
+									|| new URL(route.request().url()).searchParams.get("includeArchived") === "true",
+							)
+							.map(summarize),
+					});
 				if (!epic) return route.fulfill({ status: 404, json: { error: "epic-not-found" } });
 				return route.fulfill({
 					status: method === "POST" ? 201 : 200,
 					json: {
 						...summarize(epic),
-						children: tickets.filter((ticket) => !ticket.archivedAt && ticket.epicId === epic!.id),
+						children: tickets.filter(
+							(ticket) => ticket.epicId === epic!.id && (!ticket.archivedAt || !!epic!.archivedAt),
+						),
 					},
 				});
 			}
@@ -1503,6 +1530,21 @@ const setup = async (
 			}
 			if (path.startsWith("/api/tickets/")) {
 				const ticket = tickets.find((value) => value.id === path.split("/")[3])!;
+				if (path.endsWith("/parent") && method === "PATCH") {
+					operations.push("parent");
+					const body = route.request().postDataJSON() as { epicId?: string | null } | undefined;
+					const requested = body && Object.hasOwn(body, "epicId") ? body.epicId : undefined;
+					if (requested === null) {
+						if (ticket) ticket.epicId = undefined;
+						return route.fulfill({ json: ticket });
+					}
+					const target =
+						typeof requested === "string" ? epics.find((value) => value.id === requested) : undefined;
+					if (!ticket || !target || target.archivedAt || target.projectId !== ticket.projectId)
+						return route.fulfill({ status: 409, json: { error: "invalid-request" } });
+					ticket.epicId = requested;
+					return route.fulfill({ json: ticket });
+				}
 				if (path.endsWith("/archive") && method === "POST") {
 					operations.push("archive");
 					if (failArchive) return route.fulfill({ status: 503, json: { error: "ticket-unavailable" } });
@@ -1613,6 +1655,9 @@ const setup = async (
 		approvals,
 		setArchiveFailure: (value: boolean) => {
 			failArchive = value;
+		},
+		failEpicArchives: (value: boolean) => {
+			failEpicArchives = value;
 		},
 		failMoves: (value = true) => {
 			failMove = value;
@@ -2367,19 +2412,180 @@ test("epic breadcrumb assigns, changes and removes a draft parent and links to t
 		const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 		await dialog.getByRole("combobox", { name: action, exact: true }).click();
 		await dialog.getByRole("listbox", { name: action }).getByRole("option", { name: choice, exact: true }).click();
-		await expect.poll(() => f.tickets()[0]!.epicId).toBe(epicId);
+		await expect.poll(() => f.tickets()[0]!.epicId).toBe(epicId ?? undefined);
 		await dialog.getByRole("button", { name: "Close ticket" }).click();
 	}
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await dragToReady(page);
-	await expect(dialog.getByRole("combobox", { name: "Change epic" })).toHaveCount(0);
+	await expect(dialog.getByRole("combobox", { name: "Change epic", exact: true })).toBeEnabled();
 	await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
 	await dialog.getByRole("button", { name: "EPIC-1", exact: true }).click();
 	await expect(page.getByRole("dialog", { name: "EPIC-1", exact: true })).toBeVisible();
 	await page.goBack();
 	await expect(dialog.getByRole("button", { name: "EPIC-1", exact: true })).toBeVisible();
 	await page.screenshot({ path: "../../artifacts/forge-browser/epic-mobile.png" });
+});
+
+test("epic archive cascade confirms, keeps cancellation intact and retries a failed confirmation", async ({ page }) => {
+	const f = await setup(page);
+	f.epics.push({ id: "EPIC-1", projectId, title: "Milestone", description: "Scope", createdAt });
+	f.tickets()[0]!.epicId = "EPIC-1";
+	f.tickets()[1]!.epicId = "EPIC-1";
+	f.tickets().push({ ...f.tickets()[0]!, id: "TASK-3", title: "Done child", status: "done" });
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	const group = page.locator(".backlog-section-header").filter({ hasText: "EPIC-1" });
+	await expect(group).toBeVisible();
+	await expect(group.getByRole("button", { name: "Create ticket", exact: true })).toBeVisible();
+	await page.getByRole("heading", { name: "EPIC-1 · Milestone", exact: true }).getByRole("button").click();
+	const epic = page.getByRole("dialog", { name: "EPIC-1", exact: true });
+	await expect(epic).toBeVisible();
+	await epic.getByRole("button", { name: "Archive epic", exact: true }).click();
+	const confirmation = page.getByRole("dialog", { name: "Archive EPIC-1?", exact: true });
+	await expect(confirmation).toBeVisible();
+	await confirmation.getByRole("button", { name: "Cancel" }).click();
+	await expect(confirmation).toBeHidden();
+	expect(f.operations).not.toContain("archive-epic");
+	expect(f.epics[0]!.archivedAt).toBeUndefined();
+	f.failEpicArchives(true);
+	await epic.getByRole("button", { name: "Archive epic", exact: true }).click();
+	await confirmation.getByRole("button", { name: "Archive epic", exact: true }).click();
+	await expect(confirmation.getByRole("alert").first()).toContainText("This transition is not available");
+	expect(f.operations).not.toContain("archive-epic");
+	expect(f.epics[0]!.archivedAt).toBeUndefined();
+	expect(f.tickets().every((ticket) => !ticket.archivedAt)).toBe(true);
+	f.failEpicArchives(false);
+	await confirmation.getByRole("button", { name: "Archive epic", exact: true }).click();
+	await expect(confirmation).toBeHidden();
+	await expect(epic.locator(".epic-status")).toHaveText("Archived");
+	expect(f.operations.filter((operation) => operation === "archive-epic")).toHaveLength(1);
+	expect(f.epics[0]!.archivedAt).toBe(createdAt);
+	expect(f.tickets().map((ticket) => ticket.archivedAt)).toEqual([createdAt, createdAt, createdAt]);
+	await expect(epic.getByRole("button", { name: /^Edit title:/ })).toHaveCount(0);
+	await expect(epic.getByRole("button", { name: "Create ticket", exact: true })).toHaveCount(0);
+	await expect(epic.getByRole("button", { name: "Archive epic", exact: true })).toHaveCount(0);
+	await epic.getByRole("button", { name: "Close epic", exact: true }).click();
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	await page.getByRole("checkbox", { name: "Show done", exact: true }).check();
+	await page.getByRole("checkbox", { name: "Show archived", exact: true }).uncheck();
+	await page.keyboard.press("Escape");
+	await expect(page.locator(".backlog-section-header").filter({ hasText: "EPIC-1" })).toHaveCount(0);
+	await expect(page.getByText("No visible tickets. Change filters or create a ticket to get started.")).toBeVisible();
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	await page.getByRole("checkbox", { name: "Show archived", exact: true }).check();
+	await expect(group).toBeVisible();
+	await expect(group.getByRole("button", { name: "Create ticket", exact: true })).toHaveCount(0);
+	await page.keyboard.press("Escape");
+	const archivedRows = page
+		.locator(".backlog-section")
+		.filter({ hasText: "EPIC-1" })
+		.getByRole("button", { name: /TASK-/ });
+	await expect(archivedRows).toHaveCount(3);
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	await page.getByRole("checkbox", { name: "Show done", exact: true }).uncheck();
+	await page.keyboard.press("Escape");
+	await expect(archivedRows).toHaveCount(3);
+	await page.getByRole("tab", { name: "Board", exact: true }).click();
+	await expect(page.getByRole("button", { name: "TASK-1 First task", exact: true })).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "TASK-3 Done child", exact: true })).toHaveCount(0);
+});
+
+test("archived epic deep links open details while creation selectors exclude archived epics", async ({ page }) => {
+	const f = await setup(page);
+	f.epics.push(
+		{ id: "EPIC-1", projectId, title: "Active milestone", description: "Scope", createdAt },
+		{ id: "EPIC-2", projectId, title: "Retired milestone", description: "Scope", createdAt, archivedAt: createdAt },
+	);
+	f.tickets()[0]!.epicId = "EPIC-2";
+	f.tickets()[0]!.archivedAt = createdAt;
+	await page.goto(`${backlogPath}?epic=EPIC-2`);
+	const epic = page.getByRole("dialog", { name: "EPIC-2", exact: true });
+	await expect(epic).toBeVisible();
+	await expect(epic.locator(".epic-status")).toHaveText("Archived");
+	await expect(epic.getByRole("button", { name: "Archive epic", exact: true })).toHaveCount(0);
+	await expect(epic.getByRole("button", { name: "Create ticket", exact: true })).toHaveCount(0);
+	await expect(epic.getByRole("button", { name: "TASK-1 First task", exact: true })).toBeVisible();
+	await epic.getByRole("button", { name: "Close epic", exact: true }).click();
+	await expect(epic).toHaveCount(0);
+	await page
+		.locator(".backlog-section-header")
+		.filter({ hasText: "EPIC-1" })
+		.getByRole("button", { name: "Create ticket", exact: true })
+		.click();
+	const editor = page.getByRole("dialog", { name: "Create ticket", exact: true });
+	await expect(editor).toBeVisible();
+	await editor.getByLabel("Title", { exact: true }).fill("Fresh ticket");
+	await editor.getByRole("combobox", { name: "Epic", exact: true }).click();
+	await expect(editor.getByRole("option", { name: "No epic", exact: true })).toBeVisible();
+	f.epics[0]!.archivedAt = createdAt;
+	await expect(editor.getByRole("option", { name: "EPIC-1 · Active milestone", exact: true })).toHaveCount(0);
+	await expect(editor.getByRole("option", { name: /EPIC-/ })).toHaveCount(0);
+	await editor.getByRole("combobox", { name: "Epic", exact: true }).click();
+	await editor.getByRole("button", { name: "Create", exact: true }).click();
+	await expect(editor).toHaveCount(0);
+	expect(f.tickets().at(-1)?.epicId ?? undefined).toBeUndefined();
+});
+
+test("Done and archived tickets reparent and detach across reloads without losing completion data", async ({
+	page,
+}) => {
+	const f = await setup(page);
+	f.epics.push(
+		...[1, 2].map((number) => ({
+			id: `EPIC-${number}`,
+			projectId,
+			title: `Milestone ${number}`,
+			description: "Scope",
+			createdAt,
+		})),
+	);
+	f.tickets()[0]!.status = "done";
+	f.tickets()[0]!.completedAt = createdAt;
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	await page.getByRole("checkbox", { name: "Show done", exact: true }).check();
+	await page.keyboard.press("Escape");
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await expect(dialog.getByLabel("Status", { exact: true })).toHaveText("Done");
+	await dialog.getByRole("combobox", { name: "Add epic", exact: true }).click();
+	await dialog
+		.getByRole("listbox", { name: "Add epic" })
+		.getByRole("option", { name: "EPIC-1 · Milestone 1", exact: true })
+		.click();
+	await expect.poll(() => f.tickets()[0]!.epicId).toBe("EPIC-1");
+	expect(f.tickets()[0]!.status).toBe("done");
+	expect(f.tickets()[0]!.completedAt).toBe(createdAt);
+	await page.reload();
+	const reopened = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await expect(reopened.getByRole("combobox", { name: "Change epic", exact: true })).toBeVisible();
+	await reopened.getByRole("combobox", { name: "Change epic", exact: true }).click();
+	await reopened
+		.getByRole("listbox", { name: "Change epic" })
+		.getByRole("option", { name: "EPIC-2 · Milestone 2", exact: true })
+		.click();
+	await expect.poll(() => f.tickets()[0]!.epicId).toBe("EPIC-2");
+	await reopened.getByRole("combobox", { name: "Change epic", exact: true }).click();
+	await reopened
+		.getByRole("listbox", { name: "Change epic" })
+		.getByRole("option", { name: "Remove epic", exact: true })
+		.click();
+	await expect.poll(() => f.tickets()[0]!.epicId).toBeUndefined();
+	await page.reload();
+	const afterReload = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await expect(afterReload.getByRole("combobox", { name: "Add epic", exact: true })).toBeVisible();
+	expect(f.tickets()[0]!.status).toBe("done");
+	expect(f.tickets()[0]!.completedAt).toBe(createdAt);
+	f.tickets()[0]!.archivedAt = createdAt;
+	await expect(afterReload).toContainText("Archived");
+	await afterReload.getByRole("combobox", { name: "Add epic", exact: true }).click();
+	await afterReload
+		.getByRole("listbox", { name: "Add epic" })
+		.getByRole("option", { name: "EPIC-1 · Milestone 1", exact: true })
+		.click();
+	await expect.poll(() => f.tickets()[0]!.epicId).toBe("EPIC-1");
+	expect(f.tickets()[0]!.archivedAt).toBe(createdAt);
+	expect(f.tickets()[0]!.status).toBe("done");
 });
 
 test("epic disclosure works without browser storage and section creation preselects its epic", async ({ page }) => {
@@ -5375,7 +5581,11 @@ test("archived ticket chat retains history and disables input and execution", as
 	await expect(modal.getByRole("button", { name: "Interrupt", exact: true })).toHaveCount(0);
 	await expect(modal.getByRole("button", { name: "Approve plan", exact: true })).toHaveCount(0);
 	await modal.getByRole("tab", { name: "Details" }).click();
-	for (const select of await modal.getByRole("combobox").all()) await expect(select).toBeDisabled();
+	for (const select of await modal.getByRole("combobox").all()) {
+		const label = await select.getAttribute("aria-label");
+		if (label === "Add epic" || label === "Change epic") await expect(select).toBeEnabled();
+		else await expect(select).toBeDisabled();
+	}
 	await modal.getByRole("tab", { name: "Cost" }).click();
 	await expect(modal.getByRole("tabpanel", { name: "Cost" })).toBeVisible();
 });

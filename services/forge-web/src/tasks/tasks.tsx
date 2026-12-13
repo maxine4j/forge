@@ -51,9 +51,16 @@ const TicketEditor = ({
 	const titleInput = useRef<HTMLInputElement>(null);
 	const [title, setTitle] = useState("");
 	const [description, setDescription] = useState("");
-	const [epicId, setEpicId] = useState(initialEpic);
+	const epicAvailable = (id: string | null) =>
+		id !== null && epics.some((epic) => epic.id === id && epic.projectId === projectId && !epic.archivedAt);
+	const initialSelection = epicAvailable(initialEpic) ? initialEpic : null;
+	const [epicId, setEpicId] = useState<string | null>(initialSelection);
+	useEffect(() => {
+		setEpicId((current) => (epicAvailable(current) ? current : null));
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [epics, projectId, initialEpic]);
 	const [, setError] = useErrorState();
-	const release = useModalDraft(!!(title || description || epicId !== initialEpic), busy);
+	const release = useModalDraft(!!(title || description || epicId !== initialSelection), busy);
 	const dismissal = useDialogDismissal(busy);
 	useModalDialog(dialog, visible);
 	useEffect(() => {
@@ -112,7 +119,7 @@ const TicketEditor = ({
 					/>
 				</label>
 				<EpicSelection
-					epics={epics.filter((epic) => epic.projectId === projectId)}
+					epics={epics.filter((epic) => epic.projectId === projectId && !epic.archivedAt)}
 					value={epicId}
 					change={setEpicId}
 					disabled={busy || !projectId}
@@ -240,6 +247,7 @@ export const Tasks = ({
 	);
 
 	const projectTickets = tickets.filter((ticket) => ticket.projectId === projectId);
+	const backlogEpics = epics.filter((epic) => !epic.archivedAt || filters.showArchived);
 	const backlogTickets =
 		view === "backlog"
 			? projectTickets.filter((ticket) =>
@@ -380,7 +388,7 @@ export const Tasks = ({
 					/>
 				) : (
 					<TaskBacklog
-						epics={epics}
+						epics={backlogEpics}
 						collapsed={collapsed}
 						toggleEpic={toggleEpic}
 						openEpic={openEpic}
@@ -435,13 +443,24 @@ export const Tasks = ({
 							api={api}
 							initialProject={projectId ?? null}
 							epic={epic}
-							tickets={tickets.filter((ticket) => ticket.epicId === epic?.id && !ticket.archivedAt)}
+							tickets={tickets.filter(
+								(ticket) => ticket.epicId === epic?.id && (!ticket.archivedAt || !!epic?.archivedAt),
+							)}
 							busy={busy}
 							error={error}
 							close={closeEpic}
 							refresh={refresh}
 							open={open}
 							create={() => epic && createInEpic(epic.id)}
+							archive={
+								epic && !epic.archivedAt
+									? () =>
+											mutate(async () => {
+												await api.read(`epics/${epic.id}/archive`, epicDetailSchema, "POST");
+												setNotice(`${epic.id} archived.`);
+											})
+									: undefined
+							}
 							save={(input) =>
 								mutate(async () => {
 									const saved = await api.read(

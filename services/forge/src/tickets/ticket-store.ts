@@ -86,6 +86,8 @@ export interface ITicketStore {
 	list(includeArchived?: boolean): Promise<Ticket[]>;
 	archive(id: string, archivedAt: string): Promise<void>;
 	update(id: string, input: CreateTicket): Promise<void>;
+	/** Writes only the epic membership; all other ticket fields stay untouched. */
+	updateParent(id: string, epicId: string | null): Promise<void>;
 	move(id: string, input: MoveTicket): Promise<void>;
 	/** Number of non-archived tickets currently on the board as In progress. */
 	countInProgress(): Promise<number>;
@@ -222,6 +224,12 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 					id,
 				])) !== 1
 			)
+				throw new TicketError("ticket-not-found");
+		});
+	}
+	async updateParent(id: string, epicId: string | null): Promise<void> {
+		await this.guard(async () => {
+			if ((await this.database.run("UPDATE tickets SET epicId=? WHERE id=?", [epicId, id])) !== 1)
 				throw new TicketError("ticket-not-found");
 		});
 	}

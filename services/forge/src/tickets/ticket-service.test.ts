@@ -1,8 +1,9 @@
-import type { Ticket, MoveTicket } from "@forge/contracts/tickets";
+import type { Epic, Ticket, MoveTicket } from "@forge/contracts/tickets";
 import { expect, test, vi } from "vitest";
 
 import { AccessService } from "../auth/access-service.ts";
 import type { IProjectStore } from "../projects/project-store.ts";
+import { TicketError } from "./errors.ts";
 import { TicketService } from "./ticket-service.ts";
 import type { ITicketStore } from "./ticket-store.ts";
 
@@ -33,6 +34,11 @@ const fixture = () => {
 		archive: vi.fn(async (id: string, archivedAt: string) => {
 			tickets.get(id)!.archivedAt ??= archivedAt;
 		}),
+		updateParent: vi.fn(async (id: string, epicId: string | null) => {
+			const ticket = tickets.get(id);
+			if (!ticket) throw new Error("ticket-not-found");
+			ticket.epicId = epicId;
+		}),
 		move: vi.fn(async (id: string, input: MoveTicket) => {
 			tickets.get(id)!.status = input.status;
 		}),
@@ -50,6 +56,7 @@ const fixture = () => {
 		setStatus: vi.fn(),
 	} satisfies IProjectStore;
 	const summary = new Map<string, Pick<Ticket, "agentStatus" | "needsAttention">>();
+	const epicRecords = new Map<string, Epic>();
 	const service = new TicketService(
 		store,
 		projects,
@@ -64,6 +71,7 @@ const fixture = () => {
 			settings: vi.fn(),
 			validateSettings: vi.fn(),
 			archive: async (_actor, ticket, archivedAt) => store.archive(ticket.id, archivedAt),
+			assertEpicArchiveable: vi.fn(),
 			move: async (_actor, ticket, input) => store.move(ticket.id, input),
 			get: vi.fn(),
 			boardSummary: vi.fn(async () => summary),
@@ -75,9 +83,9 @@ const fixture = () => {
 			tick: vi.fn(),
 			recover: vi.fn(),
 		},
-		{ get: vi.fn() },
+		{ get: vi.fn(async (id: string) => epicRecords.get(id)), archive: vi.fn() },
 	);
-	return { service, tickets, store, projects, summary };
+	return { service, tickets, store, projects, summary, epicRecords };
 };
 
 test("global access and scope validation are independent of repository readiness", async () => {
@@ -230,4 +238,117 @@ test("reject invalid input, missing tickets and invalid drop targets before muta
 		"ticket-conflict",
 	);
 	expect(store.move).not.toHaveBeenCalled();
+});
+
+test("parent changes rewrite only epic membership in every workflow state, including archived tickets", async () => {
+	const { service, tickets, store, epicRecords } = fixture();
+	epicRecords.set("EPIC-1", {
+		id: "EPIC-1",
+		projectId,
+		title: "Milestone",
+		description: "",
+		createdAt: now.toISOString(),
+	});
+	const otherProject = "123e4567-e89b-42d3-a456-426614174001";
+	epicRecords.set("EPIC-2", {
+		id: "EPIC-2",
+		projectId: otherProject,
+		title: "Foreign",
+		description: "",
+		createdAt: now.toISOString(),
+	});
+	epicRecords.set("EPIC-3", {
+		id: "EPIC-3",
+		projectId,
+		title: "Archived",
+		description: "",
+		createdAt: now.toISOString(),
+		archivedAt: now.toISOString(),
+	});
+	await expect(service.setParent({ username: "guest" }, "TASK-1", { epicId: "EPIC-1" })).rejects.toThrow(
+		"Access denied",
+	);
+	expect(store.updateParent).not.toHaveBeenCalled();
+	await expect(service.setParent(actor, "TASK-999", { epicId: null })).rejects.toThrow("ticket-not-found");
+	const ticket = await service.create(actor, { projectId, title: "Task", description: "" });
+	for (const input of [{ epicId: "EPIC-0" }, { epicId: null, extra: true }, {}, { epicId: "EPIC-1", title: "x" }])
+		await expect(service.setParent(actor, ticket.id, input as never)).rejects.toThrow("invalid-request");
+	await expect(service.setParent(actor, "not-an-id", { epicId: "EPIC-1" })).rejects.toThrow("invalid-request");
+	for (const epicId of ["EPIC-999", "EPIC-2", "EPIC-3"])
+		await expect(service.setParent(actor, ticket.id, { epicId })).rejects.toThrow("invalid-request");
+	expect(store.updateParent).not.toHaveBeenCalled();
+	await expect(
+		service.create(actor, { projectId, title: "Assigned", description: "", epicId: "EPIC-3" }),
+	).rejects.toThrow("invalid-request");
+	await expect(
+		service.update(actor, ticket.id, { title: "Moved", description: "", projectId, epicId: "EPIC-3" }),
+	).rejects.toThrow("invalid-request");
+	// Membership changes work in Backlog, Ready, In progress, Done and for archived tickets.
+	for (const status of ["backlog", "todo", "in-progress", "done"] as const) {
+		tickets.get(ticket.id)!.status = status;
+		expect(await service.setParent(actor, ticket.id, { epicId: "EPIC-1" })).toMatchObject({
+			id: ticket.id,
+			epicId: "EPIC-1",
+			status,
+		});
+		expect(await service.setParent(actor, ticket.id, { epicId: null })).toMatchObject({
+			id: ticket.id,
+			epicId: null,
+			status,
+		});
+	}
+	await service.archive(actor, ticket.id);
+	expect(await service.setParent(actor, ticket.id, { epicId: "EPIC-1" })).toMatchObject({
+		epicId: "EPIC-1",
+		archivedAt: now.toISOString(),
+	});
+	expect(await service.setParent(actor, ticket.id, { epicId: null })).toMatchObject({ epicId: null });
+	expect(store.updateParent).toHaveBeenCalledWith(ticket.id, "EPIC-1");
+	expect(store.update).not.toHaveBeenCalled();
+	expect(store.move).not.toHaveBeenCalled();
+});
+
+test("epic archive cascade preflight, serialization and scheduler wake follow one order", async () => {
+	const { service, store, epicRecords } = fixture();
+	void service;
+	const events: string[] = [];
+	const assertEpicArchiveable = vi.fn(async () => {
+		events.push("preflight");
+	});
+	const conflict = new TicketError("ticket-conflict");
+	const epicsArchive = vi.fn(async () => {
+		events.push("commit");
+	});
+	const wake = vi.fn(() => events.push("wake"));
+	const serialized = new TicketService(
+		store,
+		{
+			get: vi.fn(async () => ({
+				id: projectId,
+				name: "Project",
+				status: "ready" as const,
+				createdAt: now.toISOString(),
+			})),
+			insert: vi.fn(),
+			list: vi.fn(),
+			setStatus: vi.fn(),
+		},
+		new AccessService({ owner: "owner", origin: "https://forge.example.com" }),
+		() => now,
+		{ assertEpicArchiveable } as never,
+		{ get: vi.fn(async (id: string) => epicRecords.get(id)), archive: epicsArchive },
+		wake,
+	);
+	await expect(serialized.archiveEpic({ username: "guest" }, "EPIC-1", now.toISOString())).rejects.toThrow(
+		"Access denied",
+	);
+	await expect(serialized.archiveEpic(actor, "TASK-1", now.toISOString())).rejects.toThrow("invalid-request");
+	expect(assertEpicArchiveable).not.toHaveBeenCalled();
+	await serialized.archiveEpic(actor, "EPIC-1", now.toISOString());
+	expect(events).toEqual(["preflight", "commit", "wake"]);
+	assertEpicArchiveable.mockRejectedValueOnce(conflict);
+	await expect(serialized.archiveEpic(actor, "EPIC-1", now.toISOString())).rejects.toMatchObject({
+		code: "ticket-conflict",
+	});
+	expect(events).toEqual(["preflight", "commit", "wake"]);
 });

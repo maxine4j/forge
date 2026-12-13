@@ -2,8 +2,11 @@ import {
 	createTicketSchema,
 	moveTicketSchema,
 	ticketIdSchema,
+	updateTicketParentSchema,
+	epicIdSchema,
 	type CreateTicket,
 	type MoveTicket,
+	type UpdateTicketParent,
 	type Ticket,
 } from "@forge/contracts/tickets";
 
@@ -29,6 +32,13 @@ export interface ITicketService {
 	): Promise<Ticket>;
 	/** Hides the ticket from the board and returns its retained data. */
 	archive(actor: Actor, id: string): Promise<Ticket>;
+	/** Adds, moves, or removes a ticket's parent epic in any state, including archived tickets. */
+	setParent(actor: Actor, id: string, input: UpdateTicketParent): Promise<Ticket>;
+	/**
+	 * Cascade archive for an epic: preflight current unarchived children, then stamp the epic
+	 * and its children in one store transaction. Idempotent; conflicts leave everything unchanged.
+	 */
+	archiveEpic(actor: Actor, epicId: string, archivedAt: string): Promise<void>;
 	/** Workflow guards apply to every move; done is scheduler-owned. */
 	move(actor: Actor, id: string, input: MoveTicket): Promise<Ticket>;
 }
@@ -40,7 +50,8 @@ export class TicketService implements ITicketService {
 		private readonly access: IAccessService,
 		private readonly now: () => Date,
 		private readonly workflow: ITicketWorkflowService,
-		private readonly epics: Pick<IEpicStore, "get">,
+		private readonly epics: Pick<IEpicStore, "get" | "archive">,
+		private readonly wake: () => void = () => {},
 	) {}
 	async list(actor: Actor, includeArchived = false): Promise<Ticket[]> {
 		this.access.assertOwner(actor);
@@ -126,6 +137,28 @@ export class TicketService implements ITicketService {
 			return this.get(actor, id);
 		});
 	}
+	async setParent(actor: Actor, id: string, input: UpdateTicketParent): Promise<Ticket> {
+		this.access.assertOwner(actor);
+		const parsed = updateTicketParentSchema.safeParse(input);
+		if (!parsed.success) throw new TicketError("invalid-request");
+		return this.serialize(async () => {
+			if (!ticketIdSchema.safeParse(id).success) throw new TicketError("invalid-request");
+			const ticket = await this.store.get(id);
+			if (!ticket) throw new TicketError("ticket-not-found");
+			if (parsed.data.epicId) await this.requireEpic(parsed.data.epicId, ticket.projectId);
+			await this.store.updateParent(id, parsed.data.epicId);
+			return this.get(actor, id);
+		});
+	}
+	async archiveEpic(actor: Actor, epicId: string, archivedAt: string): Promise<void> {
+		this.access.assertOwner(actor);
+		if (!epicIdSchema.safeParse(epicId).success) throw new TicketError("invalid-request");
+		await this.serialize(async () => {
+			await this.workflow.assertEpicArchiveable(actor, epicId);
+			await this.epics.archive(epicId, archivedAt);
+			this.wake();
+		});
+	}
 	async move(actor: Actor, id: string, input: MoveTicket): Promise<Ticket> {
 		this.access.assertOwner(actor);
 		const parsed = moveTicketSchema.safeParse(input);
@@ -151,8 +184,10 @@ export class TicketService implements ITicketService {
 	private async requireProject(id: string): Promise<void> {
 		if (!(await this.projects.get(id))) throw new TicketError("invalid-request");
 	}
-	private async requireEpic(id: string | null | undefined, projectId: string): Promise<void> {
-		if (id && (await this.epics.get(id))?.projectId !== projectId) throw new TicketError("invalid-request");
+	private async requireEpic(id: string | null | undefined, projectId: string | null): Promise<void> {
+		if (!id) return;
+		const epic = await this.epics.get(id);
+		if (!epic || epic.archivedAt || epic.projectId !== projectId) throw new TicketError("invalid-request");
 	}
 	private serialize<T>(operation: () => Promise<T>): Promise<T> {
 		const next = this.tail.then(operation);
