@@ -154,11 +154,14 @@ for a Done ticket it compares the recorded squash commit with its parent, so the
 change set stays reviewable after branch cleanup. Loading, an empty result,
 a missing branch, and an unavailable comparison have distinct states. See the
 [ticket diff contract](workspaces.md#ticket-diff-review) for checkout and output bounds.
-The Plan section shows saved structured subtasks in order in a read-only table above the
-complete Markdown preview. Their status and activity follow the polled workflow progress.
+When every section is present, the Details tab renders them in this order: Description,
+Subtasks, Plan, and Agent Settings. The Subtasks section is its own labeled group showing
+the saved structured subtasks in order in a read-only table; its status and activity follow
+the polled workflow progress. Tickets with no saved plan, a legacy plan, or an empty
+structured subtask list show no Subtasks group. The Plan section contains only the plan.
 Copy plan sits in the upper-right corner of the Plan box without taking up space above the
-preview. It copies the complete plan, even when its preview is collapsed, and reports success
-or failure through a toast. It is available for archived tickets too. See the
+complete Markdown preview. It copies the complete plan, even when its preview is collapsed,
+and reports success or failure through a toast. It is available for archived tickets too. See the
 [development checks](development.md#development-checks).
 The application owns ticket selection, mutations, draft/reading caches and one
 shared ticket/epic/notification collection poller. Its details host sits outside

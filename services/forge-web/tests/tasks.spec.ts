@@ -4600,7 +4600,15 @@ test("plan subtasks follow workflow progress in Details", async ({ page, context
 	f.setWorkflow({ phase: "planning", state: "idle", plan });
 	await page.goto(`${boardPath}?ticket=TASK-1&tab=details`);
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
-	const table = dialog.getByRole("table", { name: "Subtasks" });
+	const legends = dialog.locator("fieldset > legend");
+	await expect(legends).toHaveCount(4);
+	await expect(legends.nth(0)).toHaveText("Description");
+	await expect(legends.nth(1)).toHaveText("Subtasks");
+	await expect(legends.nth(2)).toHaveText("Plan");
+	await expect(legends.nth(3)).toHaveText("Agent Settings");
+	const subtasksGroup = dialog.getByRole("group", { name: "Subtasks", exact: true });
+	const planGroup = dialog.getByRole("group", { name: "Plan", exact: true });
+	const table = subtasksGroup.getByRole("table", { name: "Subtasks" });
 	const rows = table.getByRole("row");
 	await expect(rows).toHaveCount(3);
 	await expect(rows.nth(0)).toHaveText(/1\s*First\s*Pending/);
@@ -4629,10 +4637,15 @@ test("plan subtasks follow workflow progress in Details", async ({ page, context
 	await expect(table.locator(".is-working")).toHaveCount(0);
 	f.setWorkflow({ plan, phase: "planning", state: "idle", completedSubtaskCount: 0 });
 	await expect(rows.filter({ hasText: "Pending" })).toHaveCount(3);
+	await expect(planGroup.getByRole("table", { name: "Subtasks" })).toHaveCount(0);
 	f.setWorkflow({ plan: { revision: 1, text: "Legacy" } });
 	await expect(table).toHaveCount(0);
+	await expect(subtasksGroup).toHaveCount(0);
 	f.setWorkflow({ plan: { ...plan, structured: { ...structured, subtasks: [] } } });
 	await expect(table).toHaveCount(0);
+	await expect(subtasksGroup).toHaveCount(0);
+	f.setWorkflow({ phase: "planning", state: "idle" });
+	await expect(subtasksGroup).toHaveCount(0);
 });
 
 test("ticket details preview Markdown, edit source and copy the full plan", async ({ page }) => {

@@ -815,6 +815,7 @@ export const TicketDetails = ({
 					save={() => void saveDescription()}
 					discard={finishDescriptionEdit}
 				/>
+				{job && <TicketSubtasks workflow={job} />}
 				{plan && (
 					<div className='ticket-plan-box'>
 						<fieldset className='ticket-detail-section ticket-plan-section'>
@@ -844,7 +845,6 @@ export const TicketDetails = ({
 									</button>
 								</div>
 							)}
-							{job && <TicketSubtasks workflow={job} />}
 							<div className='ticket-plan-markdown'>
 								<TicketTextPreview text={planMarkdown!} />
 							</div>

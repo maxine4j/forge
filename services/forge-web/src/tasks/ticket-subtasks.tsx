@@ -19,29 +19,31 @@ export const TicketSubtasks = ({ workflow }: { workflow: TicketWorkflow }) => {
 		uncertain: { label: "Action required", activity: "attention", status: "in-progress" },
 	};
 	return (
-		<table className='backlog-table compact-ticket-table' aria-label='Subtasks'>
-			<caption>Subtasks</caption>
-			<colgroup>
-				<col className='backlog-number-column' />
-				<col />
-				<col className='backlog-status-column' />
-			</colgroup>
-			<tbody>
-				{subtasks.map((subtask, index) => {
-					const current = active && index === completed ? states[workflow.state] : undefined;
-					const done = index < completed;
-					return (
-						<TicketListRow
-							key={index}
-							leading={index + 1}
-							title={subtask.title}
-							statusText={done ? "Done" : (current?.label ?? "Pending")}
-							statusClassName={`ticket-status-${done ? "done" : (current?.status ?? "backlog")}`}
-							indicator={current && <TicketActivityIcon activity={current.activity} />}
-						/>
-					);
-				})}
-			</tbody>
-		</table>
+		<fieldset className='ticket-detail-section ticket-subtasks'>
+			<legend>Subtasks</legend>
+			<table className='backlog-table compact-ticket-table' aria-label='Subtasks'>
+				<colgroup>
+					<col className='backlog-number-column' />
+					<col />
+					<col className='backlog-status-column' />
+				</colgroup>
+				<tbody>
+					{subtasks.map((subtask, index) => {
+						const current = active && index === completed ? states[workflow.state] : undefined;
+						const done = index < completed;
+						return (
+							<TicketListRow
+								key={index}
+								leading={index + 1}
+								title={subtask.title}
+								statusText={done ? "Done" : (current?.label ?? "Pending")}
+								statusClassName={`ticket-status-${done ? "done" : (current?.status ?? "backlog")}`}
+								indicator={current && <TicketActivityIcon activity={current.activity} />}
+							/>
+						);
+					})}
+				</tbody>
+			</table>
+		</fieldset>
 	);
 };
