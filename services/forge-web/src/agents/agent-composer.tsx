@@ -76,6 +76,7 @@ export const AgentComposer = ({
 	interrupt,
 	disabled,
 	sendable,
+	attachmentReady = false,
 	contextWindow,
 	compactionThresholdTokens,
 	completions = true,
@@ -89,6 +90,8 @@ export const AgentComposer = ({
 	interrupt?: { action: () => void; disabled: boolean };
 	disabled: boolean;
 	sendable: boolean;
+	/** A reviewed screenshot attachment lets the composer send with no message text. */
+	attachmentReady?: boolean;
 	contextWindow?: AgentContextWindow;
 	compactionThresholdTokens?: number;
 	completions?: boolean;
@@ -265,7 +268,7 @@ export const AgentComposer = ({
 	const canSend =
 		sendable && (!project || (local ? !!providerId && (requiresModel ? !!model : !!options) : !!options));
 	const submit = () => {
-		if (canSend && !disabled && hasMessage) send(settings, providerId);
+		if (canSend && !disabled && (hasMessage || attachmentReady)) send(settings, providerId);
 	};
 	return (
 		<form
@@ -426,6 +429,11 @@ export const AgentComposer = ({
 					<div />
 				)}
 				<div className='agent-composer-actions'>
+					{attachmentReady && (
+						<span className='agent-attachment-status' role='status'>
+							Screenshot feedback attached
+						</span>
+					)}
 					{contextWindow && (
 						<ContextWindow {...contextWindow} compactionThresholdTokens={compactionThresholdTokens} />
 					)}
@@ -435,7 +443,7 @@ export const AgentComposer = ({
 						aria-label={actionLabel}
 						title={actionLabel}
 						onClick={stop?.action}
-						disabled={disabled || (stop ? stop.disabled : !canSend || !hasMessage)}
+						disabled={disabled || (stop ? stop.disabled : !canSend || (!hasMessage && !attachmentReady))}
 					>
 						<svg
 							viewBox='0 0 24 24'

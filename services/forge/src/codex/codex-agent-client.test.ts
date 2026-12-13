@@ -104,6 +104,28 @@ const setup = (
 	};
 };
 
+/** Minimal JPEG whose first start-of-frame marker declares the given dimensions. */
+const jpegBase64 = (width: number, height: number): string =>
+	Buffer.from([
+		0xff,
+		0xd8, // SOI
+		0xff,
+		0xc0,
+		0x00,
+		0x0b,
+		0x08, // SOF0 with one component
+		(height >> 8) & 0xff,
+		height & 0xff,
+		(width >> 8) & 0xff,
+		width & 0xff,
+		0x01,
+		0x01,
+		0x11,
+		0x00,
+		0xff,
+		0xd9, // EOI
+	]).toString("base64");
+
 test("reserved MCP options accompany start, resume and recovery with fresh project credentials", async () => {
 	let revision = 0;
 	const backlog = vi.fn((projectId: string): BacklogMcpOptions => ({
@@ -959,6 +981,79 @@ test("explicit skills resolve from the worktree catalog and are supplied as stru
 			],
 		}),
 	);
+});
+
+test("preview feedback delivers the marked JPEG and numbered notes as one turn input", async () => {
+	const { client, rpc } = setup();
+	const id = await client.start("/data/worktrees/one");
+	const feedback = {
+		image: jpegBase64(8, 8),
+		width: 8,
+		height: 8,
+		revision: 3,
+		regions: [
+			{ x: 0, y: 0, width: 4, height: 4, note: "Change this" },
+			{ x: 2, y: 2, width: 2, height: 2, note: "  trim the note  " },
+		],
+	};
+	await client.send(id, "/data/worktrees/one", "Implement", undefined, undefined, undefined, feedback);
+	const starts = rpc.mock.calls.filter(([method]) => method === "turn/start");
+	expect(starts).toHaveLength(1);
+	expect(starts[0]![1]).toMatchObject({
+		input: [
+			{ type: "text", text: "Implement", text_elements: [] },
+			{
+				type: "text",
+				text: [
+					"Annotated screenshot of the web preview (8x8 pixels, capture revision 3):",
+					"Region 1: x=0, y=0, width=4, height=4; note: Change this",
+					"Region 2: x=2, y=2, width=2, height=2; note: trim the note",
+				].join("\n"),
+				text_elements: [],
+			},
+			{ type: "image", url: `data:image/jpeg;base64,${feedback.image}` },
+		],
+	});
+});
+
+test("preview feedback skills stay composer-only and invalid feedback fails before turn/start", async () => {
+	const { client, rpc } = setup();
+	const id = await client.start("/data/worktrees/one");
+	rpc.mockResolvedValueOnce({
+		data: [
+			{
+				cwd: "/data/worktrees/one",
+				skills: [{ name: "review", description: "Review", path: "/skills/review/SKILL.md", enabled: true }],
+				errors: [],
+			},
+		],
+	});
+	const feedback = {
+		image: jpegBase64(8, 8),
+		width: 8,
+		height: 8,
+		revision: 1,
+		regions: [{ x: 0, y: 0, width: 4, height: 4, note: "$review not a skill" }],
+	};
+	await client.send(id, "/data/worktrees/one", "$review changes", undefined, undefined, undefined, feedback);
+	expect(rpc).toHaveBeenLastCalledWith(
+		"turn/start",
+		expect.objectContaining({
+			input: [
+				{ type: "text", text: "$review changes", text_elements: [] },
+				{ type: "skill", name: "review", path: "/skills/review/SKILL.md" },
+				expect.objectContaining({ type: "text" }),
+				expect.objectContaining({ type: "image" }),
+			],
+		}),
+	);
+	const outOfBounds = { ...feedback, regions: [{ x: 6, y: 0, width: 4, height: 4, note: "n" }] };
+	const fresh = setup();
+	const freshId = await fresh.client.start("/data/worktrees/one");
+	await expect(
+		fresh.client.send(freshId, "/data/worktrees/one", "Implement", undefined, undefined, undefined, outOfBounds),
+	).rejects.toThrow("invalid-request");
+	expect(rpc.mock.calls.filter(([method]) => method === "turn/start")).toHaveLength(1);
 });
 
 test("model discovery bounds empty paginated responses", async () => {

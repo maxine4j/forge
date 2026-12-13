@@ -1,10 +1,15 @@
-import { agentViewSchema, type AgentItem, type AgentView } from "@forge/contracts/agents";
+import { agentViewSchema, type AgentItem, type AgentPreviewFeedback, type AgentView } from "@forge/contracts/agents";
 import { ticketWorkflowSchema, type TicketWorkflow } from "@forge/contracts/tickets";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { ResourcePoller } from "../api/resource-poller.ts";
 import { ProjectChatCapacityError, type IWorkspaceApi } from "../api/workspace-api.ts";
 import { useErrorState, useFailureToast } from "../toasts/toasts.tsx";
+import {
+	buildPreviewFeedbackPayload,
+	previewFeedbackValid,
+	type PreviewFeedbackDraft,
+} from "../workspace/preview-feedback.tsx";
 import { AgentActivity } from "./agent-activity.tsx";
 import { AgentChanges } from "./agent-changes.tsx";
 import { AgentComposer, type ChatExecutionSelection } from "./agent-composer.tsx";
@@ -82,6 +87,10 @@ export const Conversation = ({
 		selections: Map<string, ChatExecutionSelection>;
 		capacityNotice: (error: ProjectChatCapacityError) => ReactNode;
 		layout: (conversation: ReactNode, preview?: AgentView["preview"]) => ReactNode;
+		feedback?: {
+			draft?: PreviewFeedbackDraft;
+			clear: (sent: PreviewFeedbackDraft) => void;
+		};
 	};
 }) => {
 	const [view, setView] = useState<AgentView | undefined>(() => snapshots?.get(id));
@@ -272,7 +281,7 @@ export const Conversation = ({
 		recoveryBlocked.current = false;
 		poller.current?.refresh();
 	}, [selected]);
-	const act = (suffix: string, body: unknown, sent = false) => {
+	const act = (suffix: string, body: unknown, sent = false, onSent?: () => void) => {
 		if (acting.current || !poller.current || readOnly) return;
 		acting.current = true;
 		if (sent && messagePath) feedbackPending?.(true);
@@ -291,6 +300,7 @@ export const Conversation = ({
 					if (sent) {
 						setDraft("");
 						drafts?.delete(draftKey);
+						onSent?.();
 					}
 					return value;
 				} catch (error) {
@@ -313,6 +323,9 @@ export const Conversation = ({
 	const status = view?.thread.status;
 	const ticketChat = Boolean(messagePath);
 	const active = status === "running" || status === "waiting";
+	// A reviewed screenshot draft makes composer text optional without loosening any other gate.
+	const feedbackDraft = projectChat?.feedback?.draft;
+	const attachmentReady = Boolean(feedbackDraft && previewFeedbackValid(feedbackDraft));
 	const sendable =
 		(ticketChat || projectChat)
 		&& status
@@ -511,6 +524,7 @@ export const Conversation = ({
 					draft={draft}
 					disabled={busy || readOnly}
 					sendable={Boolean(sendable)}
+					attachmentReady={attachmentReady}
 					interrupt={
 						(ticketChat || projectChat) && active && !readOnly
 							? { action: () => act("interrupt", {}), disabled: !view.thread.turnId }
@@ -538,17 +552,32 @@ export const Conversation = ({
 						setDraft(value);
 						drafts?.set(draftKey, value);
 					}}
-					send={(settings) =>
-						act(
-							"messages",
-							{
-								text: draft,
-								...(projectChat ? settings : {}),
-								...(steer && status === "running" ? { expectedTurnId: view.thread.turnId } : {}),
-							},
-							true,
-						)
-					}
+					send={(settings) => {
+						const attach = feedbackDraft && previewFeedbackValid(feedbackDraft) ? feedbackDraft : undefined;
+						const body = (previewFeedback?: AgentPreviewFeedback) => ({
+							text: draft,
+							...(projectChat ? settings : {}),
+							...(previewFeedback ? { previewFeedback } : {}),
+							...(steer && status === "running" ? { expectedTurnId: view.thread.turnId } : {}),
+						});
+						if (!attach) {
+							act("messages", body(), true);
+							return;
+						}
+						void (async () => {
+							let previewFeedback: AgentPreviewFeedback;
+							try {
+								previewFeedback = await buildPreviewFeedbackPayload(attach);
+							} catch (failure) {
+								setError(
+									failure instanceof Error ? failure.message : "Could not prepare the feedback.",
+								);
+								return;
+							}
+							// Clear the feedback draft only when the store still holds this exact draft.
+							act("messages", body(previewFeedback), true, () => projectChat?.feedback?.clear(attach));
+						})();
+					}}
 				/>
 			)}
 		</section>

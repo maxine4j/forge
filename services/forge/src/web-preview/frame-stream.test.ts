@@ -10,8 +10,14 @@ import { WebPreviewState } from "./preview-state.ts";
 function setup() {
 	const state = new WebPreviewState();
 	const capture = vi.fn(async () => Buffer.from("jpeg"));
+	const captureSnapshot = vi.fn(async () => ({
+		image: Buffer.from("snapshot"),
+		width: 1280,
+		height: 720,
+		elements: [] as { x: number; y: number; width: number; height: number }[],
+	}));
 	const close = vi.fn(async () => {});
-	const renderer = { open: vi.fn(async () => ({ capture, close })), close: vi.fn(async () => {}) };
+	const renderer = { open: vi.fn(async () => ({ capture, captureSnapshot, close })), close: vi.fn(async () => {}) };
 	const notify = vi.fn();
 	const ticks: (() => void)[] = [];
 	const wait = vi.fn((_: number, signal?: AbortSignal) => {
@@ -28,7 +34,7 @@ function setup() {
 		if (!stream) throw new Error("Missing stream");
 		return stream;
 	};
-	return { state, renderer, streams, capture, close, request, subscribe, notify, ticks, wait };
+	return { state, renderer, streams, capture, captureSnapshot, close, request, subscribe, notify, ticks, wait };
 }
 
 test("shares a multipart capture loop and skips frames for a backpressured subscriber", async () => {
@@ -146,4 +152,59 @@ test("a navigation timeout, screenshot failure, or unavailable browser permits r
 	} finally {
 		await streams.close();
 	}
+});
+
+test("captures snapshots from the current revision's session and fails cleanly once replaced, closed or opening", async () => {
+	const { streams, subscribe, state, request, renderer, captureSnapshot, close } = setup();
+	try {
+		subscribe("one");
+		expect(await streams.capture("one", state.get("one")?.revision ?? 0)).toBeUndefined();
+		expect(await streams.capture("two", 1)).toBeUndefined();
+		await vi.waitFor(() => expect(renderer.open).toHaveBeenCalledTimes(1));
+		expect(await streams.capture("one", 1)).toEqual({
+			image: Buffer.from("snapshot").toString("base64"),
+			width: 1280,
+			height: 720,
+			elements: [],
+		});
+		expect(captureSnapshot).toHaveBeenCalledTimes(1);
+
+		// A newer revision replaces the session; the old revision stops answering.
+		const replaced = state.request("one", "http://localhost/two-revision");
+		streams.replace("one");
+		await vi.waitFor(() => expect(renderer.open).toHaveBeenCalledTimes(2));
+		expect(await streams.capture("one", 1)).toBeUndefined();
+		expect(await streams.capture("one", replaced)).toEqual({
+			image: Buffer.from("snapshot").toString("base64"),
+			width: 1280,
+			height: 720,
+			elements: [],
+		});
+
+		// A session whose renderer fails to open never serves a snapshot.
+		renderer.open.mockRejectedValueOnce(new PreviewRendererUnavailable());
+		request("two");
+		streams.replace("two");
+		await vi.waitFor(() => expect(state.view("two")?.status).toBe("unavailable"));
+		expect(await streams.capture("two", state.view("two")?.revision ?? 0)).toBeUndefined();
+
+		captureSnapshot.mockRejectedValueOnce(new Error("Preview page closed"));
+		expect(await streams.capture("one", replaced)).toBeUndefined();
+		captureSnapshot.mockResolvedValueOnce({
+			image: Buffer.from("later"),
+			width: 1280,
+			height: 720,
+			elements: [],
+		});
+		expect(await streams.capture("one", replaced)).toEqual({
+			image: Buffer.from("later").toString("base64"),
+			width: 1280,
+			height: 720,
+			elements: [],
+		});
+	} finally {
+		await streams.close();
+	}
+	expect(close).toHaveBeenCalledTimes(2);
+	expect(await streams.capture("one", 2)).toBeUndefined();
 });

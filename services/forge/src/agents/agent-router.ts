@@ -6,11 +6,12 @@ import {
 	agentViewSchema,
 	agentOptionsSchema,
 	agentFilesSchema,
-	agentMessageSchema,
+	agentFollowUpSchema,
 	createProjectChatSchema,
 	projectChatSummariesSchema,
 	projectChatCapacitySchema,
 	projectChatRecoverySchema,
+	agentPreviewCaptureSchema,
 } from "@forge/contracts/agents";
 import Router from "@koa/router";
 import { z } from "zod";
@@ -37,7 +38,7 @@ export class AgentRouter {
 	constructor(
 		private readonly service: IAgentService,
 		private readonly sleep: ISleep,
-		private readonly previews?: Pick<PreviewFrameStreams, "subscribe">,
+		private readonly previews?: Pick<PreviewFrameStreams, "subscribe" | "capture">,
 	) {}
 	create(): Router<{ actor: Actor }> {
 		const router = new Router<{ actor: Actor }>();
@@ -94,11 +95,11 @@ export class AgentRouter {
 			return next();
 		});
 		router.post("/api/agents/:id/messages", async (ctx) => {
-			const input = agentMessageSchema.safeParse(ctx.request.body);
+			const input = agentFollowUpSchema.safeParse(ctx.request.body);
 			if (!input.success) throw new AgentError("invalid-request");
-			const { text, ...settings } = input.data;
+			const { text, previewFeedback, ...settings } = input.data;
 			ctx.body = agentViewSchema.parse(
-				await this.service.send(ctx.state.actor, ctx.params["id"]!, text, settings),
+				await this.service.send(ctx.state.actor, ctx.params["id"]!, text, settings, previewFeedback),
 			);
 		});
 		router.get("/api/agents/:id", async (ctx) => {
@@ -138,6 +139,16 @@ export class AgentRouter {
 			ctx.type = previewStreamContentType;
 			ctx.set("Cache-Control", "no-store");
 			ctx.set("X-Accel-Buffering", "no");
+		});
+		router.get(`${previewPath}/capture`, async (ctx) => {
+			const id = ctx.params["id"]!;
+			const revision = Number(ctx.params["revision"]);
+			await this.service.assertPreview(ctx.state.actor, id, revision);
+			if (this.closed) throw new AgentError("agent-unavailable");
+			const capture = await this.previews?.capture(id, revision);
+			if (!capture) throw new AgentError("agent-not-found");
+			ctx.set("Cache-Control", "no-store");
+			ctx.body = agentPreviewCaptureSchema.parse(capture);
 		});
 		router.get("/api/agents/:id/options", async (ctx) => {
 			ctx.body = agentOptionsSchema.parse(await this.service.options(ctx.state.actor, ctx.params["id"]!));

@@ -127,6 +127,25 @@ revision. Target URLs and response bodies stay out of the API and viewer. The
 viewer policy permits images from Forge and framing by Forge. The application
 retains its production CSP.
 
+Owner-authorized `GET /api/agents/:id/preview/:revision/capture` returns a
+one-shot viewport capture as a `no-store` JSON response: a base64 JPEG, its
+viewport width and height, and at most 1,000 bounding boxes in image pixels for
+visible, hit-testable top-level elements. Embedded frame contents stay opaque,
+so their boxes and DOM are excluded. Geometry is sampled around the screenshot;
+when collection fails or changes between samples the box list is empty. The
+capture shares the chat's live render session and serializes with frame capture,
+and fails cleanly when the session is unavailable, replaced or closed.
+A standalone follow-up can carry a capture back as optional `previewFeedback`
+on `POST /api/agents/:id/messages`: a marked viewport JPEG as base64 (at most
+1 MiB decoded, with validated JPEG dimensions), the captured width, height and
+revision for provenance, and 1–10 positive, in-bounds integer rectangles with
+trimmed notes of 1–500 characters. That path parses up to 2 MiB of JSON, keeps
+the first-message and ticket schemas text-only, rejects feedback on managed
+ticket threads before runtime dispatch, and requires nonblank composer text when
+feedback is absent. Forge appends a numbered notes and coordinates text input
+and the image input to the same `turn/start`; `$` skills still resolve only from
+composer text.
+
 The packaged, pinned headless Chromium launches lazily without its own OS sandbox
 and uses the container network, including container loopback. Installing a new
 revision through `open_web_page` opens a fresh nonpersistent 1280×720 context

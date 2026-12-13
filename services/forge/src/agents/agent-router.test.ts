@@ -13,6 +13,28 @@ import { AgentRouter } from "./agent-router.ts";
 import { StandaloneCapacityError, StandaloneRecoveryError, type IAgentService } from "./agent-service.ts";
 import { AgentError } from "./errors.ts";
 
+/** Minimal JPEG whose first start-of-frame marker declares the given dimensions. */
+const jpegBase64 = (width: number, height: number): string =>
+	Buffer.from([
+		0xff,
+		0xd8, // SOI
+		0xff,
+		0xc0,
+		0x00,
+		0x0b,
+		0x08, // SOF0 with one component
+		(height >> 8) & 0xff,
+		height & 0xff,
+		(width >> 8) & 0xff,
+		width & 0xff,
+		0x01,
+		0x01,
+		0x11,
+		0x00,
+		0xff,
+		0xd9, // EOI
+	]).toString("base64");
+
 test("owner/origin validation, bounded inputs, safe failures and reconnectable SSE invalidations", async () => {
 	const id = "123e4567-e89b-42d3-a456-426614174000";
 	const view = {
@@ -42,11 +64,21 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 	const detach = vi.fn();
 	const create = vi.fn<IAgentService["create"]>(async () => view);
 	const archive = vi.fn<IAgentService["archive"]>(async () => {});
+	const send = vi.fn<IAgentService["send"]>(async () => view);
 	const previews = new WebPreviewState();
 	const frames = new PreviewFrameStreams(
 		previews,
 		{
-			open: async () => ({ capture: async () => Buffer.from("fixture pixels"), close: async () => {} }),
+			open: async () => ({
+				capture: async () => Buffer.from("fixture pixels"),
+				captureSnapshot: async () => ({
+					image: Buffer.from("fixture pixels"),
+					width: 1280,
+					height: 720,
+					elements: [],
+				}),
+				close: async () => {},
+			}),
 			close: async () => {},
 		},
 		() => changed(),
@@ -56,6 +88,7 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 		options: vi.fn(async () => ({ models: [], skills: [] })),
 		files: vi.fn(async () => ["src/main.ts"]),
 		create,
+		send,
 		list: async () => [
 			{
 				id,
@@ -71,7 +104,6 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 		assertPreview: async (_actor, chatId, revision) => {
 			if (chatId !== id || previews.view(chatId)?.revision !== revision) throw new AgentError("agent-not-found");
 		},
-		send: vi.fn(async () => view),
 		resume: async () => view,
 		interrupt: async () => {
 			throw new AgentError("agent-conflict", { cause: new Error("SECRET") });
@@ -155,6 +187,38 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 		expect(await recovery.json()).toEqual({ error: "agent-unavailable", chatId: id });
 		expect((await request(`agents/${id}/messages`, "POST", { text: "Hello", providerId: id })).status).toBe(400);
 		expect((await request(`agents/${id}/messages`, "POST", { text: "Hello" })).status).toBe(200);
+		expect(send).toHaveBeenLastCalledWith({ username: "owner" }, id, "Hello", {}, undefined);
+		expect((await request(`agents/${id}/messages`, "POST", { text: "" })).status).toBe(400);
+		// Standalone follow-ups may carry a marked screenshot with bounded regions.
+		const feedbackFixture = {
+			image: jpegBase64(8, 8),
+			width: 8,
+			height: 8,
+			revision: 3,
+			regions: [{ x: 0, y: 0, width: 4, height: 4, note: "Change this" }],
+		};
+		expect(
+			(await request(`agents/${id}/messages`, "POST", { text: "  Hello  ", previewFeedback: feedbackFixture }))
+				.status,
+		).toBe(200);
+		expect(send).toHaveBeenLastCalledWith({ username: "owner" }, id, "Hello", {}, feedbackFixture);
+		expect(
+			(await request(`agents/${id}/messages`, "POST", { text: "", previewFeedback: feedbackFixture })).status,
+		).toBe(200);
+		expect(send).toHaveBeenLastCalledWith({ username: "owner" }, id, "", {}, feedbackFixture);
+		const oversizedRegion = { ...feedbackFixture, regions: [{ x: 6, y: 0, width: 4, height: 4, note: "n" }] };
+		expect(
+			(await request(`agents/${id}/messages`, "POST", { text: "Hello", previewFeedback: oversizedRegion }))
+				.status,
+		).toBe(400);
+		const mismatchedDimensions = { ...feedbackFixture, width: 9 };
+		expect(
+			(await request(`agents/${id}/messages`, "POST", { text: "Hello", previewFeedback: mismatchedDimensions }))
+				.status,
+		).toBe(400);
+		expect((await request(`agents/${id}/messages`, "POST", { text: "x".repeat(3 * 1024 * 1024) })).status).toBe(
+			413,
+		);
 		expect(
 			(await request(`agents/${id}/replies`, "POST", { requestId: "request" }, "owner", "https://evil.example"))
 				.status,
@@ -170,7 +234,7 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 		const preview = `agents/${id}/preview`;
 		expect((await request(`${preview}/1/view`)).status).toBe(404);
 		previews.request(id, "http://127.0.0.1/private-fixture");
-		for (const route of ["view", "frames"]) {
+		for (const route of ["view", "frames", "capture"]) {
 			expect((await request(`${preview}/1/${route}`, "GET", undefined, "other")).status).toBe(403);
 			expect((await request(`${preview}/1/${route}`, "GET", undefined, null)).status).toBe(403);
 			expect((await request(`agents/123e4567-e89b-42d3-a456-426614174001/preview/1/${route}`)).status).toBe(404);
@@ -192,14 +256,28 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 		const pixels = stream.body!.getReader();
 		expect(new TextDecoder().decode((await pixels.read()).value)).toContain("fixture pixels");
 		expect(new TextDecoder().decode((await reader.read()).value)).toContain("data: changed");
+		const captured = await request(`${preview}/1/capture`);
+		expect(captured.status).toBe(200);
+		expect(captured.headers.get("cache-control")).toBe("no-store");
+		expect(captured.headers.get("content-type")).toContain("application/json");
+		expect(await captured.json()).toEqual({
+			image: Buffer.from("fixture pixels").toString("base64"),
+			width: 1280,
+			height: 720,
+			elements: [],
+		});
 		previews.request(id, "http://localhost/replacement");
 		frames.replace(id);
 		expect((await pixels.read()).done).toBe(true);
-		for (const route of ["view", "frames"]) {
+		for (const route of ["view", "frames", "capture"]) {
 			const stale = await request(`${preview}/1/${route}`);
 			expect(stale.status).toBe(404);
 			expect(stale.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
 		}
+		// The replacement revision serves its own snapshot once its session opens.
+		await vi.waitFor(async () => {
+			expect((await request(`${preview}/2/capture`)).status).toBe(200);
+		});
 		await reader.cancel();
 	} finally {
 		await router.close();

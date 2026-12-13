@@ -1,5 +1,11 @@
 import { costsSchema } from "@forge/contracts";
-import { agentViewSchema, projectChatSummariesSchema, type AgentView } from "@forge/contracts/agents";
+import {
+	agentFollowUpSchema,
+	agentViewSchema,
+	projectChatSummariesSchema,
+	type AgentPreviewElement,
+	type AgentView,
+} from "@forge/contracts/agents";
 import { modelProvidersSchema } from "@forge/contracts/model-providers";
 import { defaultForgeSettings } from "@forge/contracts/settings";
 import type { TaskAgent, TaskAgentInput } from "@forge/contracts/task-agents";
@@ -1030,4 +1036,282 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await expect(page.getByRole("button", { name: "Edit Reviewer" })).toHaveCount(0);
 	await page.goto(`/projects/${openai}/agents`);
 	await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+});
+
+test("screenshot review annotates a frozen capture and keeps drafts per chat", async ({ page }) => {
+	test.setTimeout(60_000);
+	const mock = new MockApi();
+	await mockProjectReads(page, mock);
+	const chatId = "123e4567-e89b-42d3-a456-426614174005";
+	const resource = `/api/agents/${chatId}`;
+	const view = agentViewSchema.parse(mock.read(new URL(resource, "http://forge.test")));
+	const chatsResource = `/api/projects/${openai}/chats`;
+	const [firstChat] = projectChatSummariesSchema.parse(mock.read(new URL(chatsResource, "http://forge.test")));
+	const secondChat = { ...firstChat!, id: unused, title: "Second conversation", attention: false };
+	await page.route(
+		(url) => url.pathname === chatsResource,
+		(route) =>
+			route.fulfill({
+				json: new URL(route.request().url()).searchParams.has("archived") ? [] : [firstChat, secondChat],
+			}),
+	);
+	let secondPreview: AgentView["preview"];
+	await page.route(`**/api/agents/${unused}`, (route) =>
+		route.fulfill({
+			json: { ...view, thread: { ...view.thread, id: unused }, requests: [], preview: secondPreview },
+		}),
+	);
+	// The first chat's thread flips to idle so its composer can send.
+	let firstThreadIdle = false;
+	let preview: AgentView["preview"];
+	const idleThread = { ...view.thread, status: "idle" } as const;
+	const threadView = () => ({
+		...view,
+		items: [],
+		preview,
+		thread: firstThreadIdle ? idleThread : view.thread,
+		requests: firstThreadIdle ? [] : view.requests,
+	});
+	await page.route(`**${resource}`, (route) => route.fulfill({ json: threadView() }));
+	const sentBodies: unknown[] = [];
+	let failSend = false;
+	await page.route(`**/api/agents/${chatId}/messages`, (route) => {
+		if (failSend) return route.fulfill({ status: 409, json: { error: "agent-conflict" } });
+		sentBodies.push(route.request().postDataJSON());
+		return route.fulfill({ json: threadView() });
+	});
+	await page.route(
+		(url) => url.pathname.includes("/preview/") && url.pathname.endsWith("/frames"),
+		(route) => route.fulfill({ contentType: "image/png", body: frameImage }),
+	);
+	const captureWidth = 640;
+	const captureHeight = 400;
+	const captureImage = await page.evaluate(
+		([width, height]: [number, number]) => {
+			const canvas = document.createElement("canvas");
+			canvas.width = width;
+			canvas.height = height;
+			const context = canvas.getContext("2d")!;
+			context.fillStyle = "#304050";
+			context.fillRect(0, 0, width, height);
+			return canvas.toDataURL("image/jpeg", 0.9).slice("data:image/jpeg;base64,".length);
+		},
+		[captureWidth, captureHeight] as [number, number],
+	);
+	let captureElements: AgentPreviewElement[] = [
+		{ x: 40, y: 40, width: 200, height: 120 },
+		{ x: 80, y: 60, width: 60, height: 30 },
+		{ x: 500, y: 300, width: 100, height: 60 },
+	];
+	let failCapture = false;
+	await page.route(
+		(url) => url.pathname.endsWith("/capture"),
+		(route) =>
+			failCapture
+				? route.fulfill({ status: 500, json: {} })
+				: route.fulfill({
+						json: {
+							image: captureImage,
+							width: captureWidth,
+							height: captureHeight,
+							elements: captureElements,
+						},
+					}),
+	);
+	await page.goto(`/projects/forge/chats?chat=${chatId}`);
+	const captureButton = page.getByRole("button", { name: "Capture screenshot", exact: true });
+	const overlay = page.locator(".preview-feedback");
+	const frame = page.locator(".preview-feedback-frame");
+	const marks = page.locator(".preview-feedback-mark[data-region]");
+	const readiness = page.locator(".preview-feedback-toolbar [role='status']");
+	const divider = page.getByRole("separator", { name: "Chat width" });
+	const liveImage = page.locator(".chat-preview-pane > img[alt='Live web preview']");
+	await expect(captureButton).toHaveCount(0);
+	preview = { revision: 2, status: "streaming" };
+	await expect(captureButton).toBeVisible();
+	preview = { revision: 2, status: "requested" };
+	await expect(captureButton).toHaveCount(0);
+	preview = { revision: 2, status: "streaming" };
+	await expect(captureButton).toBeVisible();
+	// Pointer positions translate into image pixels through the frame's displayed bounds.
+	const imagePoint = async (x: number, y: number) => {
+		const box = (await frame.boundingBox())!;
+		const scale = Math.min(box.width / captureWidth, box.height / captureHeight);
+		return {
+			x: box.x + (box.width - captureWidth * scale) / 2 + x * scale,
+			y: box.y + (box.height - captureHeight * scale) / 2 + y * scale,
+		};
+	};
+	const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+		await page.mouse.move(from.x, from.y);
+		await page.mouse.down();
+		await page.mouse.move(to.x, to.y, { steps: 5 });
+		await page.mouse.up();
+	};
+	await captureButton.click();
+	await expect(overlay).toBeVisible();
+	const pickButton = page.getByRole("button", { name: "Pick element" });
+	const rectangleButton = page.getByRole("button", { name: "Draw rectangle" });
+	await expect(pickButton).toHaveAttribute("aria-pressed", "true");
+	await expect(readiness).toHaveText("Add a region to prepare feedback.");
+	// Picking selects the smallest element containing the point.
+	let point = await imagePoint(110, 75);
+	await page.mouse.click(point.x, point.y);
+	await expect(marks).toHaveCount(1);
+	await expect(marks.first()).toHaveAttribute("data-region", "1");
+	await expect(marks.first()).toHaveAttribute("data-x", "80");
+	await expect(marks.first()).toHaveAttribute("data-y", "60");
+	await expect(marks.first()).toHaveAttribute("data-width", "60");
+	await expect(marks.first()).toHaveAttribute("data-height", "30");
+	point = await imagePoint(50, 50);
+	await page.mouse.click(point.x, point.y);
+	await expect(marks).toHaveCount(2);
+	await expect(marks.nth(1)).toHaveAttribute("data-region", "2");
+	await expect(marks.nth(1)).toHaveAttribute("data-x", "40");
+	await expect(marks.nth(1)).toHaveAttribute("data-width", "200");
+	await expect(marks.nth(1)).toHaveAttribute("data-height", "120");
+	// Clicks outside every element only report a notice.
+	point = await imagePoint(10, 10);
+	await page.mouse.click(point.x, point.y);
+	await expect(marks).toHaveCount(2);
+	await expect(readiness).toHaveText("No supported element at that position.");
+	// Rectangle drags normalize either direction and clamp to whole image pixels.
+	await rectangleButton.click();
+	await expect(rectangleButton).toHaveAttribute("aria-pressed", "true");
+	await drag(await imagePoint(100, 100), await imagePoint(300, 250));
+	await expect(marks).toHaveCount(3);
+	await expect(marks.nth(2)).toHaveAttribute("data-x", "100");
+	await expect(marks.nth(2)).toHaveAttribute("data-y", "100");
+	await expect(marks.nth(2)).toHaveAttribute("data-width", "200");
+	await expect(marks.nth(2)).toHaveAttribute("data-height", "150");
+	await drag(await imagePoint(400, 300), await imagePoint(200, 150));
+	await expect(marks).toHaveCount(4);
+	await expect(marks.nth(3)).toHaveAttribute("data-x", "200");
+	await expect(marks.nth(3)).toHaveAttribute("data-y", "150");
+	await expect(marks.nth(3)).toHaveAttribute("data-width", "200");
+	await expect(marks.nth(3)).toHaveAttribute("data-height", "150");
+	// A zero-area click is discarded.
+	point = await imagePoint(30, 350);
+	await page.mouse.click(point.x, point.y);
+	await expect(marks).toHaveCount(4);
+	// Pointer mapping follows the pane after a resize.
+	await divider.press("ArrowRight");
+	await expect(divider).toHaveAttribute("aria-valuenow", "55");
+	await drag(await imagePoint(50, 50), await imagePoint(250, 200));
+	await expect(marks).toHaveCount(5);
+	await expect(marks.nth(4)).toHaveAttribute("data-x", "50");
+	await expect(marks.nth(4)).toHaveAttribute("data-y", "50");
+	await expect(marks.nth(4)).toHaveAttribute("data-width", "200");
+	await expect(marks.nth(4)).toHaveAttribute("data-height", "150");
+	// Notes gate send readiness and removing a region renumbers the marks.
+	const notes = page.locator(".preview-feedback-region textarea");
+	await expect(notes).toHaveCount(5);
+	await notes.nth(0).fill("Move this up");
+	await expect(readiness).toHaveText("Every region needs a note before sending.");
+	for (let index = 1; index < 5; index += 1) await notes.nth(index).fill(`Note ${index + 1}`);
+	await expect(readiness).toHaveText("Screenshot feedback is ready to send.");
+	await page.getByRole("button", { name: "Remove region 3" }).click();
+	await expect(marks).toHaveCount(4);
+	await expect(notes).toHaveCount(4);
+	await expect(notes.nth(0)).toHaveValue("Move this up");
+	await expect(notes.nth(2)).toHaveValue("Note 4");
+	await expect(notes.nth(3)).toHaveValue("Note 5");
+	await expect(readiness).toHaveText("Screenshot feedback is ready to send.");
+	// A newer live revision leaves the frozen image and its marks in place.
+	preview = { revision: 3, status: "streaming" };
+	await expect(liveImage).toHaveAttribute("src", `${resource}/preview/3/frames`);
+	await expect(marks).toHaveCount(4);
+	await expect(readiness).toHaveText("Screenshot feedback is ready to send.");
+	// Discarding clears the draft and a re-capture starts a fresh one.
+	await page.getByRole("button", { name: "Discard screenshot" }).click();
+	await expect(overlay).toHaveCount(0);
+	await captureButton.click();
+	await expect(overlay).toBeVisible();
+	await expect(marks).toHaveCount(0);
+	await expect(readiness).toHaveText("Add a region to prepare feedback.");
+	// Without an element map, picking is unavailable and rectangles are the default.
+	captureElements = [];
+	await page.getByRole("button", { name: "Discard screenshot" }).click();
+	await captureButton.click();
+	await expect(page.getByRole("button", { name: "Pick element" })).toBeDisabled();
+	await expect(page.getByRole("button", { name: "Draw rectangle" })).toHaveAttribute("aria-pressed", "true");
+	point = await imagePoint(20, 20);
+	await page.mouse.click(point.x, point.y);
+	await expect(marks).toHaveCount(0);
+	await drag(await imagePoint(100, 100), await imagePoint(300, 300));
+	await expect(marks).toHaveCount(1);
+	await expect(marks.first()).toHaveAttribute("data-x", "100");
+	await expect(marks.first()).toHaveAttribute("data-width", "200");
+	await expect(marks.first()).toHaveAttribute("data-height", "200");
+	// A failed capture surfaces an error; the next attempt recovers.
+	failCapture = true;
+	await page.getByRole("button", { name: "Discard screenshot" }).click();
+	await captureButton.click();
+	await expect(page.getByRole("alert")).toHaveText("Could not capture the web preview screenshot. Try again.");
+	await expect(overlay).toHaveCount(0);
+	failCapture = false;
+	await captureButton.click();
+	await expect(overlay).toBeVisible();
+	await expect(page.getByRole("alert")).toHaveCount(0);
+	// Each chat keeps its own draft while switching chats.
+	await drag(await imagePoint(100, 100), await imagePoint(300, 300));
+	await expect(marks).toHaveCount(1);
+	await page.getByRole("button", { name: secondChat.title, exact: true }).click();
+	await expect(page.getByRole("heading", { name: secondChat.title })).toBeVisible();
+	await expect(overlay).toHaveCount(0);
+	secondPreview = { revision: 1, status: "streaming" };
+	await expect(captureButton).toBeVisible();
+	await captureButton.click();
+	await expect(overlay).toBeVisible();
+	await expect(marks).toHaveCount(0);
+	await drag(await imagePoint(20, 20), await imagePoint(120, 80));
+	await expect(marks).toHaveCount(1);
+	await expect(marks.first()).toHaveAttribute("data-width", "100");
+	await page.getByRole("button", { name: new RegExp(firstChat!.title) }).click();
+	await expect(page.getByRole("heading", { name: firstChat!.title })).toBeVisible();
+	await expect(marks).toHaveCount(1);
+	await expect(marks.first()).toHaveAttribute("data-x", "100");
+	// A reviewed attachment sends one follow-up with the marked JPEG and every note, with no composer text.
+	firstThreadIdle = true;
+	const sendButton = page.getByRole("button", { name: "Send message", exact: true });
+	await expect(sendButton).toBeDisabled({ timeout: 15_000 });
+	await notes.nth(0).fill("Move this up");
+	await expect(sendButton).toBeEnabled();
+	// A failed submission surfaces the mapped conflict and preserves the draft.
+	failSend = true;
+	await sendButton.click();
+	await expect(page.locator(".forge-toast-viewport [role='alert']")).toHaveText(
+		/Chat changed\. Refresh its status before trying again\. Your draft is preserved\./,
+	);
+	await expect(overlay).toBeVisible();
+	await expect(marks).toHaveCount(1);
+	expect(sentBodies).toHaveLength(0);
+	// Retrying submits exactly one message request.
+	failSend = false;
+	await sendButton.click();
+	await expect(overlay).toHaveCount(0);
+	expect(sentBodies).toHaveLength(1);
+	const sent = agentFollowUpSchema.parse(sentBodies[0]);
+	expect(sent.text).toBe("");
+	expect(sent.previewFeedback).toMatchObject({
+		width: captureWidth,
+		height: captureHeight,
+		revision: 3,
+		regions: [{ x: 100, y: 100, width: 200, height: 200, note: "Move this up" }],
+	});
+	expect(sent.previewFeedback?.image.length).toBeGreaterThan(0);
+	await expect(sendButton).toBeDisabled();
+	// Switching chats keeps each draft with its originating chat.
+	await page.getByRole("button", { name: secondChat.title, exact: true }).click();
+	await expect(page.getByRole("heading", { name: secondChat.title })).toBeVisible();
+	await expect(overlay).toBeVisible();
+	await expect(marks).toHaveCount(1);
+	await expect(marks.first()).toHaveAttribute("data-x", "20");
+	await page.getByRole("button", { name: new RegExp(firstChat!.title) }).click();
+	await expect(page.getByRole("heading", { name: firstChat!.title })).toBeVisible();
+	await expect(overlay).toHaveCount(0);
+	// New-chat drafts expose no capture or feedback controls.
+	await page.getByRole("button", { name: "New chat", exact: true }).click();
+	await expect(captureButton).toHaveCount(0);
+	await expect(overlay).toHaveCount(0);
 });

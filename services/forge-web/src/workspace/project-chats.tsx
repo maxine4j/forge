@@ -17,6 +17,7 @@ import { NavigationRouter, navigationState, useModalNavigation } from "../naviga
 import { ToastVisibility } from "../toasts/toasts.tsx";
 import { ChatPreview } from "./chat-preview.tsx";
 import { ProjectChatRow } from "./chat-row.tsx";
+import { clearPreviewFeedbackDraft, usePreviewFeedbackDraft } from "./preview-feedback.tsx";
 
 export const ProjectChats = ({
 	project,
@@ -82,6 +83,8 @@ export const ProjectChats = ({
 		};
 	}, [api, project.id, resource, visible]);
 	const selected = [...(chats ?? []), ...archivedChats].find(({ id }) => id === chatId);
+	// The selected chat's in-memory screenshot feedback draft, keyed by its originating chat.
+	const feedbackDraft = usePreviewFeedbackDraft(selected?.id);
 	const draftsForChat = (id: string) => {
 		const existing = draftsByChat.get(id);
 		if (existing) return existing;
@@ -316,6 +319,10 @@ export const ProjectChats = ({
 								name: project.name,
 								selections,
 								capacityNotice,
+								feedback: {
+									draft: feedbackDraft,
+									clear: (sent) => clearPreviewFeedbackDraft(selected.id, sent),
+								},
 								layout: (conversation, preview) => (
 									<ChatPreview chatId={selected.id} preview={preview}>
 										{conversation}

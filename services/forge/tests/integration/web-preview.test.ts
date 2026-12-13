@@ -27,6 +27,28 @@ test("Chromium launched without its OS sandbox streams changing JPEG pixels and 
 			void update.promise.then(() => response.writeHead(204).end());
 			return;
 		}
+		if (request.url === "/geometry") {
+			response.writeHead(200, { "content-type": "text/html" }).end(
+				`<!doctype html><body style="margin:0">
+					<div id="target" style="position:absolute;left:64px;top:64px;width:200px;height:100px;background:lime"></div>
+					<iframe srcdoc="&lt;body style=&quot;margin:0;background:teal&quot;&gt;&lt;/body&gt;"
+						style="position:absolute;left:400px;top:200px;width:300px;height:200px;border:0"></iframe>
+					</body>`,
+			);
+			return;
+		}
+		if (request.url === "/mutate") {
+			response.writeHead(200, { "content-type": "text/html" }).end(
+				`<!doctype html><body style="margin:0"><script>
+				setInterval(() => {
+					const div = document.createElement("div");
+					div.style.cssText = "height:3px;background:#333";
+					document.body.append(div);
+				}, 1);
+				</script></body>`,
+			);
+			return;
+		}
 		response.writeHead(200, { "content-type": "text/html" }).end(
 			`<!doctype html><body style="background: red"><script>
 			fetch("/update").then(() => { document.body.style.background = "blue"; });
@@ -45,12 +67,26 @@ test("Chromium launched without its OS sandbox streams changing JPEG pixels and 
 	const state = new WebPreviewState();
 	const renderer = new PlaywrightPreviewRenderer(launch);
 	const frames = new PreviewFrameStreams(state, renderer, () => {});
+	const send = vi.fn(async (..._args: unknown[]) => ({
+		thread: {
+			id: chatId,
+			projectId: "00000000-0000-4000-8000-000000000001",
+			workspaceId: "00000000-0000-4000-8000-000000000002",
+			title: "Standalone chat",
+			createdAt: "2026-12-12T00:00:00.000Z",
+			status: "idle" as const,
+		},
+		items: [],
+		requests: [],
+		truncated: false,
+	}));
 	const service = {
 		assertPreview: async (_actor, id, revision) => {
 			if (id !== chatId || state.view(id)?.revision !== revision) throw new AgentError("agent-not-found");
 		},
-	} satisfies Pick<IAgentService, "assertPreview">;
-	const router = new AgentRouter(service as IAgentService, sleep, frames);
+		send,
+	} satisfies Pick<IAgentService, "assertPreview" | "send">;
+	const router = new AgentRouter(service as unknown as IAgentService, sleep, frames);
 	const http = createServer(
 		new HttpApplication({ create: () => new Router() }, new AccessService({ owner: "owner", origin: url }))
 			.create([router])
@@ -149,6 +185,104 @@ test("Chromium launched without its OS sandbox streams changing JPEG pixels and 
 		await once(recovered, "data");
 		expect(launch).toHaveBeenCalledTimes(2);
 		expect(state.view(chatId)?.status).toBe("streaming");
+
+		// Revision-scoped capture: authorization, stale revisions and a decodable
+		// 1280×720 viewport JPEG with a no-store JSON body.
+		const captureOf = (revision: number, user: string | null = "owner") =>
+			fetch(
+				`http://127.0.0.1:${(http.address() as AddressInfo).port}/api/agents/${chatId}/preview/${revision}/capture`,
+				{
+					headers: user === null ? {} : { "x-webauth-user": user },
+				},
+			);
+		expect((await captureOf(3, "other")).status).toBe(403);
+		expect((await captureOf(3, null)).status).toBe(403);
+		expect((await captureOf(2)).status).toBe(404);
+		expect((await captureOf(0)).status).toBe(404);
+		const live = await captureOf(state.view(chatId)!.revision);
+		expect(live.status).toBe(200);
+		expect(live.headers.get("cache-control")).toBe("no-store");
+		expect(live.headers.get("content-type")).toContain("application/json");
+		const snapshot = (await live.json()) as {
+			image: string;
+			width: number;
+			height: number;
+			elements: { x: number; y: number; width: number; height: number }[];
+		};
+		expect(snapshot).toMatchObject({ width: 1280, height: 720 });
+		expect(snapshot.elements.length).toBeLessThanOrEqual(1000);
+
+		// Stable geometry: the visible top-level target box is reported in image
+		// pixels, and the embedded frame contributes no element box.
+		const geometryRevision = state.request(chatId, `${url}/geometry`);
+		frames.replace(chatId);
+		await vi.waitFor(() => expect(state.view(chatId)?.status).toBe("streaming"));
+		const geometry = (await (await captureOf(geometryRevision)).json()) as {
+			image: string;
+			width: number;
+			height: number;
+			elements: { x: number; y: number; width: number; height: number }[];
+		};
+		expect(geometry).toMatchObject({ width: 1280, height: 720 });
+		expect(geometry.elements).toContainEqual({ x: 64, y: 64, width: 200, height: 100 });
+		expect(geometry.elements).not.toContainEqual({ x: 400, y: 200, width: 300, height: 200 });
+		const probe = await browser.newContext();
+		const decodePage = await probe.newPage();
+		const decoded = await decodePage.evaluate(async (base64) => {
+			const image = new Image();
+			image.src = `data:image/jpeg;base64,${base64}`;
+			await image.decode();
+			return { width: image.naturalWidth, height: image.naturalHeight };
+		}, geometry.image);
+		expect(decoded).toEqual({ width: 1280, height: 720 });
+		await probe.close();
+
+		// Geometry that changes between samples reports no element boxes, while the
+		// viewport JPEG stays usable for rectangle-only annotation.
+		const mutatingRevision = state.request(chatId, `${url}/mutate`);
+		frames.replace(chatId);
+		await vi.waitFor(() => expect(state.view(chatId)?.status).toBe("streaming"));
+		const mutating = (await (await captureOf(mutatingRevision)).json()) as {
+			image: string;
+			width: number;
+			height: number;
+			elements: unknown[];
+		};
+		expect(mutating).toMatchObject({ width: 1280, height: 720 });
+		expect(mutating.elements).toHaveLength(0);
+		expect(mutating.image.length).toBeGreaterThan(0);
+
+		// Standalone follow-ups carry the marked JPEG and numbered notes to the
+		// chat service in one validated request; invalid feedback fails early.
+		const postMessage = (body: unknown) =>
+			fetch(`http://127.0.0.1:${(http.address() as AddressInfo).port}/api/agents/${chatId}/messages`, {
+				method: "POST",
+				headers: { "content-type": "application/json", "x-webauth-user": "owner", origin: url },
+				body: JSON.stringify(body),
+			});
+		const feedback = {
+			image: geometry.image,
+			width: geometry.width,
+			height: geometry.height,
+			revision: geometryRevision,
+			regions: [{ x: 64, y: 64, width: 200, height: 100, note: "Change this" }],
+		};
+		expect((await postMessage({ text: "", previewFeedback: feedback })).status).toBe(200);
+		expect(send).toHaveBeenCalledTimes(1);
+		expect(send.mock.calls[0]![4]).toEqual(feedback);
+		expect((await postMessage({ text: "Fix it", previewFeedback: { ...feedback, regions: [] } })).status).toBe(400);
+		expect(
+			(
+				await postMessage({
+					text: "Fix it",
+					previewFeedback: { ...feedback, regions: [{ x: 1200, y: 0, width: 400, height: 10, note: "n" }] },
+				})
+			).status,
+		).toBe(400);
+		expect((await postMessage({ text: "Fix it", previewFeedback: { ...feedback, height: 719 } })).status).toBe(400);
+		expect((await postMessage({ text: "Fix it" })).status).toBe(200);
+		expect(send).toHaveBeenCalledTimes(2);
+		expect(send.mock.calls[1]![4]).toBeUndefined();
 	} finally {
 		update.resolve();
 		await frames.close();

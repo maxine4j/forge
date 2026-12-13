@@ -140,7 +140,7 @@ const setup = (
 			view.status = "completed";
 			return view;
 		}),
-		send: vi.fn(async (key: string) => {
+		send: vi.fn(async (key: string, ..._rest: unknown[]) => {
 			const view = views.get(key)!;
 			if (!view) throw new AgentError("agent-unavailable");
 			view.status = "running";
@@ -349,6 +349,60 @@ test("first sends allocate only after admission, and saved chats retain titles a
 		configuration: { kind: "openai" },
 	});
 	await expect(f.service.send(owner, ticket.thread.id, "Forbidden")).rejects.toThrow("agent-conflict");
+	await f.service.shutdown();
+});
+
+test("preview feedback rides the standalone follow-up while managed threads reject it", async () => {
+	const jpegBase64 = (width: number, height: number): string =>
+		Buffer.from([
+			0xff,
+			0xd8, // SOI
+			0xff,
+			0xc0,
+			0x00,
+			0x0b,
+			0x08, // SOF0 with one component
+			(height >> 8) & 0xff,
+			height & 0xff,
+			(width >> 8) & 0xff,
+			width & 0xff,
+			0x01,
+			0x01,
+			0x11,
+			0x00,
+			0xff,
+			0xd9, // EOI
+		]).toString("base64");
+	const feedback = {
+		image: jpegBase64(8, 8),
+		width: 8,
+		height: 8,
+		revision: 3,
+		regions: [{ x: 0, y: 0, width: 4, height: 4, note: "Change this" }],
+	};
+	const f = setup();
+	const { thread } = await f.service.create(owner, projectId, "Chat");
+	expect(f.client.send).not.toHaveBeenCalled();
+	await f.service.send(owner, thread.id, "Fix this", undefined, feedback);
+	const withFeedback = f.client.send.mock.calls.at(-1)!;
+	expect(withFeedback.at(-1)).toEqual(feedback);
+	expect(withFeedback).toHaveLength(6);
+	const attachmentChat = await f.service.create(owner, projectId, "Attachment");
+	await f.service.send(owner, attachmentChat.thread.id, "", undefined, feedback);
+	const attachmentOnly = f.client.send.mock.calls.at(-1)!;
+	expect(attachmentOnly.at(-1)).toEqual(feedback);
+	expect(attachmentOnly[2]).toBe("");
+	const textOnlyChat = await f.service.create(owner, projectId, "Text only");
+	await f.service.send(owner, textOnlyChat.thread.id, "Follow-up");
+	expect(f.client.send.mock.calls.at(-1)).toHaveLength(5);
+	const outOfBounds = { ...feedback, regions: [{ x: 6, y: 0, width: 4, height: 4, note: "n" }] };
+	await expect(f.service.send(owner, thread.id, "Fix", undefined, outOfBounds)).rejects.toThrow("invalid-request");
+	const ticket = await f.service.createTicketThread(owner, projectId, "Ticket", undefined, undefined, {
+		configuration: { kind: "openai" },
+	});
+	await expect(f.service.send(owner, ticket.thread.id, "Forbidden", undefined, feedback)).rejects.toThrow(
+		"agent-conflict",
+	);
 	await f.service.shutdown();
 });
 

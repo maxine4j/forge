@@ -51,6 +51,16 @@ The latest request survives page reloads, chat switches and Codex reconnects
 until Forge restarts. The optional `AgentView.preview` exposes only
 `{ revision, status }`. Status is `requested`, `streaming`, `unavailable` or
 `failed`. The existing chat SSE invalidation signals revision and status changes.
+The owner-authorized `GET /api/agents/:id/preview/:revision/capture` route
+returns a one-shot viewport JPEG with bounded top-level element boxes for the
+current revision.
+The follow-up route accepts an optional `previewFeedback` that carries a capture
+back: a marked viewport JPEG as base64 (at most 1 MiB decoded), its captured
+width, height and revision, and 1–10 positive, in-bounds integer rectangles with
+trimmed notes of 1–500 characters. Composer text is optional only when feedback
+is present, and feedback aimed at a managed ticket thread is rejected before
+runtime dispatch. Forge delivers the marked JPEG and the numbered region notes
+in the same Codex turn, resolving `$` skills only from composer text.
 See [preview transport and rendering](architecture.md#standalone-web-preview)
 and [verification](development.md#standalone-web-preview-verification).
 
@@ -268,6 +278,20 @@ controls. The user's browser connects only to Forge. See
 [preview transport and rendering](architecture.md#standalone-web-preview) and
 [verification](development.md#standalone-web-preview-verification).
 
+While the preview is streaming, a capture control freezes the current viewport
+for annotation. On the frozen image the user picks supported top-level element
+bounds or drags rectangle regions; dragging works over embedded frame content
+and on captures without an element map. Each of up to ten numbered regions
+carries a trimmed note of 1–500 characters, and the review numbers match the
+marked JPEG delivered with the feedback. The draft lives in memory keyed by
+chat ID: a newer live revision leaves a captured draft usable, failed
+submissions and chat switches preserve the draft, and a successful send,
+explicit discard or page reload clears it. Unsent feedback is never persisted
+and no gallery exists. With at least one noted region and every region valid,
+the composer sends with empty text; the marked JPEG plus numbered region
+coordinates and notes travel as one standalone follow-up. Managed ticket chats
+and new-chat drafts expose no capture or feedback controls.
+
 Assistant messages render as Markdown with HTML and images disabled. Completed,
 untruncated final-answer messages whose reply ends with a JSON object display an
 expandable tree with a copy control preserving the original JSON payload. The
@@ -420,7 +444,7 @@ Browser-safe schemas are exported from `@forge/contracts/agents`:
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/projects/:projectId/chats`  | Project-scoped standalone summaries ordered by interaction. Summaries use stored metadata and include `working` and `attention` flags.                                                                     |
 | `POST /api/projects/:projectId/chats` | First message with `providerId`, `text`, and optional `model`, `reasoningEffort`, and `permissions`. Returns the agent view with status 201.                                                               |
-| `POST /api/agents/:id/messages`       | Sends a standalone follow-up with `text` and optional execution settings. Managed ticket threads keep their ticket message endpoints.                                                                      |
+| `POST /api/agents/:id/messages`       | Sends a standalone follow-up with `text` and optional execution settings, plus an optional `previewFeedback` annotated screenshot. Managed ticket threads keep their ticket message endpoints.             |
 | `GET /api/agents/:id`                 | `{thread,items,requests,truncated}`; no Codex thread IDs or internal workspace paths in metadata.                                                                                                          |
 | `GET /api/agents/:id/options`         | Runtime models `{id,name,isDefault}` and enabled worktree skills `{name,description}`; no internal skill paths.                                                                                            |
 | `GET /api/agents/:id/files?query=…`   | At most 100 relative file paths from the chat's verified worktree. Empty query lists root files through the workspace tree API; nonempty query uses runtime fuzzy search. Query bounded to 500 characters. |

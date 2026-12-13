@@ -161,6 +161,117 @@ export const agentPreviewSchema = z.strictObject({
 	revision: z.int().positive(),
 	status: z.enum(["requested", "streaming", "unavailable", "failed"]),
 });
+export const agentPreviewElementSchema = z.strictObject({
+	x: z.int().nonnegative(),
+	y: z.int().nonnegative(),
+	width: z.int().positive(),
+	height: z.int().positive(),
+});
+export const agentPreviewCaptureSchema = z.strictObject({
+	image: z.string().base64(),
+	width: z.int().positive(),
+	height: z.int().positive(),
+	elements: z.array(agentPreviewElementSchema).max(1000),
+});
+export type AgentPreviewElement = z.infer<typeof agentPreviewElementSchema>;
+export type AgentPreviewCapture = z.infer<typeof agentPreviewCaptureSchema>;
+const previewFeedbackImageLimit = 1024 * 1024;
+const base64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const base64Digits = new Int16Array(128).fill(-1);
+for (let index = 0; index < base64Alphabet.length; index++) base64Digits[base64Alphabet.charCodeAt(index)] = index;
+/** Minimal standard-base64 decoder for browser and Node bundles without Buffer. */
+const decodeBase64 = (value: string): Uint8Array | undefined => {
+	const bytes: number[] = [];
+	let accumulator = 0;
+	let bits = 0;
+	for (let index = 0; index < value.length; index++) {
+		const code = value.charCodeAt(index);
+		const digit = code < 128 ? (base64Digits[code] ?? -1) : -1;
+		if (digit < 0) {
+			if (code === 0x3d) break; // Trailing padding ends the payload.
+			return undefined;
+		}
+		accumulator = (accumulator << 6) | digit;
+		bits += 6;
+		if (bits >= 8) {
+			bits -= 8;
+			bytes.push((accumulator >>> bits) & 0xff);
+		}
+	}
+	return Uint8Array.from(bytes);
+};
+/** Reads intrinsic dimensions from the first JPEG start-of-frame marker. */
+const jpegDimensions = (bytes: Uint8Array): { width: number; height: number } | undefined => {
+	const byte = (offset: number): number => bytes[offset] ?? 0;
+	if (bytes.length < 4 || byte(0) !== 0xff || byte(1) !== 0xd8) return undefined;
+	let offset = 2;
+	while (offset + 1 < bytes.length) {
+		if (byte(offset) !== 0xff) {
+			offset++;
+			continue;
+		}
+		while (offset + 1 < bytes.length && byte(offset + 1) === 0xff) offset++;
+		const marker = byte(offset + 1);
+		offset += 2;
+		if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0xd8) continue;
+		if (marker === 0xd9) return undefined;
+		if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xcc) {
+			// A start-of-frame segment carries precision, height, width, then component data.
+			if (offset + 7 > bytes.length) return undefined;
+			const height = (byte(offset + 3) << 8) | byte(offset + 4);
+			const width = (byte(offset + 5) << 8) | byte(offset + 6);
+			return width > 0 && height > 0 ? { width, height } : undefined;
+		}
+		if (marker === 0xda || offset + 2 > bytes.length) return undefined;
+		const length = (byte(offset) << 8) | byte(offset + 1);
+		if (length < 2) return undefined;
+		offset += length;
+	}
+	return undefined;
+};
+export const agentPreviewFeedbackRegionSchema = z.strictObject({
+	x: z.int().nonnegative(),
+	y: z.int().nonnegative(),
+	width: z.int().positive(),
+	height: z.int().positive(),
+	note: z.string().trim().min(1).max(500),
+});
+export const agentPreviewFeedbackSchema = z
+	.strictObject({
+		image: z
+			.string()
+			.base64()
+			.max(4 * Math.ceil(previewFeedbackImageLimit / 3)),
+		width: z.int().positive(),
+		height: z.int().positive(),
+		revision: z.int().positive(),
+		regions: z.array(agentPreviewFeedbackRegionSchema).min(1).max(10),
+	})
+	.superRefine((feedback, ctx) => {
+		const image = decodeBase64(feedback.image);
+		if (!image || image.length === 0 || image.length > previewFeedbackImageLimit) {
+			ctx.addIssue({ code: "custom", message: "preview-feedback-image-limit" });
+			return;
+		}
+		const dimensions = jpegDimensions(image);
+		if (!dimensions || dimensions.width !== feedback.width || dimensions.height !== feedback.height) {
+			ctx.addIssue({ code: "custom", message: "preview-feedback-dimensions" });
+			return;
+		}
+		for (const region of feedback.regions)
+			if (region.x + region.width > feedback.width || region.y + region.height > feedback.height) {
+				ctx.addIssue({ code: "custom", message: "preview-feedback-bounds" });
+				return;
+			}
+	});
+export const agentFollowUpSchema = agentMessageSchema
+	.extend({
+		text: z.string().trim().max(8000).default(""),
+		previewFeedback: agentPreviewFeedbackSchema.optional(),
+	})
+	.refine((input) => input.previewFeedback !== undefined || input.text.length > 0);
+export type AgentPreviewFeedbackRegion = z.infer<typeof agentPreviewFeedbackRegionSchema>;
+export type AgentPreviewFeedback = z.infer<typeof agentPreviewFeedbackSchema>;
 export const agentViewSchema = z
 	.strictObject({
 		thread: agentThreadSchema,

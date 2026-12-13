@@ -1,9 +1,14 @@
 import { Readable } from "node:stream";
 
 import { sleep, type ISleep } from "@forge/backend-infrastructure/sleep";
-import type { AgentPreview } from "@forge/contracts/agents";
+import { agentPreviewCaptureSchema, type AgentPreview, type AgentPreviewCapture } from "@forge/contracts/agents";
 
-import { PreviewRendererUnavailable, type PreviewRender, type PreviewRenderer } from "./playwright-renderer.ts";
+import {
+	PreviewRendererUnavailable,
+	type PreviewRender,
+	type PreviewRenderer,
+	type PreviewSnapshot,
+} from "./playwright-renderer.ts";
 import type { WebPreviewState } from "./preview-state.ts";
 
 const boundary = "forge-preview-frame";
@@ -37,6 +42,7 @@ interface RenderSession {
 	controller: AbortController;
 	subscribers: Set<FrameSubscriber>;
 	done: Promise<void>;
+	render?: PreviewRender;
 }
 
 export class PreviewFrameStreams {
@@ -62,6 +68,30 @@ export class PreviewFrameStreams {
 			if (!session.subscribers.size) session.controller.abort();
 		});
 		return subscriber;
+	}
+
+	// On-demand capture shares the revision's live render session and serializes
+	// with its frame loop. It fails cleanly when the session is unavailable,
+	// replaced or closed while the snapshot is in flight.
+	async capture(chatId: string, revision: number): Promise<AgentPreviewCapture | undefined> {
+		const session = this.sessions.get(chatId);
+		if (this.shutdown || !session || session.revision !== revision) return undefined;
+		if (session.controller.signal.aborted || !session.render) return undefined;
+		const render = session.render;
+		let snapshot: PreviewSnapshot;
+		try {
+			snapshot = await render.captureSnapshot();
+		} catch {
+			return undefined;
+		}
+		if (this.shutdown || this.sessions.get(chatId) !== session || session.controller.signal.aborted)
+			return undefined;
+		return agentPreviewCaptureSchema.parse({
+			image: snapshot.image.toString("base64"),
+			width: snapshot.width,
+			height: snapshot.height,
+			elements: snapshot.elements,
+		});
 	}
 
 	// Call when a tool request installs a new revision. Rendering and the
@@ -129,6 +159,7 @@ export class PreviewFrameStreams {
 			signal.throwIfAborted();
 			this.setStatus(chatId, session.revision, "requested");
 			render = await this.renderer.open(url, signal);
+			session.render = render;
 			while (!signal.aborted) {
 				const jpeg = await render.capture();
 				if (signal.aborted) break;
@@ -150,6 +181,7 @@ export class PreviewFrameStreams {
 			}
 		} finally {
 			this.stop(session);
+			session.render = undefined;
 			try {
 				await render?.close();
 			} finally {

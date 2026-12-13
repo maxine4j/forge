@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 
 import * as files from "@forge/backend-infrastructure/file";
 import { sleep } from "@forge/backend-infrastructure/sleep";
-import { projectChatSummariesSchema } from "@forge/contracts/agents";
+import { agentViewSchema, projectChatSummariesSchema } from "@forge/contracts/agents";
 import { chromium, expect, test, type Page } from "@playwright/test";
 import { build } from "vite";
 
@@ -13,6 +13,7 @@ import { AgentRouter } from "../../forge/src/agents/agent-router.ts";
 import type { IAgentService } from "../../forge/src/agents/agent-service.ts";
 import { AgentError } from "../../forge/src/agents/errors.ts";
 import { AccessService } from "../../forge/src/auth/access-service.ts";
+import type { AccessConfiguration } from "../../forge/src/auth/types.ts";
 import { HttpApplication } from "../../forge/src/http/http-application.ts";
 import { StaticAssets } from "../../forge/src/http/static-assets.ts";
 import { ProjectRouter } from "../../forge/src/projects/project-router.ts";
@@ -344,22 +345,32 @@ test("Chats renders successive frames directly under the production CSP", async 
 	// This test renders a trusted fixture on the browser runner.
 	const renderer = new PlaywrightPreviewRenderer((options) => chromium.launch(options));
 	const frames = new PreviewFrameStreams(state, renderer, () => {});
+	const sends: { text: string; feedback?: unknown }[] = [];
+	let failSend = false;
 	const service = {
 		assertPreview: async (_actor, id, requestedRevision) => {
 			if (id !== chatId || state.view(id)?.revision !== requestedRevision)
 				throw new AgentError("agent-not-found");
 		},
-	} satisfies Pick<IAgentService, "assertPreview">;
+		send: async (_actor, id: string, text: string, _settings?: unknown, feedback?: unknown) => {
+			if (failSend) throw new AgentError("agent-conflict");
+			sends.push({ text, feedback });
+			return agentViewSchema.parse(mock.read(new URL(`http://forge.test/api/agents/${id}`)));
+		},
+	} satisfies Pick<IAgentService, "assertPreview" | "send">;
 	const router = new AgentRouter(service as IAgentService, sleep, frames);
-	const app = new HttpApplication(
-		projects,
-		new AccessService({ owner: "owner", origin: "https://forge.test" }),
-	).create([router], new StaticAssets(directory, files));
+	// The browser origin stands in for the trusted PaaS ingress origin on mutations.
+	const accessConfiguration: AccessConfiguration = { owner: "owner", origin: "https://forge.test" };
+	const app = new HttpApplication(projects, new AccessService(accessConfiguration)).create(
+		[router],
+		new StaticAssets(directory, files),
+	);
 	const server = createServer(app.callback());
 	server.listen(0, "127.0.0.1");
 	await once(server, "listening");
 	try {
 		const forge = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+		accessConfiguration.origin = forge;
 		const viewerPath = `/api/agents/${chatId}/preview/${revision}`;
 		const replacementGate = Promise.withResolvers<void>();
 		const requests: string[] = [];
@@ -370,6 +381,8 @@ test("Chats renders successive frames directly under the production CSP", async 
 			(route) => {
 				const url = new URL(route.request().url());
 				if (url.pathname === `${viewerPath}/frames`) return route.continue();
+				if (url.pathname.endsWith("/capture")) return route.continue();
+				if (url.pathname === `/api/agents/${chatId}/messages`) return route.continue();
 				if (url.pathname.startsWith(`/api/agents/${chatId}/preview/`)) {
 					// Hold the replacement stream before its first frame arrives.
 					void replacementGate.promise.then(() => route.continue());
@@ -377,14 +390,22 @@ test("Chats renders successive frames directly under the production CSP", async 
 				}
 				if (url.pathname.endsWith("/events"))
 					return route.fulfill({ contentType: "text/event-stream", body: "data: preview\n\n" });
-				const value = mock.read(url);
+				const value = mock.read(url) as { thread?: Record<string, unknown> } | undefined;
 				if (url.pathname === `/api/agents/${chatId}`)
-					return route.fulfill({ json: { ...Object(value), preview: state.view(chatId) } });
+					return route.fulfill({
+						json: {
+							...Object(value),
+							thread: { ...value?.thread, status: "idle" },
+							requests: [],
+							preview: state.view(chatId),
+						},
+					});
 				return value === undefined ? route.fulfill({ status: 404, json: {} }) : route.fulfill({ json: value });
 			},
 		);
 		const response = await page.goto(`${forge}/projects/forge/chats?chat=${chatId}`);
 		expect(response?.headers()["content-security-policy"]).toContain("default-src 'self'");
+		expect(response?.headers()["content-security-policy"]).toContain("img-src 'self' data:");
 		const image = page.locator(".chat-preview-pane img");
 		await expect(image).toHaveAttribute("src", `${viewerPath}/frames`);
 		await expect(image).toHaveAttribute("alt", "Live web preview");
@@ -414,6 +435,77 @@ test("Chats renders successive frames directly under the production CSP", async 
 			}, screenshot);
 		};
 		await expect.poll(centerPixel).toBe("red");
+		// Under the production CSP, a frozen capture can be annotated and sent as one message.
+		const captureButton = page.getByRole("button", { name: "Capture screenshot", exact: true });
+		await expect(captureButton).toBeVisible();
+		await captureButton.click();
+		const overlay = page.locator(".preview-feedback");
+		await expect(overlay).toBeVisible();
+		const frozenFrame = page.locator(".preview-feedback-frame");
+		await expect(frozenFrame.locator("img")).toHaveAttribute("alt", "Captured web preview");
+		expect(
+			await frozenFrame
+				.locator("img")
+				.evaluate((element: HTMLImageElement) => element.src.startsWith("data:image/jpeg;base64,")),
+		).toBe(true);
+		expect(await frozenFrame.locator("img").evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(
+			1280,
+		);
+		expect(await frozenFrame.locator("img").evaluate((element: HTMLImageElement) => element.naturalHeight)).toBe(
+			720,
+		);
+		await page.getByRole("button", { name: "Draw rectangle" }).click();
+		const box = (await frozenFrame.boundingBox())!;
+		const scale = Math.min(box.width / 1280, box.height / 720);
+		const imagePoint = (x: number, y: number) => ({
+			x: box.x + (box.width - 1280 * scale) / 2 + x * scale,
+			y: box.y + (box.height - 720 * scale) / 2 + y * scale,
+		});
+		const from = imagePoint(200, 150);
+		await page.mouse.move(from.x, from.y);
+		await page.mouse.down();
+		const to = imagePoint(600, 450);
+		await page.mouse.move(to.x, to.y, { steps: 5 });
+		await page.mouse.up();
+		const marks = page.locator(".preview-feedback-mark[data-region]");
+		await expect(marks).toHaveCount(1);
+		const region = {
+			x: Number(await marks.first().getAttribute("data-x")),
+			y: Number(await marks.first().getAttribute("data-y")),
+			width: Number(await marks.first().getAttribute("data-width")),
+			height: Number(await marks.first().getAttribute("data-height")),
+		};
+		await page.locator(".preview-feedback-region textarea").fill("Align this region");
+		await expect(page.locator(".preview-feedback-toolbar [role='status']")).toHaveText(
+			"Screenshot feedback is ready to send.",
+		);
+		const sendButton = page.getByRole("button", { name: "Send message", exact: true });
+		await expect(sendButton).toBeEnabled();
+		failSend = true;
+		await sendButton.click();
+		await expect(page.locator(".forge-toast-viewport [role='alert']")).toHaveText(
+			/Chat changed\. Refresh its status before trying again\. Your draft is preserved\./,
+		);
+		await expect(overlay).toBeVisible();
+		await expect(marks).toHaveCount(1);
+		expect(sends).toHaveLength(0);
+		failSend = false;
+		await sendButton.click();
+		await expect(overlay).toHaveCount(0);
+		expect(sends).toHaveLength(1);
+		expect(sends[0]!.text).toBe("");
+		const feedback = sends[0]!.feedback as {
+			width: number;
+			height: number;
+			revision: number;
+			regions: { note: string }[];
+		};
+		expect(feedback.width).toBe(1280);
+		expect(feedback.height).toBe(720);
+		expect(feedback.revision).toBe(revision);
+		expect(feedback.regions).toHaveLength(1);
+		expect(feedback.regions[0]).toMatchObject({ ...region, note: "Align this region" });
+		await expect(sendButton).toBeDisabled();
 		update.resolve();
 		await expect.poll(centerPixel).toBe("blue");
 		expect(requests).toContain(`${forge}${viewerPath}/frames`);

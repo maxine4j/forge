@@ -131,7 +131,7 @@ export class HttpApplication implements IHttpApplication {
 			ctx.set("x-content-type-options", "nosniff");
 			ctx.set(
 				"content-security-policy",
-				"default-src 'self'; style-src-elem 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+				"default-src 'self'; img-src 'self' data:; style-src-elem 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
 			);
 			ctx.set("referrer-policy", "no-referrer");
 			if (ctx.path === "/health" && ctx.method === "GET") {
@@ -150,6 +150,8 @@ export class HttpApplication implements IHttpApplication {
 		const fileBody = bodyParser({ enableTypes: ["json"], jsonLimit: "2mb" });
 		const commitBody = bodyParser({ enableTypes: ["json"], jsonLimit: "7mb" });
 		const settingsBody = bodyParser({ enableTypes: ["json"], jsonLimit: "64kb" });
+		// Preview feedback carries a 1 MiB JPEG encoded as base64 JSON.
+		const feedbackBody = bodyParser({ enableTypes: ["json"], jsonLimit: "2mb" });
 		app.use((ctx, next) => {
 			if (ctx.path === "/api/settings" && ctx.method === "PUT") return settingsBody(ctx, next);
 			// Ticket scope can contain up to 1000 UUID references plus escaped description text.
@@ -159,6 +161,8 @@ export class HttpApplication implements IHttpApplication {
 				return commitBody(ctx, next);
 			if (/^\/api\/workspaces\/[^/]+\/file$/u.test(ctx.path) && ["POST", "PUT"].includes(ctx.method))
 				return fileBody(ctx, next);
+			if (/^\/api\/agents\/[^/]+\/messages$/u.test(ctx.path) && ctx.method === "POST")
+				return feedbackBody(ctx, next);
 			return ordinaryBody(ctx, next);
 		});
 		const router = this.projectRouter.create();

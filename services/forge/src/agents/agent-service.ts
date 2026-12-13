@@ -5,6 +5,7 @@ import {
 	createProjectChatSchema,
 	projectChatSummarySchema,
 	agentMessageSchema,
+	agentFollowUpSchema,
 	agentSettingsSchema,
 	resolveAgentSettings,
 	type AgentSettings,
@@ -15,6 +16,7 @@ import {
 	type AgentTurnFailure,
 	type CreateProjectChat,
 	type ProjectChatSummary,
+	type AgentPreviewFeedback,
 } from "@forge/contracts/agents";
 import type { InferenceProvider } from "@forge/contracts/settings";
 import { z } from "zod";
@@ -55,7 +57,13 @@ export interface IAgentService {
 	archive(actor: Actor, projectId: string, id: string): Promise<void>;
 	get(actor: Actor, id: string): Promise<AgentView>;
 	assertPreview(actor: Actor, id: string, revision: number): Promise<void>;
-	send(actor: Actor, id: string, text: string, settings?: AgentSettings): Promise<AgentView>;
+	send(
+		actor: Actor,
+		id: string,
+		text: string,
+		settings?: AgentSettings,
+		feedback?: AgentPreviewFeedback,
+	): Promise<AgentView>;
 	options(actor: Actor, id: string): Promise<AgentOptions>;
 	files(actor: Actor, id: string, query: string): Promise<string[]>;
 	resume(actor: Actor, id: string): Promise<AgentView>;
@@ -379,11 +387,32 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		}
 		return this.client.files(location.path, query);
 	}
-	async send(actor: Actor, id: string, text: string, settings?: AgentSettings): Promise<AgentView> {
+	async send(
+		actor: Actor,
+		id: string,
+		text: string,
+		settings?: AgentSettings,
+		feedback?: AgentPreviewFeedback,
+	): Promise<AgentView> {
 		this.authorize(actor);
-		if (!agentMessageSchema.safeParse({ text, ...settings }).success) throw new AgentError("invalid-request");
+		if (
+			!agentFollowUpSchema.safeParse({ text, ...settings, ...(feedback ? { previewFeedback: feedback } : {}) })
+				.success
+		)
+			throw new AgentError("invalid-request");
 		if ((await this.require(id)).managed) throw new AgentError("agent-conflict");
-		const view = await this.execute(actor, id, text, settings);
+		const view = await this.execute(
+			actor,
+			id,
+			text,
+			settings,
+			undefined,
+			undefined,
+			false,
+			undefined,
+			undefined,
+			feedback,
+		);
 		await this.store
 			.touch(id, this.now().toISOString())
 			.catch((err: unknown) => this.log.error({ err }, "Could not persist chat interaction"));
@@ -468,10 +497,11 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		pinned = false,
 		recovery?: (turnId: string | undefined) => void,
 		firstChatCatalog?: AgentOptions,
+		feedback?: AgentPreviewFeedback,
 	): Promise<AgentView> {
 		this.authorize(actor);
-		const input = z.object({ text: z.string().trim().min(1).max(64000) }).safeParse({ text });
-		if (!input.success) throw new AgentError("invalid-request");
+		const input = z.object({ text: z.string().trim().max(64000) }).safeParse({ text });
+		if (!input.success || (!feedback && !input.data.text)) throw new AgentError("invalid-request");
 		const revision = this.stopRevision;
 		const view = await this.serialize(id, async () => {
 			const record = await this.require(id);
@@ -588,6 +618,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 							? undefined
 							: { projectId: record.projectId, providerId: record.providerId, phase: "chat" },
 					...(recordOwner ? [recordOwner] : []),
+					...(feedback ? [feedback] : []),
 				);
 				if (recovery) recovery(this.client.read(record.codexId).turnId);
 				if (!admission) return await this.sync(record);

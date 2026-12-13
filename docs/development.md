@@ -118,6 +118,10 @@ Codex runtime with controlled local inference and use the packaged Chromium
 against local fixtures. Production browser tests cover the native Chats frame
 image, successive frames under the production CSP, held replacement streams,
 request destinations, pane resizing, chat switching and ticket exclusions.
+Browser tests also cover viewport capture, element picking, rectangle-only
+selection, note editing and region removal, attachment-only send with empty
+composer text, failed-send preservation and retry, per-chat draft isolation,
+and the production CSP allowing the frozen data-URL capture image.
 
 Image smoke starts a changing loopback fixture inside the running container and
 uses local synthetic inference to request it through the standalone MCP tool.
