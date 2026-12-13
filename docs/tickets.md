@@ -582,7 +582,7 @@ ambiguous turns are reconciled against Codex history without replaying input.
 Setup failures can be retried explicitly. Failed agent turns accept owner feedback
 when the conversation is idle. Failed Git merges can be retried against the same
 verified candidate. After recording Done, Forge removes the clean
-[ticket worktree and its merged local branch](workspaces.md#slice-2-manual-workspace-foundation).
+[ticket worktree and its merged local branch](workspaces.md#merged-ticket-cleanup).
 Done tickets with a recorded candidate are eligible for cleanup on startup,
 including archived tickets. Cleanup preserves uncommitted changes and branches
 whose tip changed, and pending cleanup is retried on startup. Chat history remains

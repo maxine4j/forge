@@ -290,12 +290,13 @@ export class WorkspaceClient implements IWorkspaceClient {
 			const path = this.path(record);
 			const claim = this.claim(record);
 			const root = dirname(path);
-			if (!(await this.exists(root))) {
-				if (candidate || tip) throw new Error("Missing workspace ownership");
+			const rootExists = await this.exists(root);
+			if (!rootExists && !candidate) {
+				if (tip) throw new Error("Missing workspace ownership");
 				return;
 			}
-			await this.requireDirectory(root);
-			const registeredPath = join(await this.files.realpath(root), record.id);
+			if (rootExists) await this.requireDirectory(root);
+			const registeredPath = rootExists ? join(await this.files.realpath(root), record.id) : path;
 			const worktrees = await this.git.run([...repo, "worktree", "list", "--porcelain", "-z"]);
 			const entries = worktrees.split("\0\0").map((entry) => entry.split("\0"));
 			const entry = entries.find(
@@ -318,8 +319,13 @@ export class WorkspaceClient implements IWorkspaceClient {
 					return;
 				}
 			}
-			await this.requireClaim(record);
-			if (candidate) await this.base(record);
+			// The persisted workspace identifies the branch. Deleting files requires
+			// the linked checkout, its ownership markers and the usual Git checks.
+			if (!candidate || (entry && exists)) {
+				await this.requireClaim(record);
+				if (candidate) await this.base(record);
+			}
+			if (candidate && !entry && !tip) return;
 			if (candidate && tip && tip !== candidate) throw new Error("Merged workspace branch changed");
 			const main = candidate
 				? gitShaSchema.parse((await this.git.run([...repo, "rev-parse", "refs/heads/main"])).trim())
@@ -376,7 +382,7 @@ export class WorkspaceClient implements IWorkspaceClient {
 						]);
 					throw cause;
 				}
-			} else if (exists) {
+			} else if (!candidate && exists) {
 				throw new Error("Merged worktree is unregistered");
 			}
 			if (tip)

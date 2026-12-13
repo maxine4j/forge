@@ -1799,6 +1799,12 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 			head: mergedSha,
 			committed: { status: "available", files: await changedFiles(git, repository, mainBeforeLand, mergedSha) },
 		});
+		await files.rm(gitDir, { recursive: true });
+		await workflow.recover(owner, manual.id);
+		await expect.poll(async () => (await jobs.get(manual.id))?.workspaceCleaned).toBe(true);
+		expect((await jobs.get(manual.id))?.cleanupFailed).toBeUndefined();
+		expect(await workspaces.get(owner, workspace.id)).toMatchObject({ status: "archived" });
+		expect(await files.readFile(join(checkout, "after-merge.txt"))).toBe("preserve this\n");
 
 		const interrupted = await tickets.create(owner, {
 			projectId: project.id,

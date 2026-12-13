@@ -254,11 +254,19 @@ and staging requests. Finish or abort any in-progress Git operation before using
 either action. A failed checkpoint can leave staged changes available for retry.
 An external process can continue to write until it settles.
 
-After a [manual squash merge](git-and-ci.md#manual-ticket-squash-merge), Forge
+### Merged ticket cleanup
+
+After a [ticket squash merge](tickets.md#merge-persistence-and-cleanup), Forge
 keeps the worktree and branch until ticket execution has settled. Cleanup checks
 that the recorded squash SHA is reachable from main, the exact ticket branch tip,
-and the checkout for local changes before removal. Later commits and local files
-keep the checkout available.
+and the registered checkout for local changes before removal. Later commits and
+local changes in a registered checkout keep cleanup pending.
+
+If Git has lost the worktree registration, Forge leaves any remaining files in
+place and archives the workspace after deleting the verified merged branch.
+A branch checked out elsewhere is preserved and keeps cleanup pending. Already
+absent branches and checkouts are accepted on retry. If the workspace record
+itself is missing, cleanup succeeds without changing the filesystem or Git refs.
 
 ### Upstream conflict recovery checkouts
 

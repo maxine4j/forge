@@ -185,7 +185,9 @@ export class WorkspaceService implements IWorkspaceService, IMergedWorkspaceClea
 	): Promise<void> {
 		this.access.assertOwner(actor);
 		await this.serialize(async () => {
-			const record = await this.require(id);
+			if (!workspaceIdSchema.safeParse(id).success) throw new WorkspaceError("invalid-request");
+			const record = await this.store.get(id);
+			if (!record) return;
 			await this.client.removeMerged(record, candidate, mergedSha, preserveLocalFiles);
 			if (record.status !== "archived") await this.store.update({ ...record, status: "archived" });
 		});

@@ -91,6 +91,40 @@ test("cleanup awaits runtime release and retains the checkout if closure fails",
 	await expect(files.stat(path)).rejects.toThrow();
 });
 
+test("merged cleanup finishes after Git loses the checkout registration and preserves local files", async () => {
+	const { service, project, store, git, root } = await setup();
+	const workspace = await service.create(owner, project.id, { name: "Merged ticket" });
+	const { path } = await service.resolve(owner, workspace.id);
+	const repo = join(root, "repositories", `${project.id}.git`);
+	const candidate = (await git.run(["-C", path, "rev-parse", "HEAD"])).trim();
+	const gitDir = (await git.run(["-C", path, "rev-parse", "--absolute-git-dir"])).trim();
+	await files.rm(gitDir, { recursive: true });
+	const localFile = join(path, "local-notes.txt");
+	await files.writeFile(localFile, "keep");
+
+	await service.cleanupMerged(owner, workspace.id, candidate);
+	await service.cleanupMerged(owner, workspace.id, candidate);
+	expect(await files.readFile(localFile)).toBe("keep");
+	expect(await git.run(["-C", repo, "branch", "--list", workspace.branch])).toBe("");
+	expect(await store.get(workspace.id)).toMatchObject({ status: "archived" });
+});
+
+test("merged cleanup succeeds when workspace metadata or runtime resources are already absent", async () => {
+	const { service, project, store, git, root } = await setup();
+	const workspace = await service.create(owner, project.id, { name: "Merged ticket" });
+	const { path } = await service.resolve(owner, workspace.id);
+	const repo = join(root, "repositories", `${project.id}.git`);
+	const candidate = (await git.run(["-C", path, "rev-parse", "HEAD"])).trim();
+	await git.run(["-C", repo, "worktree", "unlock", path]);
+	await git.run(["-C", repo, "worktree", "remove", path]);
+	await files.rm(join(root, "worktrees"), { recursive: true });
+
+	await service.cleanupMerged(owner, workspace.id, candidate);
+	await service.cleanupMerged(owner, randomUUID(), candidate);
+	expect(await git.run(["-C", repo, "branch", "--list", workspace.branch])).toBe("");
+	expect(await store.get(workspace.id)).toMatchObject({ status: "archived" });
+});
+
 test("Config checkout cleanup is origin-protected and removes the linked checkout while keeping its branch", async () => {
 	const { access, client, root, db, service, project, projects, store, git } = await setup();
 	await new TicketStore(db).initialize();
