@@ -143,6 +143,39 @@ test("incomplete retry state is bounded, private, and optional for legacy record
 		).toThrow();
 });
 
+test("invalid-report counts and diagnostics are bounded, private, and optional for legacy records", () => {
+	const legacy = { ticketId: "TASK-1", phase: "implementation", state: "running", mergeAttempts: 0 };
+	expect(normalizeTicketWorkflow(legacy).invalidReportCount).toBeUndefined();
+	expect(normalizeTicketWorkflow(legacy).reportDiagnostics).toBeUndefined();
+	for (const count of [0, 1, 2, 3, 10]) {
+		const record = normalizeTicketWorkflow({ ...legacy, invalidReportCount: count });
+		expect(record.invalidReportCount).toBe(count);
+		expect(ticketWorkflowSummary(record)).not.toHaveProperty("invalidReportCount");
+		expect(ticketWorkflowSummary(record)).not.toHaveProperty("reportDiagnostics");
+	}
+	for (const count of [-1, 0.5, "1"])
+		expect(() => normalizeTicketWorkflow({ ...legacy, invalidReportCount: count })).toThrow();
+	expect(
+		normalizeTicketWorkflow(normalizeTicketWorkflow({ ...legacy, invalidReportCount: 2 })).invalidReportCount,
+	).toBe(2);
+	for (const diagnostics of [
+		[],
+		["The remaining field is required for this outcome."],
+		Array.from({ length: 8 }, (_, index) => `Rule ${index}`),
+	]) {
+		const record = normalizeTicketWorkflow({ ...legacy, reportDiagnostics: diagnostics });
+		expect(record.reportDiagnostics).toEqual(diagnostics);
+		expect(ticketWorkflowSummary(record)).not.toHaveProperty("reportDiagnostics");
+	}
+	for (const diagnostics of [
+		Array.from({ length: 9 }, (_, index) => `Rule ${index}`),
+		[""],
+		["x".repeat(401)],
+		"not-an-array",
+	])
+		expect(() => normalizeTicketWorkflow({ ...legacy, reportDiagnostics: diagnostics })).toThrow();
+});
+
 test("consecutive handoff attempts are bounded, private, and optional for legacy records", () => {
 	const legacy = { ticketId: "TASK-1", phase: "implementation", state: "running", mergeAttempts: 0 };
 	expect(normalizeTicketWorkflow(legacy).handoffAttempts).toBeUndefined();

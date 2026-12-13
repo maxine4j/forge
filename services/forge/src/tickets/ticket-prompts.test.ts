@@ -96,6 +96,40 @@ test("work, report-only and emergency prompts allow research and uncommitted cha
 	expect(emergencyReport).not.toContain('"status":"incomplete"');
 });
 
+test("invalid-report corrections name the failed rules and require the final line", () => {
+	const requirements = completionReportRequirements(true);
+	const corrected = ticketFinalizationPrompt(requirements, false, [
+		"The summary field is required for this outcome.",
+		"The handover field must be nonblank text.",
+	]);
+	expect(corrected).toContain("Do not edit files or commit");
+	expect(corrected).toContain(
+		"Your previous reply did not contain a valid completion report. Correct only the report and resubmit your verdict on this thread.",
+	);
+	expect(corrected).toContain(
+		"- The summary field is required for this outcome.\n- The handover field must be nonblank text.\n",
+	);
+	expect(corrected).toContain(
+		"Put the JSON object on the final line of your response, without Markdown fences or text after it.",
+	);
+	expect(ticketFinalizationPrompt(requirements)).not.toContain("Correct only the report");
+	// A legacy record with a pending correction but no saved diagnostics still gets the final-line rule.
+	const legacy = ticketFinalizationPrompt(requirements, false, []);
+	expect(legacy).toContain("Correct only the report and resubmit your verdict on this thread.");
+	expect(legacy).toContain(
+		"Put the JSON object on the final line of your response, without Markdown fences or text after it.",
+	);
+	expect(legacy).not.toContain("- The ");
+	// Emergency verdict restrictions persist across corrections.
+	const emergency = ticketFinalizationPrompt(completionReportRequirements(true, true), true, [
+		"The completion report is missing.",
+	]);
+	expect(emergency).toContain(
+		"Put the JSON object on the final line of your response, without Markdown fences or text after it.",
+	);
+	expect(emergency).not.toContain('"status":"incomplete"');
+});
+
 test.each([false, true])("advertised report examples pass validation (has next subtask=%s)", (hasNextSubtask) => {
 	const requirements = completionReportRequirements(hasNextSubtask);
 	const examples = ticketCompletionInstructions(requirements).match(/\{"status":[^}]+\}/g);

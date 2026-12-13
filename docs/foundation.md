@@ -352,7 +352,8 @@ its account reports an exhausted Codex quota window. Existing phases keep
 their pinned provider.
 
 Provider create, edit and read contracts also include `maxHandoffs`, the number of
-consecutive managed Implementer handoff reports allowed before progression stops. The
+consecutive managed Implementer handoff reports or invalid completion reports allowed
+before progression stops. The
 supported values are 1, 2, 3, 4, 5 and 10 plus `null` for Unlimited. Create requests
 may omit the value and records saved before this setting decode with the schema default
 of 3, so no SQLite migration or rewrite is needed; an omitted `maxHandoffs` in a PATCH

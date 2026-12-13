@@ -35,7 +35,7 @@ import type {
 } from "../workspaces/workspace-service.ts";
 import type { IBoardConcurrency } from "./board-concurrency-service.ts";
 import type { BoardSettingsStore } from "./board-settings-store.ts";
-import { capHandoffText, completionReportRequirements, parseCompletionReport } from "./completion-report.ts";
+import { capHandoffText, completionReportRequirements, validateCompletionReport } from "./completion-report.ts";
 import { TicketError } from "./errors.ts";
 import type { WorkflowHistoryIntent } from "./ticket-history-store.ts";
 import { parseTicketPlan } from "./ticket-plan-format.ts";
@@ -602,6 +602,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				mergeCheck: undefined,
 				completionFailure: undefined,
 				reportRetrySourceTurnId: undefined,
+				invalidReportCount: undefined,
+				reportDiagnostics: undefined,
 				mergeRetryEligible: undefined,
 				handoffAttempts: undefined,
 				...(job.completionFailure && job.context
@@ -1184,7 +1186,11 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			const followUp = priorTurn || job.turnId || job.previousTurnId ? job.message?.trim() : undefined;
 			let prompt: string;
 			if (finalizing) {
-				prompt = ticketFinalizationPrompt(requirements, emergencyReport);
+				prompt = ticketFinalizationPrompt(
+					requirements,
+					emergencyReport,
+					job.reportRetrySourceTurnId ? (job.reportDiagnostics ?? []) : undefined,
+				);
 			} else if (job.phase === "implementation" || job.phase === "rebase") {
 				const ordered = !!assignedSubtask(current, job);
 				const recovery = followUp ? undefined : cleanTicketAssignment(job.message);
@@ -1377,9 +1383,14 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			const emergency = emergencyReport || job.context?.attempted === thread.turnId;
 			const requirements = completionReportRequirements(nextSubtask, emergency);
 			const answer = (await this.agents.finalAnswer?.(actor, id, thread.turnId)) ?? "";
-			const report = parseCompletionReport(answer, requirements);
-			if (!report) {
-				if (finalizing) {
+			const validation = validateCompletionReport(answer, requirements);
+			if (!validation.valid) {
+				// A pending report-only correction from an older record already consumed one invalid report.
+				const invalid = Math.max(job.invalidReportCount ?? 0, job.reportRetrySourceTurnId ? 1 : 0) + 1;
+				const limit = this.providers
+					? await this.providers.handoffLimit(actor, job.implementationProviderSnapshot?.providerId)
+					: defaultMaxHandoffs;
+				if (limit !== null && invalid >= limit) {
 					await this.store.save({
 						...job,
 						state: "failed",
@@ -1390,11 +1401,20 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				}
 				if (job.context?.attempted === thread.turnId)
 					job.context = { ...job.context, stage: "report", workTurn: thread.turnId };
-				await this.store.save({ ...job, state: "queued", reportRetrySourceTurnId: thread.turnId });
+				await this.store.save({
+					...job,
+					state: "queued",
+					reportRetrySourceTurnId: thread.turnId,
+					invalidReportCount: invalid,
+					reportDiagnostics: validation.messages,
+				});
 				this.wake();
 				return;
 			}
+			const report = validation.report;
 			job.reportRetrySourceTurnId = undefined;
+			job.invalidReportCount = undefined;
+			job.reportDiagnostics = undefined;
 			if (report.status === "incomplete") {
 				const retry =
 					job.incompleteRetry?.threadId === id ? job.incompleteRetry : { threadId: id, attempts: 0 };

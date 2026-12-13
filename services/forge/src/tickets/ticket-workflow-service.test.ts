@@ -1274,15 +1274,22 @@ test.each(["{bad", JSON.stringify({ status: "incomplete", remaining: "tests" })]
 		f.agents.finalAnswer.mockResolvedValueOnce(undefined);
 		f.complete(id);
 		await f.service.tick(actor);
-		// Legacy checkpoint reports were queued without the retry source field.
-		delete f.jobs.get(ticket.id)!.reportRetrySourceTurnId;
-		await f.service.tick(actor);
+		expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", invalidReportCount: 1 });
+		// Legacy checkpoint records lacked the invalid-report counter.
+		delete f.jobs.get(ticket.id)!.invalidReportCount;
 		f.agents.finalAnswer.mockResolvedValue(answer);
+		f.complete(id);
+		await f.service.tick(actor);
+		f.complete(id);
+		await f.service.tick(actor);
+		expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", invalidReportCount: 2 });
+		f.complete(id);
+		await f.service.tick(actor);
 		f.complete(id);
 		await f.service.tick(actor);
 		expect(f.jobs.get(ticket.id)).toMatchObject({ state: "failed", completionFailure: "invalid-report" });
 		await f.makeService().tick(actor);
-		expect(f.agents.dispatch).toHaveBeenCalledTimes(2);
+		expect(f.agents.dispatch).toHaveBeenCalledTimes(3);
 		expect(f.merges.merge).not.toHaveBeenCalled();
 		await f.service.message(actor, ticket, "Please continue");
 		await f.service.tick(actor);
@@ -1290,6 +1297,166 @@ test.each(["{bad", JSON.stringify({ status: "incomplete", remaining: "tests" })]
 		expect(f.agents.dispatch.mock.lastCall![2]).toContain("Please continue");
 	},
 );
+test("consecutive invalid reports become same-thread corrections until the provider limit", async () => {
+	const f = namedFixture();
+	const planner = await f.addAgent("Planner");
+	const agent = await f.addAgent("Local implementer", [{ providerId: f.implementer.id, model: "local" }]);
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, {
+		plannerAgentId: planner.id,
+		implementerAgentId: agent.id,
+		workflowPreset: "planner-subtasks",
+		autoApprovePlan: true,
+	});
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	f.agents.plan.mockResolvedValueOnce(subtaskPlan);
+	f.complete(f.jobs.get(ticket.id)!.plannerId!);
+	await f.service.tick(actor);
+	await f.service.tick(actor);
+	const first = f.jobs.get(ticket.id)!;
+	const id = first.implementerId!;
+	expect(first).toMatchObject({ phase: "implementation", state: "running" });
+	f.agents.finalAnswer.mockResolvedValue('{"status":"incomplete"}');
+	f.complete(id);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", invalidReportCount: 1 });
+	expect(f.jobs.get(ticket.id)?.reportDiagnostics).toEqual(["The remaining field is required for this outcome."]);
+	expect(f.jobs.get(ticket.id)?.reportRetrySourceTurnId).toBe(first.turnId);
+	// A restart keeps the queued correction's count and diagnostics.
+	await f.makeService().tick(actor);
+	const correction = f.agents.dispatch.mock.lastCall![2];
+	expect(correction).toContain("Correct only the report and resubmit your verdict on this thread.");
+	expect(correction).toContain("- The remaining field is required for this outcome.\n");
+	expect(correction).toContain(
+		"Put the JSON object on the final line of your response, without Markdown fences or text after it.",
+	);
+	expect(correction).toContain("summary is required");
+	expect(f.jobs.get(ticket.id)?.subtaskIndex).toBeUndefined();
+	f.agents.finalAnswer.mockResolvedValue('{"status":"handoff","handover":" "}');
+	f.complete(id);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", invalidReportCount: 2 });
+	expect(f.jobs.get(ticket.id)?.reportDiagnostics).toEqual(["The handover field must be nonblank text."]);
+	await f.service.tick(actor);
+	expect(f.agents.dispatch.mock.lastCall![2]).toContain("- The handover field must be nonblank text.\n");
+	expect(f.agents.dispatch.mock.lastCall![2]).toContain(
+		"Put the JSON object on the final line of your response, without Markdown fences or text after it.",
+	);
+	expect(f.agents.dispatch.mock.lastCall![1]).toBe(id);
+	// A valid correction resumes the existing outcome path and resets the count.
+	f.agents.finalAnswer.mockResolvedValueOnce('{"status":"complete","summary":"First done"}');
+	f.complete(id);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", subtaskIndex: 1 });
+	expect(f.jobs.get(ticket.id)?.invalidReportCount).toBeUndefined();
+	expect(f.jobs.get(ticket.id)?.reportDiagnostics).toBeUndefined();
+	expect(f.jobs.get(ticket.id)?.reportRetrySourceTurnId).toBeUndefined();
+	expect(f.merges.merge).not.toHaveBeenCalled();
+});
+
+test("a provider limit of 1 fails the first invalid report without a correction", async () => {
+	const f = namedFixture();
+	await f.providers.update(actor, f.implementer.id, { maxHandoffs: 1 });
+	const agent = await f.addAgent("Local implementer", [{ providerId: f.implementer.id, model: "local" }]);
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: agent.id });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const id = f.jobs.get(ticket.id)!.implementerId!;
+	f.agents.finalAnswer.mockResolvedValue("not complete");
+	f.complete(id);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "failed", completionFailure: "invalid-report" });
+	await f.service.tick(actor);
+	expect(f.agents.dispatch).toHaveBeenCalledTimes(1);
+	expect(f.merges.merge).not.toHaveBeenCalled();
+	expect(f.jobs.get(ticket.id)?.subtaskIndex).toBeUndefined();
+	// The failure stays available for owner guidance, which resumes the same thread.
+	await f.service.message(actor, ticket, "Resubmit a valid report");
+	f.agents.finalAnswer.mockResolvedValueOnce('{"status":"complete"}');
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)!.implementerId).toBe(id);
+	f.complete(id);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "merge-queued" });
+	await f.service.tick(actor);
+	expect(f.tickets.get(ticket.id)?.status).toBe("done");
+});
+
+test("Unlimited removes the invalid-report count cap", async () => {
+	const f = namedFixture();
+	await f.providers.update(actor, f.implementer.id, { maxHandoffs: null });
+	const agent = await f.addAgent("Local implementer", [{ providerId: f.implementer.id, model: "local" }]);
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: agent.id });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const id = f.jobs.get(ticket.id)!.implementerId!;
+	f.agents.finalAnswer.mockResolvedValue("not complete");
+	for (const count of [1, 2, 3, 4, 5]) {
+		f.complete(id);
+		await f.service.tick(actor);
+		expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", invalidReportCount: count });
+		await f.service.tick(actor);
+	}
+	f.agents.finalAnswer.mockResolvedValueOnce('{"status":"complete"}');
+	f.complete(id);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)?.invalidReportCount).toBeUndefined();
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "merge-queued" });
+	await f.service.tick(actor);
+	expect(f.tickets.get(ticket.id)?.status).toBe("done");
+});
+
+test("a provider edit applies to the next invalid report without resetting the count", async () => {
+	const f = namedFixture();
+	await f.providers.update(actor, f.implementer.id, { maxHandoffs: 5 });
+	const agent = await f.addAgent("Local implementer", [{ providerId: f.implementer.id, model: "local" }]);
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: agent.id });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const id = f.jobs.get(ticket.id)!.implementerId!;
+	f.agents.finalAnswer.mockResolvedValue("not complete");
+	f.complete(id);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", invalidReportCount: 1 });
+	await f.service.tick(actor);
+	f.complete(id);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", invalidReportCount: 2 });
+	await f.providers.update(actor, f.implementer.id, { maxHandoffs: 2 });
+	await f.service.tick(actor);
+	f.complete(id);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "failed", completionFailure: "invalid-report" });
+	expect(f.merges.merge).not.toHaveBeenCalled();
+});
+
+test("a correction cannot accept an earlier turn's final answer", async () => {
+	const f = namedFixture();
+	const agent = await f.addAgent("Local implementer", [{ providerId: f.implementer.id, model: "local" }]);
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: agent.id });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const id = f.jobs.get(ticket.id)!.implementerId!;
+	f.agents.finalAnswer.mockResolvedValueOnce("not complete");
+	f.complete(id);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", invalidReportCount: 1 });
+	await f.service.tick(actor);
+	const dispatches = f.agents.dispatch.mock.calls.length;
+	f.views.get(id)!.thread.turnId = "turn-1";
+	f.complete(id);
+	await f.makeService().tick(actor);
+	expect(f.jobs.get(ticket.id)?.state).toBe("uncertain");
+	expect(f.agents.finalAnswer).toHaveBeenCalledTimes(1);
+	expect(f.agents.dispatch.mock.calls.length).toBe(dispatches);
+	expect(f.merges.merge).not.toHaveBeenCalled();
+});
+
 test("insufficient context waits for settlement before allowing a retry", async () => {
 	const f = fixture();
 	const ticket = f.create();

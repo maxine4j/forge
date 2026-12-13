@@ -72,13 +72,22 @@ function renderCompletionInstructions(
 	return `End your final answer with exactly one JSON object, without Markdown fences or surrounding prose. Use only the fields shown for your outcome. ${outcomes.join(" ")} ${completion}${requirements.handoff ? handoff : ""}${guidance}`;
 }
 
-export function ticketFinalizationPrompt(requirements: CompletionRequirements, emergency = false): string {
+export function ticketFinalizationPrompt(
+	requirements: CompletionRequirements,
+	emergency = false,
+	diagnostics?: readonly string[],
+): string {
 	const report = renderCompletionInstructions(
 		requirements,
 		completionInstruction,
 		emergency ? ` ${emergencyHandoffInstruction}` : handoffInstruction,
 	);
-	return `Assess the full assignment against the work already done. Do not edit files or commit. Return only the explicit verdict. ${report}`;
+	const correction = diagnostics
+		? ` Your previous reply did not contain a valid completion report. Correct only the report and resubmit your verdict on this thread.${
+				diagnostics.length ? `\n${diagnostics.map((message) => `- ${message}`).join("\n")}\n` : "\n"
+			}Put the JSON object on the final line of your response, without Markdown fences or text after it.`
+		: "";
+	return `Assess the full assignment against the work already done. Do not edit files or commit. Return only the explicit verdict. ${report}${correction}`;
 }
 
 export function ticketIncompleteContinuationPrompt(requirements: CompletionRequirements): string {

@@ -95,7 +95,9 @@ const legacyBlock =
 const retryReminder =
 	"The previous run may have left partial work in this worktree. Inspect the current changes and commits before continuing.";
 const input = (text: string) => [{ type: "text", text, text_elements: [] }];
-const reportOnly = ticketFinalizationPrompt(completionReportRequirements());
+const reportCorrection = ticketFinalizationPrompt(completionReportRequirements(), false, [
+	"The reply does not end with a valid JSON completion report.",
+]);
 const linkedCI = process.env["FORGE_LINKED_CI_TEST_REPOSITORY"];
 const lifecycleTimeout = linkedCI ? 300_000 : 60_000;
 
@@ -767,7 +769,7 @@ async function runTicketLifecycle() {
 		]);
 		await expect.poll(idle).toBe("merge-queued");
 		expect(turns(followUpOffset)).toEqual(
-			["Review the rebase", "Verify the rebase", reportOnly].map((text) => [
+			["Review the rebase", "Verify the rebase", reportCorrection].map((text) => [
 				"turn/start",
 				expect.objectContaining({ threadId: rebaseThreadId, input: input(text) }),
 			]),
@@ -955,7 +957,7 @@ async function runTicketLifecycle() {
 		expect((await ticketStore.get(partial.id))?.status).toBe("in-progress");
 		expect((await git.run(["-C", repository, "rev-parse", "main"])).trim()).toBe(beforePartial);
 		const verdict = turns(partialOffset).find(
-			([method, params]) => method === "turn/start" && turnText(params) === reportOnly,
+			([method, params]) => method === "turn/start" && turnText(params) === reportCorrection,
 		);
 		const initialPartial = turns(partialOffset).find(
 			([method, params]) => method === "turn/start" && JSON.stringify(params).includes("TASK84_CONTROLLED"),
@@ -963,7 +965,7 @@ async function runTicketLifecycle() {
 		expect(initialPartial).toBeDefined();
 		expect(verdict?.[1]).toMatchObject({ threadId: (initialPartial![1] as { threadId: string }).threadId });
 		expect((await jobs.get(partial.id))?.implementerId).toBe(partialJob.implementerId);
-		expect(verdict?.[1]).toMatchObject({ input: input(reportOnly) });
+		expect(verdict?.[1]).toMatchObject({ input: input(reportCorrection) });
 		const continuations = turns(partialOffset).filter(([, params]) =>
 			turnText(params).startsWith("You’ve made a start"),
 		);
@@ -1119,7 +1121,8 @@ async function runTicketLifecycle() {
 		await assertQuiet();
 		expect(turns(invalidOffset)).toEqual([
 			["turn/start", expect.objectContaining({ threadId: invalidThreadId })],
-			["turn/start", expect.objectContaining({ threadId: invalidThreadId, input: input(reportOnly) })],
+			["turn/start", expect.objectContaining({ threadId: invalidThreadId, input: input(reportCorrection) })],
+			["turn/start", expect.objectContaining({ threadId: invalidThreadId, input: input(reportCorrection) })],
 		]);
 		await workflow.message(owner, (await ticketStore.get(invalidId))!, "  $review Finish after invalid  ");
 		await expect
@@ -1128,8 +1131,8 @@ async function runTicketLifecycle() {
 				return (await ticketStore.get(invalidId))!.status;
 			})
 			.toBe("done");
-		expect(turns(invalidOffset)).toHaveLength(3);
-		expect(turns(invalidOffset)[2]).toEqual([
+		expect(turns(invalidOffset)).toHaveLength(4);
+		expect(turns(invalidOffset)[3]).toEqual([
 			"turn/start",
 			expect.objectContaining({
 				threadId: invalidThreadId,
@@ -1324,7 +1327,11 @@ async function runTicketLifecycle() {
 			if (mode === "REPORT" || mode === "DIRTY")
 				expect(actual[2]![1]).toMatchObject({
 					threadId,
-					input: input(ticketFinalizationPrompt(completionReportRequirements(false, true), true)),
+					input: input(
+						ticketFinalizationPrompt(completionReportRequirements(false, true), true, [
+							"The completion report is missing.",
+						]),
+					),
 				});
 			if (mode === "NO_PROGRESS" || mode === "DIRTY") {
 				const successor = (await jobs.get(id))!;

@@ -3,6 +3,7 @@ import { ticketWorkflowSchema, type TicketHistoryEvent, type TicketWorkflow } fr
 import { z } from "zod";
 
 import { providerSnapshotSchema } from "../model-providers/types.ts";
+import { reportDiagnosticLimit } from "./completion-report.ts";
 
 export interface TicketHistoryRecording {
 	recordedFrom: string;
@@ -16,6 +17,8 @@ export const ticketWorkflowRecordSchema = ticketWorkflowSchema.omit({ completedS
 	reservation: z.string().min(1).optional(),
 	previousTurnId: z.string().min(1).max(256).optional(),
 	reportRetrySourceTurnId: z.string().min(1).max(256).optional(),
+	invalidReportCount: z.number().int().min(0).optional(),
+	reportDiagnostics: z.array(z.string().min(1).max(400)).max(reportDiagnosticLimit).optional(),
 	incompleteRetry: z
 		.object({
 			threadId: z.string().min(1).max(256),
@@ -69,6 +72,8 @@ export type TicketWorkflowRecord = z.infer<typeof ticketWorkflowRecordSchema>;
 export function ticketWorkflowSummary({
 	previousTurnId: _previous,
 	reportRetrySourceTurnId: _retry,
+	invalidReportCount: _invalidReportCount,
+	reportDiagnostics: _reportDiagnostics,
 	incompleteRetry: _incompleteRetry,
 	handoffAttempts: _handoffAttempts,
 	subtaskIndex,
