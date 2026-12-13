@@ -134,6 +134,8 @@ export interface IAgentPerformance {
 /** Persists only normalized correlation fragments; source times make export ordering irrelevant. */
 export class PerformanceTelemetry implements IAgentPerformance {
 	private readonly listeners = new Set<(threadId: string) => void>();
+	// Replay and live exports share one writer so older projections cannot overwrite newer samples.
+	private writes = Promise.resolve();
 	constructor(
 		private readonly database: IDatabase,
 		private readonly store: IPerformanceStore,
@@ -166,21 +168,24 @@ export class PerformanceTelemetry implements IAgentPerformance {
 		await this.database.run(
 			"CREATE INDEX IF NOT EXISTS performance_fragment_trace ON agent_performance_fragments(trace,kind)",
 		);
+	}
+	async recover(signal: AbortSignal): Promise<void> {
 		// Recover an interrupted export write using source data; no running clock is restored.
 		let cursor = "";
-		while (true) {
+		while (!signal.aborted) {
 			const rows = await this.database.all(
 				"SELECT DISTINCT thread FROM agent_performance_fragments WHERE kind='sampling' AND thread>? ORDER BY thread LIMIT 500",
 				[cursor],
 			);
 			if (!rows.length) break;
-			const threads = new Set<string>();
 			for (const raw of rows) {
+				if (signal.aborted) return;
 				const { thread } = z.object({ thread: z.string() }).parse(raw);
 				cursor = thread;
-				if (await this.ownsThread(thread)) threads.add(thread);
+				if (await this.ownsThread(thread)) {
+					await this.serialize(() => this.reconcile(new Set([thread]), undefined, signal));
+				}
 			}
-			await this.reconcile(threads);
 		}
 	}
 	read(threadId: string, turnId: string): ReturnType<IPerformanceStore["read"]> {
@@ -192,7 +197,15 @@ export class PerformanceTelemetry implements IAgentPerformance {
 			this.listeners.delete(listener);
 		};
 	}
-	async accept(input: unknown): Promise<void> {
+	accept(input: unknown): Promise<void> {
+		return this.serialize(() => this.ingest(input));
+	}
+	private serialize(write: () => Promise<void>): Promise<void> {
+		const result = this.writes.then(write);
+		this.writes = result.catch(() => {});
+		return result;
+	}
+	private async ingest(input: unknown): Promise<void> {
 		const fragments = parsePerformanceTelemetry(input);
 		const affected = new Set<string>();
 		const traces = new Set<string>();
@@ -235,10 +248,14 @@ export class PerformanceTelemetry implements IAgentPerformance {
 		}
 		await this.reconcile(affected, { start, end });
 	}
-	private async reconcile(affected: Set<string>, range?: { start: number; end: number }): Promise<void> {
+	private async reconcile(
+		affected: Set<string>,
+		range?: { start: number; end: number },
+		signal?: AbortSignal,
+	): Promise<void> {
 		for (const threadId of affected) {
 			let cursor = "";
-			while (true) {
+			while (!signal?.aborted) {
 				const rows = await this.database.all(
 					`SELECT s.parent AS sampleId, s.id AS cursorId, s.turn AS turnId,
 					t.start AS startedAt, t.end AS setupEnd, s.start AS samplingStart, s.end AS samplingEnd
@@ -258,6 +275,7 @@ export class PerformanceTelemetry implements IAgentPerformance {
 				);
 				if (!rows.length) break;
 				for (const raw of rows) {
+					if (signal?.aborted) return;
 					const row = z
 						.object({
 							sampleId: z.string(),

@@ -834,6 +834,14 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		throw error;
 	});
 	log.info({ port: config.port }, "Forge listening");
+	const telemetryRecoveryAbort = new AbortController();
+	const telemetryRecovery = performance
+		.recover(telemetryRecoveryAbort.signal)
+		.catch((err: unknown) => log.warn({ err }, "Historical request telemetry recovery failed"));
+	lifecycle.register(async () => {
+		telemetryRecoveryAbort.abort();
+		await telemetryRecovery;
+	});
 	void connection
 		.initialize()
 		.catch((err: unknown) => log.warn({ err }, "Codex unavailable; project HTTP remains available"));

@@ -5,6 +5,7 @@ import * as files from "@forge/backend-infrastructure/file";
 import { agentPerformanceSchema, agentViewSchema } from "@forge/contracts/agents";
 import { afterEach, beforeEach, expect, test } from "vitest";
 
+import { CostStore } from "../cost/cost-store.ts";
 import { SqliteDatabase } from "../database/sqlite-database.ts";
 import { PerformanceStore } from "./performance-store.ts";
 import { PerformanceTelemetry, parsePerformanceTelemetry } from "./performance-telemetry.ts";
@@ -185,10 +186,43 @@ test("delayed, duplicate and reordered batches survive receiver restart and isol
 	expect(await store.read("unrelated", "turn")).toBeUndefined();
 	expect(await store.read("thread", "new-turn")).toBeUndefined();
 	await database.run("DELETE FROM agent_request_performance");
-	await new PerformanceTelemetry(database, store, async (id) => id === "thread").initialize();
+	await telemetry.recover(new AbortController().signal);
 	expect(await store.read("thread", "turn")).toEqual(p);
 	const saved = JSON.stringify(await database.all("SELECT * FROM agent_performance_fragments"));
 	expect(saved).not.toMatch(/private|input_token|reasoning_token|response/);
+});
+
+test("startup initializes before replay and cancelled replay leaves billing data recoverable", async () => {
+	const telemetry = new PerformanceTelemetry(database, store, async () => true);
+	await telemetry.initialize();
+	await telemetry.accept(traces(sampling(), stream, transport));
+	await telemetry.accept(completion("thread", 6000, 100, 800));
+	await database.close();
+	database = new SqliteDatabase(join(root, "forge.sqlite"));
+	await database.initialize();
+	store = new PerformanceStore(database);
+	await store.initialize();
+	const costs = new CostStore(database);
+	await costs.initialize("2026-11-01T00:00:00.000Z");
+	const abort = new AbortController();
+	const reloaded = new PerformanceTelemetry(
+		database,
+		store,
+		async () => {
+			abort.abort();
+			return true;
+		},
+		(request) => costs.saveRequestUsage(request),
+	);
+	await reloaded.initialize();
+	expect(abort.signal.aborted).toBe(false);
+	await reloaded.recover(abort.signal);
+	expect(abort.signal.aborted).toBe(true);
+	const readCosts = () => database.all("SELECT input, output FROM cost_request_usage");
+	expect(await readCosts()).toEqual([]);
+	await reloaded.recover(new AbortController().signal);
+	await reloaded.recover(new AbortController().signal);
+	expect(await readCosts()).toEqual([{ input: 10000, output: 100 }]);
 });
 
 test("warmups, catalog traffic and failed auth retries never add tokens or duration", async () => {

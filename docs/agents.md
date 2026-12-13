@@ -136,10 +136,12 @@ restart. Existing measured responses remain visible during tool and review waits
 
 Normalized samples have idempotent `(thread, turn, sampling attempt)` identities in
 SQLite. Additive normalized correlation fragments allow delayed logs, duplicate
-and reordered batches, and recovery without raw telemetry retention. Only required
-IDs, timestamps and counters pass the parser; prompt, response, tool and account
-content is discarded. Agent responses and existing change events expose totals;
-saved samples can be read without resolving a deleted worktree. Older unmeasured
+and reordered batches, and recovery without raw telemetry retention. Historical
+request replay starts after Forge's HTTP listener opens and stops before SQLite
+closes during shutdown. The parser keeps the required IDs, timestamps and counters
+and discards prompt, response, tool and account content. Agent responses and
+existing change events expose totals. Saved samples can be read without resolving
+a deleted worktree. Older unmeasured
 turns have no estimates. See [the private boundary](architecture.md#private-request-telemetry),
 [chat presentation](tickets.md#chat-inference-speed) and
 [protocol checks](development.md#request-telemetry-verification).
