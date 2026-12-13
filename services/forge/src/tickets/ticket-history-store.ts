@@ -307,23 +307,10 @@ export function historyMilestoneStatements(
 }
 
 export class TicketHistoryStore implements ITicketHistoryStore, ITicketAgentHistory {
-	private schema: Promise<unknown> = Promise.resolve();
 	constructor(
 		private readonly database: IDatabase,
 		private readonly now: () => Date = () => new Date(),
 	) {}
-	/** Additive columns are initialized once, serialized, before the first read or settlement. */
-	private ensureColumns(): Promise<unknown> {
-		const operation = this.schema.then(async () => {
-			const columns = z
-				.array(z.object({ name: z.string() }))
-				.parse(await this.database.all("PRAGMA table_info(ticket_history)"));
-			if (!columns.some(({ name }) => name === "subtaskNumber"))
-				await this.database.run("ALTER TABLE ticket_history ADD COLUMN subtaskNumber INTEGER");
-		});
-		this.schema = operation.catch(() => {});
-		return operation;
-	}
 	/** Later settlements win per affected event; append order is authoritative. */
 	private async settledOutcomes(): Promise<Map<number, string>> {
 		const settlements = z
@@ -336,7 +323,6 @@ export class TicketHistoryStore implements ITicketHistoryStore, ITicketAgentHist
 		return outcomes;
 	}
 	async read(ticketId: string): Promise<TicketHistoryRecording> {
-		await this.ensureColumns();
 		const rows = await this.database.all(
 			`SELECT id,ticketId,at,COALESCE(visitId,id) AS visitId,status,type,outcome,revision,reason,subtaskNumber,bootstrapped
 			 FROM ticket_history WHERE ticketId=? ORDER BY id`,
@@ -371,7 +357,6 @@ export class TicketHistoryStore implements ITicketHistoryStore, ITicketAgentHist
 	}
 	/** Appends a private settlement that settles a tracked work row by its exact start event ID. */
 	async settle(eventId: number, outcome: TicketHistoryEvent["outcome"], target?: number): Promise<void> {
-		await this.ensureColumns();
 		await this.database.run("INSERT INTO ticket_history_settlements(eventId,outcome,target) VALUES(?,?,?)", [
 			eventId,
 			ticketHistoryEventSchema.shape.outcome.parse(outcome),

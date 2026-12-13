@@ -283,7 +283,8 @@ Project chat archive membership and the latest recorded owner message or reply a
   under `src/epics`; membership updates use the ticket workflow serialization and
   scope transaction. See [epic contracts](tickets.md#epics-and-grouped-backlog) and
   [development database care](development.md#development-databases).
-- Ticket history is append-only SQLite data, initialized additively. Status visits
+- Ticket history is append-only SQLite data. Ticket storage applies additive
+  history schema upgrades before startup recovery can write milestones. Status visits
   and workflow milestones share the transactions that persist their state.
   Existing tickets receive only their known status at recording start; historical
   transitions are not inferred. The read projection groups contiguous status

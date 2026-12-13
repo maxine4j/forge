@@ -60,7 +60,7 @@ jobs:
                   docker buildx build --platform linux/amd64 -f services/forge/Dockerfile --tag forge:dev
                   --build-arg "BUILD_SHA=$GITHUB_SHA"
                   --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY"
-                    --load .
+                  --load .
             - run: pnpm test:image
             - name: Retain runtime diagnostics
               if: always()

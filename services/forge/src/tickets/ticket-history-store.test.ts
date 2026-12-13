@@ -81,6 +81,29 @@ test("ordered visits are atomic, survive archive/restart, and ignore reordering"
 	expect(result.bootstrapped).toBe(false);
 });
 
+test("upgrades legacy ticket history before the first workflow write after restart", async () => {
+	const { directory, db, ticket } = await setup();
+	await db.run("ALTER TABLE ticket_history DROP COLUMN subtaskNumber");
+	await db.close();
+	const reopened = new SqliteDatabase(join(directory, "db.sqlite"));
+	cleanup.push(() => reopened.close());
+	await reopened.initialize();
+	const tickets = new TicketStore(reopened);
+	await tickets.initialize();
+	await tickets.initialize();
+	const workflow = new TicketWorkflowStore(reopened, () => new Date(at));
+	await workflow.initialize();
+	await workflow.save(
+		{ ticketId: ticket.id, phase: "implementation", state: "dispatching", mergeAttempts: 0 },
+		{ status: "in-progress" },
+		{ implementationAttempt: "starting", subtaskNumber: 2 },
+	);
+	const { events } = await new TicketHistoryStore(reopened).read(ticket.id);
+	expect(events[0]).toMatchObject({ type: "status", status: "backlog", at });
+	expect(events[0]).not.toHaveProperty("subtaskNumber");
+	expect(events).toContainEqual(expect.objectContaining({ type: "implementing-subtask", subtaskNumber: 2 }));
+});
+
 test("additive bootstrap uses recording time and is idempotent without inventing past transitions", async () => {
 	const { db, tickets, history, ticket } = await setup();
 	// Model the pre-history schema with an existing archived ticket.
@@ -429,8 +452,6 @@ test("cancellation associates existing execution cleanup before moving its known
 
 test("new fact types parse additively in append order even when timestamps tie", async () => {
 	const { db, history, ticket } = await setup();
-	// Model the pre-subtask schema: legacy rows and reads lack the column.
-	await db.run("ALTER TABLE ticket_history DROP COLUMN subtaskNumber");
 	expect((await history.read(ticket.id)).events).toEqual([
 		expect.objectContaining({ type: "status", outcome: "completed" }),
 		expect.objectContaining({ type: "ticket-created", outcome: "completed" }),
