@@ -964,10 +964,10 @@ n.throwIfAborted();let i=()=>{},s=new Promise((o,a)=>{t.acknowledge=o,i=()=>a(n.
 try{await Promise.all([ye(this.socket,r),s])}finally{n.removeEventListener("abort",i),t.acknowledge=void 0}}};var Co=ft("ollama-relay-worker"),Po=async(e,t)=>{let r=Eo(process.env,process.argv.slice(2)),n=Number(r.parallel);await sd(),
 e.throwIfAborted();let i=new AbortController,s=()=>i.abort();e.addEventListener("abort",s,{once:!0});let o={...process.env};
 delete o.OLLAMA_RELAY_TOKEN,delete o.OLLAMA_RELAY_URL;let a=(0,qe.spawn)("ollama",["serve"],{stdio:"ignore",env:{...o,OLLAMA_HOST:r.
-ollamaAddress,OLLAMA_KV_CACHE_TYPE:"q8_0",OLLAMA_FLASH_ATTENTION:"1",OLLAMA_NUM_PARALLEL:String(n),OLLAMA_CONTEXT_LENGTH:r.
-context,OLLAMA_NO_CLOUD:"1"}}),l=!1,c=new Promise(m=>{a.once("error",p=>m("code"in p&&p.code==="ENOENT"?"ollama is not i\
-nstalled or not on PATH":"Could not start ollama serve")),a.once("exit",(p,f)=>m(`ollama serve stopped (${p??f})`))}).then(
-m=>(l=!0,i.abort(),m)),h=new Et(`http://${r.ollamaAddress}`,fetch),u=vo(async(m,p,f)=>{let{stdout:y}=await(0,Hr.promisify)(
+ollamaAddress,OLLAMA_KEEP_ALIVE:"-1",OLLAMA_KV_CACHE_TYPE:"q8_0",OLLAMA_FLASH_ATTENTION:"1",OLLAMA_NUM_PARALLEL:String(n),
+OLLAMA_CONTEXT_LENGTH:r.context,OLLAMA_NO_CLOUD:"1"}}),l=!1,c=new Promise(m=>{a.once("error",p=>m("code"in p&&p.code==="\
+ENOENT"?"ollama is not installed or not on PATH":"Could not start ollama serve")),a.once("exit",(p,f)=>m(`ollama serve s\
+topped (${p??f})`))}).then(m=>(l=!0,i.abort(),m)),h=new Et(`http://${r.ollamaAddress}`,fetch),u=vo(async(m,p,f)=>{let{stdout:y}=await(0,Hr.promisify)(
 qe.execFile)(m,p,{env:{...o,LC_ALL:"C"},signal:f,maxBuffer:8192,killSignal:"SIGKILL",windowsHide:!0});return y},m=>h.version(
 m),process.env.OLLAMA_RELAY_MACOS_POWERMETRICS==="1");try{if(await od(h,i.signal),await ad(r,h,m=>To(Number(r.context),{
 hasLocalModel:p=>h.hasLocalModel(p),loadedModels:p=>h.loadedModels(p),hostMemory:()=>({total:(0,Ot.totalmem)(),free:(0,Ot.freemem)()}),
