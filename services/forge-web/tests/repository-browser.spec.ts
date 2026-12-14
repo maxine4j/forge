@@ -411,11 +411,13 @@ test("Code shows main drift, refreshes after sync, and reports merge conflicts",
 
 for (const outcome of ["synced", "partial"] as const) {
 	test(`Code recovery retains the same transcript through dismissal and reload (${outcome})`, async ({ page }) => {
+		await page.clock.install();
 		const recoveryId = "123e4567-e89b-42d3-a456-426614174002";
 		const agentId = "123e4567-e89b-42d3-a456-426614174003";
 		const threadId = "123e4567-e89b-42d3-a456-426614174004";
 		let phase = "";
 		let posts = 0;
+		let reads = 0;
 		let transcript = "Inspecting the local commits.";
 		const state = () =>
 			phase
@@ -444,7 +446,7 @@ for (const outcome of ["synced", "partial"] as const) {
 				expect(route.request().postDataJSON()).toEqual({ recoveryId, agentId });
 				posts++;
 				phase = "running";
-			}
+			} else reads++;
 			return route.fulfill({ json: state() });
 		});
 		await page.route("**/api/model-providers", (route) =>
@@ -479,6 +481,9 @@ for (const outcome of ["synced", "partial"] as const) {
 		);
 		await page.reload();
 		const sync = page.getByRole("button", { name: /Sync/ });
+		await expect.poll(() => reads).toBe(1);
+		await page.clock.fastForward(10_000);
+		expect(reads).toBe(1);
 		await sync.click();
 		const dialog = page.getByRole("dialog", { name: "Resolve upstream conflicts" });
 		await expect(
@@ -511,9 +516,14 @@ for (const outcome of ["synced", "partial"] as const) {
 		await resolving.click();
 		await expect(dialog.getByText(transcript)).toBeVisible();
 		phase = "publishing";
+		await page.clock.fastForward(3100);
 		await expect(dialog.getByText("Publishing rebased commits…")).toBeVisible();
 		await expect(dialog.getByText("main synced with upstream.")).toBeHidden();
 		phase = outcome;
+		const publishingReads = reads;
+		await page.clock.fastForward(1000);
+		expect(reads).toBe(publishingReads);
+		await page.clock.fastForward(2100);
 		await expect(
 			dialog.getByText(
 				outcome === "synced"
@@ -525,6 +535,9 @@ for (const outcome of ["synced", "partial"] as const) {
 		await expect(sync).toBeEnabled();
 		await expect(sync).toBeFocused();
 		expect(posts).toBe(1);
+		const settledReads = reads;
+		await page.clock.fastForward(10_000);
+		expect(reads).toBe(settledReads);
 	});
 }
 
@@ -622,6 +635,8 @@ test("visible main refreshes the drift counts without a click", async ({ page })
 	await expect(sync).toHaveText("↓1 Sync main");
 	behind = 3;
 	await page.clock.fastForward(31_000);
+	await expect(sync).toHaveText("↓1 Sync main");
+	await page.clock.fastForward(60_000);
 	await expect(sync).toHaveText("↓3 Sync main");
 	await expect(sync).toHaveAttribute("aria-busy", "false");
 	await expect(sync.locator(".repository-sync-spinner")).toHaveCount(0);

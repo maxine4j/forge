@@ -18,6 +18,7 @@ export const DockerSettings = ({ api }: { api: IWorkspaceApi }) => {
 	const refresh = useRef<() => void>(() => {});
 	const mutation = useRef<AbortController | undefined>(undefined);
 	const revision = useRef(0);
+	const operationRunning = useRef(false);
 	useEffect(() => {
 		let active = true;
 		let pending = false;
@@ -33,17 +34,23 @@ export const DockerSettings = ({ api }: { api: IWorkspaceApi }) => {
 			try {
 				const value = await api.read("board/docker", dockerOverviewSchema, "GET", undefined, request.signal);
 				if (active && startedRevision === revision.current) {
+					operationRunning.current = value.operation?.status === "running";
 					setOverview(value);
 					setOperation(value.operation);
 					setError("");
 				}
 			} catch {
-				if (active) setError("Docker status unavailable. Displayed statistics may be stale. Refresh to retry.");
+				if (active && startedRevision === revision.current)
+					setError("Docker status unavailable. Displayed statistics may be stale. Refresh to retry.");
 			} finally {
 				pending = false;
 				if (active) {
 					setRefreshing(false);
-					if (document.visibilityState === "visible") timer = setTimeout(() => void poll(), 5000);
+					if (document.visibilityState === "visible") {
+						const delay =
+							startedRevision !== revision.current ? 0 : operationRunning.current ? 5000 : 20_000;
+						timer = setTimeout(() => void poll(), delay);
+					}
 				}
 			}
 		};
@@ -63,7 +70,6 @@ export const DockerSettings = ({ api }: { api: IWorkspaceApi }) => {
 		};
 	}, [api, setError]);
 	const cleanup = async (target: string) => {
-		revision.current++;
 		setBusy(true);
 		setError("");
 		const controller = new AbortController();
@@ -71,12 +77,19 @@ export const DockerSettings = ({ api }: { api: IWorkspaceApi }) => {
 		try {
 			const path = target === "all" ? "board/docker/cleanup" : `board/docker/containers/${target}/cleanup`;
 			const value = await api.read(path, dockerOperationSchema, "POST", undefined, controller.signal);
-			if (!controller.signal.aborted) setOperation(value);
+			if (!controller.signal.aborted) {
+				operationRunning.current = value.status === "running";
+				setOperation(value);
+			}
 		} catch (failure) {
 			if (!controller.signal.aborted)
 				setError(failure instanceof Error ? failure.message : "Cleanup request failed. Refresh and retry.");
 		} finally {
-			if (!controller.signal.aborted) setBusy(false);
+			if (!controller.signal.aborted) {
+				revision.current++;
+				setBusy(false);
+				refresh.current();
+			}
 		}
 	};
 	useFailureToast(

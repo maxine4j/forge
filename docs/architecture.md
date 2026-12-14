@@ -149,9 +149,13 @@ composer text.
 The packaged, pinned headless Chromium launches lazily without its own OS sandbox
 and uses the container network, including container loopback. Installing a new
 revision through `open_web_page` opens a fresh nonpersistent 1280×720 context
-and starts rendering immediately, so the status settles to `streaming`,
-`unavailable` or `failed` even when no viewer ever connects. Target scripts run
-there, with downloads, popups, permission grants, service workers and non-HTTP(S)
+and navigates immediately, so the status settles to `streaming`, `unavailable`
+or `failed` even when no viewer connects. The first frame viewer starts the
+shared JPEG loop, with 500 ms between captures. The last viewer disconnecting
+stops the loop and closes the context. A viewer reattaching to the same revision
+opens a fresh context. An on-demand screenshot can use an open context before
+the first viewer connects. Target scripts run there, with downloads, popups,
+permission grants, service workers and non-HTTP(S)
 navigation blocked. Contexts start without Forge cookies, credentials or a host
 browser profile.
 

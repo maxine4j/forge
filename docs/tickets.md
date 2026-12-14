@@ -801,10 +801,12 @@ and [database backup guidance](development.md#development-databases).
 The global Board settings dialog has a separate Docker containers section for
 every running container in Forge's internal daemon, including unattributed
 workloads. It shows name, short ID, image, state, ports, CPU, memory usage/limit,
-network and block I/O, and process count. While open and visible, it polls five
-seconds after each completed request without overlapping polls; manual refresh
-is also available. Closing cancels requests and polling. Unavailable Docker,
-missing/stale statistics and no running containers are distinct states.
+network and block I/O, and process count. While open and visible, it polls 20
+seconds after each completed request when idle and five seconds during an active
+Docker operation. Starting a cleanup prompts an immediate read. Requests do not
+overlap, and manual refresh is also available. Closing cancels requests and
+polling. Unavailable Docker, missing or stale statistics and no running
+containers are distinct states.
 
 Owner-only routes (mutations also require the configured origin):
 

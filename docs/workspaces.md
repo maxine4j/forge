@@ -394,7 +394,8 @@ For any ready repository with an upstream remote, **Sync** appears
 on every branch before counts load, identifies the resolved target branch when
 available, and shows each nonzero count for commits
 ahead (↑) or behind (↓) to the left of the button label. Code checks the counts when
-opened, every 30 seconds while visible, and after committing or syncing.
+opened, on return to the foreground, every 90 seconds while visible, and after
+committing or syncing.
 While the user-triggered sync request is pending, the disabled button shows a
 decorative spinner beside **Syncing…** and exposes `aria-busy`. Success or failure
 removes the spinner and restores **Sync**. Background drift checks do not show
@@ -588,8 +589,9 @@ with dependencies and statuses for each build, including matrix variants. Open a
 build to see its ordered steps alongside a flat build list in dependency order.
 Matched GitHub builds link to the run or job on GitHub with **Open in GitHub**;
 Forge never stores log output (see
-[GitHub Actions logs](git-and-ci.md#github-actions-logs)). Active runs poll every
-two seconds and leaving the tab stops polling. Failures use [shared notifications](foundation.md#shared-notifications).
+[GitHub Actions logs](git-and-ci.md#github-actions-logs)). Active GitHub Actions runs
+poll every ten seconds and active local runs poll every two seconds. Leaving the
+tab stops polling. Failures use [shared notifications](foundation.md#shared-notifications).
 See [the pipeline API](git-and-ci.md#pipeline-api) and
 [verification](development.md#pipeline-verification).
 

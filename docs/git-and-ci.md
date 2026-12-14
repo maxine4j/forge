@@ -182,8 +182,9 @@ dependency metadata. Matched GitHub runs carry the repository, run ID and job ID
 the UI uses to build **Open in GitHub** links.
 
 Invalid/stale selections return 400, overlaps 409, missing runs 404 and unavailable
-Docker 503. The UI polls selected active runs every two seconds, stopping on
-terminal state/navigation. Text labels accompany colors; empty/invalid workflows,
+Docker 503. The UI polls selected active runs every ten seconds for GitHub Actions
+and every two seconds for local runs, stopping on terminal state or navigation.
+Text labels accompany colors; empty/invalid workflows,
 unavailable Docker and execution failures have visible messages.
 
 ## Sync with upstream
@@ -259,7 +260,10 @@ per repository. Duplicate starts for the active offer return the same recovery.
 Both sync modes are blocked for that repository during recovery. Ordinary sync
 on other repositories still uses the global sync lock.
 
-The Code dialog can be closed and reopened through **Resolving conflicts**.
+Code reads recovery status on entry, on return to the foreground, and when the
+owner syncs, starts recovery or opens the recovery dialog. It polls every three
+seconds while recovery is active and stops polling when it settles. The Code
+dialog can be closed and reopened through **Resolving conflicts**.
 Forge accepts only a valid complete report from the
 [assigned turn](agents.md#upstream-conflict-recovery-turns). It verifies a
 [clean owned checkout](workspaces.md#upstream-conflict-recovery-checkouts),

@@ -41,6 +41,7 @@ interface RenderSession {
 	revision: number;
 	controller: AbortController;
 	subscribers: Set<FrameSubscriber>;
+	firstViewer: PromiseWithResolvers<void>;
 	done: Promise<void>;
 	render?: PreviewRender;
 }
@@ -63,6 +64,7 @@ export class PreviewFrameStreams {
 		if (!session) return Readable.from([]);
 		const subscriber = new FrameSubscriber();
 		session.subscribers.add(subscriber);
+		session.firstViewer.resolve();
 		subscriber.once("close", () => {
 			session.subscribers.delete(subscriber);
 			if (!session.subscribers.size) session.controller.abort();
@@ -94,8 +96,7 @@ export class PreviewFrameStreams {
 		});
 	}
 
-	// Call when a tool request installs a new revision. Rendering and the
-	// requested-to-streaming transition start here, not with the first viewer.
+	// Open the page and settle its status when a tool installs the revision.
 	replace(chatId: string): void {
 		this.ensure(chatId);
 	}
@@ -113,6 +114,7 @@ export class PreviewFrameStreams {
 
 	private stop(session: RenderSession): void {
 		session.controller.abort();
+		session.firstViewer.resolve();
 		for (const subscriber of session.subscribers) subscriber.finish();
 		session.subscribers.clear();
 	}
@@ -141,6 +143,7 @@ export class PreviewFrameStreams {
 			revision: preview.revision,
 			controller,
 			subscribers,
+			firstViewer: Promise.withResolvers<void>(),
 			done: Promise.resolve(previous).then(() => this.render(chatId, preview.url, next)),
 		};
 		this.sessions.set(chatId, next);
@@ -159,7 +162,10 @@ export class PreviewFrameStreams {
 			signal.throwIfAborted();
 			this.setStatus(chatId, session.revision, "requested");
 			render = await this.renderer.open(url, signal);
+			signal.throwIfAborted();
 			session.render = render;
+			this.setStatus(chatId, session.revision, "streaming");
+			await session.firstViewer.promise;
 			while (!signal.aborted) {
 				const jpeg = await render.capture();
 				if (signal.aborted) break;
@@ -168,7 +174,6 @@ export class PreviewFrameStreams {
 				);
 				const frame = Buffer.concat([header, jpeg, Buffer.from("\r\n")]);
 				for (const subscriber of session.subscribers) subscriber.send(frame);
-				this.setStatus(chatId, session.revision, "streaming");
 				await this.wait(500, signal);
 			}
 		} catch (error) {

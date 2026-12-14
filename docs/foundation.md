@@ -86,7 +86,7 @@ requires the owner identity and the exact configured origin, like
 of changed topics for the board, ticket workflow, ticket history, project
 chats and projects. Clients read current snapshots through the existing HTTP
 APIs on selection, change, reconnect and return to the foreground. Disconnected
-visible pages refresh every four seconds while the socket reconnects with backoff.
+visible pages refresh every 20 seconds while the socket reconnects with backoff.
 [Conversation updates](agents.md#following-chat-activity) use their existing
 thread-specific event stream.
 

@@ -1,3 +1,4 @@
+import type { LiveTopic } from "@forge/contracts";
 import type { DockerOverview, DockerOperation } from "@forge/contracts/docker";
 import { defaultForgeSettings } from "@forge/contracts/settings";
 import {
@@ -7,7 +8,7 @@ import {
 	type TicketNotification,
 } from "@forge/contracts/tickets";
 import { expect, test } from "@playwright/test";
-import type { Locator, Page, Route } from "@playwright/test";
+import type { Locator, Page, Route, WebSocketRoute } from "@playwright/test";
 
 import { costFixture, phaseFixtures } from "../dev/cost-fixture.ts";
 import { historyFixture } from "../dev/history-fixture.ts";
@@ -20,8 +21,19 @@ const boardPath = "/projects/forge/board";
 const backlogPath = "/projects/forge/backlog";
 const createdAt = "2026-11-03T00:00:00.000Z";
 
+async function mockLiveUpdates(page: Page) {
+	let socket: WebSocketRoute | undefined;
+	await page.routeWebSocket("**/api/live", (connection) => {
+		socket = connection;
+	});
+	return async (...topics: LiveTopic[]) => {
+		await expect.poll(() => Boolean(socket)).toBe(true);
+		socket!.send(JSON.stringify(topics));
+	};
+}
+
 test("keeps the board idle until a WebSocket change and catches up on reconnect", async ({ page }) => {
-	let socket: import("@playwright/test").WebSocketRoute | undefined;
+	let socket: WebSocketRoute | undefined;
 	let connections = 0;
 	let reads = 0;
 	await page.routeWebSocket("**/api/live", (connection) => {
@@ -51,6 +63,35 @@ test("keeps the board idle until a WebSocket change and catches up on reconnect"
 	await page.clock.runFor(5000);
 	await expect.poll(() => connections).toBe(2);
 	await expect(page.getByText("Updated during disconnect", { exact: true })).toBeVisible();
+});
+
+test("backs off disconnected board reads and catches up on return to the foreground", async ({ page }) => {
+	await page.clock.install();
+	await page.routeWebSocket("**/api/live", (socket) => socket.close());
+	let reads = 0;
+	page.on("request", (request) => {
+		if (new URL(request.url()).pathname === "/api/tickets") reads++;
+	});
+	const fixture = await setup(page);
+	await expect(page.getByText("First task", { exact: true })).toBeVisible();
+	const initial = reads;
+	await page.clock.fastForward(10_000);
+	expect(reads).toBe(initial);
+	fixture.setTitle("Updated by fallback");
+	await page.clock.fastForward(11_000);
+	await expect(page.getByText("Updated by fallback", { exact: true })).toBeVisible();
+	expect(reads).toBe(initial + 1);
+	const visibility = (value: string) => {
+		Object.defineProperty(document, "visibilityState", { configurable: true, value });
+		document.dispatchEvent(new Event("visibilitychange"));
+	};
+	await page.evaluate(visibility, "hidden");
+	fixture.setTitle("Updated in background");
+	await page.clock.fastForward(21_000);
+	expect(reads).toBe(initial + 1);
+	await page.evaluate(visibility, "visible");
+	await expect(page.getByText("Updated in background", { exact: true })).toBeVisible();
+	expect(reads).toBe(initial + 2);
 });
 
 test("ticket diff direct link and section selection preserve navigation", async ({ page }) => {
@@ -368,12 +409,14 @@ const notificationFixture = (
 });
 
 const setupNotifications = async (page: Page, initial: TicketNotification[]) => {
+	const publish = await mockLiveUpdates(page);
 	await setup(page, false, true);
 	await page.goto(backlogPath);
 	const state = {
 		items: initial,
 		fail: false,
 		failAction: false,
+		publish,
 		posts: [] as { path: string; body: Record<string, unknown> }[],
 	};
 	await page.route("**/api/tickets/notifications", (route) =>
@@ -427,12 +470,13 @@ test("background chat requests join the bell, link to chat and remain actionable
 	);
 	await page.route(`**/api/projects/${projectId}/chats?archived=true`, (route) => route.fulfill({ json: [] }));
 	await page.route(`**/api/agents/${chatId}{,/resume}`, (route) => route.fulfill({ json: view() }));
-	await page.route(`**/api/agents/${chatId}/replies`, (route) => {
+	await page.route(`**/api/agents/${chatId}/replies`, async (route) => {
 		const body = route.request().postDataJSON();
 		state.posts.push({ path: "chat reply", body });
 		pending = false;
 		state.items = [];
-		return route.fulfill({ json: view() });
+		await route.fulfill({ json: view() });
+		await state.publish("chats", "board");
 	});
 	await page.route("**/api/tickets/notifications/102/archive", (route) => {
 		state.items = [];
@@ -441,6 +485,7 @@ test("background chat requests join the bell, link to chat and remain actionable
 
 	pending = true;
 	state.items = [notification];
+	await state.publish("board");
 	await page.getByRole("link", { name: "Notifications (1)" }).click();
 	const card = page.locator('[data-notification="101"]');
 	const link = card.getByRole("link", { name: title });
@@ -450,6 +495,7 @@ test("background chat requests join the bell, link to chat and remain actionable
 
 	pending = true;
 	state.items = [{ ...notification, id: "102" }];
+	await state.publish("board");
 	const recurring = page.locator('[data-notification="102"]');
 	await recurring.getByRole("link", { name: title }).click();
 	await expect(page).toHaveURL(chatPath);
@@ -591,6 +637,7 @@ for (const width of [1280, 390]) {
 		await expect(page).toHaveURL("/notifications");
 		await expect(opener).toBeFocused();
 		state.items = [];
+		await state.publish("board");
 		await expect(page.getByRole("heading", { name: "No pending notifications" })).toBeVisible();
 		await expect(page.getByRole("link", { name: "Notifications (0)", exact: true })).toBeVisible();
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -685,6 +732,7 @@ test("notifications approvals, plan feedback, plan approval and recovery use inl
 		id: "plan-3",
 		workflow: { ...plan.workflow, plan: { revision: 3, text: "Updated plan" } },
 	});
+	await state.publish("board");
 	await page.getByRole("button", { name: "Approve plan", exact: true }).click();
 	await expect(page.locator('[data-notification="plan-3"]')).toHaveCount(0);
 	expect(state.posts.at(-1)!.body).toEqual({ revision: 3 });
@@ -696,6 +744,7 @@ test("notifications approvals, plan feedback, plan approval and recovery use inl
 	expect(state.posts.at(-1)).toEqual({ path: "messages", body: { text: "Continue with your current task" } });
 	await expect(page.getByRole("heading", { name: "No pending notifications" })).toBeVisible();
 	state.items = [command];
+	await state.publish("board");
 	const allow = page.getByRole("button", { name: "Allow once" });
 	await expect(allow).toBeVisible();
 	state.items = [];
@@ -713,10 +762,12 @@ test("notifications identity arrivals pulse at unchanged count, errors retain sn
 	await expect(tab).not.toHaveClass(/notifications-pulse/);
 	await tab.click();
 	state.items = [notificationFixture("2", "TASK-2")];
+	await state.publish("board");
 	await expect(tab).toHaveClass(/notifications-pulse/);
 	await expect(page.locator(".notification-card")).toHaveAttribute("data-notification", "2");
 	await expect(tab).not.toHaveClass(/notifications-pulse/);
 	state.fail = true;
+	await state.publish("board");
 	await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
 	await expect(tab).toBeVisible();
 	await expect(page.locator(".notification-card")).toHaveCount(1);
@@ -727,6 +778,7 @@ test("notifications identity arrivals pulse at unchanged count, errors retain sn
 	await expect(tab).toHaveClass(/notifications-pulse/);
 	await expect(tab).toHaveCSS("animation-name", "none");
 	state.items = [];
+	await state.publish("board");
 	await expect(page.getByRole("link", { name: "Notifications (0)", exact: true })).toBeVisible();
 });
 
@@ -1026,6 +1078,7 @@ for (const width of [1280, 390]) {
 }
 
 test("ticket creation omits agent settings and changing assignees retains ticket flags", async ({ page }) => {
+	const publish = await mockLiveUpdates(page);
 	const f = await setup(page);
 	const other = "123e4567-e89b-42d3-a456-426614174099";
 	await page.route("**/api/model-providers", (route) =>
@@ -1084,6 +1137,7 @@ test("ticket creation omits agent settings and changing assignees retains ticket
 		skipPlanning: true,
 		acceptRecommendations: true,
 	};
+	await publish("board");
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await expect(dialog.getByRole("combobox", { name: "Workflow", exact: true })).toHaveValue("one-shot");
@@ -1784,6 +1838,7 @@ for (const conversationPlan of [false, true]) {
 
 for (const view of ["Board", "Backlog"]) {
 	test(`return confirmation cancels, retries, and follows eligibility in ${view}`, async ({ page }) => {
+		const publish = await mockLiveUpdates(page);
 		const f = await setup(page, false, true);
 		if (view === "Backlog") await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
@@ -1809,8 +1864,10 @@ for (const view of ["Board", "Backlog"]) {
 		expect(f.operations).toEqual([]);
 		await openReturn();
 		delete f.tickets()[0]!.canReturnToBacklog;
+		await publish("board");
 		await expect(confirm).toBeDisabled();
 		f.tickets()[0]!.canReturnToBacklog = true;
+		await publish("board");
 		await expect(confirm).toBeEnabled();
 		f.failMoves();
 		await confirm.click();
@@ -1826,8 +1883,10 @@ for (const view of ["Board", "Backlog"]) {
 		await expect(details.getByText("Stopping ticket agents…", { exact: true })).toBeVisible();
 		expect(f.operations.filter((op) => op === "move")).toHaveLength(2);
 		f.failReset();
+		await publish("workflow");
 		await expect(details.getByText("Removing abandoned work…", { exact: true })).toBeVisible();
 		f.finishReset();
+		await publish("board", "workflow");
 		await details.getByRole("tab", { name: "Details", exact: true }).click();
 		await expect(details.getByRole("button", { name: /^Edit title:/ })).toBeEnabled();
 	});
@@ -1835,11 +1894,13 @@ for (const view of ["Board", "Backlog"]) {
 
 for (const width of [1280, 768, 600, 390, 320]) {
 	test(`ticket details title, tabs and status align at ${width}px`, async ({ page }) => {
+		const publish = await mockLiveUpdates(page);
 		await page.setViewportSize({ width, height: 850 });
 		await page.emulateMedia({ reducedMotion: "reduce" });
 		const f = await setup(page);
 		f.epics.push({ id: "EPIC-1", projectId, title: "Full epic title", description: "", createdAt });
 		f.tickets()[0]!.epicId = "EPIC-1";
+		await publish("board");
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const details = page.getByRole("dialog", { name: "TASK-1", exact: true });
 		const tab = details.getByRole("tab", { name: "Details", exact: true });
@@ -1868,6 +1929,7 @@ for (const width of [1280, 768, 600, 390, 320]) {
 		await expect(details.getByRole("combobox", { name: "Status", exact: true })).toHaveCount(0);
 		f.tickets()[0]!.status = "todo";
 		f.tickets()[0]!.canReturnToBacklog = true;
+		await publish("board");
 		await expect(page.getByLabel("Status", { exact: true })).toHaveText("Ready for development");
 		expect(await textLeft(title)).toBeCloseTo(contentLeft, 0);
 		const size = width <= 600 ? 32 : 36;
@@ -1929,6 +1991,7 @@ for (const width of [1280, 768, 600, 390, 320]) {
 
 for (const width of [1280, 390]) {
 	test(`return header retains details, polls cleanup, and clears saved plan at ${width}px`, async ({ page }) => {
+		const publish = await mockLiveUpdates(page);
 		await page.setViewportSize({ width, height: 850 });
 		const f = await setup(page, false, true);
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
@@ -1950,11 +2013,13 @@ for (const width of [1280, 390]) {
 		await expect(dialog.getByRole("button", { name: "Clear plan", exact: true })).toBeDisabled();
 		await expect(dialog.getByRole("button", { name: "Ticket actions" })).toBeDisabled();
 		f.failReset();
+		await publish("workflow");
 		await expect(dialog.getByText("Removing abandoned work…", { exact: true })).toBeVisible();
 		await expect(page.getByRole("alert")).toContainText("Cleanup failed");
 		await dialog.getByRole("button", { name: "Retry cleanup", exact: true }).click();
 		await expect.poll(() => f.operations).toContain("reconcile");
 		f.finishReset();
+		await publish("board", "workflow");
 		const clear = dialog.getByRole("button", { name: "Clear plan", exact: true });
 		await expect(clear).toBeEnabled();
 		await clear.focus();
@@ -2112,6 +2177,7 @@ test("Board keeps Create ticket labeled at narrow widths", async ({ page }) => {
 });
 
 test("backlog sorts visible tickets and polling retains an open completed or archived ticket", async ({ page }) => {
+	await page.clock.install();
 	const f = await setup(page);
 	f.tickets()[0]!.status = "todo";
 	f.tickets()[0]!.agentStatus = "queued";
@@ -2119,6 +2185,7 @@ test("backlog sorts visible tickets and polling retains an open completed or arc
 	f.tickets().push({ ...f.tickets()[0]!, id: "TASK-4", status: "in-progress", needsAttention: true });
 	f.tickets().push({ ...f.tickets()[0]!, id: "TASK-5", status: "backlog", archivedAt: createdAt });
 	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.clock.fastForward(21_000);
 	const table = page.getByRole("table");
 	await expect(table.getByRole("button")).toHaveText([/TASK-4$/, /TASK-1$/, /TASK-2$/]);
 	await expect(page.getByText("3 visible tickets")).toHaveCount(0);
@@ -2128,16 +2195,19 @@ test("backlog sorts visible tickets and polling retains an open completed or arc
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await expect(dialog.getByRole("button", { name: /^Edit title:/ })).toHaveCount(0);
 	f.tickets()[0]!.status = "done";
+	await page.clock.fastForward(21_000);
 	await expect(table.locator("tbody tr:has(td)")).toHaveCount(2);
 	await expect(dialog).toBeVisible();
 	await expect(dialog.getByLabel("Status", { exact: true })).toHaveText("Done");
 	Object.assign(f.tickets()[0]!, { archivedAt: createdAt });
+	await page.clock.fastForward(21_000);
 	await expect(dialog).toContainText("Archived · Read only");
 	await dialog.getByRole("button", { name: "Close ticket" }).click();
 	await expect(page.getByRole("tab", { name: "Backlog", exact: true })).toBeFocused();
 });
 
 test("backlog and epic children sort shuffled sections and reorder on polling with a ticket open", async ({ page }) => {
+	await page.clock.install();
 	const f = await setup(page);
 	f.epics.push(
 		...[2, 10].map((n) => ({ id: `EPIC-${n}`, projectId, title: `Epic ${n}`, description: "", createdAt })),
@@ -2167,6 +2237,7 @@ test("backlog and epic children sort shuffled sections and reorder on polling wi
 	});
 	f.tickets().splice(0, f.tickets().length, ...rows.reverse());
 	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.clock.fastForward(21_000);
 	await expect(page.locator(".backlog-section h3")).toHaveText(["No epic", "EPIC-2 · Epic 2", "EPIC-10 · Epic 10"]);
 	const tables = page.locator(".backlog-section table");
 	const keys = (offset: number, numbers: number[]) => numbers.map((n) => `✓TASK-${offset + n}`);
@@ -2194,8 +2265,10 @@ test("backlog and epic children sort shuffled sections and reorder on polling wi
 	const dialog = page.getByRole("dialog", { name: "TASK-2", exact: true });
 	await expect(dialog).toBeVisible();
 	f.tickets().find((ticket) => ticket.id === "TASK-2")!.needsAttention = true;
+	await page.clock.fastForward(21_000);
 	await expect(tables.nth(0).locator(".backlog-open")).toHaveText(keys(0, [2, 6, 5, 3, 4, 10, 7, 8]));
 	f.tickets().find((ticket) => ticket.id === "TASK-10")!.status = "todo";
+	await page.clock.fastForward(21_000);
 	await expect(tables.nth(0).locator(".backlog-open")).toHaveText(keys(0, [2, 6, 5, 3, 4, 7, 10, 8]));
 	await expect(dialog).toBeVisible();
 	await dialog.getByRole("button", { name: "Close ticket" }).click();
@@ -2314,6 +2387,7 @@ for (const storage of ["malformed", "unavailable"] as const) {
 test("epic groups include empty and completed sections, preserve collapse through polling, views and reload", async ({
 	page,
 }) => {
+	await page.clock.install();
 	const f = await setup(page);
 	f.epics.push(
 		...[1, 2, 3].map((number) => ({
@@ -2328,6 +2402,7 @@ test("epic groups include empty and completed sections, preserve collapse throug
 	f.tickets().push({ ...f.tickets()[0]!, id: "TASK-3", status: "done", epicId: "EPIC-3" });
 	f.tickets().push({ ...f.tickets()[0]!, id: "TASK-4", status: "done", epicId: "EPIC-1" });
 	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.clock.fastForward(21_000);
 	await expect(page.getByRole("table")).toHaveCount(4);
 	await expect(page.locator(".backlog-section-header")).toHaveText([
 		/No epic.*Create ticket/,
@@ -2348,7 +2423,7 @@ test("epic groups include empty and completed sections, preserve collapse throug
 	await expect(expand).toHaveAttribute("aria-controls", "children-EPIC-1");
 	await expect(page.getByRole("button", { name: "TASK-1 First task", exact: true })).toBeHidden();
 	f.tickets()[0]!.title = "Polled title";
-	await page.waitForTimeout(1200);
+	await page.clock.fastForward(21_000);
 	await expect(expand).toHaveAttribute("aria-expanded", "false");
 	await page.goto(boardPath);
 	await expect(page.getByRole("button", { name: "TASK-1 Polled title", exact: true })).toBeVisible();
@@ -2370,6 +2445,7 @@ test("epic groups include empty and completed sections, preserve collapse throug
 test("epic details edit with retry, restore history, link Done children and preselect ticket creation", async ({
 	page,
 }) => {
+	const publish = await mockLiveUpdates(page);
 	const f = await setup(page);
 	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	await page.getByRole("button", { name: "Create epic", exact: true }).click();
@@ -2425,10 +2501,13 @@ test("epic details edit with retry, restore history, link Done children and pres
 	await expect(dialog).toBeVisible();
 	const child = f.tickets().at(-1)!;
 	child.status = "todo";
+	await publish("board");
 	await expect(dialog.locator(".epic-status")).toHaveText("Ready for development");
 	child.status = "in-progress";
+	await publish("board");
 	await expect(dialog.locator(".epic-status")).toHaveText("In progress");
 	child.status = "done";
+	await publish("board");
 	await expect(dialog.getByRole("progressbar", { name: "1 / 1 done", exact: true })).toBeVisible();
 	await expect(dialog.locator(".epic-status")).toHaveText("Done");
 	const children = dialog.getByRole("table", { name: "Child work items", exact: true });
@@ -2546,6 +2625,7 @@ test("epic archive cascade confirms, keeps cancellation intact and retries a fai
 });
 
 test("archived epic deep links open details while creation selectors exclude archived epics", async ({ page }) => {
+	const publish = await mockLiveUpdates(page);
 	const f = await setup(page);
 	f.epics.push(
 		{ id: "EPIC-1", projectId, title: "Active milestone", description: "Scope", createdAt },
@@ -2573,6 +2653,7 @@ test("archived epic deep links open details while creation selectors exclude arc
 	await editor.getByRole("combobox", { name: "Epic", exact: true }).click();
 	await expect(editor.getByRole("option", { name: "No epic", exact: true })).toBeVisible();
 	f.epics[0]!.archivedAt = createdAt;
+	await publish("board");
 	await expect(editor.getByRole("option", { name: "EPIC-1 · Active milestone", exact: true })).toHaveCount(0);
 	await expect(editor.getByRole("option", { name: /EPIC-/ })).toHaveCount(0);
 	await editor.getByRole("combobox", { name: "Epic", exact: true }).click();
@@ -2584,6 +2665,7 @@ test("archived epic deep links open details while creation selectors exclude arc
 test("Done and archived tickets reparent and detach across reloads without losing completion data", async ({
 	page,
 }) => {
+	const publish = await mockLiveUpdates(page);
 	const f = await setup(page);
 	f.epics.push(
 		...[1, 2].map((number) => ({
@@ -2632,6 +2714,7 @@ test("Done and archived tickets reparent and detach across reloads without losin
 	expect(f.tickets()[0]!.status).toBe("done");
 	expect(f.tickets()[0]!.completedAt).toBe(createdAt);
 	f.tickets()[0]!.archivedAt = createdAt;
+	await publish("board");
 	await expect(afterReload).toContainText("Archived");
 	await afterReload.getByRole("combobox", { name: "Add epic", exact: true }).click();
 	await afterReload
@@ -2917,9 +3000,11 @@ test("backlog creation and scope saves retain failed drafts and share changes wi
 });
 
 test("switching views shares tickets and the single pending list request", async ({ page }) => {
+	const publish = await mockLiveUpdates(page);
 	const f = await setup(page);
 	await expect(page.locator(".ticket-card")).toHaveCount(2);
 	f.blockReads();
+	await publish("board");
 	await expect.poll(f.held).toBe(1);
 	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	await expect(page.getByRole("table").locator("tbody tr:has(td)")).toHaveCount(2);
@@ -2932,14 +3017,23 @@ test("switching views shares tickets and the single pending list request", async
 });
 
 test("backlog recovers from list errors on the next successful poll", async ({ page }) => {
+	await page.clock.install();
 	const f = await setup(page);
 	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	await expect(page.getByRole("table").locator("tbody tr:has(td)")).toHaveCount(2);
 	await expect(page.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
 	f.failLists(true);
+	for (let i = 0; i < 3; i++) {
+		const failed = page.waitForResponse(
+			(response) => response.url().includes("/api/tickets?") && response.status() === 503,
+		);
+		await page.clock.fastForward(21_000);
+		await failed;
+	}
 	await expect(page.getByRole("alert")).toContainText("Tickets are unavailable", { timeout: 15_000 });
 	f.tickets().splice(0);
 	f.failLists(false);
+	await page.clock.fastForward(21_000);
 	await expect(page.locator(".backlog-open")).toHaveCount(0);
 	await expect(page.getByText("No visible tickets. Change filters or create a ticket to get started.")).toBeVisible();
 	await expect(page.getByRole("alert")).toHaveCount(0);
@@ -2947,6 +3041,7 @@ test("backlog recovers from list errors on the next successful poll", async ({ p
 
 for (const width of [320, 390, 600, 601, 1280]) {
 	test(`compact ticket rows and responsive epic progress at ${width}px`, async ({ page }) => {
+		const publish = await mockLiveUpdates(page);
 		await page.setViewportSize({ width, height: 844 });
 		const f = await setup(page);
 		const longTitle = "Long ticket title ".repeat(6);
@@ -2977,6 +3072,7 @@ for (const width of [320, 390, 600, 601, 1280]) {
 			{ ...base, id: "TASK-5", epicId: "EPIC-2", status: "done" },
 			{ ...base, id: "TASK-6", epicId: "EPIC-3", status: "done" },
 		);
+		await publish("board");
 		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		await page.emulateMedia({ reducedMotion: "reduce" });
 		const assertRows = async (table: Locator) => {
@@ -3064,8 +3160,9 @@ for (const width of [320, 390, 600, 601, 1280]) {
 		const dialog = page.getByRole("dialog");
 		await expect(dialog.locator(".backlog-title-text")).toHaveCount(5);
 		await expect(dialog.locator(".ticket-status-done")).toHaveText("Done");
-		// Polling removes archived children from the shared detail table too.
+		// The refreshed board removes archived children from the shared detail table too.
 		f.tickets().find((t) => t.id === "TASK-5")!.archivedAt = createdAt;
+		await publish("board");
 		await expect(dialog.locator(".backlog-title-text")).toHaveCount(4);
 		await assertRows(dialog.locator(".backlog-table"));
 		await expect(dialog.getByRole("progressbar")).toHaveCount(1);
@@ -3258,6 +3355,7 @@ test("ticket Details retains settings and Chat supports skill and file completio
 });
 
 test("ticket flags retain saved values on failure and disable during saving and settled states", async ({ page }) => {
+	const publish = await mockLiveUpdates(page);
 	const fixture = await setup(page);
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const panel = page.getByRole("dialog");
@@ -3284,14 +3382,17 @@ test("ticket flags retain saved values on failure and disable during saving and 
 	await expect(recommendations).toBeEnabled();
 	const ticket = fixture.tickets()[0]!;
 	ticket.resetting = true;
+	await publish("board");
 	await expect(skip).toBeDisabled();
 	await expect(recommendations).toBeDisabled();
 	delete ticket.resetting;
 	ticket.status = "done";
+	await publish("board");
 	await expect(skip).toBeDisabled();
 	await expect(recommendations).toBeDisabled();
 	ticket.archivedAt = createdAt;
 	ticket.status = "backlog";
+	await publish("board");
 	await expect(panel.getByText("Archived · Read only", { exact: true })).toBeVisible();
 	await expect(skip).toBeDisabled();
 	await expect(recommendations).toBeDisabled();
@@ -3339,10 +3440,11 @@ test("ticket archive requires confirmation and removes the card only after succe
 });
 
 test("agent icons poll from queued to working to idle, and attention takes precedence", async ({ page }) => {
-	test.setTimeout(60_000);
+	await page.clock.install();
 	const fixture = await setup(page);
 	const card = page.locator('[data-ticket-id="TASK-1"]');
 	fixture.setAgentStatus("queued");
+	await page.clock.fastForward(21_000);
 	const clock = card.getByRole("img", { name: "Agent queued" });
 	await expect(clock).toBeVisible();
 	await expect(clock.locator("title")).toHaveText("Agent queued");
@@ -3353,6 +3455,7 @@ test("agent icons poll from queued to working to idle, and attention takes prece
 	expect(bounds!.x + bounds!.width - icon!.x - icon!.width).toBeCloseTo(12, 0);
 	expect(bounds!.y + bounds!.height - icon!.y - icon!.height).toBeCloseTo(12, 0);
 	fixture.setAgentStatus("working");
+	await page.clock.fastForward(21_000);
 	const spinner = card.getByRole("img", { name: "Agent working" });
 	await expect(spinner).toBeVisible();
 	await expect(clock).toHaveCount(0);
@@ -3360,6 +3463,7 @@ test("agent icons poll from queued to working to idle, and attention takes prece
 	await page.emulateMedia({ reducedMotion: "reduce" });
 	await expect(spinner).toHaveCSS("animation-name", "none");
 	fixture.setAgentStatus("working", true);
+	await page.clock.fastForward(21_000);
 	const dot = card.getByRole("img", { name: "Action required" });
 	await expect(dot).toBeVisible();
 	await expect(dot).toHaveAttribute("title", "Action required");
@@ -3383,8 +3487,10 @@ test("agent icons poll from queued to working to idle, and attention takes prece
 	await expect(spinner).toHaveCount(0);
 	for (const status of ["working", "queued", undefined] as const) {
 		fixture.setAgentStatus(status, true);
+		await page.clock.fastForward(21_000);
 		await expect(dot).toBeVisible({ timeout: 10_000 });
 		fixture.setAgentStatus(status);
+		await page.clock.fastForward(21_000);
 		await expect(dot).toHaveCount(0);
 		await expect(card).toHaveCSS("background-color", "rgb(33, 38, 45)");
 		await expect(card.getByRole("img")).toHaveCount(status ? 1 : 0);
@@ -3392,6 +3498,7 @@ test("agent icons poll from queued to working to idle, and attention takes prece
 	fixture.setAgentStatus();
 	await expect(card.getByRole("img")).toHaveCount(0);
 	fixture.setAgentStatus("queued");
+	await page.clock.fastForward(21_000);
 	await expect(clock).toBeVisible();
 	await card.getByRole("button", { name: "Drag TASK-1", exact: true }).hover();
 	await page.mouse.down();
@@ -3406,6 +3513,7 @@ test("agent icons poll from queued to working to idle, and attention takes prece
 });
 
 test("mobile agent icons reserve room for long titles and metadata", async ({ page }) => {
+	const publish = await mockLiveUpdates(page);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.emulateMedia({ reducedMotion: "reduce" });
 	const fixture = await setup(page);
@@ -3413,6 +3521,7 @@ test("mobile agent icons reserve room for long titles and metadata", async ({ pa
 		"Long title with many words to wrap across the narrow mobile ticket card and preserve room for the status icon",
 	);
 	fixture.setAgentStatus("working");
+	await publish("board");
 	const card = page.locator('[data-ticket-id="TASK-1"]');
 	const spinner = card.getByRole("img", { name: "Agent working" });
 	await expect(spinner).toBeVisible();
@@ -3425,6 +3534,7 @@ test("mobile agent icons reserve room for long titles and metadata", async ({ pa
 	expect(bounds!.x + bounds!.width - icon!.x - icon!.width).toBeCloseTo(12, 0);
 	expect(bounds!.y + bounds!.height - icon!.y - icon!.height).toBeCloseTo(12, 0);
 	fixture.setAgentStatus("working", true);
+	await publish("board");
 	const dot = card.getByRole("img", { name: "Action required" });
 	await expect(dot).toBeVisible();
 	expect(await dot.boundingBox()).toEqual(icon);
@@ -3568,6 +3678,7 @@ test("ticket details display a blocked required check and the retry action", asy
 });
 
 test("Docker statistics, cleanup progress and retries stay independent of agent controls", async ({ page }) => {
+	await page.clock.install();
 	const fixture = await setup(page);
 	const id = "a".repeat(64);
 	fixture.setDocker({
@@ -3593,8 +3704,15 @@ test("Docker statistics, cleanup progress and retries stay independent of agent 
 	await expect(section.getByText("unattributed", { exact: false })).toBeVisible();
 	for (const value of ["aaaaaaaaaaaa", "2.50%", "12MiB / 1GiB", "1kB / 2kB", "3kB / 4kB", "5"])
 		await expect(section.getByText(value, { exact: true })).toBeVisible();
+	await page.route(
+		"**/api/board/docker",
+		(route) => route.fulfill({ status: 503, json: { error: "docker-unavailable" } }),
+		{ times: 1 },
+	);
 	await section.getByRole("button", { name: "Kill and clean up", exact: true }).click();
 	await expect(section.getByRole("status")).toContainText("Cleanup running");
+	await expect(page.getByRole("alert")).toContainText("Docker status unavailable");
+	await expect(section.getByRole("button", { name: "Refresh Docker" })).toBeEnabled();
 	expect(fixture.dockerCleanups).toEqual([id]);
 	expect(fixture.stopRequests()).toBe(0);
 	await expect(page.getByRole("button", { name: "Stop all agents", exact: true })).toBeEnabled();
@@ -3608,7 +3726,7 @@ test("Docker statistics, cleanup progress and retries stay independent of agent 
 		remaining: { containers: [], images: ["shared"], networks: [], volumes: ["named"], buildCache: [] },
 	};
 	fixture.setDocker({ containers: [], operation });
-	await section.getByRole("button", { name: "Refresh Docker" }).click();
+	await page.clock.fastForward(5100);
 	await expect(page.getByRole("alert")).toContainText("Remove volume named");
 	await expect(section.getByText("image: shared (shared)", { exact: true })).toBeVisible();
 	await section.getByRole("button", { name: "Retry Docker cleanup" }).click();
@@ -3633,13 +3751,15 @@ test("Docker polls only while settings are visible and open, and unavailable Doc
 	await expect(section.getByText(/No running containers/)).toBeVisible();
 	const first = fixture.dockerReads();
 	await page.clock.fastForward(5100);
+	expect(fixture.dockerReads()).toBe(first);
+	await page.clock.fastForward(15_000);
 	await expect.poll(fixture.dockerReads).toBe(first + 1);
 	await expect(section.getByRole("button", { name: "Refresh Docker" })).toBeEnabled();
 	await page.evaluate(() => {
 		Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
 		document.dispatchEvent(new Event("visibilitychange"));
 	});
-	await page.clock.fastForward(15000);
+	await page.clock.fastForward(21_000);
 	expect(fixture.dockerReads()).toBe(first + 1);
 	fixture.setDocker({ available: false, statisticsStale: true });
 	await page.evaluate(() => {
@@ -3650,7 +3770,7 @@ test("Docker polls only while settings are visible and open, and unavailable Doc
 	await expect(page.getByRole("button", { name: "Stop all agents", exact: true })).toBeEnabled();
 	await page.getByRole("button", { name: "Close board settings" }).click();
 	const closed = fixture.dockerReads();
-	await page.clock.fastForward(15000);
+	await page.clock.fastForward(21_000);
 	expect(fixture.dockerReads()).toBe(closed);
 });
 
@@ -3733,6 +3853,7 @@ test("legacy ticket Utils links normalize while preserving other URL components"
 });
 
 test("ticket actions confirm recovery and refresh Done with Chat unavailable", async ({ page }) => {
+	const publish = await mockLiveUpdates(page);
 	const f = await setup(page, false, true);
 	const ticket = f.tickets().find(({ id }) => id === "TASK-1")!;
 	ticket.status = "in-progress";
@@ -3772,6 +3893,7 @@ test("ticket actions confirm recovery and refresh Done with Chat unavailable", a
 	await expect(modal.getByRole("button", { name: "Archive ticket" })).toBeVisible();
 	await expect(modal.getByText("An assigned workspace is required.")).toHaveCount(0);
 	f.setWorkflow(workflow);
+	await publish("workflow");
 	await expect(commit).toBeVisible();
 	await page.keyboard.press("Escape");
 	await actions.focus();
@@ -3820,12 +3942,14 @@ test("ticket actions confirm recovery and refresh Done with Chat unavailable", a
 	await page.keyboard.press("Escape");
 	await modal.getByRole("button", { name: "Close ticket" }).click();
 	ticket.completedAt = new Date().toISOString();
+	await publish("board");
 	await expect(
 		page.getByRole("region", { name: "Done" }).getByRole("button", { name: "TASK-1 First task" }),
 	).toBeVisible();
 });
 
 test("History appends live milestones from earlier visits and preserves reading position", async ({ page }) => {
+	const publish = await mockLiveUpdates(page);
 	await setup(page, false, true);
 	const history = historyFixture("TASK-1", "done");
 	let reads = 0;
@@ -3869,6 +3993,7 @@ test("History appends live milestones from earlier visits and preserves reading 
 	const last = history.events.at(-1)!;
 	const inProgress = history.events.find((event) => event.type === "status" && event.status === "in-progress")!;
 	history.events.push({ ...inProgress, id: last.id + 1, type: "cleanup", outcome: "working", phaseId: last.id + 1 });
+	await publish("history");
 	await expect(phases).toHaveCount(8);
 	// The working continuation shows its spinner on both the phase header and the open row.
 	await expect(panel.locator(".history-spinner")).toHaveCount(2);
@@ -3879,6 +4004,7 @@ test("History appends live milestones from earlier visits and preserves reading 
 	});
 	const scroll = await panel.evaluate((element) => element.scrollTop);
 	const previousReads = reads;
+	await publish("history");
 	await expect.poll(() => reads).toBeGreaterThan(previousReads);
 	expect(await panel.evaluate((element) => element.scrollTop)).toBe(scroll);
 	history.outcomeUpdates.push({ id: last.id + 1, outcome: "completed" });
@@ -3889,6 +4015,7 @@ test("History appends live milestones from earlier visits and preserves reading 
 		outcome: "completed",
 		phaseId: last.id + 1,
 	});
+	await publish("history");
 	await expect(phases).toHaveCount(8);
 	await expect(phases.last()).toContainText("In progress");
 	await expect(phases.last()).toContainText("Completed");
@@ -3919,6 +4046,7 @@ test("History appends live milestones from earlier visits and preserves reading 
 });
 
 test("History exposes loading, retryable errors, empty data and cursor pages", async ({ page }) => {
+	const publish = await mockLiveUpdates(page);
 	await setup(page);
 	let fail = true;
 	let release: () => void = () => {};
@@ -3946,6 +4074,7 @@ test("History exposes loading, retryable errors, empty data and cursor pages", a
 	await panel.getByRole("button", { name: "Retry", exact: true }).click();
 	await expect(panel.getByText("No history recorded.")).toBeVisible();
 	empty = false;
+	await publish("history");
 	const phases = panel.locator(".history-phase");
 	const loadMore = panel.getByRole("button", { name: "Load more history" });
 	await expect(loadMore).toBeAttached();
@@ -4275,6 +4404,7 @@ test("combined chat has one set of live execution controls", async ({ page }) =>
 test("one ticket timeline retains revisions, approval, drafts and history through steering and completion", async ({
 	page,
 }) => {
+	const publish = await mockLiveUpdates(page);
 	await setup(page, false, true);
 	const planner = "123e4567-e89b-42d3-a456-426614174010";
 	const implementer = "123e4567-e89b-42d3-a456-426614174011";
@@ -4439,6 +4569,7 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 	releaseFeedback!();
 	await expect.poll(() => state).toBe("queued");
 	state = "running";
+	await publish("workflow");
 	await expect(interrupt).toBeEnabled();
 	await expect(modal.getByText("Messages unavailable while running.", { exact: true })).toHaveCount(0);
 	plans.push({ id: "plan-2", role: "assistant", kind: "plan", text: "# Streaming revision\n\nAdd **filtering**." });
@@ -4447,6 +4578,7 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 	revision = 2;
 	plans[1]!.text = "# Revised plan\n\nAdd **filtering**.";
 	state = "idle";
+	await publish("workflow");
 	await expect(modal.getByRole("button", { name: "Approve plan" })).toBeVisible();
 	await expect(modal.locator(".agent-message").getByText("Filter works", { exact: false })).toBeVisible();
 	await expect(modal.getByRole("heading", { name: "Initial plan" })).toBeAttached();
@@ -4479,6 +4611,7 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 	state = "running";
 	activity.push({ id: "working", role: "assistant", text: "Implementing filtering" });
 	for (let i = 0; i < 25; i++) activity.push({ id: `current-${i}`, role: "assistant", text: `Current message ${i}` });
+	await publish("workflow");
 	await expect(send).toBeEnabled();
 	await expect(interrupt).toHaveCount(0);
 	await expect(modal.getByText("Current message 24", { exact: true })).toBeInViewport();
@@ -4560,6 +4693,7 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 	expect(submissions).toHaveLength(submitted);
 	state = "merge-queued";
 	done = true;
+	await publish("workflow");
 	await expect(send).toBeDisabled();
 	await page.route("**/api/tickets?includeArchived=true", (route) =>
 		route.fulfill({
@@ -4575,6 +4709,7 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 			],
 		}),
 	);
+	await publish("board");
 	await expect(message).toBeDisabled();
 	await expect(modal.getByRole("button", { name: "Interrupt" })).toHaveCount(0);
 	await expect(modal.getByRole("heading", { name: "Revised plan" })).toBeAttached();
@@ -4591,9 +4726,11 @@ test("ticket input drafts survive closing and reopening", async ({ page }) => {
 });
 
 test("board writes wait for an in-flight refresh", async ({ page }) => {
+	const publish = await mockLiveUpdates(page);
 	const f = await setup(page, false, true);
 	await expect(page.getByRole("button", { name: "TASK-1 First task", exact: true })).toBeVisible();
 	f.blockReads();
+	await publish("board");
 	await expect.poll(f.held).toBeGreaterThan(0);
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	await confirmReturn(page);
@@ -4750,7 +4887,7 @@ test("the Done column keeps the past seven days newest first", async ({ page }) 
 	await expect(done.locator(".kanban-count")).toHaveText("3");
 	await expect(done.getByRole("button", { name: /^Drag / })).toHaveCount(0);
 	Object.assign(first, { status: "done", completedAt: new Date(now).toISOString() });
-	await page.clock.fastForward(1000);
+	await page.clock.fastForward(21_000);
 	await expect(cards).toHaveText(["First task", "Second task", "Simultaneous first", "Simultaneous second"]);
 	await expect(done.locator(".kanban-count")).toHaveText("4");
 });
@@ -4837,6 +4974,7 @@ test("mobile touch drag and read-only status work without widening the page", as
 });
 
 test("plan subtasks follow workflow progress in Details", async ({ page, context }) => {
+	const publish = await mockLiveUpdates(page);
 	await page.setViewportSize({ width: 390, height: 800 });
 	await context.grantPermissions(["clipboard-read", "clipboard-write"]);
 	const f = await setup(page, false, true);
@@ -4888,24 +5026,30 @@ test("plan subtasks follow workflow progress in Details", async ({ page, context
 		["uncertain", "Action required", "Action required"],
 	] as const) {
 		f.setWorkflow({ plan, approvedRevision: 1, phase: "implementation", state, completedSubtaskCount: 1 });
+		await publish("workflow");
 		await expect(rows.nth(0)).toContainText("Done");
 		await expect(rows.nth(1)).toContainText(label);
 		await expect(rows.nth(1).getByRole("img", { name: icon })).toBeVisible();
 		await expect(rows.nth(2)).toContainText("Pending");
 	}
 	f.setWorkflow({ plan, approvedRevision: 1, phase: "rebase", state: "running", completedSubtaskCount: 3 });
+	await publish("workflow");
 	await expect(rows.filter({ hasText: "Done" })).toHaveCount(3);
 	await expect(table.locator(".is-working")).toHaveCount(0);
 	f.setWorkflow({ plan, phase: "planning", state: "idle", completedSubtaskCount: 0 });
+	await publish("workflow");
 	await expect(rows.filter({ hasText: "Pending" })).toHaveCount(3);
 	await expect(planGroup.getByRole("table", { name: "Subtasks" })).toHaveCount(0);
 	f.setWorkflow({ plan: { revision: 1, text: "Legacy" } });
+	await publish("workflow");
 	await expect(table).toHaveCount(0);
 	await expect(subtasksGroup).toHaveCount(0);
 	f.setWorkflow({ plan: { ...plan, structured: { ...structured, subtasks: [] } } });
+	await publish("workflow");
 	await expect(table).toHaveCount(0);
 	await expect(subtasksGroup).toHaveCount(0);
 	f.setWorkflow({ phase: "planning", state: "idle" });
+	await publish("workflow");
 	await expect(subtasksGroup).toHaveCount(0);
 });
 

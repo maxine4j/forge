@@ -63,13 +63,18 @@ test("shares a multipart capture loop and skips frames for a backpressured subsc
 		expect(close).not.toHaveBeenCalled();
 		slow.destroy();
 		await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+		expect(wait.mock.calls.at(-1)?.[1]?.aborted).toBe(true);
+		expect(capture).toHaveBeenCalledTimes(2);
+		await once(subscribe("one"), "data");
+		expect(renderer.open).toHaveBeenCalledTimes(2);
+		expect(capture).toHaveBeenCalledTimes(3);
 	} finally {
 		await streams.close();
 	}
 });
 
 test("caps contexts and replaces a viewed revision before opening its successor", async () => {
-	const { streams, subscribe, state, request, renderer, close, notify, ticks } = setup();
+	const { streams, subscribe, state, request, renderer, close, notify } = setup();
 	try {
 		const first = subscribe("one");
 		for (const id of ["two", "three", "four"]) subscribe(id);
@@ -82,15 +87,7 @@ test("caps contexts and replaces a viewed revision before opening its successor"
 		streams.replace("one");
 		expect(streams.subscribe("one", secondRevision - 1)).toBeUndefined();
 		await gone;
-		// The successor renders as soon as its revision is installed, so it can
-		// capture before this viewer attaches; release its waits to deliver frames.
-		const successor = subscribe("one", secondRevision);
-		const frames: Buffer[] = [];
-		successor.on("data", (chunk: Buffer) => frames.push(chunk));
-		await vi.waitFor(() => {
-			ticks.shift()?.();
-			expect(frames.length).toBeGreaterThan(0);
-		});
+		await once(subscribe("one", secondRevision), "data");
 		expect(renderer.open).toHaveBeenCalledTimes(5);
 		expect(close.mock.invocationCallOrder[0]).toBeLessThan(renderer.open.mock.invocationCallOrder[4] ?? 0);
 		expect(notify).toHaveBeenCalledWith("one");
@@ -102,8 +99,8 @@ test("caps contexts and replaces a viewed revision before opening its successor"
 	expect(streams.subscribe("one", 2)).toBeUndefined();
 });
 
-test("settles an installed revision's status without waiting for a viewer", async () => {
-	const { streams, state, renderer, capture, notify, ticks } = setup();
+test("opens an installed revision without capturing frames until a viewer attaches", async () => {
+	const { streams, state, renderer, capture, notify, wait, subscribe } = setup();
 	try {
 		renderer.open.mockRejectedValueOnce(new PreviewRendererUnavailable());
 		state.request("one", "http://localhost/one");
@@ -111,16 +108,15 @@ test("settles an installed revision's status without waiting for a viewer", asyn
 		await vi.waitFor(() => expect(state.view("one")?.status).toBe("unavailable"));
 		expect(notify).toHaveBeenCalledWith("one");
 
-		state.request("two", "http://localhost/two");
+		const revision = state.request("two", "http://localhost/two");
 		streams.replace("two");
 		await vi.waitFor(() => expect(state.view("two")?.status).toBe("streaming"));
+		expect(await streams.capture("two", revision)).toMatchObject({ width: 1280, height: 720 });
+		expect(capture).not.toHaveBeenCalled();
+		expect(wait).not.toHaveBeenCalled();
+		await once(subscribe("two", revision), "data");
 		expect(capture).toHaveBeenCalledTimes(1);
-		const stream = streams.subscribe("two", state.get("two")!.revision);
-		if (!stream) throw new Error("Missing stream");
-		capture.mockResolvedValue(Buffer.from("later"));
-		const later = once(stream, "data");
-		ticks.shift()?.();
-		expect(String((await later)[0])).toContain("later");
+		expect(renderer.open).toHaveBeenCalledTimes(2);
 	} finally {
 		await streams.close();
 	}

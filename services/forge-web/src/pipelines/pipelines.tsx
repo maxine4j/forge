@@ -164,10 +164,12 @@ function RunPage({
 	useFailureToast(run?.failure, runId);
 	useEffect(() => {
 		let loaded = false;
+		let interval = 2000;
 		const current = new ResourcePoller(
 			(signal) => api.read(resource, pipelineRunSchema, "GET", undefined, signal),
 			(value) => {
 				loaded = true;
+				interval = value.provider === "github-actions" ? 10_000 : 2000;
 				setRun(value);
 				setError("");
 				if (!active(value)) current.stop();
@@ -177,7 +179,7 @@ function RunPage({
 				// A missing run or failed initial read has no established status to poll.
 				if (!loaded) current.stop();
 			},
-			{ interval: 2000 },
+			{ interval: () => interval },
 		);
 		current.refresh();
 		return () => current.stop();

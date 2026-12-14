@@ -11,7 +11,7 @@ import {
 import { createContext, useContext, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 
-import { subscribeLiveUpdates } from "../api/live-updates.ts";
+import { liveFallbackInterval, subscribeLiveUpdates } from "../api/live-updates.ts";
 import { ResourcePoller } from "../api/resource-poller.ts";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { directModalParent, nextModal, useModalNavigation, useDialogDismissal } from "../navigation/controller.tsx";
@@ -114,7 +114,7 @@ const useController = (api: IWorkspaceApi) => {
 				setError(message);
 				setLoading(false);
 			},
-			{ interval: false, retryInterval: 4000, notifyAfterReadFailures: 3 },
+			{ interval: false, retryInterval: liveFallbackInterval, notifyAfterReadFailures: 3 },
 		);
 		poller.current = polling;
 		const unsubscribe = subscribeLiveUpdates("board", () => polling.refresh());

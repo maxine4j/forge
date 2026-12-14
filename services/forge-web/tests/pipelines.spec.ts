@@ -258,6 +258,7 @@ test("branch-dependent workflows, default events, submission, live states, histo
 	expect(state.reads()).toBe(navigated);
 });
 test("runs GitHub Actions with push and keeps results and GitHub links after completion", async ({ page }) => {
+	await page.clock.install();
 	const state = await setup(page, { kind: "github-actions", repository: remoteRepository });
 	await page.goto(`/projects/${projectId}/pipelines`);
 	const dialog = await openRunDialog(page);
@@ -277,8 +278,15 @@ test("runs GitHub Actions with push and keeps results and GitHub links after com
 	await expect(selected.getByRole("img", { name: "running" })).toBeVisible();
 	expect(state.run()).toMatchObject({ branch: "main", workflowPath: ".github/workflows/ci.yml", event: "push" });
 	await expect(selected.getByRole("link", { name: "Open in GitHub" })).toHaveCount(0);
+	const reads = state.reads();
 	state.complete();
+	await page.clock.fastForward(5000);
+	expect(state.reads()).toBe(reads);
+	await page.clock.fastForward(5100);
 	await expect(selected.getByRole("img", { name: "succeeded" })).toBeVisible();
+	const settledReads = state.reads();
+	await page.clock.fastForward(11_000);
+	expect(state.reads()).toBe(settledReads);
 	await expect(selected.getByRole("link", { name: "Open in GitHub" })).toHaveAttribute("href", githubRunUrl);
 	await selected.getByRole("button", { name: /Tests.*succeeded/u }).click();
 	const details = selected.getByRole("region", { name: "Build details" });

@@ -1,6 +1,7 @@
 import { liveUpdatesPath, liveUpdatesSchema, type LiveTopic } from "@forge/contracts";
 
 const listeners = new Map<() => void, LiveTopic>();
+export const liveFallbackInterval = 20_000;
 let socket: WebSocket | undefined;
 let retry: ReturnType<typeof setTimeout> | undefined;
 let handshake: ReturnType<typeof setTimeout> | undefined;
@@ -17,7 +18,7 @@ const refresh = (topics?: readonly LiveTopic[]) => {
 const onVisible = () => refresh();
 
 const startFallback = () => {
-	fallback ??= setInterval(refresh, 4000);
+	fallback ??= setInterval(refresh, liveFallbackInterval);
 };
 
 const stopFallback = () => {

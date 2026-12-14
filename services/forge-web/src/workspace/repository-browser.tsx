@@ -17,6 +17,7 @@ import {
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
+import { ResourcePoller } from "../api/resource-poller.ts";
 import { UpstreamConflictError, type IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown, DropdownOption, DropdownSurface } from "../dropdown.tsx";
 import { resolveRoute } from "../navigation/routes.ts";
@@ -127,6 +128,8 @@ const BranchBrowser = ({
 	const [syncStatus, setSyncStatus] = useState<UpstreamSyncStatus>();
 	const [syncing, setSyncing] = useState(false);
 	const [recovery, setRecovery] = useState<UpstreamRecoveryStatus | null>(null);
+	const recoveryPollingActive = useRef(false);
+	const refreshRecovery = useRef<() => void>(undefined);
 	const [recoveryOpen, setRecoveryOpen] = useState(false);
 	const [confirmingRecovery, setConfirmingRecovery] = useState(false);
 	const reportedRecovery = useRef<string>(undefined);
@@ -158,6 +161,10 @@ const BranchBrowser = ({
 	const disabled = busy || loading || syncing || syncInProgress;
 	const syncDisabled = disabled || dirty || syncBlocked;
 	const resolving = confirmingRecovery || recoveryActive(recovery);
+	const observeRecovery = useCallback((status: UpstreamRecoveryStatus | null) => {
+		recoveryPollingActive.current = recoveryActive(status);
+		setRecovery(status);
+	}, []);
 	const draft = drafts[active];
 	const breadcrumbPath = active && !showingHistory ? active.split("/").slice(0, -1).join("/") : path;
 	const entries = [...(tree?.entries ?? [])].sort((a, b) =>
@@ -183,30 +190,25 @@ const BranchBrowser = ({
 	}, [dirtyChange, branch, dirty]);
 	useEffect(() => {
 		if (!syncVisible || syncing || confirmingRecovery) return;
-		const request = new AbortController();
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const check = async () => {
-			try {
-				const status = await api.read(
-					`${root}/upstream-sync/recovery`,
-					upstreamRecoveryStatusSchema,
-					"GET",
-					undefined,
-					request.signal,
-				);
-				if (!request.signal.aborted) setRecovery(status);
-			} catch {
-				// Keep the last observed state when a status read fails.
-			} finally {
-				if (!request.signal.aborted) timer = setTimeout(() => void check(), resolving ? 500 : 3000);
-			}
+		const poller = new ResourcePoller(
+			(signal) =>
+				api.read(`${root}/upstream-sync/recovery`, upstreamRecoveryStatusSchema, "GET", undefined, signal),
+			observeRecovery,
+			() => {}, // Keep the last observed state when a status read fails.
+			{ interval: () => (recoveryPollingActive.current && !document.hidden ? 3000 : false) },
+		);
+		const refresh = () => {
+			if (!document.hidden) poller.refresh();
 		};
-		void check();
+		refreshRecovery.current = refresh;
+		document.addEventListener("visibilitychange", refresh);
+		refresh();
 		return () => {
-			request.abort();
-			clearTimeout(timer);
+			refreshRecovery.current = undefined;
+			document.removeEventListener("visibilitychange", refresh);
+			poller.stop();
 		};
-	}, [api, root, syncVisible, syncing, confirmingRecovery, resolving]);
+	}, [api, root, syncVisible, syncing, confirmingRecovery, observeRecovery]);
 	useEffect(() => {
 		if (!syncVisible || !recovery || reportedRecovery.current === recovery.id) return;
 		const outcome = recoveryOutcome(recovery);
@@ -243,7 +245,7 @@ const BranchBrowser = ({
 				updateStatus({ state: "unavailable" });
 			} finally {
 				checking = false;
-				if (!cancelled && !unconfigured) timer = setTimeout(() => void check(), 30_000);
+				if (!cancelled && !unconfigured) timer = setTimeout(() => void check(), 90_000);
 			}
 		};
 		const onVisibility = () => void check();
@@ -411,7 +413,7 @@ const BranchBrowser = ({
 			notify(force ? `${result.branch} reset to upstream.` : `${result.branch} synced with upstream.`, "success");
 		} catch (failure) {
 			if (!force && failure instanceof UpstreamConflictError) {
-				setRecovery({ id: failure.recoveryId, branch: targetBranch ?? branch, phase: "offered" });
+				observeRecovery({ id: failure.recoveryId, branch: targetBranch ?? branch, phase: "offered" });
 				setRecoveryOpen(true);
 				targetBranch = undefined;
 			} else {
@@ -433,12 +435,16 @@ const BranchBrowser = ({
 				recoveryId: recovery.id,
 				agentId,
 			});
-			if (status) setRecovery(status);
+			if (status) observeRecovery(status);
 		} catch (failure) {
 			notify(failure instanceof Error ? failure.message : "Could not start conflict recovery.");
 		} finally {
 			setConfirmingRecovery(false);
 		}
+	};
+	const viewRecovery = () => {
+		setRecoveryOpen(true);
+		refreshRecovery.current?.();
 	};
 	const historyButton = (
 		<ToolbarButton
@@ -518,7 +524,7 @@ const BranchBrowser = ({
 											type='button'
 											onClick={() => {
 												close();
-												setRecoveryOpen(true);
+												viewRecovery();
 											}}
 										>
 											View conflict recovery
@@ -534,7 +540,7 @@ const BranchBrowser = ({
 							disabled={syncDisabled && !resolving}
 							aria-busy={syncing || resolving}
 							title={dirty || syncBlocked ? "Commit or discard drafts before syncing." : undefined}
-							onClick={() => (resolving ? setRecoveryOpen(true) : void syncUpstream())}
+							onClick={() => (resolving ? viewRecovery() : void syncUpstream())}
 						>
 							{!!readyDrift?.ahead && (
 								<>
