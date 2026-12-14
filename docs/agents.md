@@ -520,9 +520,10 @@ recoverable execution state. Running or waiting chats retain their live activity
 and untouched empty chats need no resume. Sidebar chats hide the internal
 `uncertain` status and recover only when selected. The conversation shows a
 history loading indicator and blocks sending until recovery completes. Recovery failures show a retry action;
-polling does not repeatedly retry failed recovery. Drafts survive recovery.
-Truncation is visible. SSE reconnects and periodic polling read current snapshots
-through a serialized, coalesced reader. If the browser stops retrying a failed
+failed recovery requires an explicit retry. Drafts survive recovery.
+Truncation is visible. The [thread event stream](#interactive-agents) drives
+serialized, coalesced snapshot reads while connected. Periodic reads provide a
+fallback during a disconnect. If the browser stops retrying a failed
 event stream, Forge opens a new stream after three seconds. The reconnect notice
 appears after three consecutive stream errors and clears when a stream opens.
 Background snapshot failures toast once per streak at the third consecutive
@@ -547,7 +548,7 @@ browser memory. Ticket tabs retain the paused reading position. A new current
 thread opens at its latest activity. The **Load more** button at the top of ticket
 chat prepends one earlier thread per click, newest first. Prepending preserves the
 visible reading position in a scrollable transcript. Loaded transcripts are cached
-in browser memory and only the current thread polls and subscribes to live updates.
+in browser memory. The current thread subscribes to live updates.
 
 The conversation follows the Codex desktop layout: right-aligned user bubbles,
 unboxed agent text and consecutive tool calls in one initially collapsed group.

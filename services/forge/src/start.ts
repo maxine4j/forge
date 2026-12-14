@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import * as files from "@forge/backend-infrastructure/file";
 import { createLogger } from "@forge/backend-infrastructure/logger";
 import { sleep } from "@forge/backend-infrastructure/sleep";
+import { liveUpdatesPath } from "@forge/contracts";
 
 import { AccountAttemptStore } from "./accounts/account-attempt-store.ts";
 import { AccountProcess } from "./accounts/account-process.ts";
@@ -44,6 +45,7 @@ import { EpicService } from "./epics/epic-service.ts";
 import { EpicStore } from "./epics/epic-store.ts";
 import { HttpApplication } from "./http/http-application.ts";
 import type { ILifecycle } from "./http/lifecycle.ts";
+import { LiveUpdatesSocket } from "./http/live-updates-socket.ts";
 import { StaticAssets } from "./http/static-assets.ts";
 import { modelProviderHealth } from "./model-providers/model-provider-health.ts";
 import { migrateModelProviders } from "./model-providers/model-provider-migration.ts";
@@ -132,7 +134,7 @@ import { WorkspaceService } from "./workspaces/workspace-service.ts";
 import { WorkspaceStore } from "./workspaces/workspace-store.ts";
 
 /** Nested daemon resets drain as soon as a ticket is Done and retry failures after a short delay. */
-const dockerResetIdleMs = 500;
+const dockerResetIdleMs = 30_000;
 const dockerResetRetryMs = 5_000;
 
 export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): Promise<void> => {
@@ -144,14 +146,20 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		throw new Error("Forge data root must be a directory");
 	await files.chmod(config.dataDirectory, 0o700);
 	if (!lifecycle.isOpen()) return;
-	const database = new SqliteDatabase(join(config.dataDirectory, "forge.sqlite"));
+	const access = new AccessService(config);
+	const liveUpdates = new LiveUpdatesSocket(access, sleep);
+	let pushDispatcher: PushDispatcher | undefined;
+	const database = new SqliteDatabase(join(config.dataDirectory, "forge.sqlite"), undefined, (tables) => {
+		liveUpdates.committed(tables);
+		if (tables.includes("ticket_notifications") || tables.includes("push_subscriptions")) pushDispatcher?.wake();
+	});
 	lifecycle.register(() => database.close());
+	lifecycle.register(() => liveUpdates.close());
 	await database.initialize();
 	if (!lifecycle.isOpen()) return;
 	const store = new ProjectStore(database);
 	await store.initialize();
 	if (!lifecycle.isOpen()) return;
-	const access = new AccessService(config);
 	const dockerCommand = new DockerCommand(sleep);
 	lifecycle.register(() => dockerCommand.close());
 	const dockerClient = new DockerClient(dockerCommand);
@@ -418,27 +426,25 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	const dockerResetLoop = docker.resetSupported()
 		? (async () => {
 				while (!dockerResetAbort.signal.aborted) {
-					const [ticketId] = await workflowStore.pendingDockerResets(1);
-					if (ticketId === undefined) {
-						dockerResetWait = new AbortController();
-						try {
-							await sleep(
-								dockerResetIdleMs,
-								AbortSignal.any([dockerResetAbort.signal, dockerResetWait.signal]),
-							);
-						} catch {
-							// A committed Done transition or shutdown ends the wait.
-						} finally {
-							dockerResetWait = undefined;
-						}
-						continue;
-					}
+					let ticketId: string | undefined;
+					const wait = new AbortController();
+					dockerResetWait = wait;
 					try {
+						[ticketId] = await workflowStore.pendingDockerResets(1);
+						if (ticketId === undefined) {
+							try {
+								await sleep(dockerResetIdleMs, AbortSignal.any([dockerResetAbort.signal, wait.signal]));
+							} catch {
+								// A committed Done transition or shutdown ends the wait.
+							}
+							continue;
+						}
 						if (!acknowledgedResets.has(ticketId)) {
 							await docker.ticketReset(ticketId);
 							acknowledgedResets.add(ticketId);
 						}
 						await workflowStore.completeDockerReset(ticketId);
+						acknowledgedResets.delete(ticketId);
 					} catch (error) {
 						// A failed reset keeps the committed Done status; retry the retained request.
 						log.warn(
@@ -450,6 +456,8 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 						} catch {
 							// Shutdown ends the retry wait.
 						}
+					} finally {
+						dockerResetWait = undefined;
 					}
 				}
 			})()
@@ -658,7 +666,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	});
 	// Browser push dispatch begins after startup recovery and drains before the database closes.
 	const pushAbort = new AbortController();
-	const pushDispatcher = new PushDispatcher(
+	const dispatcher = new PushDispatcher(
 		notifications,
 		actor,
 		pushStore,
@@ -666,14 +674,15 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		sleep,
 		log,
 	);
+	pushDispatcher = dispatcher;
 	void startupRecovery
-		.then(() => pushDispatcher.start())
+		.then(() => dispatcher.start())
 		.catch((error: unknown) =>
 			log.warn({ err: error }, "Browser push dispatch unavailable after recovery failure"),
 		);
 	lifecycle.register(async () => {
 		pushAbort.abort();
-		await pushDispatcher.close();
+		await dispatcher.close();
 	});
 	const workflowAbort = new AbortController();
 	const workflowLoop = (async () => {
@@ -794,7 +803,10 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	app.on("error", (err) => log.error({ err }, "HTTP request failed"));
 	const server = createServer(app.callback());
 	const terminalSockets = new TerminalSocket(terminals, access, sleep);
-	terminalSockets.register(server);
+	terminalSockets.register(server, (request) => request.url === liveUpdatesPath);
+	server.on("upgrade", (request, socket, head) => {
+		if (request.url === liveUpdatesPath) liveUpdates.upgrade(request, socket, head);
+	});
 	lifecycle.register(() => terminalSockets.close());
 	let listening: Promise<void> = Promise.resolve();
 	lifecycle.register(() =>
@@ -809,7 +821,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 						server.close((error) => (error ? reject(error) : resolve())),
 					);
 					server.closeIdleConnections();
-					await Promise.all([agentRouter.close(), closePreview()]);
+					await Promise.all([agentRouter.close(), closePreview(), liveUpdates.close()]);
 					await agents.shutdown();
 					await terminalSockets.close();
 					await terminals.shutdown();

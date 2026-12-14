@@ -20,6 +20,39 @@ const boardPath = "/projects/forge/board";
 const backlogPath = "/projects/forge/backlog";
 const createdAt = "2026-11-03T00:00:00.000Z";
 
+test("keeps the board idle until a WebSocket change and catches up on reconnect", async ({ page }) => {
+	let socket: import("@playwright/test").WebSocketRoute | undefined;
+	let connections = 0;
+	let reads = 0;
+	await page.routeWebSocket("**/api/live", (connection) => {
+		socket = connection;
+		connections++;
+	});
+	page.on("request", (request) => {
+		if (new URL(request.url()).pathname === "/api/tickets") reads++;
+	});
+	await page.clock.install();
+	const fixture = await setup(page);
+	await expect(page.getByText("First task", { exact: true })).toBeVisible();
+	await expect.poll(() => connections).toBe(1);
+	await page.clock.runFor(1000);
+	await expect(page.getByText("First task", { exact: true })).toBeVisible();
+	const initialReads = reads;
+	await page.clock.runFor(10_000);
+	expect(reads).toBe(initialReads);
+
+	fixture.setTitle("Updated over WebSocket");
+	socket!.send(JSON.stringify(["board", "workflow"]));
+	await expect(page.getByText("Updated over WebSocket", { exact: true })).toBeVisible();
+	expect(reads).toBe(initialReads + 1);
+
+	fixture.setTitle("Updated during disconnect");
+	await socket!.close();
+	await page.clock.runFor(5000);
+	await expect.poll(() => connections).toBe(2);
+	await expect(page.getByText("Updated during disconnect", { exact: true })).toBeVisible();
+});
+
 test("ticket diff direct link and section selection preserve navigation", async ({ page }) => {
 	await setup(page);
 	const preview = {
@@ -2904,7 +2937,7 @@ test("backlog recovers from list errors on the next successful poll", async ({ p
 	await expect(page.getByRole("table").locator("tbody tr:has(td)")).toHaveCount(2);
 	await expect(page.getByRole("button", { name: "Refresh", exact: true })).toHaveCount(0);
 	f.failLists(true);
-	await expect(page.getByRole("alert")).toContainText("Tickets are unavailable");
+	await expect(page.getByRole("alert")).toContainText("Tickets are unavailable", { timeout: 15_000 });
 	f.tickets().splice(0);
 	f.failLists(false);
 	await expect(page.locator(".backlog-open")).toHaveCount(0);

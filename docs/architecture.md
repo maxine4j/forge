@@ -236,10 +236,10 @@ explicit port or redirect, enforces a five-second total request deadline, reject
 redirects, and cancels in-flight requests on shutdown. Production egress therefore
 requires HTTPS ingress and outbound access to the provider push hosts.
 
-`PushDispatcher` polls the owner's bell feed once per second while subscriptions
-exist, baselining the first snapshot at startup and after each enrollment, fanning
-new IDs out to every enabled installation with bounded concurrency, and rechecking
-membership before each queued send so disabled installations are skipped. Provider
+`PushDispatcher` checks the owner's bell feed when notification or subscription
+rows change, with a 30-second reconciliation interval. It baselines the first
+snapshot at startup and after each enrollment, dispatches new IDs to enabled
+installations with bounded concurrency, and rechecks membership before each send. Provider
 `404`/`410` removes only the matching subscription, and only while the sent key
 version is still current; other failures retain subscriptions and delivery resumes.
 See [browser push notifications](tickets.md#browser-push-notifications) for the

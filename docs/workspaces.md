@@ -626,7 +626,9 @@ One screen must combine:
 
 Generate diffs from Git with explicit file/line/output bounds and binary handling.
 The [chat change pill](agents.md#following-chat-activity) reads the owner-only
-change summary for the selected thread's verified worktree. It compares tracked
+change summary for the selected thread's verified worktree. The browser refreshes
+it when the turn or its status changes, on return to the tab, and every 30 seconds
+while the turn runs in the visible tab. It compares tracked
 working files with the merge base of `main` and the checked-out commit, folding
 committed, staged and unstaged edits into one Git comparison. It includes
 non-ignored untracked files, counts text lines, and counts binary files without

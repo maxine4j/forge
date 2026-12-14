@@ -31,6 +31,7 @@ export class SqliteDatabase implements IDatabase {
 		private readonly path: string,
 		private readonly createWorker: (url: URL, path: string) => Worker = (url, path) =>
 			new Worker(url, { workerData: { path } }),
+		private readonly onCommit?: (tables: readonly string[]) => void,
 	) {}
 
 	async initialize(): Promise<void> {
@@ -57,7 +58,10 @@ export class SqliteDatabase implements IDatabase {
 				if (!request) return;
 				this.pending.delete(message.id);
 				if (message.error) request.reject(new DatabaseError({ cause: new Error(message.error) }));
-				else request.resolve(message.result);
+				else {
+					request.resolve(message.result);
+					if (message.changedTables?.length) this.onCommit?.(message.changedTables);
+				}
 			});
 			const fail = (cause: unknown) => {
 				this.closed = true;

@@ -5,8 +5,8 @@ import type { Actor } from "../auth/types.ts";
 import type { IPushStore } from "./push-store.ts";
 import type { IWebPushSender, PushSubscription } from "./web-push-sender.ts";
 
-/** Poll the bell feed once per second while any installation is enrolled. */
-const pollIntervalMs = 1_000;
+/** Reconcile periodically in case a commit notification is missed. */
+const pollIntervalMs = 30_000;
 /** Bounded fan-out keeps provider traffic predictable while the feed changes. */
 const maximumConcurrentSends = 4;
 
@@ -36,6 +36,7 @@ export class PushDispatcher {
 	private readonly inflight = new Set<Promise<void>>();
 	private active = 0;
 	private loop?: Promise<void>;
+	private wait?: AbortController;
 
 	constructor(
 		private readonly feed: INotificationFeed,
@@ -49,6 +50,9 @@ export class PushDispatcher {
 	start(): void {
 		this.loop ??= this.run();
 	}
+	wake(): void {
+		this.wait?.abort();
+	}
 
 	/** Abort the poll loop and drain dispatch so SQLite stays open until sends settle. */
 	async close(): Promise<void> {
@@ -61,16 +65,20 @@ export class PushDispatcher {
 
 	private async run(): Promise<void> {
 		while (!this.abort.signal.aborted) {
+			const wait = new AbortController();
+			this.wait = wait;
 			try {
 				await this.poll();
 			} catch (error) {
 				this.log.warn({ err: error }, "Push dispatch poll failed");
 			}
-			if (this.abort.signal.aborted) return;
 			try {
-				await this.sleep(pollIntervalMs, this.abort.signal);
+				if (!this.abort.signal.aborted && !wait.signal.aborted)
+					await this.sleep(pollIntervalMs, AbortSignal.any([this.abort.signal, wait.signal]));
 			} catch {
-				// Shutdown ends the wait.
+				// A commit or shutdown ends the wait.
+			} finally {
+				this.wait = undefined;
 			}
 		}
 	}

@@ -42,6 +42,7 @@ export interface ITicketWorkflowStore {
 		Array<{ id: string; status: string; settings?: TicketExecutionSettings; job?: TicketWorkflowRecord }>
 	>;
 	get(id: string): Promise<TicketWorkflowRecord | undefined>;
+	getMany(ids: readonly string[]): Promise<TicketWorkflowRecord[]>;
 	/** Active jobs in board position order, globally paginated across the board. Idle/failed jobs are read by ID. */
 	list(): Promise<TicketWorkflowRecord[]>;
 	/** Done tickets with a recorded merge candidate and worktree, including archived tickets. */
@@ -80,6 +81,19 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 	async get(id: string): Promise<TicketWorkflowRecord | undefined> {
 		const records = await this.read("SELECT record FROM ticket_workflows WHERE ticketId=?", [id]);
 		return records.at(0);
+	}
+	async getMany(ids: readonly string[]): Promise<TicketWorkflowRecord[]> {
+		const records: TicketWorkflowRecord[] = [];
+		for (let offset = 0; offset < ids.length; offset += 500) {
+			const batch = ids.slice(offset, offset + 500);
+			records.push(
+				...(await this.read(
+					`SELECT record FROM ticket_workflows WHERE ticketId IN (${batch.map(() => "?").join(",")})`,
+					batch,
+				)),
+			);
+		}
+		return records;
 	}
 	async metricsRows() {
 		try {

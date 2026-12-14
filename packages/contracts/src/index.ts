@@ -87,4 +87,8 @@ export const accountStatusSchema = z.strictObject({
 	}),
 });
 export const accountsStatusSchema = z.strictObject({ codex: accountStatusSchema, github: accountStatusSchema });
+export const liveUpdatesPath = "/api/live";
+export const liveTopicSchema = z.enum(["board", "workflow", "history", "chats", "projects"]);
+export const liveUpdatesSchema = z.array(liveTopicSchema).min(1).max(liveTopicSchema.options.length);
+export type LiveTopic = z.infer<typeof liveTopicSchema>;
 export type { AccountProvider, AccountStatus, AccountsStatus, CreateProject, Project } from "./types.ts";

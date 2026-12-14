@@ -118,7 +118,6 @@ export function UpstreamRecoveryDialog({
 							key={state.threadId}
 							api={api}
 							selected
-							changed={() => {}}
 							readOnly
 							transcriptOnly
 						/>

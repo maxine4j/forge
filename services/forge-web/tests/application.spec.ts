@@ -45,6 +45,7 @@ test("create/import and retry projects while account infrastructure is unavailab
 });
 
 test("account verification code/link, completion, cancellation, uncertainty and explicit retry", async ({ page }) => {
+	await page.clock.install();
 	let codex: unknown = idle;
 	await page.route("**/api/model-providers", (route) =>
 		route.fulfill({ json: [{ id, name: "OpenAI", kind: "openai", retired: false }] }),
@@ -94,10 +95,12 @@ test("account verification code/link, completion, cancellation, uncertainty and 
 	await card.getByRole("button", { name: "Cancel sign-in" }).click();
 	await expect(card.getByText("Sign-in cancelled.")).toBeVisible();
 	codex = { connection: "available", login: { state: "uncertain", failure: "connection-lost" } };
+	await page.clock.fastForward(60_000);
 	await expect(page.getByRole("alert")).toContainText("Previous sign-in outcome is unknown");
 	await card.getByRole("button", { name: "Retry sign-in" }).click();
 	await expect(card.getByText("ABCD-EFGH")).toBeVisible();
 	codex = { connection: "available", account: { name: "owner@example.com" }, login: { state: "completed" } };
+	await page.clock.fastForward(3000);
 	await expect(card.getByText("owner@example.com")).toBeVisible();
 	await expect(card.getByText("ABCD-EFGH")).toHaveCount(0);
 });

@@ -20,6 +20,7 @@ import { useLocation } from "react-router";
 
 import { Conversation } from "../agents/agent-chat.tsx";
 import { PlanReviewControls } from "../agents/plan-review-controls.tsx";
+import { subscribeLiveUpdates } from "../api/live-updates.ts";
 import { ResourcePoller } from "../api/resource-poller.ts";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown, DropdownSurface } from "../dropdown.tsx";
@@ -301,17 +302,19 @@ export const TicketDetails = ({
 	useDockedDismissal(presentation, busy || acting || returnPending);
 	useEffect(() => {
 		const resource = new ResourcePoller(
-			() => api.read(`tickets/${ticket.id}/workflow`, ticketWorkflowSchema),
+			(signal) => api.read(`tickets/${ticket.id}/workflow`, ticketWorkflowSchema, "GET", undefined, signal),
 			(value) => {
 				setJob(value);
 				setError("");
 			},
 			setError,
-			{ interval: 1000, notifyAfterReadFailures: 3 },
+			{ interval: false, retryInterval: 4000, notifyAfterReadFailures: 3 },
 		);
 		poller.current = resource;
+		const unsubscribe = subscribeLiveUpdates("workflow", () => resource.refresh());
 		resource.refresh();
 		return () => {
+			unsubscribe();
 			resource.stop();
 			poller.current = undefined;
 		};
@@ -944,7 +947,6 @@ export const TicketDetails = ({
 						scrollStates={state.scroll}
 						id={currentId}
 						api={api}
-						changed={refresh}
 						notices={chatAlerts}
 						agentName={ticket.assignee?.name}
 						selected={tab === "chat"}

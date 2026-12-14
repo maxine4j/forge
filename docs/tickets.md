@@ -64,7 +64,7 @@ The bell in the global navigation opens `/notifications`. Ticket and epic
 links in the feed preserve that parent through reload and Back/Forward. The bell
 announces the count and shows an orange badge when positive.
 New identities pulse for two seconds after the initial
-successful snapshot; unchanged polling and removals do not pulse. Reduced motion
+successful snapshot; unchanged snapshots and removals do not pulse. Reduced motion
 disables animation.
 
 Each card has an Archive notification button. Archiving hides that occurrence from
@@ -88,7 +88,8 @@ Failed execution cards with an existing agent conversation offer Retry when
 there is no more specific recovery action. Retry sends “Continue with your current task”
 through the [ticket chat message flow](agents.md#interactive-agents).
 
-Backlog and project boards share one-second feed polling. Background ticket collection and
+Backlog and project boards share the feed through [live updates](foundation.md#live-updates).
+Background ticket collection and
 workflow reads toast once at the third consecutive failure. A successful read
 resets the count. [Chat reconnects and snapshot failures](agents.md#interactive-agents)
 follow the same threshold. Notification feed failures retain the last
@@ -162,18 +163,18 @@ a missing branch, and an unavailable comparison have distinct states. See the
 When every section is present, the Details tab renders them in this order: Description,
 Subtasks, Plan, and Agent Settings. The Subtasks section is its own labeled group showing
 the saved structured subtasks in order in a read-only table; its status and activity follow
-the polled workflow progress. Tickets with no saved plan, a legacy plan, or an empty
+the current workflow progress. Tickets with no saved plan, a legacy plan, or an empty
 structured subtask list show no Subtasks group. The Plan section contains only the plan.
 Copy plan sits in the upper-right corner of the Plan box without taking up space above the
 complete Markdown preview. It copies the complete plan, even when its preview is collapsed,
 and reports success or failure through a toast. It is available for archived tickets too. See the
 [development checks](development.md#development-checks).
 The application owns ticket selection, mutations, draft/reading caches and one
-shared ticket/epic/notification collection poller. Its details host sits outside
+shared ticket, epic and notification collection. Its details host sits outside
 retained hidden pages, with agent options and visible error notifications.
 The opening entry resolves the
 remembered/default section in place, without another Back step; subsequent
-polling cannot override an explicit section. Back/Forward and reload restore
+updates preserve an explicit section. Back/Forward and reload restore
 that section. Modal ownership, parent location and section depth live in typed
 router state; form contents remain in memory.
 
@@ -307,7 +308,7 @@ displayed with their archived children even when Show done is off. Both on shows
 all tickets. Counts, region labels and
 empty states describe visible tickets. Archived rows display a yellow Archived status
 pill; their stored workflow status still determines ordering and the completion icon. Its visible
-count and row ordering follow shared one-second polling. Within each section,
+count and row ordering follow collection updates. Within each section,
 non-archived tickets precede archived tickets, then tickets sort by status:
 In progress, Ready for development, Backlog, Done. Within a status, activity sorts
 by notification (`needsAttention`), running (`agentStatus: "working"`),
@@ -318,7 +319,7 @@ numeric ticket key (TASK-2 before TASK-10). Archived tickets use the same status
 activity and key tie-breakers. These tables sort a copy of the shared collection;
 Board and scheduling order remain unchanged.
 Board and Backlog use the same collection, create/details dialogs, status transitions,
-archive controls and attention/agent indicators. Filtering and polling preserve
+archive controls and attention/agent indicators. Filtering and live updates preserve
 open ticket details, including archived read-only controls. Board always excludes
 archived tickets. Sections scroll with sticky
 section headings. Ticket titles and fixed 80px status pills stay on one line
@@ -345,8 +346,8 @@ first, and drops off the board when its completion reaches exactly seven days ol
 The column count and empty state describe those visible cards. Tickets with the
 same completion time retain their saved order. A missing, invalid or future
 `completedAt` makes a ticket invisible in Done, so it stays discoverable in
-Backlog with **Show done**. Visibility is reevaluated on every board render,
-including the shared one-second polling, without a reload; an expired card keeps
+Backlog with **Show done**. A local timer reevaluates visibility at the next
+completion or expiry boundary. An expired card keeps
 its open details panel and backlog entry. Forge derives `completedAt` from the
 recorded Done transition or the legacy completion record; see
 [epics and grouped backlog](#epics-and-grouped-backlog). The other columns support
@@ -362,7 +363,7 @@ It explains that execution stops and the execution worktree and unmerged branch
 are removed while scope, settings and the latest saved plan are preserved.
 Cancel or Escape closes only the confirmation and restores focus to the ellipsis when available.
 Confirmation uses the move API, prevents duplicate submissions and becomes disabled
-if polling removes eligibility. Failures toast and retain modal retry controls; success
+if an update removes eligibility. Failures toast and retain modal retry controls; success
 keeps details open with cleanup progress. Archive retains its separate confirmation.
 Dragging shares eligibility: Ready can move to Backlog, and In progress can move
 to Backlog or Ready. These moves abandon execution through the existing move API.
@@ -480,7 +481,7 @@ remains available while dispatch is stopped. `POST /api/board/settings/stop`
 returns `settings`, `requested` (interrupt acknowledgments), `recovered`
 (executions confirmed stopped or already inactive/missing), and `failed`
 (unresolved executions, including acknowledged interrupts still running).
-The dialog reports these separately; existing board polling refreshes outcomes.
+The dialog reports these separately. Board change notifications refresh outcomes.
 Repeated Stop attempts reconcile unresolved executions without replaying input or
 resetting Codex. Submissions cannot race the stop operation.
 
@@ -510,7 +511,7 @@ Notifications remain until the underlying condition resolves; opening or closing
 a ticket does not dismiss them. Approving a plan clears its review notification
 once implementation is queued. Resolved cards return to normal styling and show
 the current queued/working indicator, or none when idle.
-The board refreshes these fields with its existing one-second ticket polling.
+The board refreshes these fields on ticket or agent changes.
 The noninteractive 16px indicators sit 12px from the bottom and right of the
 ticket-open button. The attention dot is 8px, centered in that same slot. Status
 icons have labels and tooltips “Agent queued” and “Agent working”. The working icon
@@ -694,7 +695,7 @@ by position then ticket number. Done tickets include `completedAt` when Forge ha
 a recorded completion, using the Done transition in [ticket history](#ticket-history)
 or the legacy workflow completion record. Archived tickets receive no workflow indicator
 enrichment. Retained archives may take the collection beyond the 1,000 active-ticket
-capacity; the response schema does not cap the combined collection. Tasks polls `tickets?includeArchived=true` for immediate local
+capacity. Tasks loads `tickets?includeArchived=true` for immediate local
 filtering without requests on checkbox changes. Epic-detail child lists retain
 only non-archived children for active epics; archived-epic details retain every
 current child.
@@ -762,10 +763,10 @@ actions can wrap. Epic-detail child tables share the single-line row layout and
 responsive progress. The title opens the epic and the adjacent
 chevron collapses or expands its table. Disclosures have `aria-expanded`
 and `aria-controls`; collapsed IDs use browser storage key
-`forge.epics.collapsed.v1`, tolerating malformed or unavailable storage. One-second
-polling and mutations refresh tickets and epic summaries together, preserving
+`forge.epics.collapsed.v1`, tolerating malformed or unavailable storage. Live
+updates and mutations refresh tickets and epic summaries together, preserving
 collapse state and unsaved dialog edits. Backlog list errors clear after a
-successful poll. Errors remain retryable in open dialogs.
+successful refresh. Errors remain retryable in open dialogs.
 
 Create epic opens an editable dialog. Existing epics open in a centered dialog
 with inline title and description editing and a child work items table with
@@ -1040,7 +1041,7 @@ visit renders as a continuation group for that phase at the end of the log, so
 append order stays authoritative. Settled phases (completed or stopped) start
 collapsed while working, failed, queued and action-required phases start
 expanded; a phase that newly becomes working or failed opens automatically, and
-reader expansion choices survive ordinary polling and pagination. Cancellation
+reader expansion choices survive live updates and pagination. Cancellation
 reads as Stopped, and subtask rows carry their assigned subtask number.
 Completed steps stay green with a check, active work is blue with a spinner,
 failures are red with a safe reason, actions are orange with a solid dot and
@@ -1115,8 +1116,9 @@ milestone refers to an earlier visit. Each page contains up to 100 events.
 tickets remain readable. Private attempt identities and runtime data are excluded.
 `outcomeUpdates` carries the current outcomes of revisable rows at or before
 the cursor, keyed by ID. The tab applies these updates in place, preserving row
-order and reading position. It loads on selection, polls once per second without
-overlapping requests and offers Load more, loading, empty and retryable error states.
+order and reading position. It loads on selection and refreshes after history
+changes without overlapping requests. It offers Load more, loading, empty and
+retryable error states.
 
 ## Implementer completion and handover
 

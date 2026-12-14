@@ -10,7 +10,11 @@ export class ResourcePoller<T> {
 		private readonly read: (signal: AbortSignal) => Promise<T>,
 		private readonly changed: (value: T) => void,
 		private readonly failed: (message: string) => void,
-		private readonly options: { interval?: number; notifyAfterReadFailures?: number } = {},
+		private readonly options: {
+			interval?: number | false | (() => number | false);
+			retryInterval?: number;
+			notifyAfterReadFailures?: number;
+		} = {},
 	) {}
 	refresh(): void {
 		if (this.controller.signal.aborted) return;
@@ -52,15 +56,22 @@ export class ResourcePoller<T> {
 		this.queue = this.queue.then(async () => {
 			clearTimeout(this.timer);
 			if (this.controller.signal.aborted) return;
+			let retry = false;
 			try {
 				const value = await operation(this.controller.signal);
 				if (!this.controller.signal.aborted && value !== undefined) this.changed(value);
 			} catch (error) {
+				retry = true;
 				if (!this.controller.signal.aborted)
 					failed(error instanceof Error ? error.message : "Request failed. Try again.");
 			} finally {
-				if (!this.controller.signal.aborted)
-					this.timer = setTimeout(() => this.refresh(), this.options.interval ?? 4000);
+				const interval =
+					typeof this.options.interval === "function"
+						? this.options.interval()
+						: (this.options.interval ?? 4000);
+				const delay = retry ? (this.options.retryInterval ?? interval) : interval;
+				if (!this.controller.signal.aborted && delay !== false)
+					this.timer = setTimeout(() => this.refresh(), delay);
 			}
 		});
 		return this.queue;

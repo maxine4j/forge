@@ -67,6 +67,7 @@ const fixture = () => {
 			options: vi.fn(),
 			clearPlan: vi.fn(),
 			capabilities: vi.fn(async () => ({})),
+			boardCapabilities: vi.fn(async () => new Map()),
 			update: async (_actor, id, input) => store.update(id, input),
 			settings: vi.fn(),
 			validateSettings: vi.fn(),

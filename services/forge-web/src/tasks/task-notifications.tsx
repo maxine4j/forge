@@ -278,14 +278,13 @@ export const TaskNotifications = ({
 }) => {
 	const root = useRef<HTMLDivElement>(null);
 	const settings = useRef<HTMLDialogElement>(null);
+	const empty = useRef<HTMLHeadingElement>(null);
 	const focused = useRef<{ id: string; index: number } | undefined>(undefined);
 	useLayoutEffect(() => {
 		const previous = focused.current;
 		if (!previous || items.some((item) => item.id === previous.id)) return;
 		const cards = root.current?.querySelectorAll<HTMLElement>("[data-notification]");
-		(
-			cards?.[Math.min(previous.index, cards.length - 1)] ?? root.current?.querySelector<HTMLElement>("h2")
-		)?.focus();
+		(cards?.[Math.min(previous.index, cards.length - 1)] ?? empty.current)?.focus();
 		focused.current = undefined;
 	}, [items]);
 	return (
@@ -337,7 +336,11 @@ export const TaskNotifications = ({
 					{error} <button onClick={refresh}>Retry</button>
 				</p>
 			)}
-			{!loading && !error && !items.length && <h2 tabIndex={-1}>No pending notifications</h2>}
+			{!loading && !error && !items.length && (
+				<h2 ref={empty} tabIndex={-1}>
+					No pending notifications
+				</h2>
+			)}
 			{items.map((item) => (
 				<NotificationCard key={item.id} item={item} refresh={refresh} {...props} />
 			))}

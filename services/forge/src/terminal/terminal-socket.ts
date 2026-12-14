@@ -16,7 +16,7 @@ import type { ITerminalService } from "./terminal-service.ts";
 import type { TerminalAttachment } from "./types.ts";
 
 export interface ITerminalSocket {
-	register(server: Server): void;
+	register(server: Server, handledElsewhere?: (request: IncomingMessage) => boolean): void;
 	close(): Promise<void>;
 }
 export class TerminalSocket implements ITerminalSocket {
@@ -28,8 +28,9 @@ export class TerminalSocket implements ITerminalSocket {
 		private readonly access: IAccessService,
 		private readonly sleep: ISleep,
 	) {}
-	register(server: Server): void {
+	register(server: Server, handledElsewhere?: (request: IncomingMessage) => boolean): void {
 		server.on("upgrade", (request, socket, head) => {
+			if (handledElsewhere?.(request)) return;
 			socket.on("error", () => {});
 			if (this.closed || this.pending.size >= 16 || this.sockets.clients.size >= 32) {
 				socket.destroy();

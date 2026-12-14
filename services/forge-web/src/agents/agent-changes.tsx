@@ -1,4 +1,5 @@
 import { workspaceChangeSummarySchema, type WorkspaceChangeSummary } from "@forge/contracts";
+import type { AgentView } from "@forge/contracts/agents";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { ResourcePoller } from "../api/resource-poller.ts";
@@ -6,7 +7,17 @@ import type { IWorkspaceApi } from "../api/workspace-api.ts";
 
 const number = new Intl.NumberFormat("en-AU");
 
-export const AgentChanges = ({ api, workspaceId }: { api: IWorkspaceApi; workspaceId: string }) => {
+export const AgentChanges = ({
+	api,
+	workspaceId,
+	status,
+	turnId,
+}: {
+	api: IWorkspaceApi;
+	workspaceId: string;
+	status: AgentView["thread"]["status"];
+	turnId?: string;
+}) => {
 	const id = useId();
 	const button = useRef<HTMLButtonElement>(null);
 	const [summary, setSummary] = useState<WorkspaceChangeSummary>();
@@ -22,11 +33,21 @@ export const AgentChanges = ({ api, workspaceId }: { api: IWorkspaceApi; workspa
 					signal,
 				),
 			setSummary,
-			() => setSummary(undefined),
+			() => {},
+			{ interval: () => (!document.hidden && status === "running" ? 30_000 : false) },
 		);
+		const refresh = () => {
+			if (!document.hidden) poller.refresh();
+		};
+		window.addEventListener("focus", refresh);
+		document.addEventListener("visibilitychange", refresh);
 		poller.refresh();
-		return () => poller.stop();
-	}, [api, workspaceId]);
+		return () => {
+			window.removeEventListener("focus", refresh);
+			document.removeEventListener("visibilitychange", refresh);
+			poller.stop();
+		};
+	}, [api, workspaceId, status, turnId]);
 	if (!summary?.fileCount) return null;
 	const open = disclosure !== "closed";
 	return (

@@ -63,8 +63,19 @@ export const TaskBoard = ({
 	const [drag, setDrag] = useState<Drag>();
 	const dragging = useRef<Drag | undefined>(undefined);
 	const board = useRef<HTMLDivElement>(null);
-	// oxlint-disable-next-line react/purity
-	const now = Date.now();
+	const [now, setNow] = useState(Date.now);
+	useEffect(() => {
+		let next = Number.POSITIVE_INFINITY;
+		for (const ticket of tickets) {
+			if (ticket.status !== "done") continue;
+			const completedAt = completionTime(ticket);
+			const boundary = completedAt > now ? completedAt : completedAt + doneWindow;
+			if (boundary > now) next = Math.min(next, boundary);
+		}
+		if (!Number.isFinite(next)) return;
+		const timer = setTimeout(() => setNow(Date.now()), Math.min(Math.max(1, next - Date.now()), 2_147_483_647));
+		return () => clearTimeout(timer);
+	}, [now, tickets]);
 	useEffect(() => {
 		const container = board.current;
 		if (!container || !selectedId) return;

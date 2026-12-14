@@ -259,6 +259,9 @@ test("ticket avatars follow the workflow phase and retain retired assignees", as
 		avatarColour: "Teal",
 		avatarSymbol: "Apple",
 	});
+	expect((await f.service.boardCapabilities(actor, [f.tickets.get(ticket.id)!])).get(ticket.id)).toEqual(
+		await assigned(),
+	);
 });
 
 test("independent assignees pin model and provider for feedback, recovery and rebase", async () => {
@@ -2129,6 +2132,7 @@ const fixture = (
 					job: jobs.get(ticket.id),
 				})),
 		boardSummary: async () => [...jobs.values()],
+		getMany: async (ids: readonly string[]) => [...jobs.values()].filter((job) => ids.includes(job.ticketId)),
 		countReservations: async (id: string) =>
 			[...jobs.values()].filter((job) => job.reservation === id && !tickets.get(job.ticketId)?.archivedAt).length,
 		countAgentReservations: async (id: string) =>

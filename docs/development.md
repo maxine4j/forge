@@ -168,6 +168,10 @@ and [private persistence boundary](architecture.md#private-request-telemetry).
 
 ### Commands
 
+Live update checks cover the owner and origin handshake, commit coalescing,
+rollback silence and browser refresh without periodic board requests.
+See [the live updates contract](foundation.md#live-updates).
+
 Run `nvm use` from the repository root before the following commands. The root
 scripts use pnpm workspace filters to run tools in each
 [service and shared package](architecture.md#expected-source-and-package-structure).

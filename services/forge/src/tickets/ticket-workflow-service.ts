@@ -1,6 +1,7 @@
 import { createLogger } from "@forge/backend-infrastructure/logger";
 import { resolveAgentSettings, type AgentOptions } from "@forge/contracts/agents";
 import { defaultMaxHandoffs } from "@forge/contracts/model-providers";
+import type { TaskAgent } from "@forge/contracts/task-agents";
 import {
 	ticketExecutionSettingsSchema,
 	ticketPhaseSettings,
@@ -79,6 +80,10 @@ export interface ITicketWorkflowService {
 	move(actor: Actor, ticket: Ticket, input: MoveTicket): Promise<void>;
 	clearPlan(actor: Actor, ticket: Ticket): Promise<TicketWorkflow>;
 	capabilities(actor: Actor, ticket: Ticket): Promise<Pick<Ticket, "assignee" | "canReturnToBacklog" | "resetting">>;
+	boardCapabilities(
+		actor: Actor,
+		tickets: readonly Ticket[],
+	): Promise<Map<string, Pick<Ticket, "assignee" | "canReturnToBacklog" | "resetting">>>;
 	get(actor: Actor, id: string): Promise<TicketWorkflow>;
 	boardSummary(actor: Actor): Promise<Map<string, Pick<Ticket, "agentStatus" | "needsAttention">>>;
 	approve(actor: Actor, ticket: Ticket, revision: number): Promise<TicketWorkflow>;
@@ -459,11 +464,42 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		ticket: Ticket,
 	): Promise<Pick<Ticket, "assignee" | "canReturnToBacklog" | "resetting">> {
 		this.access.assertOwner(actor);
+		if (!this.hasCapabilities(ticket)) return {};
+		const job = await this.store.get(ticket.id);
+		const assignee = this.assigneeId(ticket, job);
+		const agent = assignee ? await this.taskAgents?.get(actor, assignee) : undefined;
+		return this.describeCapabilities(ticket, job, agent);
+	}
+	async boardCapabilities(
+		actor: Actor,
+		tickets: readonly Ticket[],
+	): Promise<Map<string, Pick<Ticket, "assignee" | "canReturnToBacklog" | "resetting">>> {
+		this.access.assertOwner(actor);
+		const eligible = tickets.filter((ticket) => this.hasCapabilities(ticket));
+		if (!eligible.length) return new Map();
+		const [records, agents] = await Promise.all([
+			this.store.getMany(eligible.map(({ id }) => id)),
+			this.taskAgents?.list(actor) ?? [],
+		]);
+		const jobs = new Map(records.map((job) => [job.ticketId, job]));
+		const agentsById = new Map(agents.map((agent) => [agent.id, agent]));
+		return new Map(
+			eligible.map((ticket) => {
+				const job = jobs.get(ticket.id);
+				const id = this.assigneeId(ticket, job);
+				return [ticket.id, this.describeCapabilities(ticket, job, id ? agentsById.get(id) : undefined)];
+			}),
+		);
+	}
+	private hasCapabilities(ticket: Ticket): boolean {
+		return (
+			(!ticket.archivedAt && ticket.status !== "done")
+			|| !!(ticket.executionSettings?.plannerAgentId || ticket.executionSettings?.implementerAgentId)
+		);
+	}
+	private assigneeId(ticket: Ticket, job?: TicketWorkflowRecord): string | undefined {
 		const inactive = ticket.archivedAt || ticket.status === "done";
 		const settings = ticket.executionSettings;
-		const hasAssignment = settings?.plannerAgentId || settings?.implementerAgentId;
-		if (inactive && !hasAssignment) return {};
-		const job = await this.store.get(ticket.id);
 		const phase =
 			ticket.status === "done"
 				? "implementation"
@@ -472,13 +508,19 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 					: job.phase === "planning"
 						? "planning"
 						: "implementation";
-		const assigneeId =
+		return (
 			(job && this.phaseSnapshot(job, phase)?.agentId)
 			?? ticketAgentId(settings, phase)
 			?? (ticket.status === "backlog" || inactive
 				? ticketAgentId(settings, phase === "planning" ? "implementation" : "planning")
-				: undefined);
-		const agent = assigneeId ? await this.taskAgents?.get(actor, assigneeId) : undefined;
+				: undefined)
+		);
+	}
+	private describeCapabilities(
+		ticket: Ticket,
+		job?: TicketWorkflowRecord,
+		agent?: TaskAgent,
+	): Pick<Ticket, "assignee" | "canReturnToBacklog" | "resetting"> {
 		const capabilities: Pick<Ticket, "assignee" | "canReturnToBacklog" | "resetting"> = {};
 		if (agent)
 			capabilities.assignee = {
@@ -486,7 +528,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				avatarColour: agent.avatarColour,
 				avatarSymbol: agent.avatarSymbol,
 			};
-		if (inactive) return capabilities;
+		if (ticket.archivedAt || ticket.status === "done") return capabilities;
 		if (job?.state === "resetting") capabilities.resetting = true;
 		else if (this.canReturnToBacklog(ticket, job)) capabilities.canReturnToBacklog = true;
 		return capabilities;

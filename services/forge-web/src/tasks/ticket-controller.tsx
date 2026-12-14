@@ -11,6 +11,7 @@ import {
 import { createContext, useContext, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 
+import { subscribeLiveUpdates } from "../api/live-updates.ts";
 import { ResourcePoller } from "../api/resource-poller.ts";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { directModalParent, nextModal, useModalNavigation, useDialogDismissal } from "../navigation/controller.tsx";
@@ -69,19 +70,22 @@ const useController = (api: IWorkspaceApi) => {
 		notificationError?: string;
 	};
 	const poller = useRef<ResourcePoller<Collection> | undefined>(undefined);
-	const readCollection = useCallback(async (): Promise<Collection> => {
-		const [tickets, epics, feed] = await Promise.all([
-			api.read("tickets?includeArchived=true", ticketsSchema),
-			api.read("epics?includeArchived=true", epicsSchema),
-			api.read("tickets/notifications", ticketNotificationsSchema).then(
-				(notifications) => ({ notifications }),
-				(cause: unknown) => ({
-					notificationError: cause instanceof Error ? cause.message : "Cannot load notifications.",
-				}),
-			),
-		]);
-		return { tickets, epics, ...feed };
-	}, [api]);
+	const readCollection = useCallback(
+		async (signal: AbortSignal): Promise<Collection> => {
+			const [tickets, epics, feed] = await Promise.all([
+				api.read("tickets?includeArchived=true", ticketsSchema, "GET", undefined, signal),
+				api.read("epics?includeArchived=true", epicsSchema, "GET", undefined, signal),
+				api.read("tickets/notifications", ticketNotificationsSchema, "GET", undefined, signal).then(
+					(notifications) => ({ notifications }),
+					(cause: unknown) => ({
+						notificationError: cause instanceof Error ? cause.message : "Cannot load notifications.",
+					}),
+				),
+			]);
+			return { tickets, epics, ...feed };
+		},
+		[api],
+	);
 	const load = () => poller.current?.refresh();
 	useEffect(() => {
 		active.current = true;
@@ -110,11 +114,13 @@ const useController = (api: IWorkspaceApi) => {
 				setError(message);
 				setLoading(false);
 			},
-			{ interval: 1000, notifyAfterReadFailures: 3 },
+			{ interval: false, retryInterval: 4000, notifyAfterReadFailures: 3 },
 		);
 		poller.current = polling;
+		const unsubscribe = subscribeLiveUpdates("board", () => polling.refresh());
 		polling.refresh();
 		return () => {
+			unsubscribe();
 			polling.stop();
 			poller.current = undefined;
 			active.current = false;
@@ -128,13 +134,13 @@ const useController = (api: IWorkspaceApi) => {
 		setNotice("");
 		try {
 			let failure: unknown;
-			await poller.current?.mutate(async () => {
+			await poller.current?.mutate(async (signal) => {
 				try {
 					await operation();
-					return await readCollection();
+					return await readCollection(signal);
 				} catch (error) {
 					failure = error;
-					return await readCollection();
+					return await readCollection(signal);
 				}
 			});
 			if (failure) throw failure;

@@ -32,7 +32,6 @@ const withSavedPlan = (items: AgentItem[], planText?: string): AgentItem[] => {
 export const Conversation = ({
 	id,
 	api,
-	changed,
 	selected,
 	messagePath,
 	blocked = false,
@@ -59,7 +58,6 @@ export const Conversation = ({
 }: {
 	id: string;
 	api: IWorkspaceApi;
-	changed: () => void;
 	selected: boolean;
 	messagePath?: string;
 	blocked?: boolean;
@@ -204,6 +202,8 @@ export const Conversation = ({
 	const recoveryBlocked = useRef(false);
 	const selection = useRef(selected);
 	useEffect(() => {
+		let events: EventSource | undefined;
+		let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 		const resource = new ResourcePoller(
 			async (signal) => {
 				if (selection.current && historyNeeded.current) setLoadingHistory(true);
@@ -239,17 +239,19 @@ export const Conversation = ({
 				snapshots?.set(id, value);
 				setView(value);
 				setLoadingHistory(false);
-				changed();
 			},
 			(message) => {
 				setLoadingHistory(false);
 				setError(message);
 			},
-			{ notifyAfterReadFailures: 3 },
+			{
+				interval: () => (selection.current && events?.readyState !== EventSource.OPEN ? 5000 : false),
+				retryInterval: 5000,
+				notifyAfterReadFailures: 3,
+			},
 		);
 		poller.current = resource;
 		resource.refresh();
-		let events: EventSource | undefined;
 		let retry: ReturnType<typeof setTimeout> | undefined;
 		let failures = 0;
 		const connect = () => {
@@ -259,8 +261,15 @@ export const Conversation = ({
 				failures = 0;
 				setReconnecting(false);
 			};
-			stream.onmessage = () => resource.refresh();
+			stream.onmessage = () => {
+				if (!selection.current || refreshTimer !== undefined) return;
+				refreshTimer = setTimeout(() => {
+					refreshTimer = undefined;
+					if (selection.current) resource.refresh();
+				}, 250);
+			};
 			stream.onerror = () => {
+				if (failures === 0 && selection.current) resource.refresh();
 				if (++failures === 3) setReconnecting(true);
 				// EventSource retries while connecting. A terminal error needs a new stream.
 				if (stream.readyState === EventSource.CLOSED) retry = setTimeout(connect, 3000);
@@ -270,10 +279,11 @@ export const Conversation = ({
 		return () => {
 			resource.stop();
 			clearTimeout(retry);
+			clearTimeout(refreshTimer);
 			events?.close();
 			poller.current = undefined;
 		};
-	}, [api, id, changed, snapshots, setError]);
+	}, [api, id, snapshots, setError]);
 	useEffect(() => {
 		selection.current = selected;
 		if (!selected) return;
@@ -507,6 +517,8 @@ export const Conversation = ({
 								key={view.thread.workspaceId}
 								api={api}
 								workspaceId={view.thread.workspaceId}
+								status={view.thread.status}
+								turnId={view.thread.turnId}
 							/>
 						)}
 						<AgentPerformanceStat

@@ -1,6 +1,8 @@
 import { ticketHistorySchema, type TicketHistoryEvent, type TicketHistory } from "@forge/contracts/tickets";
 import { useEffect, useRef, useState } from "react";
 
+import { subscribeLiveUpdates } from "../api/live-updates.ts";
+import { ResourcePoller } from "../api/resource-poller.ts";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { useToast } from "../toasts/toasts.tsx";
 
@@ -168,53 +170,45 @@ export const TicketHistoryTimeline = ({
 	const [loadingMore, setLoadingMore] = useState(false);
 	const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 	const cursor = useRef(0);
-	const busy = useRef(false);
 	const [page, setPage] = useState(0);
 	const groups = projectGroups(events, data?.phaseOutcomes);
 	const merged = useRef<TicketHistoryEvent[]>([]);
 	const seen = useRef(new Map<string, Outcome>());
 	useEffect(() => {
 		if (!selected) return;
-		let active = true;
-		let timer: ReturnType<typeof setTimeout>;
-		const load = async () => {
-			if (busy.current) {
-				timer = setTimeout(() => void load(), 1000);
-				return;
-			}
-			busy.current = true;
-			try {
-				const result = await api.read(
+		const resource = new ResourcePoller(
+			(signal) =>
+				api.read(
 					`tickets/${ticketId}/history?after=${cursor.current}`,
 					ticketHistorySchema,
-				);
-				if (!active) return;
+					"GET",
+					undefined,
+					signal,
+				),
+			(result) => {
 				setData(result);
 				setError(false);
 				merged.current = mergeEvents(merged.current, result);
 				setEvents(merged.current);
-				// A phase that newly becomes working or failed opens automatically; reader choices survive ordinary polls.
+				// Reopen newly working or failed phases and preserve other reader choices.
 				const reopened = reopenActive(projectGroups(merged.current, result.phaseOutcomes), seen.current);
 				if (reopened) setExpanded((old) => ({ ...old, ...reopened }));
 				// Stop at page boundaries until the reader explicitly loads more.
 				if (!result.nextCursor) cursor.current = result.events.at(-1)?.id ?? cursor.current;
-			} catch {
-				if (active) {
-					setError(true);
-					notify("History is unavailable.");
-				}
-			} finally {
-				busy.current = false;
-				if (active) {
-					setLoadingMore(false);
-					timer = setTimeout(() => void load(), 1000);
-				}
-			}
-		};
-		void load();
+				setLoadingMore(false);
+			},
+			() => {
+				setError(true);
+				setLoadingMore(false);
+				notify("History is unavailable.");
+			},
+			{ interval: false },
+		);
+		const unsubscribe = subscribeLiveUpdates("history", () => resource.refresh());
+		resource.refresh();
 		return () => {
-			active = false;
-			clearTimeout(timer);
+			unsubscribe();
+			resource.stop();
 		};
 	}, [api, ticketId, selected, retry, page, notify]);
 	return (

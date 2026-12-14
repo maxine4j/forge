@@ -59,22 +59,14 @@ export class TicketService implements ITicketService {
 			this.store.list(includeArchived),
 			this.workflow.boardSummary(actor),
 		]);
-		// Leave room in the SQLite worker queue for the concurrent notification poll.
-		const result: Ticket[] = [];
-		for (let offset = 0; offset < tickets.length; offset += 32) {
-			const batch = await Promise.all(
-				tickets.slice(offset, offset + 32).map(async (ticket) => ({
-					...ticket,
-					...(await this.workflow.capabilities(actor, ticket)),
-					...(ticket.archivedAt || ticket.status === "done" || ticket.status === "backlog"
-						? {}
-						: (summary.get(ticket.id)
-							?? (ticket.status === "todo" ? { agentStatus: "queued" as const } : {}))),
-				})),
-			);
-			result.push(...batch);
-		}
-		return result;
+		const capabilities = await this.workflow.boardCapabilities(actor, tickets);
+		return tickets.map((ticket) => ({
+			...ticket,
+			...capabilities.get(ticket.id),
+			...(ticket.archivedAt || ticket.status === "done" || ticket.status === "backlog"
+				? {}
+				: (summary.get(ticket.id) ?? (ticket.status === "todo" ? { agentStatus: "queued" as const } : {}))),
+		}));
 	}
 	async create(actor: Actor, input: CreateTicket): Promise<Ticket> {
 		this.access.assertOwner(actor);

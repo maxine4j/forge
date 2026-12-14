@@ -6,6 +6,7 @@ import { Link, Navigate, useLocation } from "react-router";
 
 import { AgentOptionsRevision } from "./agents/execution-settings.tsx";
 import type { IApiClient } from "./api/api-client.ts";
+import { subscribeLiveUpdates } from "./api/live-updates.ts";
 import { ResourcePoller } from "./api/resource-poller.ts";
 import type { IWorkspaceApi } from "./api/workspace-api.ts";
 import { DropdownSurface } from "./dropdown.tsx";
@@ -293,6 +294,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 		} else createDialog.current?.close();
 	}, [creatingRepo]);
 	useEffect(() => {
+		let accountLoginPending = false;
 		const project = new ResourcePoller(
 			(signal) => api.projects(signal),
 			(value) => {
@@ -300,20 +302,30 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 				setProjectError("");
 			},
 			setProjectError,
+			{ interval: false, retryInterval: 4000 },
 		);
 		const account = new ResourcePoller(
 			(signal) => api.accounts(signal),
 			(value) => {
+				accountLoginPending = value.codex.login.state === "pending" || value.github.login.state === "pending";
 				setAccounts(value);
 				setAccountError("");
 			},
 			setAccountError,
+			{ interval: () => (document.hidden ? false : accountLoginPending ? 3000 : 60_000) },
 		);
 		projectPoller.current = project;
 		accountPoller.current = account;
+		const unsubscribe = subscribeLiveUpdates("projects", () => project.refresh());
+		const refreshAccount = () => {
+			if (!document.hidden) account.refresh();
+		};
+		document.addEventListener("visibilitychange", refreshAccount);
 		project.refresh();
 		account.refresh();
 		return () => {
+			document.removeEventListener("visibilitychange", refreshAccount);
+			unsubscribe();
 			project.stop();
 			account.stop();
 		};

@@ -10,6 +10,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 
 import { Conversation, type ConversationScroll } from "../agents/agent-chat.tsx";
 import { AgentComposer, type ChatExecutionSelection } from "../agents/agent-composer.tsx";
+import { subscribeLiveUpdates } from "../api/live-updates.ts";
 import { ResourcePoller } from "../api/resource-poller.ts";
 import { ProjectChatCapacityError, ProjectChatRecoveryError, type IWorkspaceApi } from "../api/workspace-api.ts";
 import { DropdownSurface } from "../dropdown.tsx";
@@ -73,11 +74,13 @@ export const ProjectChats = ({
 				setListError("");
 			},
 			setListError,
-			{ interval: 2000 },
+			{ interval: false, retryInterval: 4000 },
 		);
 		list.current = poller;
+		const unsubscribe = subscribeLiveUpdates("chats", () => poller.refresh());
 		poller.refresh();
 		return () => {
+			unsubscribe();
 			poller.stop();
 			list.current = undefined;
 		};
@@ -300,7 +303,6 @@ export const ProjectChats = ({
 							key={selected.id}
 							id={selected.id}
 							api={api}
-							changed={refreshList}
 							selected
 							navigation={<h2 className='project-chat-title'>{selected.title}</h2>}
 							headingAction={

@@ -29,8 +29,8 @@ retain their dismissal priority. Hidden retained views have no active dialogs.
 Every page accepts `ticket=TASK-n` with `tab=details|chat|history|cost|utils`. Direct
 links establish a dismissible parent preserving the pathname, unrelated query
 parameters and hash. Costs opens tickets over its own `/settings?view=costs` URL. The shared
-application ticket host stays outside retained page containers and uses one
-collection poller for project backlogs, boards and the notification feed. At widths ≥1024px those views shrink beside a
+application ticket host stays outside retained page containers and shares the
+live ticket, epic and notification collection. At widths ≥1024px those views shrink beside a
 580px non-modal right panel below navigation; other pages show a centred 580px
 native modal. Below 1024px the native modal fills the visible viewport and covers
 navigation, adapting to safe areas and keyboard changes. Resizing retains the
@@ -77,6 +77,18 @@ currency and monthly plan price (AUD and A$30 by default). Validate a supported
 currency and a finite, nonnegative amount. Changes affect future turns. Cost APIs are owner-only and
 project-independent. See [cost settings](development.md#cost-settings) and
 [ticket cost contracts](tickets.md#ticket-cost).
+
+## Live updates
+
+Each page shares one read-only WebSocket at `/api/live`. The handshake
+requires the owner identity and the exact configured origin, like
+[terminal WebSockets](workspaces.md#slice-2-terminal-contract). Connections receive JSON arrays
+of changed topics for the board, ticket workflow, ticket history, project
+chats and projects. Clients read current snapshots through the existing HTTP
+APIs on selection, change, reconnect and return to the foreground. Disconnected
+visible pages refresh every four seconds while the socket reconnects with backoff.
+[Conversation updates](agents.md#following-chat-activity) use their existing
+thread-specific event stream.
 
 ## Shared selection dropdowns
 
@@ -497,8 +509,9 @@ Owners can list/create/import/retry repositories and connect ChatGPT/GitHub usin
 verification links, one-time codes, cancellation, verification and explicit retry.
 The Projects list updates automatically. Create project opens the creation and import
 form in a dialog.
-Account polling is serialized with actions, aborts on unmount, and never blocks
-project use. Failed creation refreshes durable project intent for explicit retry.
+Account status refreshes on return to the page and every minute while visible.
+A pending login refreshes every three seconds. Reads are serialized with actions
+and abort on unmount. Failed creation refreshes durable project intent for explicit retry.
 All API responses are validated by the browser; device links are limited to the
 provider's exact verification page. No editor, terminal, tickets, PRs or agent-turn
 UI is included in this slice.
