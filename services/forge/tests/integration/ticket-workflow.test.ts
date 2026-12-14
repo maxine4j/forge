@@ -706,13 +706,23 @@ async function runTicketLifecycle() {
 		await workflow.tick(owner);
 		await expect.poll(idle).toBe("merge-queued");
 		const implementerStarts = rpc.mock.calls.filter(
-			([method, params]) =>
-				method === "turn/start" && JSON.stringify(params).includes("Implement the approved plan"),
+			([method, params]) => method === "turn/start" && JSON.stringify(params).includes("Implement only subtask"),
 		);
-		expect(implementerStarts).toHaveLength(1);
-		expectAssignment(turnText(implementerStarts[0]![1]));
-		expect(JSON.stringify(implementerStarts[0])).toContain("Implement search revision 2");
-		expect(JSON.stringify(implementerStarts[0])).toContain("### 2. Filter");
+		expect(implementerStarts).toHaveLength(2);
+		const firstSubtaskScope = turnText(implementerStarts[0]![1]);
+		const finalSubtaskScope = turnText(implementerStarts[1]![1]);
+		expect(firstSubtaskScope).toContain("## Assigned subtask\n\nImplement only subtask 1: Search.");
+		expect(finalSubtaskScope).toContain("## Assigned subtask\n\nImplement only subtask 2: Filter.");
+		expect(finalSubtaskScope).toContain("Previous subtask summary:\nSearch checkpoint verified");
+		for (const scope of [firstSubtaskScope, finalSubtaskScope]) {
+			expect(scope).toMatch(/^The approved plan below describes the overall project\./);
+			expect(scope).toContain("## Decisions\nUse existing search");
+			expect(scope).not.toContain("## Ordered subtasks");
+		}
+		expectAssignment(firstSubtaskScope, true);
+		expectAssignment(finalSubtaskScope);
+		// The final subtask runs in a fresh conversation on the same branch.
+		expect(implementerStarts[1]![1]).not.toEqual(implementerStarts[0]![1]);
 		expect((await tickets.list(owner)).at(0)?.agentStatus).toBeUndefined();
 		const implemented = (await jobs.get(ticket.id))!;
 		expect(implemented.workspaceId).toBe(planning.workspaceId);
@@ -831,7 +841,9 @@ async function runTicketLifecycle() {
 		);
 		expect(workRows.length).toBeGreaterThan(0);
 		expect(workRows.filter(({ outcome }) => outcome === "working")).toEqual([]);
-		expect(workRows.some(({ type, outcome }) => type === "implementing" && outcome === "completed")).toBe(true);
+		expect(workRows.some(({ type, outcome }) => type === "implementing-subtask" && outcome === "completed")).toBe(
+			true,
+		);
 		expect(workRows.some(({ type }) => type === "rebasing")).toBe(true);
 		expect((await jobs.get(ticket.id))?.resultSha).toBe(completed.resultSha);
 		expect((await jobs.get(ticket.id))?.mergedSha).toBe(squashed);
@@ -857,18 +869,18 @@ async function runTicketLifecycle() {
 		expect(history.contextWindow).toEqual({ used: 1100, max: 128000 });
 		expect(await agents!.list(owner, project.id)).toEqual([]);
 		const archived = await tickets.archive(owner, ticket.id);
-		await expect.poll(async () => (await cost.read(owner)).totals.input).toBe(14000);
+		await expect.poll(async () => (await cost.read(owner)).totals.input).toBe(15000);
 		const recorded = await cost.read(owner);
 		expect(recorded.phases.filter(({ turns }) => turns).map(({ phase, turns }) => [phase, turns])).toEqual([
 			["planning", 2],
-			["implementation", 1],
+			["implementation", 2],
 			["rebase", 7],
 			["chat", 4],
 		]);
 		expect(recorded.tickets.at(0)).toMatchObject({
 			id: ticket.id,
 			archivedAt: archived.archivedAt,
-			cached: 5000,
+			cached: 5500,
 			incomplete: { api: 0 },
 		});
 		expect(recorded.tickets.at(0)?.apiUsd).toBeCloseTo(0.02875);
@@ -1186,7 +1198,7 @@ async function runTicketLifecycle() {
 		await assertQuiet();
 
 		const orderedPlanningOffset = rpc.mock.calls.length;
-		const orderedId = await startTicket("Ordered recovery", "planner-subtasks");
+		const orderedId = await startTicket("TASK94_ORDERED Ordered recovery", "planner-subtasks");
 		await expect.poll(() => pollJob(orderedId)).toMatchObject({ phase: "planning", state: "idle" });
 		const orderedPlanning = turns(orderedPlanningOffset);
 		expect(orderedPlanning).toHaveLength(1);

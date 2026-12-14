@@ -115,8 +115,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 			.join("\n");
 		const firstSubtask = prompt.includes("\n\n## Assigned subtask\n\nImplement only subtask 1:");
 		const finalSubtask = prompt.includes("\n\n## Assigned subtask\n\nImplement only subtask 2:");
+		const orderedRecovery = prompt.includes("TASK94_ORDERED");
 		const lowHeadroom =
-			(prompt.includes("TASK94_LOW") || finalSubtask) && !prompt.includes("Recovery instruction:");
+			(prompt.includes("TASK94_LOW") || (finalSubtask && orderedRecovery))
+			&& !prompt.includes("Recovery instruction:");
 		const checkpointMode = !prompt.includes("Handover:")
 			? prompt.match(/TASK94_CHECKPOINT_(REPORT|UNKNOWN|DIRTY|NO_PROGRESS|AMBIGUOUS)/)?.[1]
 			: undefined;
@@ -208,6 +210,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 					|| prompt.includes("TASK67_CONTROLLED")
 					|| (/TASK94_CHECKPOINT_(DIRTY|NO_PROGRESS)/.test(prompt) && prompt.includes("Handover:"))
 					|| firstSubtask
+					|| (finalSubtask && !orderedRecovery)
 					|| handoffLoop
 					|| (finalSubtask && prompt.includes("Recover ordered work"))
 					|| rebaseFollowUp
@@ -228,7 +231,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 					type: "plan",
 					text: prompt.includes("TASK94_SINGLE")
 						? planOnly
-						: `${planOnly}\n\n## Ordered subtasks\n### 1. Search\n- Files: src/search.ts\n- Dependencies: None\n- Expected changes: Implement search revision ${thread.turns.length}\n- Exclusions: None\n- Completion criteria: Search works\n### 2. Filter\n- Files: src/filter.ts\n- Dependencies: 1\n- Expected changes: Add filtering\n- Exclusions: None\n- Completion criteria: Filtering works`,
+						: `${planOnly}\n\n## Ordered subtasks\n### 1. Search\n- Files: src/search.ts\n- Dependencies: None\n- Expected changes: Implement search revision ${thread.turns.length}\n- Exclusions: None\n- Completion criteria: Search works\n### 2. Filter\n- Files: src/filter.ts\n- Dependencies: 1\n- Expected changes: Add filtering\n- Exclusions: ${prompt.includes("TASK94_ORDERED") ? "TASK94_ORDERED" : "None"}\n- Completion criteria: Filtering works`,
 				};
 				turn.items.push(item);
 				notify("item/completed", { threadId: thread.id, turnId: turn.id, item });

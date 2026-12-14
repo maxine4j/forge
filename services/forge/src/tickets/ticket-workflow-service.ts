@@ -1555,7 +1555,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			const text = await this.agents.plan(actor, id, thread.turnId);
 			const structured = text && parseTicketPlan(text);
 			const settings = (await this.tickets.get(job.ticketId))?.executionSettings;
-			const preset = settings?.workflowPreset;
+			const preset = resolveTicketWorkflowPreset(settings);
 			if (
 				!text
 				|| !structured

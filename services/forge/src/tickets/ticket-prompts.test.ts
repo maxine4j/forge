@@ -150,10 +150,13 @@ test("initial phase prompts include only the scope needed for that phase and fol
 	};
 	const job: TicketWorkflow = { ticketId: ticket.id, phase: "planning", state: "queued", mergeAttempts: 0 };
 	expect(prompts.planning(ticket, job)).toBe(
-		`Propose an implementation plan for TASK-1 Search files. Filter by extension.\n\n${ticketPlanGuidance}`,
+		`Propose an implementation plan for TASK-1 Search files. Filter by extension.\n\n${subtaskGuidance}`,
 	);
 	expect(prompts.planning({ ...ticket, executionSettings: { workflowPreset: "planner-subtasks" } }, job)).toContain(
 		subtaskGuidance,
+	);
+	expect(prompts.planning({ ...ticket, executionSettings: { workflowPreset: "planner-implementer" } }, job)).toBe(
+		`Propose an implementation plan for TASK-1 Search files. Filter by extension.\n\n${ticketPlanGuidance}`,
 	);
 	const plan = { revision: 2, text: "# Plan\nFilter by extension." };
 	const structured = {
@@ -186,9 +189,16 @@ test("initial phase prompts include only the scope needed for that phase and fol
 	};
 	const rebuilt = prompts.assignment(ticket, { ...job, phase: "implementation", plan: { ...plan, structured } });
 	expect(rebuilt).not.toContain("Filter by extension.");
-	expect(rebuilt).toMatch(
-		/## Goals[\s\S]*## Scope[\s\S]*## Decisions[\s\S]*## Acceptance criteria[\s\S]*## Tests[\s\S]*### 1\. First[\s\S]*### 2\. Second/,
+	expect(rebuilt).toContain("The approved plan below describes the overall project");
+	expect(rebuilt).toContain("Implement only subtask 1: First");
+	expect(rebuilt).not.toContain("### 2. Second");
+	// An explicit Planner + implementer workflow sends the whole five-section plan in full.
+	const whole = prompts.assignment(
+		{ ...ticket, executionSettings: { workflowPreset: "planner-implementer" } },
+		{ ...job, phase: "implementation", plan: { ...plan, structured: { ...structured, subtasks: [] } } },
 	);
+	expect(whole).toMatch(/## Goals[\s\S]*## Scope[\s\S]*## Decisions[\s\S]*## Acceptance criteria[\s\S]*## Tests/);
+	expect(whole).not.toContain("### 1. First");
 	expect(prompts.assignment(ticket, { ...job, phase: "implementation", plan })).toBe(
 		`Implement the approved plan below and commit the changes on this branch.\n\n# Plan\nFilter by extension.`,
 	);
@@ -225,13 +235,13 @@ test("initial phase prompts include only the scope needed for that phase and fol
 		);
 	}
 	expect(configured.planning(ticket, job)).toBe(
-		`Propose an implementation plan for TASK-1 Search files. Filter by extension.\n\nList the risks.\nConsider migrations.\n\n${ticketPlanGuidance}`,
+		`Propose an implementation plan for TASK-1 Search files. Filter by extension.\n\nList the risks.\nConsider migrations.\n\n${subtaskGuidance}`,
 	);
 	expect(configured.assignment(ticket, { ...job, phase: "implementation", plan })).toBe(
 		`Implement the approved plan below and commit the changes on this branch.\n\nRun focused tests.\n\n# Plan\nFilter by extension.`,
 	);
 	expect(configured.planning(ticket, { ...job, message: "Include hidden files" })).toBe(
-		`Include hidden files\n\nProvide a complete replacement native plan incorporating this feedback.\n\n${ticketPlanGuidance}`,
+		`Include hidden files\n\nProvide a complete replacement native plan incorporating this feedback.\n\n${subtaskGuidance}`,
 	);
 	expect(configured.assignment(ticket, { ...job, phase: "rebase" })).toBe(
 		prompts.assignment(ticket, { ...job, phase: "rebase" }),

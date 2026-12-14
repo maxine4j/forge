@@ -34,11 +34,18 @@ test("workflow presets validate and resolve legacy settings", () => {
 	for (const workflowPreset of ["planner-subtasks", "planner-implementer", "one-shot"])
 		expect(ticketExecutionSettingsSchema.safeParse({ workflowPreset }).success).toBe(true);
 	expect(ticketExecutionSettingsSchema.safeParse({ workflowPreset: "invalid" }).success).toBe(false);
-	expect(resolveTicketWorkflowPreset()).toBe("planner-implementer");
-	expect(resolveTicketWorkflowPreset({ skipPlanning: true })).toBe("one-shot");
-	expect(resolveTicketWorkflowPreset({ workflowPreset: "planner-subtasks", skipPlanning: true })).toBe(
+	// Absent and partial settings default to Planner + subtasks.
+	expect(resolveTicketWorkflowPreset()).toBe("planner-subtasks");
+	expect(resolveTicketWorkflowPreset({ skipPlanning: false })).toBe("planner-subtasks");
+	expect(resolveTicketWorkflowPreset({ plannerAgentId: undefined, acceptRecommendations: true })).toBe(
 		"planner-subtasks",
 	);
+	// Legacy skipPlanning keeps its explicit one-shot behavior and loses to an explicit preset.
+	expect(resolveTicketWorkflowPreset({ skipPlanning: true })).toBe("one-shot");
+	for (const workflowPreset of ["planner-subtasks", "planner-implementer", "one-shot"] as const) {
+		expect(resolveTicketWorkflowPreset({ workflowPreset })).toBe(workflowPreset);
+		expect(resolveTicketWorkflowPreset({ workflowPreset, skipPlanning: true })).toBe(workflowPreset);
+	}
 });
 
 test("phase selections parse strictly and legacy tickets inherit without materializing defaults", () => {

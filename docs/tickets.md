@@ -246,7 +246,11 @@ See [listener scope](architecture.md#private-backlog-mcp) and
 
 The Planner returns a complete native Markdown plan with level-two headings Goals,
 Scope, Decisions, Acceptance criteria and Tests, once each in that order. The
-Planner + subtasks preset adds Ordered subtasks. The first five have nonblank bodies. An optional level-one title may
+Planner + subtasks preset adds Ordered subtasks and is the default workflow for
+tickets without an explicit preset: a new proposal under the default requires at
+least one ordered subtask, while explicit Planner + implementer keeps the
+five-section form and rejects ordered subtasks. The first five have nonblank
+bodies. An optional level-one title may
 precede them. Ordered subtasks have consecutive `### 1. Title` headings and nonblank
 Files, Dependencies, Expected changes, Exclusions, and Completion criteria entries.
 Continuation lines are indented. The Planner supplies repository paths, symbols,
@@ -267,7 +271,9 @@ Structured data can also represent a five-section plan with an empty subtask lis
 rendering that form omits the Ordered subtasks section.
 Invalid or missing output fails planning without replacing the prior
 revision or releasing the Planner reservation; the owner can send feedback to the
-same pinned thread or approve the prior valid revision. Planner + subtasks runs each
+same pinned thread or approve the prior valid revision. Previously saved
+subtask-free and text-only plans remain usable through the whole-plan assignment
+fallback. Planner + subtasks runs each
 structured subtask in order in a fresh Implementer conversation on the same branch.
 The prompt opens with the overall project plan as context, including its optional
 title and all five plan-wide sections. Forge then assigns only the current subtask
@@ -885,8 +891,9 @@ Tickets use the exported `TicketExecutionSettings` type and
 `ticketExecutionSettingsSchema`, extending agent settings with optional `workflowPreset`
 and boolean `skipPlanning`, `acceptRecommendations` and `autoApprovePlan`. The
 explicit preset wins;
-legacy `skipPlanning: true` resolves to `one-shot` and otherwise the default is
-`planner-implementer`.
+legacy `skipPlanning: true` resolves to `one-shot`; otherwise the resolved default
+is `planner-subtasks`, including for existing tickets whose settings stay
+implicit. `workflowPreset` remains optional in the API and storage.
 Tickets accept optional `executionSettings: {plannerAgentId?, implementerAgentId?, permissions?, workflowPreset?, skipPlanning?, acceptRecommendations?, autoApprovePlan?}`
 on creation and return the saved selection on reads. Owner-authorized
 `PATCH /api/tickets/:id/settings` replaces those settings independently of scope,

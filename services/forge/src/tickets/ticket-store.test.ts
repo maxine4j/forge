@@ -397,7 +397,8 @@ test("creation and configuration edits append history facts exactly once", async
 	const start = events.findLastIndex(({ type, status }) => type === "status" && status === "in-progress");
 	expect(start).toBeGreaterThanOrEqual(0);
 	expect(events.slice(start + 1).every(({ visitId }) => visitId === events[start]!.id)).toBe(true);
-	expect(events.slice(start + 1).map(({ type }) => type)).toEqual(["workflow-selected", "agent-assigned"]);
+	// Empty settings resolve to the Planner + subtasks default, so the preset stays unchanged.
+	expect(events.slice(start + 1).map(({ type }) => type)).toEqual(["agent-assigned"]);
 });
 
 test("returning to Backlog settles the previous visit and same-column reorder records nothing", async () => {

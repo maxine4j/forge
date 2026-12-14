@@ -37,7 +37,7 @@ export type TicketExecutionSettings = z.infer<typeof ticketExecutionSettingsSche
 export function resolveTicketWorkflowPreset(
 	settings?: TicketExecutionSettings,
 ): z.infer<typeof ticketWorkflowPresetSchema> {
-	return settings?.workflowPreset ?? (settings?.skipPlanning ? "one-shot" : "planner-implementer");
+	return settings?.workflowPreset ?? (settings?.skipPlanning ? "one-shot" : "planner-subtasks");
 }
 export type TicketAgentPhase = "planning" | "implementation";
 export const ticketAgentId = (settings: TicketExecutionSettings | undefined, phase: TicketAgentPhase) =>

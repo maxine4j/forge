@@ -3278,7 +3278,7 @@ test("Backlog execution settings save before moving to Ready and survive reopeni
 	const panel = page.getByRole("dialog");
 	const skip = panel.getByRole("combobox", { name: "Workflow", exact: true });
 	const recommendations = panel.getByRole("combobox", { name: "Agent input", exact: true });
-	await expect(skip).toHaveValue("planner-implementer");
+	await expect(skip).toHaveValue("planner-subtasks");
 	await expect(recommendations).toHaveValue("ask");
 	await skip.selectOption("one-shot");
 	await expect(skip).toBeEnabled();
@@ -3375,7 +3375,7 @@ test("ticket flags retain saved values on failure and disable during saving and 
 	release();
 	await expect(page.getByRole("alert")).toBeVisible();
 	await expect(skip).toBeEnabled();
-	await expect(skip).toHaveValue("planner-implementer");
+	await expect(skip).toHaveValue("planner-subtasks");
 	await expect(recommendations).toHaveValue("ask");
 	await page.unroute("**/api/tickets/TASK-1/settings");
 	await recommendations.selectOption("recommendations");

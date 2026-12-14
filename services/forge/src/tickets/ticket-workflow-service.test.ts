@@ -20,6 +20,7 @@ import type { RequiredPipelineInput } from "../pipelines/pipeline-service.ts";
 import { TaskAgentService, type ITaskAgents } from "../task-agents/task-agent-service.ts";
 import { BoardConcurrencyService } from "./board-concurrency-service.ts";
 import type { WorkflowHistoryIntent } from "./ticket-history-store.ts";
+import { parseTicketPlan } from "./ticket-plan-format.ts";
 import { TicketPrompts, ticketCompletionInstructions } from "./ticket-prompts.ts";
 import { TicketWorkflowService } from "./ticket-workflow-service.ts";
 import { providerCapacityCheck } from "./ticket-workflow-store.ts";
@@ -3276,7 +3277,7 @@ const implementationDispatches = (f: ReturnType<typeof fixture>) =>
 	f.agents.dispatch.mock.calls.filter((call) => call[3]?.phase === "implementation");
 
 const autoApproveCases: [string, TicketExecutionSettings, string][] = [
-	["default planning workflow", { autoApprovePlan: true }, fullPlan],
+	["default planning workflow", { autoApprovePlan: true }, subtaskPlan],
 	["planner-implementer", { workflowPreset: "planner-implementer", autoApprovePlan: true }, fullPlan],
 	["planner-subtasks", { workflowPreset: "planner-subtasks", autoApprovePlan: true }, subtaskPlan],
 ];
@@ -3308,7 +3309,7 @@ test.each(autoApproveCases)("%s auto-approves a valid proposal", async (_name, s
 	expect(implementation).toMatchObject({ phase: "implementation", approvedRevision: 1, state: "running" });
 	expect(implementation.implementerId).not.toBe(planner);
 	const prompt = implementationDispatches(f)[0]![2];
-	if (settings.workflowPreset === "planner-subtasks") {
+	if (settings.workflowPreset !== "planner-implementer") {
 		expect(prompt).toContain("only subtask 1: First");
 		expect(prompt).toContain(fullPlan);
 		expect(prompt).not.toContain("## Ordered subtasks");
@@ -3327,7 +3328,7 @@ test.each([
 	await f.service.move(actor, ticket, { status: "todo" });
 	await f.service.tick(actor);
 	const planner = f.jobs.get(ticket.id)!.plannerId!;
-	f.agents.plan.mockResolvedValueOnce(fullPlan);
+	f.agents.plan.mockResolvedValueOnce(subtaskPlan);
 	f.complete(planner);
 	await f.service.tick(actor);
 	expect(f.jobs.get(ticket.id)).toMatchObject({ phase: "planning", state: "idle", plan: { revision: 1 } });
@@ -3336,6 +3337,50 @@ test.each([
 	await f.service.approve(actor, ticket, 1);
 	await f.service.tick(actor);
 	expect(f.jobs.get(ticket.id)).toMatchObject({ phase: "implementation", state: "running", approvedRevision: 1 });
+	expect(implementationDispatches(f)).toHaveLength(1);
+});
+
+test("the default workflow rejects a five-section proposal until ordered subtasks arrive", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const planner = f.jobs.get(ticket.id)!.plannerId!;
+	f.agents.plan.mockResolvedValueOnce(fullPlan);
+	f.complete(planner);
+	await f.service.tick(actor);
+	// A five-section proposal without ordered subtasks fails planning under the default.
+	expect(f.jobs.get(ticket.id)).toMatchObject({ phase: "planning", state: "failed" });
+	expect(f.jobs.get(ticket.id)?.plan).toBeUndefined();
+	expect(implementationDispatches(f)).toHaveLength(0);
+	// Owner feedback keeps the same pinned thread and the ordered proposal awaits manual review.
+	await f.service.message(actor, ticket, "Add ordered subtasks");
+	await f.service.tick(actor);
+	f.agents.plan.mockResolvedValueOnce(subtaskPlan);
+	f.complete(planner);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ phase: "planning", state: "idle", plan: { revision: 1 } });
+	expect(f.jobs.get(ticket.id)?.approvedRevision).toBeUndefined();
+	expect(implementationDispatches(f)).toHaveLength(0);
+	await f.service.approve(actor, ticket, 1);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({ phase: "implementation", state: "running", approvedRevision: 1 });
+	expect(implementationDispatches(f)).toHaveLength(1);
+	expect(implementationDispatches(f)[0]![2]).toContain("only subtask 1: First");
+});
+
+test("a saved five-section plan remains dispatchable in full under the default", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const job = f.jobs.get(ticket.id)!;
+	const structured = parseTicketPlan(fullPlan)!;
+	expect(structured.subtasks).toHaveLength(0);
+	f.jobs.set(ticket.id, { ...job, state: "idle", plan: { revision: 1, text: fullPlan, structured } });
+	await f.service.approve(actor, ticket, 1);
+	await f.service.tick(actor);
+	expect(f.agents.dispatch.mock.calls.at(-1)?.[2]).toContain("## Tests");
 	expect(implementationDispatches(f)).toHaveLength(1);
 });
 
@@ -3425,7 +3470,8 @@ test("invalid planning output retains the last revision and allows correction on
 	await expect(f.service.approve(actor, ticket, 1)).rejects.toThrow("ticket-conflict");
 	await f.service.approve(actor, ticket, 2);
 	await f.service.tick(actor);
-	expect(f.agents.dispatch.mock.calls.at(-1)?.[2]).toContain("### 1. Work");
+	// The default Planner + subtasks workflow dispatches the first subtask with plan context.
+	expect(f.agents.dispatch.mock.calls.at(-1)?.[2]).toContain("Implement only subtask 1: Work");
 });
 
 test("a failed feedback revision leaves the prior plan approvable", async () => {
