@@ -1,5 +1,6 @@
 import { createLogger } from "@forge/backend-infrastructure/logger";
 import type { ISleep } from "@forge/backend-infrastructure/sleep";
+import type { TicketNotification } from "@forge/contracts/tickets";
 
 import type { Actor } from "../auth/types.ts";
 import type { IPushStore } from "./push-store.ts";
@@ -10,16 +11,39 @@ const pollIntervalMs = 30_000;
 /** Bounded fan-out keeps provider traffic predictable while the feed changes. */
 const maximumConcurrentSends = 4;
 
+/** Fixed preview copy per feed condition; plan text, requests and recovery messages stay in Forge. */
+const notificationCopy = (notification: TicketNotification): { title: string; body: string } => {
+	if (notification.kind === "chat-request") {
+		const title = notification.title.trim();
+		return {
+			title: title || "Forge chat",
+			body: notification.request.kind === "input" ? "Feedback required" : "Approval required",
+		};
+	}
+	const title = `${notification.ticket.id} — ${notification.ticket.title}`;
+	if (notification.kind === "plan") return { title, body: "Plan ready for review" };
+	if (notification.kind === "review") return { title, body: "Implementation ready for review" };
+	if (notification.kind === "recovery") return { title, body: "Task needs attention" };
+	if (!notification.request) return { title, body: "Response required" };
+	return {
+		title,
+		body: notification.request.kind === "input" ? "Feedback required" : "Approval required",
+	};
+};
+
 /** The occurrence ID identifies the event; branding and the click target stay fixed. */
-export const pushPayload = (id: string): string =>
-	JSON.stringify({ tag: id, title: "Forge", body: "New notification in Forge.", url: "/notifications" });
+export const pushPayload = (notification: TicketNotification): string => {
+	const { title, body } = notificationCopy(notification);
+	return JSON.stringify({ tag: notification.id, title, body, url: "/notifications" });
+};
 
 export interface INotificationFeed {
-	list(actor: Actor): Promise<Array<{ id: string }>>;
+	list(actor: Actor): Promise<Array<TicketNotification>>;
 }
 
 interface DispatchTask {
 	id: string;
+	payload: string;
 	subscription: PushSubscription;
 }
 
@@ -88,20 +112,23 @@ export class PushDispatcher {
 		const endpoints = new Set(subscriptions.map((subscription) => subscription.endpoint));
 		for (const endpoint of this.baselines.keys()) if (!endpoints.has(endpoint)) this.baselines.delete(endpoint);
 		if (subscriptions.length === 0) return;
-		let feedIds: string[];
+		let notifications: TicketNotification[];
 		try {
-			feedIds = (await this.feed.list(this.actor)).map((notification) => notification.id);
+			notifications = await this.feed.list(this.actor);
 		} catch (error) {
 			// A failed read keeps the last successful snapshot; delivery resumes on the next success.
 			this.log.warn({ err: error }, "Notification feed read failed; retaining the last snapshot");
 			return;
 		}
+		const feedIds = notifications.map((notification) => notification.id);
 		const tasks: DispatchTask[] = [];
 		for (const subscription of subscriptions) {
 			const seen = this.baselines.get(subscription.endpoint);
 			this.baselines.set(subscription.endpoint, new Set(feedIds));
 			if (!seen) continue; // Enrollment baseline: never replay historical IDs.
-			for (const id of feedIds) if (!seen.has(id)) tasks.push({ id, subscription });
+			for (const notification of notifications)
+				if (!seen.has(notification.id))
+					tasks.push({ id: notification.id, payload: pushPayload(notification), subscription });
 		}
 		this.enqueue(tasks);
 	}
@@ -131,7 +158,7 @@ export class PushDispatcher {
 		try {
 			// A queued send may outlive its enrollment; recheck membership before delivering.
 			if (!(await this.store.enabled(this.actor.username, task.subscription.endpoint))) return;
-			const outcome = await this.sender.send(task.subscription, pushPayload(task.id));
+			const outcome = await this.sender.send(task.subscription, task.payload);
 			this.log.debug({ id: task.id, outcome }, "Web Push notification dispatched");
 			if (outcome === "expired") await this.expire(task.subscription);
 		} catch (error) {

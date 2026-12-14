@@ -246,6 +246,8 @@ const silent = createLogger("BrowserPushTest", { write: () => {} });
 interface DispatchHarness {
 	db: SqliteDatabase;
 	chats: AgentThreadStore;
+	tickets: TicketStore;
+	jobs: TicketWorkflowStore;
 	store: PushStore;
 	feed: NotificationService;
 	sent: { endpoint: string; payload: string }[];
@@ -288,7 +290,7 @@ async function dispatchHarness(options: DispatchHarnessOptions = {}): Promise<Di
 	await jobs.initialize();
 	const feed = new NotificationService(
 		metadata,
-		{ list: async () => [] },
+		{ list: async () => tickets.list(false) },
 		{ list: async () => [] },
 		{ get: async () => undefined, pendingStandaloneRequests: () => chats.pendingStandaloneRequests() },
 		new AccessService({ owner: "owner", origin: "https://forge.example" }),
@@ -330,6 +332,8 @@ async function dispatchHarness(options: DispatchHarnessOptions = {}): Promise<Di
 	return {
 		db,
 		chats,
+		tickets,
+		jobs,
 		store,
 		feed,
 		sent,
@@ -383,8 +387,8 @@ test("dispatches new bell IDs to every installation with startup and enrollment 
 		for (const send of harness.sent)
 			expect(JSON.parse(send.payload)).toEqual({
 				tag: entry!.id,
-				title: "Forge",
-				body: "New notification in Forge.",
+				title: "Background chat",
+				body: "Approval required",
 				url: "/notifications",
 			});
 		// An unchanged snapshot sends nothing.
@@ -405,6 +409,54 @@ test("dispatches new bell IDs to every installation with startup and enrollment 
 		await harness.chats.update(chatRecord("running", []));
 		await harness.tick();
 		expect(harness.sent).toHaveLength(5);
+	} finally {
+		await harness.close();
+	}
+});
+
+test("dispatches a ticket plan review and a standalone chat approval with preview copy", async () => {
+	const harness = await dispatchHarness();
+	try {
+		await harness.store.subscribe("owner", { endpoint: endpointOne, keys: subscriptionKeys() });
+		await harness.tick();
+		// The startup baseline never replays historical IDs.
+		expect(harness.sent).toHaveLength(0);
+		const ticket = await harness.tickets.insert(
+			{ projectId, title: "Useful browser push notifications", description: "" },
+			"2026-12-12T00:00:00.000Z",
+		);
+		await harness.tickets.move(ticket.id, { status: "in-progress" });
+		await harness.jobs.save({
+			ticketId: ticket.id,
+			phase: "planning",
+			state: "idle",
+			plan: { revision: 1, text: "Private plan text stays in Forge." },
+			mergeAttempts: 0,
+		});
+		await harness.chats.insert(chatRecord("running", []));
+		await harness.chats.update(
+			chatRecord("waiting", [{ id: "request-1", kind: "command", description: "Approve", questions: [] }]),
+		);
+		await harness.tick();
+		await vi.waitFor(() => expect(harness.sent).toHaveLength(2));
+		const feed = await harness.feed.list({ username: "owner" });
+		const plan = feed.find((item) => item.kind === "plan");
+		const chat = feed.find((item) => item.kind === "chat-request");
+		expect(plan?.id).toBeTruthy();
+		expect(chat?.id).toBeTruthy();
+		const payloads = harness.sent.map((send) => JSON.parse(send.payload));
+		expect(payloads).toContainEqual({
+			tag: plan!.id,
+			title: `${ticket.id} — Useful browser push notifications`,
+			body: "Plan ready for review",
+			url: "/notifications",
+		});
+		expect(payloads).toContainEqual({
+			tag: chat!.id,
+			title: "Background chat",
+			body: "Approval required",
+			url: "/notifications",
+		});
 	} finally {
 		await harness.close();
 	}

@@ -120,6 +120,21 @@ replay after downtime, and no delivery guarantee. Provider `404`/`410` removes o
 the matching subscription; other failures leave subscriptions intact and later
 delivery attempts continue. Delivery runs independently of bell reads and actions.
 
+The alert preview carries the ticket key and title as its title — `<ticket key> —
+<ticket title>` — and a fixed body line for its condition: “Plan ready for
+review”, “Implementation ready for review”, “Task needs attention”, “Feedback
+required”, “Approval required” or “Response required” (a ticket request with no
+request details). Standalone chat alerts use the chat display title as the title,
+falling back to “Forge chat” when blank, with the request-kind body line. The
+occurrence ID remains the notification tag, and the click target stays pinned to
+`/notifications`: a tap focuses an open window or opens that route even when the
+payload supplies a different URL. The root service worker uses nonblank trimmed
+`title` and `body` payload fields and falls back per field to “Forge” and “New
+notification in Forge.”, so legacy, partial or malformed payloads still produce a
+usable alert. Plan text, request descriptions, questions, command and file
+details and raw recovery messages stay in Forge and never appear in system
+previews.
+
 Enrollment is owner-only and per installation. The Notifications page offers
 explicit enable and disable controls for the current installation and reports the
 state (off, on, blocked for the site, or unsupported context). Denied permission,
@@ -128,10 +143,7 @@ show the relevant status. Disabling one installation leaves the others enabled. 
 iOS 16.4 or later, Web Push reaches only the Safari-installed Home Screen app; the
 page shows Add to Home Screen guidance in that context.
 
-The delivered alert is fixed: title “Forge”, body “New notification in Forge.”, the
-occurrence ID as the notification tag, and a fixed `/notifications` click target
-that focuses an open window or opens the route. Ticket titles, chat content and
-approval details never appear in system previews. Push notifications do not add
+Push notifications do not add
 toast notifications, offline caching or launcher unread counts; see
 [browser push delivery](architecture.md#browser-push-delivery) for persistence and
 [browser push verification](development.md#browser-push-verification) for what

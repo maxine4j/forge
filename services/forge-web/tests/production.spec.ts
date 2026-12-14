@@ -553,6 +553,7 @@ const runWorker = (
 	clients: { url: string; focus(): Promise<void>; postMessage(message: unknown): void }[],
 	opened: string[],
 	shown: Record<string, unknown>[],
+	shownTitles: string[],
 ) => {
 	const handlers = new Map<string, (event: WorkerEvent) => void>();
 	const fakeSelf = {
@@ -563,7 +564,10 @@ const runWorker = (
 			openWindow: async (url: string) => void opened.push(url),
 		},
 		registration: {
-			showNotification: async (_title: string, options: Record<string, unknown>) => void shown.push(options),
+			showNotification: async (title: string, options: Record<string, unknown>) => {
+				shownTitles.push(title);
+				shown.push(options);
+			},
 		},
 	};
 	new Function("self", source)(fakeSelf);
@@ -631,12 +635,13 @@ test("root worker registers at the site scope, delivers synthetic push and route
 		await client.send("ServiceWorker.deliverPushMessage", { origin, registrationId, data: payload });
 		await expect
 			.poll(() => page.evaluate(() => (window as unknown as { pushMessages: unknown[] }).pushMessages))
-			.toEqual([{ title: "Forge", body: "New notification in Forge.", tag: "TASK-168" }]);
+			.toEqual([{ title: "ignored", body: "ignored", tag: "TASK-168" }]);
 
 		const source = await workerSource(page, origin);
 		const posted: unknown[] = [];
 		const opened: string[] = [];
 		const shown: Record<string, unknown>[] = [];
+		const shownTitles: string[] = [];
 		const focused: string[] = [];
 		const clientFor = (url: string) => ({
 			url,
@@ -649,6 +654,7 @@ test("root worker registers at the site scope, delivers synthetic push and route
 			[clientFor(`${origin}/projects`), clientFor(`${origin}/notifications`)],
 			opened,
 			shown,
+			shownTitles,
 		);
 		let clickSettled: Promise<void> | undefined;
 		handlers.get("notificationclick")!({
@@ -661,7 +667,7 @@ test("root worker registers at the site scope, delivers synthetic push and route
 		expect(opened).toEqual([]);
 		expect(closed).toBe(1);
 
-		const openHandlers = runWorker(source, [clientFor(`${origin}/projects`)], opened, shown);
+		const openHandlers = runWorker(source, [clientFor(`${origin}/projects`)], opened, shown, shownTitles);
 		openHandlers.get("notificationclick")!({
 			notification: { close: async () => undefined },
 			waitUntil: (promise) => void (clickSettled = promise),
@@ -669,28 +675,57 @@ test("root worker registers at the site scope, delivers synthetic push and route
 		await clickSettled;
 		expect(opened).toEqual(["/notifications"]);
 
-		// Absent and malformed push data still show the generic Forge copy.
-		const pushHandlers = runWorker(source, [clientFor(`${origin}/projects`)], opened, shown);
-		for (const data of [
-			undefined,
+		// Title, body and tag follow the payload per field; blank or invalid fields fall back.
+		const pushHandlers = runWorker(source, [clientFor(`${origin}/projects`)], opened, shown, shownTitles);
+		const cases: { data: WorkerEvent["data"]; title: string; body: string; tag: string | null }[] = [
+			{ data: undefined, title: "Forge", body: "New notification in Forge.", tag: null },
 			{
-				json: () => {
-					throw new Error("malformed");
+				data: {
+					json: () => {
+						throw new Error("malformed");
+					},
 				},
+				title: "Forge",
+				body: "New notification in Forge.",
+				tag: null,
 			},
-		]) {
+			{ data: { json: () => 42 }, title: "Forge", body: "New notification in Forge.", tag: null },
+			{
+				data: { json: () => ({ tag: "TASK-168" }) },
+				title: "Forge",
+				body: "New notification in Forge.",
+				tag: "TASK-168",
+			},
+			{
+				data: {
+					json: () => ({
+						tag: "TASK-169",
+						title: "  TASK-169 — Useful browser push notifications  ",
+						body: "   ",
+						url: "/elsewhere",
+					}),
+				},
+				title: "TASK-169 — Useful browser push notifications",
+				body: "New notification in Forge.",
+				tag: "TASK-169",
+			},
+		];
+		for (const fixture of cases) {
 			posted.length = 0;
 			shown.length = 0;
+			shownTitles.length = 0;
 			let settled: Promise<void> | undefined;
-			pushHandlers.get("push")!({ data, waitUntil: (promise) => void (settled = promise) });
+			pushHandlers.get("push")!({ data: fixture.data, waitUntil: (promise) => void (settled = promise) });
 			await settled;
-			expect(posted).toEqual([{ title: "Forge", body: "New notification in Forge.", tag: null }]);
+			expect(posted).toEqual([{ title: fixture.title, body: fixture.body, tag: fixture.tag }]);
+			expect(shownTitles).toEqual([fixture.title]);
 			expect(shown).toHaveLength(1);
 			expect(shown[0]).toMatchObject({
-				body: "New notification in Forge.",
+				body: fixture.body,
 				badge: "/assets/notification-badge.png",
+				data: { url: "/notifications" },
 			});
-			expect(shown[0]!["tag"]).toBeUndefined();
+			expect(shown[0]!["tag"]).toBe(fixture.tag ?? undefined);
 		}
 	} finally {
 		await cdp.send("Fetch.disable").catch(() => undefined);

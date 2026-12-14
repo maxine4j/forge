@@ -2,6 +2,8 @@ import { generateKeyPairSync, randomBytes } from "node:crypto";
 
 import { createLogger } from "@forge/backend-infrastructure/logger";
 import type { ISleep } from "@forge/backend-infrastructure/sleep";
+import type { AgentRequest } from "@forge/contracts/agents";
+import type { TicketNotification } from "@forge/contracts/tickets";
 import { expect, test, vi } from "vitest";
 
 import { SqliteDatabase } from "../database/sqlite-database.ts";
@@ -27,7 +29,7 @@ const silent = createLogger("PushDispatcherTest", { write: () => {} });
 interface Harness {
 	db: SqliteDatabase;
 	store: PushStore;
-	items: { id: string }[];
+	items: TicketNotification[];
 	failFeed: () => void;
 	feedReads: () => number;
 	sent: { endpoint: string; payload: string }[];
@@ -47,13 +49,56 @@ interface HarnessOptions {
 	gatedSender?: boolean;
 }
 
+const fixtureAt = "2026-12-12T00:00:00.000Z";
+const chatProjectId = "123e4567-e89b-42d3-a456-426614174000";
+const chatThreadId = "123e4567-e89b-42d3-a456-426614174012";
+
+/** Minimal ticket workflow bell entry; the dispatcher only reads identity and copy fields. */
+const ticketEntry = (
+	id: string,
+	kind: "plan" | "review" | "recovery" | "request",
+	request?: AgentRequest,
+	title = "Useful browser push notifications",
+): TicketNotification => ({
+	id,
+	at: fixtureAt,
+	kind,
+	ticket: {
+		id: "TASK-195",
+		projectId: null,
+		title,
+		description: "",
+		status: "in-progress",
+		createdAt: fixtureAt,
+	},
+	workflow: { ticketId: "TASK-195", phase: "planning", state: "idle", mergeAttempts: 0 },
+	...(request ? { request } : {}),
+});
+
+const chatEntry = (id: string, title: string, request: AgentRequest): TicketNotification => ({
+	id,
+	at: fixtureAt,
+	kind: "chat-request",
+	projectId: chatProjectId,
+	chatId: chatThreadId,
+	title,
+	request,
+});
+
+const agentRequestFixture = (kind: AgentRequest["kind"]): AgentRequest => ({
+	id: "request-1",
+	kind,
+	description: "Private request details stay in Forge.",
+	questions: [],
+});
+
 async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
 	const db = new SqliteDatabase(":memory:");
 	await db.initialize();
 	const store = new PushStore(db);
 	await store.initialize();
 	const actor = { username: "owner" };
-	const items: { id: string }[] = [];
+	const items: TicketNotification[] = [];
 	let feedFail = false;
 	const feed: INotificationFeed = {
 		list: vi.fn(async () => {
@@ -145,10 +190,24 @@ const settledSends = async (harness: Harness, count: number) => {
 	await vi.waitFor(() => expect(harness.sent.length).toBe(count));
 };
 
-test("keeps the branded payload fixed with the occurrence ID as the tag", () => {
-	expect(pushPayload("42")).toBe(
-		JSON.stringify({ tag: "42", title: "Forge", body: "New notification in Forge.", url: "/notifications" }),
-	);
+test("formats the preview copy for every feed condition", () => {
+	const ticketTitle = "TASK-195 — Useful browser push notifications";
+	const cases: [notification: TicketNotification, title: string, body: string][] = [
+		[ticketEntry("42", "plan"), ticketTitle, "Plan ready for review"],
+		[ticketEntry("42", "review"), ticketTitle, "Implementation ready for review"],
+		[ticketEntry("42", "recovery"), ticketTitle, "Task needs attention"],
+		[ticketEntry("42", "request", agentRequestFixture("input")), ticketTitle, "Feedback required"],
+		[ticketEntry("42", "request", agentRequestFixture("command")), ticketTitle, "Approval required"],
+		[ticketEntry("42", "request", agentRequestFixture("file")), ticketTitle, "Approval required"],
+		[ticketEntry("42", "request"), ticketTitle, "Response required"],
+		[chatEntry("42", "Background chat", agentRequestFixture("input")), "Background chat", "Feedback required"],
+		[chatEntry("42", "Background chat", agentRequestFixture("command")), "Background chat", "Approval required"],
+		[chatEntry("42", "Background chat", agentRequestFixture("file")), "Background chat", "Approval required"],
+		[chatEntry("42", "", agentRequestFixture("input")), "Forge chat", "Feedback required"],
+		[chatEntry("42", "   ", agentRequestFixture("command")), "Forge chat", "Approval required"],
+	];
+	for (const [notification, title, body] of cases)
+		expect(pushPayload(notification)).toBe(JSON.stringify({ tag: "42", title, body, url: "/notifications" }));
 });
 
 test("baselines startup and enrollment, fans new IDs out and preserves idempotent upserts", async () => {
@@ -157,10 +216,10 @@ test("baselines startup and enrollment, fans new IDs out and preserves idempoten
 		await harness.store.subscribe("owner", { endpoint: endpointOne, keys: subscriptionKeys() });
 		await harness.start();
 		// The startup baseline never replays historical IDs.
-		harness.items.push({ id: "1" });
+		harness.items.push(ticketEntry("1", "plan"));
 		await harness.tick();
 		await settledSends(harness, 1);
-		expect(harness.sent[0]).toEqual({ endpoint: endpointOne, payload: pushPayload("1") });
+		expect(harness.sent[0]).toEqual({ endpoint: endpointOne, payload: pushPayload(ticketEntry("1", "plan")) });
 		// An unchanged snapshot sends nothing.
 		await harness.tick();
 		await harness.tick();
@@ -170,7 +229,7 @@ test("baselines startup and enrollment, fans new IDs out and preserves idempoten
 		await harness.tick();
 		expect(harness.sent).toHaveLength(1);
 		// New IDs fan out to every enabled installation.
-		harness.items.push({ id: "2" });
+		harness.items.push(ticketEntry("2", "plan"));
 		await harness.tick();
 		await settledSends(harness, 3);
 		expect(
@@ -200,7 +259,7 @@ test("skips feed reads while no installation exists and baselines the first enro
 		await harness.tick();
 		expect(harness.feedReads()).toBe(1);
 		expect(harness.sent).toHaveLength(0);
-		harness.items.push({ id: "1" });
+		harness.items.push(ticketEntry("1", "plan"));
 		await harness.tick();
 		await settledSends(harness, 1);
 	} finally {
@@ -217,7 +276,7 @@ test("retains the last successful snapshot across feed read failures", async () 
 		await harness.tick();
 		expect(harness.sent).toHaveLength(0);
 		harness.failFeed();
-		harness.items.push({ id: "1" });
+		harness.items.push(ticketEntry("1", "plan"));
 		await harness.tick();
 		await settledSends(harness, 1);
 		// The failed read did not corrupt the baseline.
@@ -234,7 +293,7 @@ test("sends again when a condition recurs with a fresh ID and nothing on removal
 	try {
 		await harness.store.subscribe("owner", { endpoint: endpointOne, keys: subscriptionKeys() });
 		await harness.start();
-		harness.items.push({ id: "1" });
+		harness.items.push(ticketEntry("1", "plan"));
 		await harness.tick();
 		await settledSends(harness, 1);
 		// Removals send nothing.
@@ -242,10 +301,28 @@ test("sends again when a condition recurs with a fresh ID and nothing on removal
 		await harness.tick();
 		expect(harness.sent).toHaveLength(1);
 		// A recurring condition with a fresh ID sends again.
-		harness.items.push({ id: "2" });
+		harness.items.push(ticketEntry("2", "plan"));
 		await harness.tick();
 		await settledSends(harness, 2);
-		expect(harness.sent[1]?.payload).toBe(pushPayload("2"));
+		expect(harness.sent[1]?.payload).toBe(pushPayload(ticketEntry("2", "plan")));
+	} finally {
+		await harness.close();
+	}
+});
+
+test("sends nothing when a title changes under the same occurrence ID", async () => {
+	const harness = await createHarness();
+	try {
+		await harness.store.subscribe("owner", { endpoint: endpointOne, keys: subscriptionKeys() });
+		await harness.start();
+		harness.items.push(ticketEntry("1", "plan"));
+		await harness.tick();
+		await settledSends(harness, 1);
+		// An edited ticket title keeps the occurrence ID, so no duplicate is sent.
+		harness.items[0] = ticketEntry("1", "plan", undefined, "Renamed ticket");
+		await harness.tick();
+		await harness.tick();
+		expect(harness.sent).toHaveLength(1);
 	} finally {
 		await harness.close();
 	}
@@ -257,7 +334,7 @@ test("rechecks membership so queued sends skip disabled installations", async ()
 		await harness.store.subscribe("owner", { endpoint: endpointOne, keys: subscriptionKeys() });
 		await harness.store.subscribe("owner", { endpoint: endpointTwo, keys: subscriptionKeys() });
 		await harness.start();
-		for (const id of ["1", "2", "3", "4", "5", "6"]) harness.items.push({ id });
+		for (const id of ["1", "2", "3", "4", "5", "6"]) harness.items.push(ticketEntry(id, "plan"));
 		await harness.tick();
 		await settledSends(harness, 4);
 		expect(harness.maxConcurrent()).toBeLessThanOrEqual(4);
@@ -278,7 +355,7 @@ test("bounds concurrent dispatch at four sends", async () => {
 	try {
 		await harness.store.subscribe("owner", { endpoint: endpointOne, keys: subscriptionKeys() });
 		await harness.start();
-		for (let index = 1; index <= 12; index += 1) harness.items.push({ id: `${index}` });
+		for (let index = 1; index <= 12; index += 1) harness.items.push(ticketEntry(`${index}`, "plan"));
 		await harness.tick();
 		await settledSends(harness, 4);
 		expect(harness.maxConcurrent()).toBe(4);
@@ -298,7 +375,7 @@ test("removes an expired subscription only while the sent version is current", a
 		await harness.store.subscribe("owner", { endpoint: endpointTwo, keys: subscriptionKeys() });
 		harness.outcome = (subscription) => (subscription.endpoint === endpointOne ? "expired" : "accepted");
 		await harness.start();
-		harness.items.push({ id: "1" });
+		harness.items.push(ticketEntry("1", "plan"));
 		await harness.tick();
 		await settledSends(harness, 2);
 		expect(await harness.endpoints()).toEqual([endpointTwo]);
@@ -313,7 +390,7 @@ test("keeps a replaced subscription when its stale send expires", async () => {
 		const original = subscriptionKeys();
 		await harness.store.subscribe("owner", { endpoint: endpointOne, keys: original });
 		await harness.start();
-		harness.items.push({ id: "1" });
+		harness.items.push(ticketEntry("1", "plan"));
 		await harness.tick();
 		await settledSends(harness, 1);
 		// The owner replaces the installation while its send is in flight.
@@ -335,12 +412,12 @@ test("keeps subscriptions after provider failures and continues later delivery",
 		await harness.store.subscribe("owner", { endpoint: endpointOne, keys: subscriptionKeys() });
 		harness.outcome = () => "failed";
 		await harness.start();
-		harness.items.push({ id: "1" });
+		harness.items.push(ticketEntry("1", "plan"));
 		await harness.tick();
 		await settledSends(harness, 1);
 		expect(await harness.endpoints()).toEqual([endpointOne]);
 		harness.outcome = () => "accepted";
-		harness.items.push({ id: "2" });
+		harness.items.push(ticketEntry("2", "plan"));
 		await harness.tick();
 		await settledSends(harness, 2);
 		expect(await harness.endpoints()).toEqual([endpointOne]);
@@ -354,14 +431,14 @@ test("drains an in-flight send on shutdown and stops dispatching afterwards", as
 	try {
 		await harness.store.subscribe("owner", { endpoint: endpointOne, keys: subscriptionKeys() });
 		await harness.start();
-		harness.items.push({ id: "1" });
+		harness.items.push(ticketEntry("1", "plan"));
 		await harness.tick();
 		await settledSends(harness, 1);
 		const closing = harness.close();
 		harness.openGate();
 		await closing;
 		expect(harness.sent).toHaveLength(1);
-		harness.items.push({ id: "2" });
+		harness.items.push(ticketEntry("2", "plan"));
 		await new Promise((resolve) => setImmediate(resolve));
 		expect(harness.sent).toHaveLength(1);
 	} finally {

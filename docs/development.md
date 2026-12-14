@@ -49,17 +49,23 @@ validation, the provider-host endpoint allowlist, response classification
 pair persistence, subscription upserts and isolation, invalid endpoint/key
 rejection, startup and enrollment baselines, bounded fan-out, recurrence with a
 fresh identity, removal silence, provider-failure retention, expired-subscription
-cleanup and queued-send membership rechecks.
+cleanup, queued-send membership rechecks, and the preview copy for every feed
+condition including blank chat titles and the exact payload fields.
 
 Integration tests (`services/forge/tests/integration/browser-push.test.ts`) cover
 the owner-only public key (hidden for insecure origins), enrollment, status and
 removal idempotency, cross-origin and non-owner rejection, VAPID keys and
 subscriptions surviving a restart, new bell IDs reaching every enrolled
-installation with startup and enrollment baselines, and in-flight drain on shutdown.
+installation with startup and enrollment baselines, a real ticket plan-review
+entry and a standalone chat approval reaching synthetic enrolled installations
+with the expected copy and occurrence tags, and in-flight drain on shutdown.
 
 Playwright checks cover the root service worker registering at the site scope,
-synthetic push display with the fixed “Forge”/“New notification in Forge.” branding
-and occurrence tag, tap routing to `/notifications` (focus or open), the manifest
+synthetic push display for rich, legacy, partial and malformed payloads (actual
+`showNotification` title/options and the client message, with per-field fallback
+to the “Forge”/“New notification in Forge.” defaults), badge and tag
+preservation, tap routing to `/notifications` (focus or open, even when the
+payload supplies another URL), the manifest
 and artwork metadata including the monochrome notification badge, the enable and
 disable controls for the current installation, denied-permission and insecure-context
 statuses leaving the feed usable, and iOS Add to Home Screen guidance fixtures.

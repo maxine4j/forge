@@ -246,6 +246,15 @@ snapshot at startup and after each enrollment, dispatches new IDs to enabled
 installations with bounded concurrency, and rechecks membership before each send. Provider
 `404`/`410` removes only the matching subscription, and only while the sent key
 version is still current; other failures retain subscriptions and delivery resumes.
+Each new occurrence is serialized from the feed snapshot that introduced it as
+`{ tag, title, body, url }`: ticket alerts title with `<ticket key> — <ticket
+title>`, standalone chat alerts use the chat display title (falling back to
+“Forge chat” when blank), and the body is fixed copy per condition. The root
+service worker (`services/forge-web/public/sw.js`) uses nonblank trimmed
+`title`/`body` payload fields for both the alert and its client message and
+falls back per field to “Forge” and “New notification in Forge.”, so legacy,
+partial and malformed payloads still produce a usable alert; notification data
+and click routing stay pinned to `/notifications` regardless of the payload URL.
 See [browser push notifications](tickets.md#browser-push-notifications) for the
 trigger and controls contract and
 [browser push verification](development.md#browser-push-verification) for tests.
