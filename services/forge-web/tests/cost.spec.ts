@@ -201,6 +201,12 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await page.getByRole("button", { name: "Retry" }).click();
 	const openai = page.getByRole("region", { name: "OpenAI", exact: true });
 	await expect(openai.getByRole("heading", { name: "OpenAI" }).locator("svg")).toBeVisible();
+	await expect(openai.getByRole("term")).toHaveText([
+		"Input tokens",
+		"Output tokens",
+		"Estimated API cost",
+		"Weekly limit remaining",
+	]);
 	await expect(openai).not.toContainText(/without an estimate|Token counts missing/);
 	await expect(openai.getByRole("definition").filter({ hasText: "1.2m" })).toHaveText("1.2m (25% cached)");
 	await expect(openai.getByText("24.6k", { exact: true })).toBeVisible();
@@ -208,6 +214,12 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await expect(openai.getByText("33%", { exact: true })).toBeVisible();
 	const ollamaCard = page.getByRole("region", { name: "Ollama", exact: true });
 	await expect(ollamaCard.getByRole("heading", { name: "Ollama" }).locator("img")).toBeVisible();
+	await expect(ollamaCard.getByRole("term")).toHaveText([
+		"Input tokens",
+		"Output tokens",
+		"OpenAI API equivalent (estimate)",
+		"Weekly limit saved (estimate)",
+	]);
 	await expect(ollamaCard).not.toContainText(/without an estimate|Token counts missing/);
 	await expect(ollamaCard.getByText("AUD $0.25", { exact: true })).toBeVisible();
 	await expect(ollamaCard).toContainText("1.23%");

@@ -14,7 +14,6 @@ import {
 	Money,
 	OllamaEstimate,
 	PhaseCosts,
-	ProviderTurnStats,
 	WeeklyUsage,
 	formatPercent,
 	formatTokens,
@@ -238,12 +237,6 @@ const ProviderCosts = ({ cost, now }: { cost: Costs; now: number }) => {
 									</dt>
 									<dd>
 										<ProviderEstimate value={usage.apiAud} currency />
-									</dd>
-								</div>
-								<div>
-									<dt>Turns and duration</dt>
-									<dd>
-										<ProviderTurnStats usage={usage} />
 									</dd>
 								</div>
 								{kind === "ollama" ? (

@@ -643,8 +643,9 @@ sort resets the visible count. Ticket rows show a status icon and link to the ti
 Ticket usage is aggregated
 by ticket ID, independently of a turn's execution repository. See
 [board ownership and execution context](tickets.md#agentic-ticket-board).
-The OpenAI and Ollama cards compare token counts and AUD estimates for the selected
-range, including historical repository chat usage. OpenAI shows the live weekly allowance remaining.
+The OpenAI and Ollama summary cards show input, output, estimated API cost in AUD,
+and a weekly limit figure. Token counts and costs use the selected range, including
+historical repository chat usage. OpenAI shows the live weekly allowance remaining.
 Ollama shows the OpenAI API equivalent and estimated weekly allowance saved. The
 provider table lists named providers and shows API estimates to the cent
 and each provider's share of recorded input plus output tokens to one decimal place.
