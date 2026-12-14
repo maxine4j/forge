@@ -12,6 +12,7 @@ import { PlanMarkdown } from "../agents/agent-activity.tsx";
 import { PlanReviewControls } from "../agents/plan-review-controls.tsx";
 import { RequestCard } from "../agents/request-card.tsx";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import { InterfaceIcon } from "../navigation/interface-icon.tsx";
 import { projectPath } from "../navigation/routes.ts";
 import { PushControls } from "../push/push-controls.tsx";
 import { EpicIcon } from "./epic-icon.tsx";
@@ -50,6 +51,12 @@ const NotificationCard = ({
 	const [feedback, setFeedback] = useState(() => drafts.get(draftKey) ?? "");
 	const date = new Date(item.at);
 	const plan = item.kind === "plan" ? item.workflow.plan : undefined;
+	const canRetry =
+		item.kind === "recovery"
+		&& !item.action
+		&& item.ticket.status === "in-progress"
+		&& item.workflow.state === "failed"
+		&& Boolean(item.workflow.phase === "planning" ? item.workflow.plannerId : item.workflow.implementerId);
 	const requestAgentId = item.kind === "chat-request" ? item.chatId : item.agentId;
 	const archive = async () => {
 		if (locked.current) return;
@@ -235,6 +242,19 @@ const NotificationCard = ({
 					</button>
 				</div>
 			)}
+			{canRetry && (
+				<div className='agent-actions notification-actions'>
+					<button
+						type='button'
+						disabled={busy}
+						onClick={() =>
+							void act(`tickets/${item.ticket.id}/messages`, { text: "Continue with your current task" })
+						}
+					>
+						Retry
+					</button>
+				</div>
+			)}
 			{error && <p role='alert'>{error}</p>}
 		</article>
 	);
@@ -257,6 +277,7 @@ export const TaskNotifications = ({
 	openEpic: (id: string) => void;
 }) => {
 	const root = useRef<HTMLDivElement>(null);
+	const settings = useRef<HTMLDialogElement>(null);
 	const focused = useRef<{ id: string; index: number } | undefined>(undefined);
 	useLayoutEffect(() => {
 		const previous = focused.current;
@@ -284,8 +305,32 @@ export const TaskNotifications = ({
 					};
 			}}
 		>
-			<h1>Notifications</h1>
-			<PushControls api={props.api} />
+			<header className='task-notifications-heading'>
+				<h1>Notifications</h1>
+				<button
+					type='button'
+					className='notification-settings-button'
+					aria-label='Notification settings'
+					aria-haspopup='dialog'
+					onClick={() => {
+						focused.current = undefined;
+						settings.current?.showModal();
+					}}
+				>
+					<InterfaceIcon name='settings' />
+				</button>
+			</header>
+			<dialog
+				ref={settings}
+				className='ticket-dialog notification-settings'
+				aria-labelledby='notification-settings-title'
+			>
+				<h2 id='notification-settings-title'>Notification settings</h2>
+				<PushControls api={props.api} />
+				<form method='dialog' className='ticket-dialog-actions'>
+					<button>Close</button>
+				</form>
+			</dialog>
 			{loading && <p role='status'>Loading notifications…</p>}
 			{error && (
 				<p role='alert'>

@@ -706,7 +706,7 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 			return route.fulfill({ json: [] });
 		},
 	);
-	await page.clock.install();
+	await page.clock.install({ time: new Date("2026-11-03T02:00:00.000Z") });
 	await page.goto("/settings");
 	const tabs = page.getByRole("tablist", { name: "Settings sections" }).getByRole("tab");
 	await expect(tabs).toHaveText(["Model providers", "Agents", "Costs", "Git", "CI providers", "Disk usage"]);
@@ -738,11 +738,11 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	const localCard = health
 		.getByRole("article")
 		.filter({ has: page.getByRole("heading", { name: "Local", exact: true }) });
-	await expect(cloudCard.getByText("Input: 1.3m (80% cached)", { exact: true })).toBeVisible();
-	await expect(cloudCard.getByText("Output: 47.2k", { exact: true })).toBeVisible();
-	await expect(localCard.getByText("Input: 0", { exact: true })).toBeVisible();
-	await expect(localCard.getByText("Context window: 65.5k", { exact: true })).toBeVisible();
-	await expect(localCard.getByText("Compaction threshold: 48k tokens", { exact: true })).toBeVisible();
+	await expect(cloudCard.getByText("1.3m (80% cached)", { exact: true })).toBeVisible();
+	await expect(cloudCard.getByText("47.2k", { exact: true })).toBeVisible();
+	await expect(localCard.locator("dt", { hasText: /^Input$/ }).locator("+ dd")).toHaveText("0");
+	await expect(localCard.getByText("65.5k", { exact: true })).toBeVisible();
+	await expect(localCard.getByText("48k tokens", { exact: true })).toBeVisible();
 	await expect(cloudCard.getByRole("img", { name: "OpenAI", exact: true })).toBeVisible();
 	await expect(localCard.getByRole("img", { name: "Ollama", exact: true })).toBeVisible();
 	await expect(health).not.toContainText(/Type:|Health:|Endpoint:|Cached input tokens/);
@@ -756,19 +756,25 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await expect(capacity).toHaveAttribute("value", "1");
 	await expect(capacity).toHaveAccessibleDescription("Running 2 / 1");
 	await expect(health).toContainText("3 slots reserved");
-	await expect(health).toContainText("Token usage is incomplete");
+	await expect(health).not.toContainText("Token usage is incomplete");
 	await expect(health).toContainText("No recorded usage");
-	await expect(localCard).toContainText("GPU usage: 0%");
-	await expect(localCard).toContainText("System memory used / total: 8.0 / 16.0 GiB");
-	await expect(localCard).toContainText("Battery: 0%");
-	await expect(localCard).toContainText("CPU / GPU / ANE power: 2.5 W");
+	const gpu = localCard.getByRole("progressbar", { name: "GPU usage" });
+	const memory = localCard.getByRole("progressbar", { name: "System memory usage" });
+	await expect(gpu).toHaveAttribute("value", "0");
+	await expect(gpu).toHaveAttribute("max", "100");
+	await expect(memory).toHaveAttribute("value", String(8 * 1024 ** 3));
+	await expect(memory).toHaveAttribute("max", String(16 * 1024 ** 3));
+	await expect(localCard.getByText("8.0 / 16.0 GiB", { exact: true })).toBeVisible();
+	await expect(localCard.locator("dt", { hasText: /^Battery$/ }).locator("+ dd")).toHaveText("0%");
+	await expect(localCard.getByText("2.5 W", { exact: true })).toBeVisible();
+	await expect(localCard.getByTitle("2026-11-03T00:00:00.000Z")).toHaveText("2 hours ago");
 	await expect(localCard).toContainText("Apple M4");
 	await expect(localCard.getByTitle(clientCommit)).toHaveText(clientCommit.slice(0, 12));
 	workerReady = true;
 	for (const state of ["stale", "offline", "unavailable"] as const) {
 		relayState = state;
 		await page.clock.fastForward(15_000);
-		await expect(localCard).toContainText(`Relay metrics: ${state}`);
+		await expect(localCard.locator("dt", { hasText: /^Relay metrics$/ }).locator("+ dd")).toContainText(state);
 	}
 	await expect(localCard.getByText("Healthy", { exact: true })).toBeVisible();
 	await expect(localCard).not.toContainText("Apple M4");
@@ -832,7 +838,7 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	usageFails = false;
 	await page.reload();
 	await expect(cloudCard.getByText("Healthy", { exact: true })).toBeVisible();
-	await expect(cloudCard.getByText("Input: 1.3m (80% cached)", { exact: true })).toBeVisible();
+	await expect(cloudCard.getByText("1.3m (80% cached)", { exact: true })).toBeVisible();
 	await tabs.getByText("Agents", { exact: true }).click();
 	await expect(page.getByRole("tab", { name: "Agents", exact: true })).toHaveAttribute("aria-selected", "true");
 	await createAgent.click();

@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { CartesianGrid, Line, LineChart, ReferenceLine, Tooltip, XAxis, YAxis } from "recharts";
 
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
+import { CostTime } from "./cost-time.tsx";
 
 const timestamp = (value: string | number) => new Date(value).toLocaleString();
 const labelDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
@@ -58,7 +59,7 @@ export const chartData = (bucket: WeeklyBudget["buckets"][number], window: Weekl
 	return { points, references };
 };
 
-export function WeeklyBudgetChart({ budget }: { budget?: WeeklyBudget }) {
+export function WeeklyBudgetChart({ budget, now }: { budget?: WeeklyBudget; now: number }) {
 	const [selected, setSelected] = useState<string>();
 	const bucket =
 		budget?.buckets.find((entry) => entry.bucketId === (selected ?? budget.defaultBucketId)) ?? budget?.buckets[0];
@@ -92,7 +93,8 @@ export function WeeklyBudgetChart({ budget }: { budget?: WeeklyBudget }) {
 						{bucket.bucket} · {bucket.remainingPercent}% remaining at last observation
 					</p>
 					<p>
-						Resets {timestamp(bucket.resetsAt)} · Last observation {timestamp(bucket.lastObservedAt)}
+						Resets <CostTime now={now} value={bucket.resetsAt} /> · Last observation{" "}
+						<CostTime now={now} value={bucket.lastObservedAt} />
 					</p>
 					<LineChart
 						className='cost-chart cost-budget-chart'
@@ -165,9 +167,13 @@ export function WeeklyBudgetChart({ budget }: { budget?: WeeklyBudget }) {
 					</p>
 					<p>
 						{bucket.completedTickets} completed tickets · {bucket.coverageHours.toFixed(1)} observed hours
-						{bucket.periodStart
-							&& bucket.periodEnd
-							&& ` · ${timestamp(bucket.periodStart)} to ${timestamp(bucket.periodEnd)}`}
+						{bucket.periodStart && bucket.periodEnd && (
+							<>
+								{" "}
+								· <CostTime now={now} value={bucket.periodStart} /> to{" "}
+								<CostTime now={now} value={bucket.periodEnd} />
+							</>
+						)}
 					</p>
 				</>
 			)}

@@ -3519,6 +3519,9 @@ small {
 .cost-controls input {
 	width: 6rem;
 }
+.cost-settings-dialog h2 {
+	margin-bottom: 16px;
+}
 .cost-ticket-sort {
 	display: flex;
 	align-items: center;
@@ -3719,20 +3722,17 @@ small {
 .cost-ticket-main > td {
 	border-bottom: 0;
 }
-.cost-ticket-identity {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: 4px;
-}
-.cost-ticket-identity a {
-	text-decoration: none;
-}
 .cost-ticket-link {
 	display: inline-flex;
-	align-items: center;
+	align-items: baseline;
 	gap: 6px;
 	color: inherit;
+	text-decoration: none;
+}
+.cost-ticket-link .ticket-type {
+	flex: none;
+	align-self: start;
+	margin-top: 2px;
 }
 .cost-table .cost-ticket-details > td {
 	padding: 0 0 9px;
@@ -5177,9 +5177,26 @@ summary {
 	display: grid;
 	gap: 1rem;
 }
-.task-notifications > h1 {
+.task-notifications-heading {
 	width: min(100%, 56rem);
 	margin: 0 auto;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+.task-notifications-heading h1 {
+	margin: 0;
+}
+.notification-settings-button {
+	display: grid;
+	place-items: center;
+	width: 36px;
+	height: 36px;
+	padding: 0;
+}
+.notification-settings h2 {
+	margin: 0 0 16px;
 }
 .notification-card {
 	display: grid;
@@ -5285,13 +5302,6 @@ summary {
 	display: grid;
 	gap: 8px;
 	justify-items: start;
-	box-sizing: border-box;
-	width: min(100%, 56rem);
-	margin-inline: auto;
-	border: 1px solid #30363d;
-	border-radius: 10px;
-	background: #161b22;
-	padding: clamp(12px, 2vw, 20px);
 }
 .push-controls h3 {
 	margin: 0;
@@ -5366,6 +5376,28 @@ summary {
 	margin: 0 0 22px;
 	font-size: 13px;
 }
+.provider-metrics-stats {
+	display: grid;
+	grid-template-columns: minmax(0, 44%) minmax(0, 1fr);
+	gap: 8px 12px;
+	margin: 8px 0 0;
+	color: #8b949e;
+	font-size: 14px;
+}
+.provider-metrics-stats dd {
+	margin: 0;
+	color: #e6edf3;
+	text-align: left;
+	font-variant-numeric: tabular-nums;
+}
+.provider-metrics-stats progress {
+	display: block;
+	width: 100%;
+	height: 6px;
+	margin-top: 5px;
+	border-radius: 4px;
+	overflow: hidden;
+}
 .provider-metrics-health {
 	flex: none;
 	max-width: 60%;
@@ -5382,19 +5414,21 @@ summary {
 .provider-metrics-capacity progress {
 	position: absolute;
 	inset: 0;
-	appearance: none;
 	width: 100%;
 	height: 100%;
+}
+.provider-metrics-card progress {
+	appearance: none;
 	border: 0;
 	background: #30363d;
 }
-.provider-metrics-capacity progress::-webkit-progress-bar {
+.provider-metrics-card progress::-webkit-progress-bar {
 	background: #30363d;
 }
-.provider-metrics-capacity progress::-webkit-progress-value {
+.provider-metrics-card progress::-webkit-progress-value {
 	background: #2867a2;
 }
-.provider-metrics-capacity progress::-moz-progress-bar {
+.provider-metrics-card progress::-moz-progress-bar {
 	background: #2867a2;
 }
 .provider-metrics-capacity span {

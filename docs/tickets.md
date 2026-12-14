@@ -84,6 +84,9 @@ are excluded. Questions, approvals, saved plan reviews and execution/cleanup
 attention use the existing action APIs. Plan feedback can carry `revision` and
 rejects stale revisions under workflow serialization. Cleanup reconciliation can
 retry a failed merged-workspace cleanup without repeating the merge.
+Failed execution cards with an existing agent conversation offer Retry when
+there is no more specific recovery action. Retry sends “Continue with your current task”
+through the [ticket chat message flow](agents.md#interactive-agents).
 
 Backlog and project boards share one-second feed polling. Background ticket collection and
 workflow reads toast once at the third consecutive failure. A successful read
@@ -100,6 +103,8 @@ has no creation or backlog-filter toolbar. See [agent request lifecycle](agents.
 and [metadata persistence](architecture.md#notification-metadata).
 
 ## Browser push notifications
+
+The settings cog next to the Notifications heading opens the browser push controls.
 
 Every entry `NotificationService.list` returns for the bell feed — plan review,
 implementation review, execution/cleanup recovery, ticket agent requests and
@@ -1124,3 +1129,5 @@ With adequate headroom, Forge asks for report-only corrections on the same threa
 # Agent scheduler metrics
 
 The Agents tab shows queued ticket phases per Agent. The Model providers tab shows running and reserved ticket capacity per provider. The owner-only `GET /api/tickets/agent-metrics` returns sparse aggregate UUID/count rows with `Cache-Control: no-store`. It reads persisted ticket workflows, excludes standalone chats, and does not dispatch or probe providers. See [provider configuration](foundation.md#provider-overview) and [agent usage](agents.md#agent-usage-overview).
+
+Provider cards show recorded token totals and relay sample ages. Hovering over an age shows the exact timestamp. When available, macOS GPU and memory usage appear as both values and bars.

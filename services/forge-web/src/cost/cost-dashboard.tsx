@@ -1,5 +1,5 @@
 import { costRangeSchema, costsSchema, defaultCostRange, type Costs } from "@forge/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
 
@@ -8,20 +8,19 @@ import ollamaIcon from "../assets/ollama.svg";
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
 import { nextModal } from "../navigation/controller.tsx";
 import { InterfaceIcon } from "../navigation/interface-icon.tsx";
-import { EpicIcon } from "../tasks/epic-icon.tsx";
-import { useToast } from "../toasts/toasts.tsx";
+import { useToast, useToastAnchor } from "../toasts/toasts.tsx";
 import {
 	InputTokens,
 	Money,
 	OllamaEstimate,
 	PhaseCosts,
-	ProviderCoverage,
 	ProviderTurnStats,
 	WeeklyUsage,
 	formatPercent,
 	formatTokens,
 	money,
 } from "./cost-metrics.tsx";
+import { CostTime } from "./cost-time.tsx";
 import { WeeklyBudgetChart } from "./weekly-budget.tsx";
 import { currentWeeklyWindow, weeklyRemaining } from "./weekly-limit.ts";
 
@@ -38,7 +37,6 @@ const hour = new Intl.DateTimeFormat("en-AU", {
 	timeZone: "UTC",
 });
 const presets = ["-28d", "-7d", "-1d", "-12hr", "-1hr"];
-const resetTime = new Intl.DateTimeFormat("en-AU", { dateStyle: "medium", timeStyle: "short" });
 const tokens = (value: { input: number; output: number }) => value.input + value.output;
 const phaseLabels = {
 	planning: "Planning",
@@ -152,7 +150,7 @@ const UsageCharts = ({ cost }: { cost: Costs }) => {
 	);
 };
 
-const Quotas = ({ limits }: { limits: Costs["limits"] }) => (
+const Quotas = ({ limits, now }: { limits: Costs["limits"]; now: number }) => (
 	<section className='cost-card cost-quotas'>
 		<header className='cost-heading'>
 			<h3>Current Codex account limits</h3>
@@ -184,7 +182,11 @@ const Quotas = ({ limits }: { limits: Costs["limits"] }) => (
 								value={Math.min(100, window.usedPercent)}
 								aria-label={`${window.bucket} ${label}`}
 							/>
-							{window.resetsAt && <small>Resets {resetTime.format(new Date(window.resetsAt))}</small>}
+							{window.resetsAt && (
+								<small>
+									Resets <CostTime now={now} value={window.resetsAt} />
+								</small>
+							)}
 						</div>
 					);
 				})}
@@ -197,13 +199,9 @@ const ProviderEstimate = ({ value, currency = false }: { value?: number; currenc
 	<span>{value === undefined ? "Unavailable" : currency ? `AUD ${money(value, "AUD")}` : formatPercent(value)}</span>
 );
 
-const ProviderCosts = ({ cost }: { cost: Costs }) => {
+const ProviderCosts = ({ cost, now }: { cost: Costs; now: number }) => {
 	const current = currentWeeklyWindow(cost.limits);
 	const remaining = current && weeklyRemaining(current.usedPercent);
-	const calibration =
-		cost.quotaAttribution.length === 1
-			? cost.quotaAttribution.at(0)
-			: cost.quotaAttribution.find((entry) => entry.bucketId === "codex");
 	return (
 		<>
 			<div className='cost-provider-summary'>
@@ -239,18 +237,7 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 										{kind === "ollama" ? "OpenAI API equivalent (estimate)" : "Estimated API cost"}
 									</dt>
 									<dd>
-										{kind === "ollama" && usage.details ? (
-											<OllamaEstimate usage={usage} />
-										) : (
-											<>
-												<span>
-													{usage.apiAud === undefined
-														? "Unavailable"
-														: money(usage.apiAud, "AUD")}
-												</span>
-												<ProviderCoverage usage={usage} />
-											</>
-										)}
+										<ProviderEstimate value={usage.apiAud} currency />
 									</dd>
 								</div>
 								<div>
@@ -264,19 +251,6 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 										<dt>Weekly limit saved (estimate)</dt>
 										<dd>
 											<ProviderEstimate value={cost.providerTotals.ollama.weeklySavedPercent} />
-											{calibration && calibration.consumption > 0 && (
-												<small>
-													{number.format(calibration.allocated)} of{" "}
-													{number.format(calibration.consumption)} observed quota points
-													allocated
-												</small>
-											)}
-											{cost.providerTotals.ollama.incompleteWeekly > 0 && (
-												<small>
-													{cost.providerTotals.ollama.incompleteWeekly} turns without a quota
-													estimate
-												</small>
-											)}
 										</dd>
 									</div>
 								) : (
@@ -285,7 +259,9 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 										<dd>
 											{remaining === undefined ? "Unavailable" : `${number.format(remaining)}%`}
 											{current?.resetsAt && (
-												<small>Resets {resetTime.format(new Date(current.resetsAt))}</small>
+												<small>
+													Resets <CostTime now={now} value={current.resetsAt} />
+												</small>
 											)}
 										</dd>
 									</div>
@@ -295,7 +271,7 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 					);
 				})}
 			</div>
-			<Quotas limits={cost.limits} />
+			<Quotas now={now} limits={cost.limits} />
 			<section className='cost-card'>
 				<h3>Usage and cost by provider</h3>
 				{cost.providers.length ? (
@@ -324,25 +300,14 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 										<tbody key={kind}>
 											{providers.map((provider) => (
 												<tr key={provider.id}>
-													<th scope='row'>
-														{provider.name}
-														{provider.incompleteTokens > 0 && (
-															<small>Incomplete token counts</small>
-														)}
-													</th>
+													<th scope='row'>{provider.name}</th>
 													<td>
 														<InputTokens input={provider.input} cached={provider.cached} />
 													</td>
 													<td>{formatTokens(provider.output)}</td>
 													<td>{workShare.format(provider.workSharePercent)}%</td>
 													<td>
-														{provider.kind === "ollama"
-														&& provider.details
-														&& provider.turns ? (
-															<OllamaEstimate usage={provider} />
-														) : (
-															<ProviderEstimate value={provider.apiAud} currency />
-														)}
+														<ProviderEstimate value={provider.apiAud} currency />
 													</td>
 													<td>
 														{provider.kind === "ollama" ? (
@@ -363,7 +328,7 @@ const ProviderCosts = ({ cost }: { cost: Costs }) => {
 					<p className='cost-muted'>No providers with recorded usage or active configuration.</p>
 				)}
 			</section>
-			<WeeklyBudgetChart budget={cost.weeklyBudget} />
+			<WeeklyBudgetChart now={now} budget={cost.weeklyBudget} />
 		</>
 	);
 };
@@ -438,36 +403,21 @@ const TicketCosts = ({ cost }: { cost: Costs }) => {
 								<tbody key={ticket.id}>
 									<tr className='cost-ticket-main'>
 										<th>
-											<div className='cost-ticket-identity'>
-												{ticket.epicId && (
-													<>
-														<Link
-															className='ticket-epic-link'
-															to={`/backlog?epic=${ticket.epicId}`}
-															state={nextModal(location, "epic")}
-														>
-															<EpicIcon /> <span>{ticket.epicId}</span>
-														</Link>
-														<span className='ticket-breadcrumb-divider' aria-hidden='true'>
-															/
-														</span>
-													</>
-												)}
-												<Link
-													className='cost-ticket-link'
-													to={ticketUrl(ticket.id)}
-													state={nextModal(location, "ticket")}
+											<Link
+												className='cost-ticket-link'
+												to={ticketUrl(ticket.id)}
+												state={nextModal(location, "ticket")}
+											>
+												<span
+													className={`ticket-type ${ticket.status === "done" ? "ticket-complete" : ""}`}
+													aria-hidden='true'
 												>
-													<span
-														className={`ticket-type ${ticket.status === "done" ? "ticket-complete" : ""}`}
-														aria-hidden='true'
-													>
-														✓
-													</span>
+													✓
+												</span>
+												<span>
 													{ticket.id} {ticket.title}
-												</Link>
-											</div>
-											{ticket.archivedAt && <small>Archived</small>}
+												</span>
+											</Link>
 										</th>
 										<td>{formatTokens(tokens(ticket))}</td>
 										<td>
@@ -510,8 +460,15 @@ const TicketCosts = ({ cost }: { cost: Costs }) => {
 	);
 };
 
-export default function CostDashboard({ api }: { api: IWorkspaceApi }) {
+export default function CostDashboard({ api, settings }: { api: IWorkspaceApi; settings: ReactNode }) {
 	const { notify } = useToast();
+	const [now, setNow] = useState(Date.now);
+	useEffect(() => {
+		const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+		return () => window.clearInterval(timer);
+	}, []);
+	const settingsDialog = useRef<HTMLDialogElement>(null);
+	useToastAnchor(settingsDialog);
 	const [query, setQuery] = useSearchParams();
 	const range = costRangeSchema.safeParse(query.get("range")).data ?? defaultCostRange;
 	const [custom, setCustom] = useState<string>();
@@ -560,7 +517,11 @@ export default function CostDashboard({ api }: { api: IWorkspaceApi }) {
 			<header className='cost-heading cost-title'>
 				<div>
 					<h2>Costs</h2>
-					{cost && <p className='cost-muted'>Recorded since {cost.since.slice(0, 10)} (UTC)</p>}
+					{cost && (
+						<p className='cost-muted'>
+							Recorded since <CostTime now={now} value={cost.since} />
+						</p>
+					)}
 				</div>
 				<div className='cost-controls'>
 					<Dropdown aria-label='Cost time range' value={range} onChange={selectRange}>
@@ -575,8 +536,28 @@ export default function CostDashboard({ api }: { api: IWorkspaceApi }) {
 					<button disabled={pending || !cost} onClick={() => setAttempt((value) => value + 1)}>
 						Refresh
 					</button>
+					<button
+						type='button'
+						className='notification-settings-button'
+						aria-label='Cost settings'
+						aria-haspopup='dialog'
+						onClick={() => settingsDialog.current?.showModal()}
+					>
+						<InterfaceIcon name='settings' />
+					</button>
 				</div>
 			</header>
+			<dialog
+				ref={settingsDialog}
+				className='ticket-dialog cost-settings-dialog'
+				aria-labelledby='cost-settings-title'
+			>
+				<h2 id='cost-settings-title'>Cost settings</h2>
+				{settings}
+				<form method='dialog' className='ticket-dialog-actions'>
+					<button>Close</button>
+				</form>
+			</dialog>
 			{custom !== undefined && (
 				<form
 					className='cost-controls'
@@ -614,7 +595,7 @@ export default function CostDashboard({ api }: { api: IWorkspaceApi }) {
 			)}
 			{cost && (
 				<>
-					<ProviderCosts cost={cost} />
+					<ProviderCosts now={now} cost={cost} />
 					<UsageCharts cost={cost} />
 					<TicketCosts cost={cost} />
 				</>

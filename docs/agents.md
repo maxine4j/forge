@@ -625,6 +625,7 @@ omitted. Use a positive whole number with `d` or `hr`; duplicate and malformed
 values return 400. Days are rolling 24-hour periods. The page offers `-28d`,
 `-7d`, `-1d`, `-12hr`, `-1hr`, and custom input in the top-right selector.
 The selection is preserved in the URL and carried into the ticket Cost tab.
+The Costs header cog opens local currency and monthly plan settings.
 Both views display token counts with up to three significant figures and lowercase
 unit suffixes such as `300k` and `1.22m`. Total input includes cached tokens and
 shows the cached percentage in parentheses. Displayed currency amounts are rounded
@@ -637,8 +638,8 @@ for every board ticket, including archived tickets, tickets with no repository
 references and tickets without usage in the selected range. Ticket rows open
 details on Costs and show no single-repository label. The table initially shows
 15 tickets in the selected sort order and loads 15 more at a time. Changing the
-sort resets the visible count. Ticket rows include status and optional epic
-membership, linking to the epic and ticket. Ticket usage is aggregated
+sort resets the visible count. Ticket rows show a status icon and link to the ticket.
+Ticket usage is aggregated
 by ticket ID, independently of a turn's execution repository. See
 [board ownership and execution context](tickets.md#agentic-ticket-board).
 The OpenAI and Ollama cards compare token counts and AUD estimates for the selected
@@ -653,9 +654,9 @@ as OpenAI history when attribution is ambiguous. See [model providers](foundatio
 
 The Ollama equivalent applies the configured OpenAI comparison model’s Standard
 text rates to Ollama’s recorded input and output. The default benchmark is
-`gpt-6.1-terra`. Costs shows estimates in USD and AUD with the recorded cache
-split and with all input priced as uncached. Coverage identifies missing usage,
-pricing and FX, backfilled estimates, and incomplete long-context pricing.
+`gpt-6.1-terra`. The UI shows best-effort AUD equivalents using the recorded cache split.
+Ticket API and effective costs show recorded local amounts grouped by historical currency.
+Quota timestamps use relative labels with the exact timestamp on hover.
 Differences in tokenization and cache behavior make these scenario estimates.
 Usage charts and [ticket cost summaries](tickets.md#ticket-cost) include both
 provider types.

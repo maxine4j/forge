@@ -231,6 +231,10 @@ sample running containers with resource statistics.
 Settings → Model providers shows quota-limited OpenAI and three sample MacBooks behind the
 Ollama relay. The workers are busy, idle, and offline, with varied capabilities,
 reservations, and recent usage. See [scheduler metrics](tickets.md#agent-scheduler-metrics).
+The connected MacBooks show sample macOS telemetry, and Settings → Agents
+shows the sample Planner and Local implementer with queue counts.
+Settings → Costs includes a month of varied ticket and chat activity, provider
+and phase estimates, archived tickets, and a weekly quota history with a future reset.
 Commit history opens shareable commit pages with parent navigation, structured
 replacement hunks, renamed files, mode changes and binary placeholders. Preview
 fixtures support unified/split rendering and whitespace filtering. Commit browser

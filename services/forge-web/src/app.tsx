@@ -541,7 +541,16 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 							)}
 							{settingsTab === "costs" && (
 								<Suspense fallback={<p role='status'>Loading Costs…</p>}>
-									<CostDashboard api={workspaceApi} />
+									<CostDashboard
+										api={workspaceApi}
+										settings={
+											<ForgeSettingsForm
+												api={workspaceApi}
+												defaultsSaved={defaultsSaved}
+												section='costs'
+											/>
+										}
+									/>
 								</Suspense>
 							)}
 							{settingsTab === "git" && (
@@ -574,7 +583,9 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 								defaultsSaved={defaultsSaved}
 								githubAccount={accounts?.github.account?.name}
 								section={
-									settingsTab === "providers" || settingsTab === "disk" ? undefined : settingsTab
+									settingsTab === "providers" || settingsTab === "disk" || settingsTab === "costs"
+										? undefined
+										: settingsTab
 								}
 							/>
 						</div>

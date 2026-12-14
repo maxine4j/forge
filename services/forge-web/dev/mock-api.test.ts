@@ -3,6 +3,7 @@ import {
 	upstreamSyncStatusSchema,
 	projectsSchema,
 	costsSchema,
+	ticketCostSchema,
 	workspacesSchema,
 	workspaceTreeSchema,
 	workspaceFileSchema,
@@ -16,13 +17,18 @@ import {
 } from "@forge/contracts";
 import { agentThreadsSchema, agentViewSchema, agentOptionsSchema, agentFilesSchema } from "@forge/contracts/agents";
 import { dockerOverviewSchema } from "@forge/contracts/docker";
-import { modelProviderHealthListSchema, modelProvidersSchema } from "@forge/contracts/model-providers";
+import {
+	modelProviderHealthListSchema,
+	modelProvidersSchema,
+	relayMetricsListSchema,
+} from "@forge/contracts/model-providers";
 import {
 	pullRequestsSchema,
 	pullRequestSchema,
 	pullRequestDiffSchema,
 	pullRequestPreviewSchema,
 } from "@forge/contracts/pull-requests";
+import { taskAgentsSchema } from "@forge/contracts/task-agents";
 import { terminalStatusSchema } from "@forge/contracts/terminal";
 import {
 	epicDetailSchema,
@@ -83,7 +89,7 @@ test("working ticket exposes an active conversation", async () => {
 
 test("mock providers expose named cards and provider-specific catalogs", async () => {
 	const providers = modelProvidersSchema.parse(await read("/api/model-providers"));
-	const agents = await read("/api/task-agents");
+	const agents = taskAgentsSchema.parse(await read("/api/task-agents"));
 	expect(agents).toEqual(
 		expect.arrayContaining([
 			expect.objectContaining({
@@ -124,13 +130,25 @@ test("mock providers expose named cards and provider-specific catalogs", async (
 		{ providerId: openai!.id, running: 1, reserved: 1 },
 		{ providerId: busy!.id, running: 1, reserved: busy!.maxConcurrentAgents },
 	]);
+	expect(metrics.agents).toEqual([{ agentId: agents[0]!.id, queued: 2 }]);
+	const relay = relayMetricsListSchema.parse(await read("/api/model-providers/relay-metrics"));
+	expect(relay).toMatchObject([
+		{ providerId: busy!.id, freshness: "fresh", macos: { chipName: "Apple M4 Pro", gpuUtilization: 72 } },
+		{ providerId: idle!.id, freshness: "fresh", macos: { chipName: "Apple M3 Pro", gpuUtilization: 2 } },
+		{ providerId: offline!.id, freshness: "offline" },
+	]);
 	const costs = costsSchema.parse(await read("/api/costs?range=-7d"));
 	expect(costs.providers).toMatchObject([
 		{ id: openai!.id, turns: costs.providerTotals.openai.turns },
-		{ id: busy!.id, turns: costs.providerTotals.ollama.turns, incompleteTokens: 1 },
-		{ id: idle!.id, turns: 0 },
+		{ id: busy!.id },
+		{ id: idle!.id },
 		{ id: offline!.id, turns: 0 },
 	]);
+	expect(costs.providers[1]!.turns).toBeGreaterThan(costs.providers[2]!.turns);
+	expect(costs.providers[2]!.turns).toBeGreaterThan(0);
+	expect(costs.providers.slice(1).reduce((sum, provider) => sum + provider.turns, 0)).toBe(
+		costs.providerTotals.ollama.turns,
+	);
 	expect(costs.providerTotals.ollama.turns).toBeGreaterThan(0);
 	expect(costs.providerTotals.openai.turns + costs.providerTotals.ollama.turns).toBe(costs.totals.turns);
 	const catalog = agentOptionsSchema.parse(await read(`/api/model-providers/${providers[0]!.id}/model-options`));
@@ -200,6 +218,15 @@ test("mock cost data includes every global ticket and archived history", async (
 		expect(await read(`/api/tickets/${archived.id}`)).toMatchObject({ archivedAt: archived.archivedAt });
 	}
 	expect(cost.days).toHaveLength(8);
+	expect(cost.tickets.filter((ticket) => ticket.turns > 0).length).toBeGreaterThan(15);
+	expect(cost.days.reduce((sum, day) => sum + day.input, 0)).toBe(cost.totals.input);
+	expect(cost.phases.reduce((sum, phase) => sum + phase.turns, 0)).toBe(cost.totals.turns);
+	expect(cost.weeklyBudget?.buckets[0]?.resetsAt).toBe(cost.limits?.windows[1]?.resetsAt);
+	const longTicket = cost.tickets.find((ticket) => ticket.id === "TASK-136")!;
+	const ticketCost = ticketCostSchema.parse(await read("/api/tickets/TASK-136/cost"));
+	expect(ticketCost.phases).toEqual(longTicket.phases);
+	expect(ticketCost.ticket.turns).toBe(longTicket.turns);
+	expect(await read("/api/tickets/TASK-136")).toMatchObject({ title: longTicket.title });
 	const recent = costsSchema.parse(await read("/api/costs?range=-1hr"));
 	expect(recent.hours).toHaveLength(2);
 	expect(recent.totals.turns).toBeLessThan(cost.totals.turns);

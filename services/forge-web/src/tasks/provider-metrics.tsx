@@ -112,6 +112,17 @@ const stateLabel = <T,>(result: Result<T>) =>
 const compactNumber = new Intl.NumberFormat("en-AU", { notation: "compact", maximumFractionDigits: 1 });
 const percent = new Intl.NumberFormat("en-AU", { style: "percent" });
 const formatTokens = (count: number) => compactNumber.format(count).toLowerCase();
+const relativeTime = new Intl.RelativeTimeFormat("en");
+const gibibyte = 1024 ** 3;
+
+const formatMetricsAge = (receivedAt: string) => {
+	const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(receivedAt)) / 60_000));
+	if (minutes < 1) return "Just now";
+	if (minutes < 60) return `${minutes} min ago`;
+	const hours = Math.floor(minutes / 60);
+	if (hours < 24) return relativeTime.format(-hours, "hour");
+	return relativeTime.format(-Math.floor(hours / 24), "day");
+};
 
 export function ProviderMetrics({
 	providers,
@@ -138,6 +149,8 @@ export function ProviderMetrics({
 				const usage = metrics.usage.value?.providers.find((row) => row.id === provider.id);
 				const relay = metrics.relay.value?.find((row) => row.providerId === provider.id);
 				const mac = relay?.macos;
+				const memory = mac?.memory;
+				const memoryUsed = memory ? memory.total - memory.free : 0;
 				const running = scheduler?.running ?? 0;
 				const reserved = scheduler?.reserved ?? 0;
 				return (
@@ -177,17 +190,34 @@ export function ProviderMetrics({
 											{metrics.scheduler.failed && " (Stale)"}
 										</span>
 									</div>
-									{reserved !== running && <p>{reserved} slots reserved</p>}
 								</>
 							) : (
 								<p>Running: {stateLabel(metrics.scheduler)}</p>
 							)}
-							{provider.contextWindow && <p>Context window: {formatTokens(provider.contextWindow)}</p>}
-							{provider.supportedConcurrency && (
-								<p>Worker concurrency: {provider.supportedConcurrency.toLocaleString()}</p>
-							)}
-							{provider.compactionThresholdTokens && (
-								<p>Compaction threshold: {formatTokens(provider.compactionThresholdTokens)} tokens</p>
+							{reserved !== running && <p>{reserved} slots reserved</p>}
+							{(provider.contextWindow
+								|| provider.supportedConcurrency
+								|| provider.compactionThresholdTokens) && (
+								<dl className='provider-metrics-stats'>
+									{provider.contextWindow && (
+										<>
+											<dt>Context window</dt>
+											<dd>{formatTokens(provider.contextWindow)}</dd>
+										</>
+									)}
+									{provider.supportedConcurrency && (
+										<>
+											<dt>Worker concurrency</dt>
+											<dd>{provider.supportedConcurrency.toLocaleString()}</dd>
+										</>
+									)}
+									{provider.compactionThresholdTokens && (
+										<>
+											<dt>Compaction threshold</dt>
+											<dd>{formatTokens(provider.compactionThresholdTokens)} tokens</dd>
+										</>
+									)}
+								</dl>
 							)}
 						</div>
 						<div>
@@ -201,51 +231,101 @@ export function ProviderMetrics({
 							) : usage.turns === 0 ? (
 								<p>No recorded usage</p>
 							) : (
-								<>
-									<p>Turns: {usage.turns.toLocaleString()}</p>
-									<p>
-										Input: {formatTokens(usage.input)}
+								<dl className='provider-metrics-stats'>
+									<dt>Turns</dt>
+									<dd>{usage.turns.toLocaleString()}</dd>
+									<dt>Input</dt>
+									<dd>
+										{formatTokens(usage.input)}
 										{usage.input > 0 && ` (${percent.format(usage.cached / usage.input)} cached)`}
-									</p>
-									<p>Output: {formatTokens(usage.output)}</p>
-								</>
+									</dd>
+									<dt>Output</dt>
+									<dd>{formatTokens(usage.output)}</dd>
+								</dl>
 							)}
-							{usage && usage.incompleteTokens > 0 && <p>Token usage is incomplete</p>}
 							{relay && (
-								<p>
-									Relay metrics: {metrics.relay.failed ? "stale" : relay.freshness}
-									{relay.receivedAt && ` · ${new Date(relay.receivedAt).toLocaleString()}`}
-								</p>
-							)}
-							{relay?.clientCommit && (
-								<p>
-									Worker client commit:{" "}
-									<code title={relay.clientCommit}>{relay.clientCommit.slice(0, 12)}</code>
-								</p>
+								<dl className='provider-metrics-stats'>
+									<dt>Relay metrics</dt>
+									<dd>
+										{metrics.relay.failed ? "stale" : relay.freshness}
+										{relay.receivedAt && (
+											<>
+												{" "}
+												·{" "}
+												<time dateTime={relay.receivedAt} title={relay.receivedAt}>
+													{formatMetricsAge(relay.receivedAt)}
+												</time>
+											</>
+										)}
+									</dd>
+									{relay.clientCommit && (
+										<>
+											<dt>Worker client commit</dt>
+											<dd>
+												<code title={relay.clientCommit}>
+													{relay.clientCommit.slice(0, 12)}
+												</code>
+											</dd>
+										</>
+									)}
+								</dl>
 							)}
 							{mac && (
 								<>
 									<h4>macOS</h4>
-									<p>
-										GPU usage:{" "}
-										{mac.gpuUtilization == null ? "Unavailable" : `${mac.gpuUtilization}%`}
-									</p>
-									<p>
-										System memory used / total:{" "}
-										{mac.memory
-											? `${((mac.memory.total - mac.memory.free) / 1073741824).toFixed(1)} / ${(mac.memory.total / 1073741824).toFixed(1)} GiB`
-											: "Unavailable"}
-									</p>
-									<p>Chip: {mac.chipName ?? "Unavailable"}</p>
-									<p>Device model: {mac.deviceModel ?? "Unavailable"}</p>
-									{mac.batteryPercent != null && <p>Battery: {mac.batteryPercent}%</p>}
-									<p>Power source: {mac.powerSource ?? "Unavailable"}</p>
-									<p>
-										CPU / GPU / ANE power:{" "}
-										{mac.powerWatts == null ? "Unavailable" : `${mac.powerWatts} W`}
-									</p>
-									<p>macOS version: {mac.macosVersion ?? "Unavailable"}</p>
-									<p>Ollama version: {mac.ollamaVersion ?? "Unavailable"}</p>
+									<dl className='provider-metrics-stats'>
+										<dt>GPU usage</dt>
+										<dd>
+											{mac.gpuUtilization == null ? (
+												"Unavailable"
+											) : (
+												<>
+													<span>{mac.gpuUtilization}%</span>
+													<progress
+														aria-label='GPU usage'
+														value={mac.gpuUtilization}
+														max={100}
+													/>
+												</>
+											)}
+										</dd>
+										<dt>System memory</dt>
+										<dd>
+											{memory && memory.total > 0 ? (
+												<>
+													<span>
+														{(memoryUsed / gibibyte).toFixed(1)} /{" "}
+														{(memory.total / gibibyte).toFixed(1)} GiB
+													</span>
+													<progress
+														aria-label='System memory usage'
+														value={memoryUsed}
+														max={memory.total}
+													/>
+												</>
+											) : (
+												"Unavailable"
+											)}
+										</dd>
+										<dt>Chip</dt>
+										<dd>{mac.chipName ?? "Unavailable"}</dd>
+										<dt>Device model</dt>
+										<dd>{mac.deviceModel ?? "Unavailable"}</dd>
+										{mac.batteryPercent != null && (
+											<>
+												<dt>Battery</dt>
+												<dd>{mac.batteryPercent}%</dd>
+											</>
+										)}
+										<dt>Power source</dt>
+										<dd>{mac.powerSource ?? "Unavailable"}</dd>
+										<dt>Power</dt>
+										<dd>{mac.powerWatts == null ? "Unavailable" : `${mac.powerWatts} W`}</dd>
+										<dt>macOS version</dt>
+										<dd>{mac.macosVersion ?? "Unavailable"}</dd>
+										<dt>Ollama version</dt>
+										<dd>{mac.ollamaVersion ?? "Unavailable"}</dd>
+									</dl>
 								</>
 							)}
 						</div>

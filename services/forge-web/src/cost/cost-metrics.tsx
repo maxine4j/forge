@@ -28,52 +28,8 @@ export const formatPercent = (value?: number) =>
 		: `${new Intl.NumberFormat("en-AU", { minimumSignificantDigits: 3, maximumSignificantDigits: 3 }).format(value)}%`;
 type ProviderUsage = Costs["providerTotals"]["openai"];
 
-export const ProviderCoverage = ({ usage }: { usage: ProviderUsage }) => {
-	const details = usage.details;
-	if (!details) return null;
-	return (
-		<>
-			<small>
-				{details.pricedTurns} of {usage.turns} turns priced in USD
-			</small>
-			{usage.incompleteTokens > 0 && <small>{usage.incompleteTokens} missing token counts</small>}
-			{details.requestUsage && (
-				<small>
-					Partial request usage · {formatTokens(details.requestUsage.input)} in ·{" "}
-					{formatTokens(details.requestUsage.output)} out across {details.requestUsage.requests} requests
-				</small>
-			)}
-			{details.partialTurns > 0 && (
-				<small>{details.partialTurns} interrupted or failed with recorded usage</small>
-			)}
-			{details.noPrice > 0 && <small>{details.noPrice} missing model prices</small>}
-			{details.noFx > 0 && <small>{details.noFx} missing AUD exchange rates</small>}
-			{details.backfilled > 0 && (
-				<small>{details.backfilled} estimated with backfilled prices or benchmarks</small>
-			)}
-			{details.approximate > 0 && <small>{details.approximate} with incomplete long-context pricing</small>}
-		</>
-	);
-};
-
-export const OllamaEstimate = ({ usage }: { usage?: ProviderUsage }) => {
-	if (!usage?.turns) return "—";
-	const details = usage.details;
-	return (
-		<>
-			<span>AUD {money(usage.apiAud, "AUD")}</span>
-			<small>USD {money(details?.apiUsd, "USD")}</small>
-			{Boolean(details?.benchmarkModels.length) && <small>{details?.benchmarkModels.join(", ")}</small>}
-			{details?.uncachedUsd !== undefined && (
-				<small>
-					All input uncached · AUD {money(details.uncachedAud, "AUD")} / USD{" "}
-					{money(details.uncachedUsd, "USD")}
-				</small>
-			)}
-			<ProviderCoverage usage={usage} />
-		</>
-	);
-};
+export const OllamaEstimate = ({ usage }: { usage?: ProviderUsage }) =>
+	usage?.turns && usage.apiAud !== undefined ? `AUD ${money(usage.apiAud, "AUD")}` : "—";
 
 export const ProviderTurnStats = ({ usage }: { usage: ProviderUsage }) => {
 	const details = usage.details;
@@ -94,47 +50,26 @@ export const ProviderTurnStats = ({ usage }: { usage: ProviderUsage }) => {
 		</>
 	);
 };
-export const Money = ({ summary, metric }: { summary: CostSummary; metric: "api" | "effective" }) => (
-	<>
-		{summary.localCurrencies.map((local) => (
-			<span key={local.currency}>
-				{local.currency} {money(local[metric], local.currency)}
-				{local.incomplete > 0 && " (conversion incomplete)"}
-				<br />
-			</span>
-		))}
-		<small>USD {money(summary[metric === "api" ? "apiUsd" : "effectiveUsd"], "USD")}</small>
-		{metric === "api" && summary.providerTotals?.openai.turns ? (
-			<ProviderCoverage usage={summary.providerTotals.openai} />
-		) : (
-			summary.incomplete[metric] > 0 && (
-				<small>
-					Partial / unavailable: {summary.incomplete[metric]}{" "}
-					{summary.incomplete[metric] === 1 ? "turn" : "turns"} missing{" "}
-					{metric === "api" ? "pricing or usage" : "quota attribution or conversion"}
-				</small>
-			)
-		)}
-	</>
-);
-export const WeeklyUsage = ({ summary }: { summary: CostSummary }) => (
-	<>
-		{summary.weeklyBuckets.length > 1
-			? summary.weeklyBuckets.map((bucket) => (
-					<span key={bucket.bucketId}>
-						{bucket.bucketId}: {formatPercent(bucket.percent)}
-						<br />
-					</span>
-				))
-			: formatPercent(summary.weeklyUsagePercent)}
-		{summary.incomplete.weekly > 0 && (
-			<small>{summary.incomplete.weekly} turns with incomplete quota attribution</small>
-		)}
-		{Boolean(summary.quotaBackfilledTurns) && (
-			<small>{summary.quotaBackfilledTurns} turns estimated from historical observations</small>
-		)}
-	</>
-);
+export const Money = ({ summary, metric }: { summary: CostSummary; metric: "api" | "effective" }) => {
+	const amounts = summary.localCurrencies.filter((local) => local[metric] !== undefined);
+	return amounts.length
+		? amounts.map((local) => (
+				<div key={local.currency}>
+					{local.currency} {money(local[metric], local.currency)}
+				</div>
+			))
+		: "—";
+};
+
+export const WeeklyUsage = ({ summary }: { summary: CostSummary }) =>
+	summary.weeklyBuckets.length > 1
+		? summary.weeklyBuckets.map((bucket) => (
+				<div key={bucket.bucketId}>
+					{bucket.bucketId}: {formatPercent(bucket.percent)}
+				</div>
+			))
+		: formatPercent(summary.weeklyUsagePercent);
+
 export const CostMetrics = ({ summary }: { summary: CostSummary }) => (
 	<>
 		<dl className='cost-metrics'>
@@ -222,7 +157,6 @@ export const PhaseCosts = ({ phases }: { phases: TicketCost["phases"] }) => (
 						</td>
 						<td>
 							{formatTokens(phase.input + phase.output)} / {phase.turns}
-							{phase.incomplete.tokens > 0 && <small>Incomplete token usage</small>}
 							{(["openai", "ollama"] as const).map((kind) => {
 								const usage = phase.providerTotals?.[kind];
 								if (!usage?.turns) return null;

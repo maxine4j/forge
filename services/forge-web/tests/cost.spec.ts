@@ -140,7 +140,7 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	let unavailable = true;
 	let costReads = 0;
 	let requestedRange: string | null = null;
-	await page.clock.install();
+	await page.clock.install({ time: new Date("2026-11-06T12:00:00.000Z") });
 	await page.route(
 		(url) => url.pathname.startsWith("/api/") && url.pathname !== "/api/settings",
 		(route) => {
@@ -189,6 +189,14 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await expect(page.getByRole("link", { name: "Projects", exact: true })).not.toHaveAttribute("aria-current");
 	await expect(page.getByRole("tab", { name: "Costs" })).toHaveAttribute("aria-selected", "true");
 	await expect(page.getByRole("alert")).toHaveText("Cost data is unavailable.");
+	const settings = page.getByRole("dialog", { name: "Cost settings" });
+	const settingsButton = page.getByRole("button", { name: "Cost settings" });
+	await expect(settings).toBeHidden();
+	await settingsButton.click();
+	await expect(settings.getByRole("combobox", { name: "Local currency" })).toBeVisible();
+	await expect(settings.getByRole("spinbutton", { name: "Monthly plan price" })).toBeVisible();
+	await settings.getByRole("button", { name: "Close", exact: true }).click();
+	await expect(settingsButton).toBeFocused();
 	unavailable = false;
 	await page.getByRole("button", { name: "Retry" }).click();
 	const openai = page.getByRole("region", { name: "OpenAI", exact: true });
@@ -196,19 +204,16 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await expect(openai).not.toContainText(/without an estimate|Token counts missing/);
 	await expect(openai.getByRole("definition").filter({ hasText: "1.2m" })).toHaveText("1.2m (25% cached)");
 	await expect(openai.getByText("24.6k", { exact: true })).toBeVisible();
-	await expect(openai.getByText("$0.13", { exact: true })).toBeVisible();
+	await expect(openai.getByText("AUD $0.13", { exact: true })).toBeVisible();
 	await expect(openai.getByText("33%", { exact: true })).toBeVisible();
 	const ollamaCard = page.getByRole("region", { name: "Ollama", exact: true });
 	await expect(ollamaCard.getByRole("heading", { name: "Ollama" }).locator("img")).toBeVisible();
 	await expect(ollamaCard).not.toContainText(/without an estimate|Token counts missing/);
-	await expect(ollamaCard.getByText("$0.25", { exact: true })).toBeVisible();
+	await expect(ollamaCard.getByText("AUD $0.25", { exact: true })).toBeVisible();
 	await expect(ollamaCard).toContainText("1.23%");
 	const providerTable = page.getByRole("region", { name: "Provider costs" });
 	await expect(providerTable).not.toContainText("without an estimate");
-	await expect(providerTable.getByRole("rowheader")).toHaveText([
-		"OpenAI PrimaryIncomplete token counts",
-		"Local OllamaIncomplete token counts",
-	]);
+	await expect(providerTable.getByRole("rowheader")).toHaveText(["OpenAI Primary", "Local Ollama"]);
 	await expect(providerTable.getByRole("row", { name: /OpenAI Primary/ }).getByRole("cell")).toHaveText([
 		"1.2m (25% cached)",
 		"24.6k",
@@ -262,6 +267,9 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await chooseDropdown(period, "-7d");
 	const codexChart = page.getByRole("application", { name: "codex weekly remaining allowance from 100% to 0%" });
 	await expect(codexChart).toBeVisible();
+	const budget = codexChart.locator("xpath=ancestor::section");
+	await expect(budget.getByTitle(quotaObservedAt)).toHaveText("2 days ago");
+	await expect(budget.getByTitle("2026-11-10T00:00:00.000Z")).toHaveText("in 3 days");
 	await codexChart.locator(".recharts-line-dots .recharts-dot").last().hover();
 	await expect(page.getByText("Remaining allowance : 40%")).toBeVisible();
 	await expect(page.getByText(/Estimated additional tickets:.*≈ 8/)).toBeVisible();
@@ -279,16 +287,16 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await expect(page.getByText("5-hour window")).toBeVisible();
 	await expect(page.getByText("Weekly window")).toBeVisible();
 	const ticket = page.getByRole("row", { name: /TASK-2 Search/ });
-	await expect(ticket.getByRole("link", { name: "EPIC-1" })).toHaveAttribute("href", "/backlog?epic=EPIC-1");
+	await expect(ticket.getByRole("link")).toHaveCount(1);
 	await expect(ticket.getByRole("link", { name: "TASK-2 Search" })).toBeVisible();
 	await expect(ticket.getByRole("cell", { name: "1.22m", exact: true })).toBeVisible();
 	await expect(ticket.getByText("AUD $0.02", { exact: true })).toBeVisible();
-	await expect(
-		ticket.getByRole("cell").filter({ hasText: "AUD $0.02" }).getByText("USD $0.01", { exact: true }),
-	).toBeVisible();
+	await expect(ticket.getByRole("cell").filter({ hasText: "AUD $0.02" })).toHaveText("AUD $0.02");
 	await expect(ticket).toContainText("$0.09");
-	await expect(ticket).toContainText("1 turn missing pricing or usage");
-	await expect(page.getByRole("row", { name: /TASK-1 Cleanup/ })).toContainText("Archived");
+	await expect(ticket).not.toContainText("missing pricing or usage");
+	const archivedTicket = page.getByRole("row", { name: /TASK-1 Cleanup/ });
+	await expect(archivedTicket.getByRole("link", { name: "TASK-1 Cleanup" })).toBeVisible();
+	await expect(archivedTicket).not.toContainText("Archived");
 	await expect(ticket).toContainText("0.123%");
 	const phaseDetails = page
 		.getByRole("region", { name: "Ticket costs" })
@@ -298,8 +306,8 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await phaseDetails.locator("summary").click();
 	await expect(phaseDetails.getByRole("table", { name: "Cost by phase" })).toBeVisible();
 	await expect(phaseDetails.locator("xpath=..")).toHaveAttribute("colspan", "6");
-	await expect(ticket).toContainText("gpt-6.1-terra");
-	await expect(phaseDetails).toContainText("All input uncached · AUD $0.75 / USD $0.52");
+	await expect(ticket).not.toContainText("gpt-6.1-terra");
+	await expect(phaseDetails).not.toContainText(/All input uncached|USD|Incomplete token usage/);
 	await chooseDropdown(page.getByRole("combobox", { name: "Sort tickets", exact: true }), "ticket");
 	await expect(page.getByRole("region", { name: "Ticket costs" }).getByRole("row").nth(1)).toContainText("TASK-1");
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

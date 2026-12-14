@@ -608,21 +608,29 @@ test("notifications approvals, plan feedback, plan approval and recovery use inl
 		action: "merge",
 		workflow: { ...plan.workflow, state: "idle", phase: "review" },
 	};
-	const state = await setupNotifications(page, [command, file, plan, ...recoveryItems, review]);
+	const failed: TicketNotification = {
+		...notificationFixture("failed"),
+		request: undefined,
+		kind: "recovery",
+		message: "Execution failed.",
+		workflow: { ...command.workflow, state: "failed", phase: "implementation", implementerId: command.agentId },
+	};
+	const state = await setupNotifications(page, [command, file, plan, ...recoveryItems, review, failed]);
 	await page.route("**/api/tickets/TASK-1/{approve,messages,reconcile,merge}", async (route) => {
 		const path = new URL(route.request().url()).pathname.split("/").at(-1)!;
 		state.posts.push({ path, body: route.request().postDataJSON() });
 		if (state.failAction) return route.fulfill({ status: 409, json: { error: "ticket-conflict" } });
-		const index = state.items.findIndex((item) =>
-			path === "approve" || path === "messages"
-				? item.kind === "plan"
-				: item.kind !== "chat-request" && item.action === path,
-		);
+		const index = state.items.findIndex((item) => {
+			if (path === "messages" && route.request().postDataJSON().text === "Continue with your current task")
+				return item.id === failed.id;
+			if (path === "approve" || path === "messages") return item.kind === "plan";
+			return item.kind !== "chat-request" && item.action === path;
+		});
 		const [removed] = state.items.splice(index, 1);
 		if (!removed || removed.kind === "chat-request") throw new Error(`Missing notification for ${path}`);
 		return route.fulfill({ json: removed.workflow });
 	});
-	await page.getByRole("link", { name: "Notifications (7)", exact: true }).click();
+	await page.getByRole("link", { name: "Notifications (8)", exact: true }).click();
 	await page.locator('[data-notification="command"]').getByRole("button", { name: "Allow once" }).click();
 	await expect(page.locator('[data-notification="command"]')).toHaveCount(0);
 	await page.locator('[data-notification="file"]').getByRole("button", { name: "Decline" }).click();
@@ -650,6 +658,9 @@ test("notifications approvals, plan feedback, plan approval and recovery use inl
 	for (const name of ["Retry setup", "Reconcile execution", "Retry cleanup", "Queue merge"]) {
 		await page.getByRole("button", { name, exact: true }).click();
 	}
+	await page.locator('[data-notification="failed"]').getByRole("button", { name: "Retry", exact: true }).click();
+	await expect(page.locator('[data-notification="failed"]')).toHaveCount(0);
+	expect(state.posts.at(-1)).toEqual({ path: "messages", body: { text: "Continue with your current task" } });
 	await expect(page.getByRole("heading", { name: "No pending notifications" })).toBeVisible();
 	state.items = [command];
 	const allow = page.getByRole("button", { name: "Allow once" });
@@ -754,8 +765,16 @@ test("browser push controls enable and disable the current installation in order
 	const state = { operations: [] as string[], gate: undefined as Promise<void> | undefined };
 	await stubPushEndpoints(page, state);
 	await page.goto("/notifications");
+	const settings = page.getByRole("button", { name: "Notification settings" });
+	const dialog = page.getByRole("dialog", { name: "Notification settings" });
+	await expect(dialog).toBeHidden();
+	await settings.click();
 	await expect(page.locator(".push-guidance")).toHaveCount(0);
 	await expect(page.getByRole("status").filter({ hasText: "Browser push is off" })).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(dialog).toBeHidden();
+	await expect(settings).toBeFocused();
+	await settings.click();
 	await page.getByRole("button", { name: "Enable browser push", exact: true }).click();
 	await expect(page.getByRole("status").filter({ hasText: "Browser push is on" })).toBeVisible();
 	expect(state.operations).toEqual(["PUT"]);
@@ -780,18 +799,20 @@ test("denied notification permission surfaces the blocked status and keeps the f
 	await stubBrowserPushEnvironment(page, { permission: "denied" });
 	await setup(page);
 	await page.goto("/notifications");
+	await expect(page.getByRole("heading", { name: "No pending notifications" })).toBeVisible();
+	await page.getByRole("button", { name: "Notification settings" }).click();
 	await expect(page.getByRole("status").filter({ hasText: "Notifications are blocked" })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Enable browser push", exact: true })).toHaveCount(0);
-	await expect(page.getByRole("heading", { name: "No pending notifications" })).toBeVisible();
 });
 
 test("an insecure context reports unsupported push without breaking the feed", async ({ page }) => {
 	await stubBrowserPushEnvironment(page, { permission: "granted", secure: false });
 	await setup(page);
 	await page.goto("/notifications");
+	await expect(page.getByRole("heading", { name: "No pending notifications" })).toBeVisible();
+	await page.getByRole("button", { name: "Notification settings" }).click();
 	await expect(page.getByRole("status").filter({ hasText: "does not support push notifications" })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Enable browser push", exact: true })).toHaveCount(0);
-	await expect(page.getByRole("heading", { name: "No pending notifications" })).toBeVisible();
 });
 
 test("iPhone Safari visitors get Add to Home Screen guidance for browser push", async ({ page }) => {
@@ -802,6 +823,7 @@ test("iPhone Safari visitors get Add to Home Screen guidance for browser push", 
 	});
 	await setup(page);
 	await page.goto("/notifications");
+	await page.getByRole("button", { name: "Notification settings" }).click();
 	await expect(page.locator(".push-guidance")).toContainText("Add to Home Screen");
 	await expect(page.getByRole("status").filter({ hasText: "Browser push is off" })).toBeVisible();
 });

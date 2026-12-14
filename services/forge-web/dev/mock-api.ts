@@ -1,13 +1,19 @@
 import { costRangeSchema, defaultCostRange, type Costs } from "@forge/contracts";
 import type { AgentView } from "@forge/contracts/agents";
 import type { DockerOverview } from "@forge/contracts/docker";
-import { defaultMaxHandoffs, type ModelProvider, type ModelProviderHealth } from "@forge/contracts/model-providers";
+import {
+	defaultMaxHandoffs,
+	type ModelProvider,
+	type ModelProviderHealth,
+	type RelayMetrics,
+} from "@forge/contracts/model-providers";
 import type { PipelineRun } from "@forge/contracts/pipelines";
 import { defaultForgeSettings } from "@forge/contracts/settings";
+import type { TaskAgent } from "@forge/contracts/task-agents";
 import { defaultBoardSettings, type EpicDetail, type Ticket } from "@forge/contracts/tickets";
 import type { Plugin } from "vite";
 
-import { costFixture, phaseFixtures } from "./cost-fixture.ts";
+import { costFixture } from "./cost-fixture.ts";
 import { historyFixture } from "./history-fixture.ts";
 
 const date = "2026-11-02T00:00:00.000Z";
@@ -56,79 +62,165 @@ const [openaiProvider, busyMacBook, idleMacBook, offlineMacBook] = [
 	},
 ] as const satisfies readonly ModelProvider[];
 const relayProviders = [busyMacBook, idleMacBook, offlineMacBook];
+const gibibyte = 1024 ** 3;
 
-const costCutoff = (url: URL) => {
+const hourMs = 3_600_000;
+const dayMs = 24 * hourMs;
+const costNow = Math.floor(Date.now() / 300_000) * 300_000;
+const costSince = costNow - 29 * dayMs;
+const iso = (time: number) => new Date(time).toISOString();
+const costRange = (url: URL) => {
 	const range = costRangeSchema.safeParse(url.searchParams.get("range")).data ?? defaultCostRange;
-	return Date.parse(date) + Number.parseInt(range, 10) * (range.endsWith("hr") ? 3_600_000 : 86_400_000);
+	const duration = -Number.parseInt(range, 10) * (range.endsWith("hr") ? hourMs : dayMs);
+	return { cutoff: Math.max(costSince, costNow - duration), hourly: range.endsWith("hr") && duration <= dayMs };
 };
-const previewUsage = (turns: number) =>
+
+const usageFor = (turns: number) =>
 	costFixture(
-		{ input: 20500 * turns, cached: 12000 * turns, output: 2624 * turns, turns },
-		(0.73 * turns) / 8,
-		(1.17 * turns) / 8,
-		(0.075 * turns) / 8,
+		{ input: 73500 * turns, cached: 47000 * turns, output: 3400 * turns, turns },
+		0.3 * turns,
+		0.084 * turns,
+		0.014 * turns,
 	);
-const previewProviderUsage = (turns: number) => {
-	const { input, cached, output, localCurrencies } = previewUsage(turns);
+const providerUsage = (turns: number, benchmarkModels: string[] = []) => {
+	const { input, cached, output, localCurrencies, apiUsd } = usageFor(turns);
+	const incomplete = Math.floor(turns / 17);
+	const interruptedTurns = Math.floor(turns / 11);
 	return {
 		input,
 		cached,
 		output,
 		turns,
-		apiAud: localCurrencies.at(0)?.api ?? 0,
-		incomplete: 0,
-		incompleteTokens: 0,
-	};
-};
-const previewProviders = (turns: number): Pick<Costs, "providers" | "providerTotals"> => {
-	const localTurns = Math.floor(turns / 4);
-	const openai = previewProviderUsage(turns - localTurns);
-	const idleUsage = { ...previewProviderUsage(0), weeklySavedPercent: 0, incompleteWeekly: 0 };
-	const incomplete = localTurns > 0 ? 1 : 0;
-	const ollama = {
-		...previewProviderUsage(localTurns),
+		apiAud: localCurrencies[0]!.api,
 		incomplete,
 		incompleteTokens: incomplete,
-		weeklySavedPercent: previewUsage(localTurns).weeklyUsagePercent,
-		incompleteWeekly: incomplete,
+		details: turns
+			? {
+					apiUsd,
+					pricedTurns: turns - incomplete,
+					noPrice: 0,
+					noFx: Math.floor(turns / 29),
+					backfilled: 0,
+					approximate: 0,
+					durationMs: turns * 98_000,
+					timedTurns: turns,
+					completedTurns: turns - interruptedTurns,
+					failedTurns: 0,
+					interruptedTurns,
+					unknownOutcome: 0,
+					partialTurns: interruptedTurns,
+					benchmarkModels,
+				}
+			: undefined,
 	};
-	const localShare = turns ? (100 * localTurns) / turns : 0;
+};
+const localUsage = (turns: number) => ({
+	...providerUsage(turns, ["gpt-5.4"]),
+	weeklySavedPercent: usageFor(turns).weeklyUsagePercent,
+	incompleteWeekly: Math.floor(turns / 17),
+});
+const previewProviders = (turns: number, localTurns: number): Pick<Costs, "providers" | "providerTotals"> => {
+	const secondaryTurns = Math.floor(localTurns / 4);
+	const primaryTurns = localTurns - secondaryTurns;
+	const openai = providerUsage(turns - localTurns);
+	const share = (count: number) => (turns ? (100 * count) / turns : 0);
 	return {
-		providerTotals: { openai, ollama },
+		providerTotals: { openai, ollama: localUsage(localTurns) },
 		providers: [
 			{
 				id: openaiProvider.id,
 				name: openaiProvider.name,
 				kind: openaiProvider.kind,
 				current: true,
-				workSharePercent: turns ? 100 - localShare : 0,
+				workSharePercent: share(openai.turns),
 				...openai,
 			},
-			{
-				id: busyMacBook.id,
-				name: busyMacBook.name,
-				kind: busyMacBook.kind,
-				workSharePercent: localShare,
-				...ollama,
-			},
-			...[idleMacBook, offlineMacBook].map(({ id, name, kind }) => ({
-				id,
-				name,
-				kind,
-				workSharePercent: 0,
-				...idleUsage,
-			})),
+			...relayProviders.map(({ id, name, kind }, index) => {
+				const count = [primaryTurns, secondaryTurns, 0][index]!;
+				return { id, name, kind, workSharePercent: share(count), ...localUsage(count) };
+			}),
 		],
 	};
 };
-const previewDays = (days: Costs["days"], cutoff: number): Costs["days"] =>
-	days
-		.filter(
-			(day) =>
-				Date.parse(day.date)
-				>= new Date(Math.max(Date.parse(days.at(0)!.date), cutoff)).setUTCHours(0, 0, 0, 0),
-		)
-		.map((day) => (Date.parse(day.date) < cutoff ? { ...day, input: 0, cached: 0, output: 0 } : day));
+const previewUsage = (samples: CostSample[]) => {
+	const turns = sumTurns(samples);
+	const localTurns = sumLocalTurns(samples);
+	const apiTurns = turns - localTurns;
+	const usage = usageFor(turns);
+	const cloud = usageFor(apiTurns);
+	return {
+		...usage,
+		apiUsd: cloud.apiUsd,
+		weeklyUsagePercent: cloud.weeklyUsagePercent,
+		effectiveUsd: cloud.effectiveUsd,
+		weeklyBuckets: cloud.weeklyBuckets,
+		localCurrencies: cloud.localCurrencies,
+		providerTotals: { openai: providerUsage(apiTurns), ollama: localUsage(localTurns) },
+		incomplete: { ...usage.incomplete, api: Math.floor(apiTurns / 17), tokens: Math.floor(turns / 17) },
+	};
+};
+
+type CostPhase = Costs["phases"][number]["phase"];
+type CostSample = { at: number; turns: number; phase: CostPhase };
+const sumTurns = (samples: CostSample[]) => samples.reduce((total, sample) => total + sample.turns, 0);
+const sumLocalTurns = (samples: CostSample[]) =>
+	samples.reduce((total, sample) => total + Math.round(sample.turns / 3), 0);
+const phases = ["planning", "implementation", "review", "rebase", "chat"] as const;
+const samplePhases = (samples: CostSample[]): Costs["phases"] =>
+	phases.flatMap((phase) => {
+		const selected = samples.filter((sample) => sample.phase === phase);
+		return selected.length ? [{ phase, ...previewUsage(selected) }] : [];
+	});
+const ticketSamples = (ticket: Ticket): CostSample[] => {
+	if (ticket.status === "backlog" || ticket.status === "todo") return [];
+	const number = Number(ticket.id.slice(5));
+	const dates = Array.from({ length: 29 }, (_, index) => index);
+	const phasePattern = [
+		"implementation",
+		"planning",
+		"implementation",
+		"review",
+		"implementation",
+		"rebase",
+	] as const;
+	return dates.flatMap((daysAgo) => {
+		const turns = (number * 5 + daysAgo * 3) % (number === 136 ? 21 : 5 + (number % 5));
+		if (!turns || (number + daysAgo) % 4 === 0) return [];
+		const at = costNow - daysAgo * dayMs - ((number + daysAgo * 3) % 18) * hourMs;
+		return [{ at, turns, phase: phasePattern[(number + daysAgo) % phasePattern.length]! }];
+	});
+};
+const chats: CostSample[] = Array.from({ length: 29 }, (_, daysAgo) => ({
+	at: costNow - daysAgo * dayMs - hourMs,
+	turns: 3 + ((daysAgo * 3) % 7),
+	phase: "chat",
+}));
+const previewSeries = (samples: CostSample[], cutoff: number, interval: number) => {
+	const turnsByTime = new Map<number, number>();
+	for (const sample of samples) {
+		const bucket = Math.floor(sample.at / interval) * interval;
+		turnsByTime.set(bucket, (turnsByTime.get(bucket) ?? 0) + sample.turns);
+	}
+	const start = Math.floor(cutoff / interval) * interval;
+	return Array.from({ length: Math.floor((costNow - start) / interval) + 1 }, (_, index) => {
+		const at = start + index * interval;
+		const { input, cached, output } = usageFor(turnsByTime.get(at) ?? 0);
+		return { date: interval === dayMs ? iso(at).slice(0, 10) : iso(at), input, cached, output };
+	});
+};
+const weeklyReset = costNow + 5 * dayMs;
+const usageWindow = {
+	bucket: "Codex",
+	bucketId: "codex",
+	minutes: 10080,
+	usedPercent: 39,
+	resetsAt: iso(weeklyReset),
+} as const;
+const observations = Array.from({ length: 2 * 288 + 1 }, (_, index) => ({
+	...usageWindow,
+	observedAt: iso(costNow - (576 - index) * 300_000),
+	usedPercent: Math.round(39 * Math.pow(index / 576, 1.35) * 10) / 10,
+}));
 const head = "a".repeat(40);
 const baseSha = "b".repeat(40);
 const commit = { sha: head, subject: "Improve repository navigation", author: "Owner", date };
@@ -164,6 +256,32 @@ const epics = [
 	},
 	{ id: "EPIC-2", title: "Dashboard foundations", description: "Build the first set of Homelab dashboard features." },
 ].map((epic, index) => ({ ...epic, projectId: projects.at(index)!.id, archivedAt: undefined as string | undefined }));
+const recentTicketTitles = [
+	"Document project defaults for new tickets",
+	"Add a compact activity view for mobile",
+	"Retain the selected chat after project navigation",
+	"Show CI status on the ticket board",
+	"Repair the merge queue after a worker restarts",
+	"Group pending approvals by conversation",
+	"Keep repository filters when switching branches",
+	"Stream partial tool output into the chat timeline",
+	"Add keyboard shortcuts for ticket navigation",
+	"Defer workspace cleanup until the pipeline finishes",
+	"Display local runner capacity in Model providers",
+	"Show the effective plan cost in the ticket summary",
+	"Prevent a stale event from reopening merged tickets",
+	"Preserve terminal scrollback across reconnects",
+	"Improve the mobile layout for long pull request titles",
+	"Refresh provider health after an agent finishes",
+	"Record token usage for interrupted implementation turns",
+	"Fix repository file links in project chats",
+	"Show archived work in the cost history",
+	"Reconcile completed reviews after a Forge restart",
+	"Read cache usage from Ollama request telemetry",
+	"Resume the active implementation after plan handoff",
+	"Make worktree cleanup resilient to a missing checkout",
+	"Allow changing implementer agent while ticket is in progress",
+];
 const navigationPlan = {
 	revision: 1,
 	text: "## Repository navigation\n\n- Keep the active section visible on mobile.\n- Preserve links to each section when the layout changes.",
@@ -220,6 +338,7 @@ export class MockApi implements IMockApi {
 	constructor() {
 		const planner = { name: "Planner", avatarColour: "Sky", avatarSymbol: "Robot" } as const;
 		const implementer = { name: "Local implementer", avatarColour: "Mint", avatarSymbol: "Terminal" } as const;
+		const plannerAgentId = "123e4567-e89b-42d3-a456-426614174090";
 		this.routes.set("/api/projects", () => projects);
 		this.routes.set("/api/settings", () => defaultForgeSettings);
 		this.routes.set("/api/tickets/agent-metrics", () => ({
@@ -227,7 +346,7 @@ export class MockApi implements IMockApi {
 				{ providerId: openaiProvider.id, running: 1, reserved: 1 },
 				{ providerId: busyMacBook.id, running: 1, reserved: busyMacBook.maxConcurrentAgents },
 			],
-			agents: [],
+			agents: [{ agentId: plannerAgentId, queued: 2 }],
 		}));
 		this.routes.set("/api/model-providers/health", (): ModelProviderHealth[] => [
 			{ providerId: openaiProvider.id, status: "usage-limits-reached" },
@@ -236,6 +355,41 @@ export class MockApi implements IMockApi {
 			{ providerId: offlineMacBook.id, status: "unhealthy" },
 		]);
 		this.routes.set("/api/model-providers", () => [openaiProvider, ...relayProviders]);
+		this.routes.set("/api/model-providers/relay-metrics", (): RelayMetrics[] => [
+			{
+				providerId: busyMacBook.id,
+				freshness: "fresh",
+				receivedAt: date,
+				macos: {
+					chipName: "Apple M4 Pro",
+					deviceModel: "Mac16,7",
+					macosVersion: "26.1",
+					ollamaVersion: "0.12.9",
+					batteryPercent: 96,
+					powerWatts: 24.6,
+					powerSource: "ac",
+					gpuUtilization: 72,
+					memory: { total: 48 * gibibyte, free: 14 * gibibyte },
+				},
+			},
+			{
+				providerId: idleMacBook.id,
+				freshness: "fresh",
+				receivedAt: date,
+				macos: {
+					chipName: "Apple M3 Pro",
+					deviceModel: "Mac15,7",
+					macosVersion: "26.1",
+					ollamaVersion: "0.12.9",
+					batteryPercent: 78,
+					powerWatts: 3.2,
+					powerSource: "battery",
+					gpuUtilization: 2,
+					memory: { total: 36 * gibibyte, free: 25 * gibibyte },
+				},
+			},
+			{ providerId: offlineMacBook.id, freshness: "offline", receivedAt: null },
+		]);
 		this.routes.set("/api/model-providers/comparison-models", () => ({
 			models: ["gpt-6.1-terra", "gpt-5.5", "gpt-5.4"],
 			defaultModel: "gpt-6.1-terra",
@@ -256,10 +410,11 @@ export class MockApi implements IMockApi {
 		this.routes.set(`/api/model-providers/${offlineMacBook.id}/model-options`, () => {
 			throw new Error("ollama-unreachable");
 		});
-		this.routes.set("/api/task-agents", () => [
+		this.routes.set("/api/task-agents", (): TaskAgent[] => [
 			{
-				id: "123e4567-e89b-42d3-a456-426614174090",
+				id: plannerAgentId,
 				...planner,
+				maxConcurrentTickets: 2,
 				models: [
 					{
 						providerId: openaiProvider.id,
@@ -274,6 +429,7 @@ export class MockApi implements IMockApi {
 			{
 				id: "123e4567-e89b-42d3-a456-426614174091",
 				...implementer,
+				maxConcurrentTickets: 2,
 				models: [{ providerId: busyMacBook.id, model: "local:latest" }],
 				retired: false,
 			},
@@ -284,7 +440,7 @@ export class MockApi implements IMockApi {
 			codex: { connection: "available", account: { name: "owner@example.test" }, login: { state: "completed" } },
 			github: { connection: "available", login: { state: "idle" } },
 		}));
-		const costData: Costs[] = [];
+		const samplesByTicket = new Map<string, CostSample[]>();
 		const boardTickets: Ticket[] = [];
 		this.routes.set("/api/tickets/notifications", () =>
 			boardTickets
@@ -301,69 +457,71 @@ export class MockApi implements IMockApi {
 		this.routes.set("/api/tickets", (url) =>
 			boardTickets.filter((ticket) => url.searchParams.get("includeArchived") === "true" || !ticket.archivedAt),
 		);
-		this.routes.set("/api/costs", (url) => {
-			const first = costData[0]!;
-			const cutoff = costCutoff(url);
-			const days = previewDays(first.days, cutoff);
-			const turnCount = days.filter((day) => day.input > 0).length;
-			const totals = previewUsage(turnCount * costData.length);
-			const chats = previewUsage(turnCount);
-			const account = previewUsage(totals.turns + chats.turns);
-			const turnsPerDay = costData.length + 1;
-			const hourly = Date.parse(date) - cutoff <= 86_400_000 && url.searchParams.get("range")?.endsWith("hr");
-			const weeklyBudget = first.weeklyBudget;
+		this.routes.set("/api/costs", (url): Costs => {
+			const { cutoff, hourly } = costRange(url);
+			const ticketSamples: CostSample[] = [];
+			const tickets = boardTickets.map(({ id, title, epicId, status, archivedAt }) => {
+				const samples = samplesByTicket.get(id)!.filter((sample) => sample.at >= cutoff);
+				ticketSamples.push(...samples);
+				return {
+					id,
+					title,
+					epicId: epicId ?? undefined,
+					status,
+					archivedAt,
+					...previewUsage(samples),
+					phases: samplePhases(samples),
+				};
+			});
+			const chatSamples = chats.filter((sample) => sample.at >= cutoff);
+			const allSamples = [...ticketSamples, ...chatSamples];
+			const turns = sumTurns(allSamples);
+			const ticketEstimates = previewUsage(ticketSamples);
+			const allocated = ticketEstimates.weeklyUsagePercent ?? 0;
 			return {
-				...first,
-				tickets: costData.flatMap((cost) =>
-					cost.tickets.map((row) => {
-						const summary = previewUsage(row.turns ? turnCount : 0);
-						return { ...row, ...summary, phases: phaseFixtures(summary) };
-					}),
-				),
-				...previewProviders(account.turns),
-				totals: account,
-				chats,
-				ticketEstimates: totals,
-				days: days.map((day) => ({
-					...day,
-					input: day.input * turnsPerDay,
-					cached: day.cached * turnsPerDay,
-					output: day.output * turnsPerDay,
-				})),
-				hours: hourly
-					? Array.from({ length: (Date.parse(date) - cutoff) / 3_600_000 + 1 }, (_, index) => {
-							const start = new Date(cutoff + index * 3_600_000).toISOString();
-							const { input, cached, output } = previewUsage(start === date ? turnsPerDay : 0);
-							return { date: start, input, cached, output };
-						})
-					: undefined,
-				phases: [...phaseFixtures(totals), { ...chats, phase: "chat" }],
-				quotaAttribution: [
-					{
-						bucketId: "codex",
-						consumption: (2 * totals.turns) / 8,
-						allocated: totals.weeklyUsagePercent,
-						unallocated: (0.83 * totals.turns) / 8,
-					},
-				],
-				weeklyBudget: weeklyBudget && {
-					...weeklyBudget,
-					window: { from: new Date(cutoff).toISOString(), to: date },
-					buckets: weeklyBudget.buckets.map((bucket) => ({
-						...bucket,
-						observations: bucket.observations.filter((entry) => Date.parse(entry.observedAt) >= cutoff),
-						...(hourly && cutoff > Date.parse(date) - 86_400_000
-							? {
-									additionalTickets: undefined,
-									unavailable: "learning",
-									completedTickets: 0,
-									coverageHours: (Date.parse(date) - cutoff) / 3_600_000,
-									consumption: 0,
-									periodStart: undefined,
-									periodEnd: undefined,
-								}
-							: {}),
-					})),
+				...previewProviders(turns, sumLocalTurns(allSamples)),
+				since: iso(cutoff),
+				tickets,
+				totals: previewUsage(allSamples),
+				chats: previewUsage(chatSamples),
+				ticketEstimates,
+				phases: samplePhases(allSamples),
+				days: previewSeries(allSamples, cutoff, dayMs),
+				hours: hourly ? previewSeries(allSamples, cutoff, hourMs) : undefined,
+				quotaAttribution: [{ bucketId: "codex", consumption: allocated + 9, allocated, unallocated: 9 }],
+				limits: {
+					plan: "plus",
+					windows: [
+						{
+							bucket: "Codex",
+							bucketId: "codex",
+							minutes: 300,
+							usedPercent: 64,
+							resetsAt: iso(costNow + 2 * hourMs),
+						},
+						usageWindow,
+					],
+				},
+				weeklyBudget: {
+					window: { from: iso(cutoff), to: iso(costNow) },
+					defaultBucketId: "codex",
+					buckets: [
+						{
+							bucketId: "codex",
+							bucket: "Codex",
+							remainingPercent: 61,
+							lastObservedAt: iso(costNow),
+							resetsAt: iso(weeklyReset),
+							fresh: true,
+							additionalTickets: 12,
+							completedTickets: 8,
+							coverageHours: Math.min(48, (costNow - cutoff) / hourMs),
+							consumption: 39,
+							periodStart: iso(costNow - 2 * dayMs),
+							periodEnd: iso(costNow),
+							observations: observations.filter((entry) => Date.parse(entry.observedAt) >= cutoff),
+						},
+					],
 				},
 			};
 		});
@@ -645,80 +803,39 @@ export class MockApi implements IMockApi {
 					archivedAt: date,
 				})),
 			);
-			boardTickets.push(...tickets);
-			const usage = previewUsage(8);
-			const daily = Array.from({ length: 30 }, (_, index) => ({
-				date: new Date(Date.parse(date) - (29 - index) * 86_400_000).toISOString().slice(0, 10),
-				input: index >= 22 ? 20500 : 0,
-				cached: index >= 22 ? 12000 : 0,
-				output: index >= 22 ? 2624 : 0,
-			}));
-			const cost: Costs = {
-				...previewProviders(usage.turns),
-				ticketEstimates: usage,
-				chats: costFixture({ input: 0, cached: 0, output: 0, turns: 0 }),
-				quotaAttribution: [{ bucketId: "codex", consumption: 2, allocated: 1.17, unallocated: 0.83 }],
-				weeklyBudget: {
-					window: { from: new Date(Date.parse(date) - 7 * 86_400_000).toISOString(), to: date },
-					defaultBucketId: "codex",
-					buckets: [
-						{
-							bucketId: "codex",
-							bucket: "Codex",
-							remainingPercent: 40,
-							lastObservedAt: date,
-							resetsAt: new Date(Date.parse(date) + 86_400_000).toISOString(),
-							fresh: true,
-							additionalTickets: 8,
-							completedTickets: 3,
-							coverageHours: 24,
-							consumption: 15,
-							periodStart: new Date(Date.parse(date) - 86_400_000).toISOString(),
-							periodEnd: date,
-							observations: Array.from({ length: 289 }, (_, index) => ({
-								bucketId: "codex",
-								bucket: "Codex",
-								minutes: 10080,
-								observedAt: new Date(Date.parse(date) - (288 - index) * 300_000).toISOString(),
-								usedPercent: 45 + (index * 15) / 288,
-								resetsAt: new Date(Date.parse(date) + 86_400_000).toISOString(),
-							})),
-						},
-					],
-				},
-				since: `${daily.at(0)!.date}T00:00:00.000Z`,
-				totals: usage,
-				days: daily,
-				phases: phaseFixtures(usage),
-				tickets: tickets.map(({ id, title, epicId, status, archivedAt }, index) => {
-					const summary = index === 1 ? usage : costFixture({ input: 0, cached: 0, output: 0, turns: 0 });
-					return {
-						id,
+			if (projectIndex === 0)
+				tickets.push(
+					...recentTicketTitles.map((title, index): Ticket => ({
+						id: `TASK-${113 + index}`,
+						projectId: project.id,
 						title,
-						...(epicId && { epicId }),
-						status,
-						archivedAt,
-						...summary,
-						phases: phaseFixtures(summary),
-					};
-				}),
-				limits: {
-					plan: "plus",
-					windows: [
-						{ bucket: "Codex", minutes: 300, usedPercent: 37 },
-						{ bucket: "Codex", minutes: 10080, usedPercent: 64 },
-					],
-				},
-			};
-			costData.push(cost);
-			for (const row of cost.tickets)
-				this.routes.set(`/api/tickets/${row.id}/cost`, (url) => {
-					const summary = previewUsage(
-						row.turns ? previewDays(daily, costCutoff(url)).filter((day) => day.input > 0).length : 0,
-					);
-					return { since: cost.since, phases: phaseFixtures(summary), ticket: summary };
-				});
+						description: title,
+						epicId: index % 4 === 0 ? undefined : epicId,
+						status:
+							index === 0
+								? "backlog"
+								: index === 1
+									? "todo"
+									: index % 7 !== 1 && index % 5 === 0
+										? "in-progress"
+										: "done",
+						createdAt: date,
+						archivedAt: index > 1 && index % 7 === 1 ? date : undefined,
+					})),
+				);
+			boardTickets.push(...tickets);
 			for (const ticket of tickets) {
+				const samples = ticketSamples(ticket);
+				samplesByTicket.set(ticket.id, samples);
+				this.routes.set(`/api/tickets/${ticket.id}/cost`, (url) => {
+					const { cutoff } = costRange(url);
+					const selected = samples.filter((sample) => sample.at >= cutoff);
+					return {
+						since: iso(cutoff),
+						phases: samplePhases(selected),
+						ticket: previewUsage(selected),
+					};
+				});
 				this.routes.set(`/api/tickets/${ticket.id}/history`, (url) => {
 					const history = historyFixture(ticket.id, ticket.status);
 					return {
