@@ -138,20 +138,13 @@ export const TicketDetails = ({
 	const titleInput = useRef<HTMLInputElement>(null);
 	const restoreTitleFocus = useRef(false);
 	const [descriptionDraft, setDescriptionDraft] = useState(state.descriptionDraft);
-	const [dependencyDraft, setDependencyDraft] = useState<string[]>();
-	const savedDependencies = ticket.dependencyIds ?? [];
-	const dependencyKey = (ids: string[]) => ids.join("\u0000");
-	const dependencyUnsaved =
-		dependencyDraft !== undefined && dependencyKey(dependencyDraft) !== dependencyKey(savedDependencies);
 	const release = useModalDraft(
 		(titleDraft !== undefined && titleDraft !== ticket.title)
-			|| (descriptionDraft !== undefined && descriptionDraft !== ticket.description)
-			|| dependencyUnsaved,
+			|| (descriptionDraft !== undefined && descriptionDraft !== ticket.description),
 		busy || acting || returnPending,
 		() => {
 			setTitleDraft(undefined);
 			setDescriptionDraft(undefined);
-			setDependencyDraft(undefined);
 			Object.assign(state, { descriptionDraft: undefined });
 		},
 		"ticket",
@@ -197,14 +190,7 @@ export const TicketDetails = ({
 			setParentError(err instanceof Error ? err.message : "Cannot save epic. Retry."),
 		);
 	};
-	const saveDependencies = async () => {
-		if (!editable || busy || acting || !dependencyUnsaved) return;
-		if (await saveScope({ dependencyIds: dependencyDraft! })) setDependencyDraft(undefined);
-	};
-	const cancelDependencyEdit = () => {
-		setDependencyDraft(undefined);
-	};
-	const dependencies = savedDependencies;
+	const dependencies = ticket.dependencyIds ?? [];
 	const unfinishedDependencies =
 		ticket.status === "todo"
 			? dependencies.filter((id) => {
@@ -850,48 +836,6 @@ export const TicketDetails = ({
 					save={() => void saveDescription()}
 					discard={finishDescriptionEdit}
 				/>
-				{editable ? (
-					<>
-						<TicketDependenciesField
-							tickets={tickets}
-							value={dependencyDraft ?? dependencies}
-							change={setDependencyDraft}
-							excludeId={ticket.id}
-							disabled={busy}
-						/>
-						<div className='ticket-dependency-actions'>
-							<button
-								type='button'
-								className='primary'
-								disabled={busy || !dependencyUnsaved}
-								onClick={() => void saveDependencies()}
-							>
-								{busy ? "Saving…" : "Save dependencies"}
-							</button>
-							<button type='button' disabled={busy || !dependencyUnsaved} onClick={cancelDependencyEdit}>
-								Cancel dependency changes
-							</button>
-						</div>
-					</>
-				) : (
-					<>
-						<TicketDependencyList tickets={tickets} ids={dependencies} />
-						{unfinishedDependencies.length > 0 && (
-							<p role='status' className='ticket-dependency-waiting'>
-								Waiting for prerequisites:{" "}
-								{unfinishedDependencies
-									.map((id) =>
-										dependencyRowLabel(
-											tickets.find((value) => value.id === id),
-											id,
-										),
-									)
-									.join(", ")}
-							</p>
-						)}
-					</>
-				)}
-				{job && <TicketSubtasks workflow={job} />}
 				{plan && (
 					<div className='ticket-plan-box'>
 						<fieldset className='ticket-detail-section ticket-plan-section'>
@@ -934,6 +878,34 @@ export const TicketDetails = ({
 							)}
 						</fieldset>
 					</div>
+				)}
+				{job && <TicketSubtasks workflow={job} />}
+				{editable && ticket.projectId ? (
+					<TicketDependenciesField
+						tickets={tickets}
+						projectId={ticket.projectId}
+						value={dependencies}
+						change={(dependencyIds) => void saveScope({ dependencyIds })}
+						excludeId={ticket.id}
+						disabled={busy || acting}
+					/>
+				) : (
+					<>
+						<TicketDependencyList tickets={tickets} ids={dependencies} />
+						{unfinishedDependencies.length > 0 && (
+							<p role='status' className='ticket-dependency-waiting'>
+								Waiting for prerequisites:{" "}
+								{unfinishedDependencies
+									.map((id) =>
+										dependencyRowLabel(
+											tickets.find((value) => value.id === id),
+											id,
+										),
+									)
+									.join(", ")}
+							</p>
+						)}
+					</>
 				)}
 				<fieldset className='ticket-detail-section ticket-agent-settings'>
 					<legend>Agent Settings</legend>

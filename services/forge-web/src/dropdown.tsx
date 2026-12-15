@@ -136,6 +136,10 @@ export const DropdownSurface = ({
 			button.current?.focus();
 			close();
 		} else if (!listbox) {
+			if (event.target instanceof HTMLInputElement && event.target.type === "search") {
+				if (event.key === "Enter") event.preventDefault();
+				if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+			}
 			const controls = Array.from(
 				popup.current?.querySelectorAll<HTMLInputElement | HTMLButtonElement>(
 					"input:not(:disabled), button:not(:disabled)",

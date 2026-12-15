@@ -174,7 +174,7 @@ change set stays reviewable after branch cleanup. Loading, an empty result,
 a missing branch, and an unavailable comparison have distinct states. See the
 [ticket diff contract](workspaces.md#ticket-diff-review) for checkout and output bounds.
 When every section is present, the Details tab renders them in this order: Description,
-Subtasks, Plan, and Agent Settings. The Subtasks section is its own labeled group showing
+Plan, Subtasks, Dependencies, and Agent Settings. The Subtasks section is its own labeled group showing
 the saved structured subtasks in order in a read-only table; its status and activity follow
 the current workflow progress. Tickets with no saved plan, a legacy plan, or an empty
 structured subtask list show no Subtasks group. The Plan section contains only the plan.
@@ -396,7 +396,7 @@ titles and hover text, and status hover text exposes the full label. Indicators
 align to the right edge of the title column before the status pill, stay vertically
 centered and do not shrink. Arrow keys, Home and End
 select views; ticket-open buttons and dialog tabs support keyboard navigation.
-The creation form contains Title, Description, Project, Epic and Dependencies, in that order.
+The creation form contains Title, Description, Epic and Dependencies, in that order.
 Creation starts in Backlog with unset execution settings; configure agents in ticket
 details before execution. Scope and repository selection remain editable only
 in Backlog status, regardless of selected view; Ready and In progress retain
@@ -901,17 +901,17 @@ reordering a blocked Ready ticket stays allowed and its position is retained.
 When the last prerequisite reaches Done, the dependent is eligible on the next
 normal scheduler pass, subject to existing dispatch and capacity limits.
 
-The creation form and Backlog editing offer a searchable Dependencies
-multi-select. Typing filters candidates by ticket ID or title; at most 50
-candidates are listed and a status message prompts the owner to refine the
-search when more matches exist. Candidate rows show the key, title and status,
-and archived unfinished tickets are never candidates. The selected group lists
-each chosen prerequisite with an individual Remove button. Save dependencies
-persists through the same scope write as title and description; Cancel
-discards. Ticket details for a ticket that is not editable show the read-only
-list, and a Ready ticket with unfinished or missing prerequisites adds a
-“Waiting for prerequisites” line naming them; unresolved saved references
-appear by ID.
+The creation form and editable ticket details use a Dependencies multi-select
+dropdown with an internal filter for ticket ID or title. Candidates are
+unarchived, unfinished tickets in the same project, excluding the current
+ticket. Candidate rows show the key, title and status, with at most 50 matches
+listed at a time. The dropdown trigger shows selected ticket keys, and
+previously saved dependencies outside the candidate pool remain visible and
+removable. Each change in ticket details saves immediately through the scope
+write. The creation form includes the selection when the ticket is created.
+Read-only details list saved dependencies, and a Ready ticket with unfinished
+or missing prerequisites adds a “Waiting for prerequisites” line naming them.
+Unresolved saved references appear by ID.
 
 ### Docker containers
 

@@ -134,6 +134,7 @@ const TicketEditor = ({
 				/>
 				<TicketDependenciesField
 					tickets={tickets}
+					projectId={projectId}
 					value={dependencyIds}
 					change={setDependencyIds}
 					disabled={busy}

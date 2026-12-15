@@ -2316,24 +2316,41 @@
 	color: #8b949e;
 	font-size: 12px;
 }
-.ticket-dependency-candidates {
-	display: flex;
-	flex-direction: column;
-	max-height: 240px;
-	overflow-y: auto;
-	margin-bottom: 12px;
+.dropdown-trigger.ticket-dependencies-trigger {
+	width: 100%;
+	min-height: 38px;
+	background: #0d1117;
 }
-.ticket-dependencies-field .ticket-dependency-option {
+.ticket-dependency-values {
 	display: flex;
-	align-items: center;
-	gap: 8px;
-	margin-bottom: 4px;
+	flex-wrap: wrap;
+	gap: 4px;
+	min-width: 0;
 }
-.ticket-dependencies-field .ticket-dependency-option input[type="checkbox"] {
-	width: auto;
+.ticket-dependency-values > span {
+	padding: 2px 7px;
+	border-radius: 4px;
+	background: #21262d;
+	overflow-wrap: anywhere;
+}
+.ticket-dependency-values > .ticket-dependency-placeholder {
+	padding: 0;
+	background: transparent;
+	color: #8b949e;
+}
+.ticket-dependencies-field .ticket-dependency-search {
+	position: sticky;
+	top: 0;
+	box-sizing: border-box;
+}
+.ticket-dependencies-field .dropdown-surface .ticket-dependency-option input {
+	width: 14px;
 	margin: 0;
 	padding: 0;
-	flex: none;
+	accent-color: #58a6ff;
+}
+.ticket-dependency-candidates p {
+	padding: 0 9px;
 }
 .ticket-dependency-candidates p,
 .ticket-dependency-selected p,
@@ -2360,12 +2377,6 @@
 .ticket-dependency-archived {
 	color: #8b949e;
 	font-size: 12px;
-}
-.ticket-dependency-actions {
-	display: flex;
-	justify-content: flex-end;
-	gap: 8px;
-	margin-top: 8px;
 }
 .ticket-description-edit {
 	position: relative;
