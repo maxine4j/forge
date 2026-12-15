@@ -87,6 +87,7 @@ export class TicketService implements ITicketService {
 		return this.serialize(async () => {
 			await this.requireProject(parsed.data.projectId);
 			await this.requireEpic(parsed.data.epicId, parsed.data.projectId);
+			await this.validateDependencies(undefined, parsed.data.dependencyIds, undefined);
 			if (parsed.data.executionSettings)
 				await this.workflow.validateSettings(actor, parsed.data.executionSettings);
 			return this.store.insert(parsed.data, this.now().toISOString());
@@ -128,6 +129,7 @@ export class TicketService implements ITicketService {
 				|| parsed.data.projectId !== ticket.projectId
 			)
 				await this.requireEpic(epicId, parsed.data.projectId);
+			await this.validateDependencies(id, parsed.data.dependencyIds, ticket.dependencyIds);
 			await this.workflow.update(actor, id, parsed.data);
 			return this.get(actor, id);
 		});
@@ -192,6 +194,39 @@ export class TicketService implements ITicketService {
 		if (!id) return;
 		const epic = await this.epics.get(id);
 		if (!epic || epic.archivedAt || epic.projectId !== projectId) throw new TicketError("invalid-request");
+	}
+	/**
+	 * Validates explicitly supplied dependency IDs inside the serialized mutation path: references
+	 * must resolve, self-references and new selections of archived unfinished targets are rejected,
+	 * existing archived unfinished references may be retained, and no prerequisite path may return
+	 * to the edited ticket. Cross-project references are allowed.
+	 */
+	private async validateDependencies(
+		id: string | undefined,
+		dependencyIds: string[] | undefined,
+		savedIds: string[] | undefined,
+	): Promise<void> {
+		if (!dependencyIds) return;
+		const retained = new Set(savedIds ?? []);
+		const targets = new Map<string, Ticket>();
+		for (const dependencyId of dependencyIds) {
+			if (dependencyId === id) throw new TicketError("invalid-request");
+			const target = await this.store.get(dependencyId);
+			if (!target) throw new TicketError("invalid-request");
+			if (target.archivedAt && target.status !== "done" && !retained.has(dependencyId))
+				throw new TicketError("invalid-request");
+			targets.set(dependencyId, target);
+		}
+		const queue = [...dependencyIds];
+		const visited = new Set<string>();
+		while (queue.length > 0) {
+			const dependencyId = queue.shift()!;
+			if (dependencyId === id) throw new TicketError("invalid-request");
+			if (visited.has(dependencyId)) continue;
+			visited.add(dependencyId);
+			const target = targets.get(dependencyId) ?? (await this.store.get(dependencyId));
+			queue.push(...(target?.dependencyIds ?? []));
+		}
 	}
 	private serialize<T>(operation: () => Promise<T>): Promise<T> {
 		const next = this.tail.then(operation);

@@ -2316,6 +2316,57 @@
 	color: #8b949e;
 	font-size: 12px;
 }
+.ticket-dependency-candidates {
+	display: flex;
+	flex-direction: column;
+	max-height: 240px;
+	overflow-y: auto;
+	margin-bottom: 12px;
+}
+.ticket-dependencies-field .ticket-dependency-option {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 4px;
+}
+.ticket-dependencies-field .ticket-dependency-option input[type="checkbox"] {
+	width: auto;
+	margin: 0;
+	padding: 0;
+	flex: none;
+}
+.ticket-dependency-candidates p,
+.ticket-dependency-selected p,
+.ticket-dependency-waiting {
+	margin: 4px 0;
+	color: #8b949e;
+	font-size: 12px;
+}
+.ticket-dependency-selected {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.ticket-dependency-selection {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 6px 10px;
+	border: 1px solid #30363d;
+	border-radius: 6px;
+	font-size: 13px;
+}
+.ticket-dependency-archived {
+	color: #8b949e;
+	font-size: 12px;
+}
+.ticket-dependency-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 8px;
+}
 .ticket-description-edit {
 	position: relative;
 }

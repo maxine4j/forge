@@ -5,6 +5,7 @@ import {
 } from "@forge/contracts/tickets";
 import {
 	createTicketSchema,
+	ticketDependencyIdsSchema,
 	ticketSchema,
 	type CreateTicket,
 	type MoveTicket,
@@ -23,7 +24,8 @@ export const ticketCompletionsTable: SqlStatement = {
 	sql: "CREATE TABLE IF NOT EXISTS ticket_completions (ticketId TEXT PRIMARY KEY REFERENCES tickets(id), completedAt TEXT NOT NULL)",
 };
 
-const fields = "id, epicId, title, description, status, createdAt, archivedAt, executionSettings, projectId";
+const fields =
+	"id, epicId, title, description, status, createdAt, archivedAt, executionSettings, projectId, dependencyIds";
 const columns = `${fields},
  CASE WHEN status='done' THEN COALESCE(
   (SELECT at FROM ticket_history WHERE ticketId=tickets.id AND type='status' AND status='done' AND bootstrapped=0 ORDER BY id DESC LIMIT 1),
@@ -34,6 +36,10 @@ const rowSchema = ticketSchema.extend({
 		.string()
 		.nullable()
 		.transform((value) => (value === null ? undefined : ticketExecutionSettingsSchema.parse(JSON.parse(value)))),
+	dependencyIds: z
+		.string()
+		.nullable()
+		.transform((value) => (value === null ? undefined : ticketDependencyIdsSchema.parse(JSON.parse(value)))),
 	archivedAt: ticketSchema.shape.archivedAt.nullable(),
 	completedAt: ticketSchema.shape.completedAt.nullable(),
 });
@@ -130,6 +136,13 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 			if (!columns.length) await this.database.run("ALTER TABLE tickets ADD COLUMN executionSettings TEXT");
 		});
 		await this.guard(async () => {
+			// Legacy databases may predate ticket dependencies; the column stays nullable JSON text.
+			const columns = await this.database.all(
+				"SELECT name FROM pragma_table_info('tickets') WHERE name='dependencyIds'",
+			);
+			if (!columns.length) await this.database.run("ALTER TABLE tickets ADD COLUMN dependencyIds TEXT");
+		});
+		await this.guard(async () => {
 			const columns = await this.database.all(
 				"SELECT name FROM pragma_table_info('ticket_history') WHERE name='subtaskNumber'",
 			);
@@ -142,8 +155,8 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 			const ticket = createTicketSchema.parse(input);
 			ticketSchema.shape.createdAt.parse(createdAt);
 			const rows = await this.database.all(
-				`INSERT INTO tickets(title,description,createdAt,executionSettings,epicId,projectId,position)
-				 VALUES(?,?,?,?,?,?,COALESCE((SELECT MAX(position)+1 FROM tickets WHERE status='backlog' AND archivedAt IS NULL),1))
+				`INSERT INTO tickets(title,description,createdAt,executionSettings,epicId,projectId,dependencyIds,position)
+				 VALUES(?,?,?,?,?,?,?,COALESCE((SELECT MAX(position)+1 FROM tickets WHERE status='backlog' AND archivedAt IS NULL),1))
 				 RETURNING ${fields}, NULL AS completedAt`,
 				[
 					ticket.title,
@@ -152,6 +165,7 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 					ticket.executionSettings ? JSON.stringify(ticket.executionSettings) : null,
 					ticket.epicId ?? null,
 					ticket.projectId,
+					ticket.dependencyIds ? JSON.stringify(ticket.dependencyIds) : null,
 				],
 			);
 			return decode(rows.at(0));
@@ -256,6 +270,14 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 				...(fields.epicId === undefined
 					? []
 					: [{ sql: "UPDATE tickets SET epicId=? WHERE id=?", parameters: [fields.epicId, id] }]),
+				...(fields.dependencyIds === undefined
+					? []
+					: [
+							{
+								sql: "UPDATE tickets SET dependencyIds=? WHERE id=?",
+								parameters: [JSON.stringify(fields.dependencyIds), id],
+							},
+						]),
 			]);
 		});
 	}

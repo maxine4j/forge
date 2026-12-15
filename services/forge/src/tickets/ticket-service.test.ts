@@ -12,13 +12,14 @@ const actor = { username: "owner" };
 const now = new Date("2026-11-03T00:00:00.000Z");
 const fixture = () => {
 	const tickets = new Map<string, Ticket>();
+	let nextNumber = 1;
 	const store = {
 		updateSettings: vi.fn(),
 		insert: vi.fn(async (input, createdAt) => {
 			const value: Ticket = {
 				...input,
 				createdAt,
-				id: "TASK-1",
+				id: `TASK-${nextNumber++}`,
 				status: "backlog",
 			};
 			tickets.set(value.id, value);
@@ -352,4 +353,129 @@ test("epic archive cascade preflight, serialization and scheduler wake follow on
 		code: "ticket-conflict",
 	});
 	expect(events).toEqual(["preflight", "commit", "wake"]);
+});
+
+test("create validates dependency references and allows cross-project and archived Done targets", async () => {
+	const { service, tickets, store } = fixture();
+	const foreignProject = "123e4567-e89b-42d3-a456-426614174001";
+	await service.create(actor, { projectId, title: "First", description: "" });
+	await service.create(actor, { projectId, title: "Second", description: "" });
+	tickets.set("TASK-3", {
+		id: "TASK-3",
+		projectId: foreignProject,
+		title: "Done foreign",
+		description: "",
+		status: "done" as const,
+		createdAt: now.toISOString(),
+		archivedAt: now.toISOString(),
+	});
+	const dependent = await service.create(actor, {
+		projectId,
+		title: "Dependent",
+		description: "",
+		dependencyIds: ["TASK-1", "TASK-3"],
+	});
+	expect(dependent.dependencyIds).toEqual(["TASK-1", "TASK-3"]);
+	expect((await service.get(actor, dependent.id)).dependencyIds).toEqual(["TASK-1", "TASK-3"]);
+	tickets.set("TASK-4", {
+		id: "TASK-4",
+		projectId,
+		title: "Archived unfinished",
+		description: "",
+		status: "backlog" as const,
+		createdAt: now.toISOString(),
+		archivedAt: now.toISOString(),
+	});
+	for (const dependencyIds of [["TASK-999"], ["TASK-4"], ["TASK-1", "TASK-1"]])
+		await expect(
+			service.create(actor, { projectId, title: "Bad", description: "", dependencyIds }),
+		).rejects.toThrow("invalid-request");
+	expect(store.insert).toHaveBeenCalledTimes(3);
+	expect(await service.list(actor)).toHaveLength(3);
+});
+
+test("update preserves omitted dependencies, clears an explicit empty list, and rejects invalid references", async () => {
+	const { service, tickets } = fixture();
+	await service.create(actor, { projectId, title: "First", description: "" });
+	await service.create(actor, { projectId, title: "Second", description: "" });
+	await service.create(actor, { projectId, title: "Third", description: "" });
+	// Scoped edits never carry dependency IDs and preserve the saved list.
+	await service.updateInProject(actor, "TASK-1", projectId, { title: "First", description: "" });
+	let edited = await service.update(actor, "TASK-1", {
+		projectId,
+		title: "First",
+		description: "",
+		dependencyIds: ["TASK-2", "TASK-3"],
+	});
+	expect(edited.dependencyIds).toEqual(["TASK-2", "TASK-3"]);
+	edited = await service.update(actor, "TASK-1", { projectId, title: "First", description: "" });
+	expect(edited.dependencyIds).toEqual(["TASK-2", "TASK-3"]);
+	edited = await service.update(actor, "TASK-1", {
+		projectId,
+		title: "First",
+		description: "",
+		dependencyIds: [],
+	});
+	expect(edited.dependencyIds).toEqual([]);
+	for (const dependencyIds of [["TASK-999"], ["TASK-1"]])
+		await expect(
+			service.update(actor, "TASK-1", { projectId, title: "First", description: "", dependencyIds }),
+		).rejects.toThrow("invalid-request");
+	expect((await service.get(actor, "TASK-1")).dependencyIds).toEqual([]);
+	expect(tickets.get("TASK-2")).toBeDefined();
+});
+
+test("update rejects direct and indirect dependency cycles and retains archived unfinished references", async () => {
+	const { service, tickets } = fixture();
+	await service.create(actor, { projectId, title: "A", description: "" });
+	await service.create(actor, { projectId, title: "B", description: "" });
+	await service.create(actor, { projectId, title: "C", description: "" });
+	// A direct cycle back to the edited ticket is rejected and leaves saved scope untouched.
+	await service.update(actor, "TASK-1", { projectId, title: "A", description: "", dependencyIds: ["TASK-2"] });
+	await expect(
+		service.update(actor, "TASK-2", { projectId, title: "B", description: "", dependencyIds: ["TASK-1"] }),
+	).rejects.toThrow("invalid-request");
+	expect((await service.get(actor, "TASK-2")).dependencyIds).toBeUndefined();
+	// An indirect cycle closing through the edited ticket is rejected the same way.
+	await service.update(actor, "TASK-2", { projectId, title: "B", description: "", dependencyIds: ["TASK-3"] });
+	await expect(
+		service.update(actor, "TASK-3", { projectId, title: "C", description: "", dependencyIds: ["TASK-1"] }),
+	).rejects.toThrow("invalid-request");
+	// New references to archived unfinished tickets are rejected; retained references survive.
+	tickets.get("TASK-3")!.archivedAt = now.toISOString();
+	await expect(
+		service.update(actor, "TASK-1", { projectId, title: "A", description: "", dependencyIds: ["TASK-3"] }),
+	).rejects.toThrow("invalid-request");
+	expect((await service.get(actor, "TASK-1")).dependencyIds).toEqual(["TASK-2"]);
+	tickets.get("TASK-2")!.archivedAt = now.toISOString();
+	expect(
+		await service.update(actor, "TASK-1", { projectId, title: "A", description: "", dependencyIds: ["TASK-2"] }),
+	).toMatchObject({ dependencyIds: ["TASK-2"] });
+	await expect(
+		service.update(actor, "TASK-1", {
+			projectId,
+			title: "A",
+			description: "",
+			dependencyIds: ["TASK-2", "TASK-3"],
+		}),
+	).rejects.toThrow("invalid-request");
+	expect((await service.get(actor, "TASK-1")).dependencyIds).toEqual(["TASK-2"]);
+});
+
+test("concurrent reciprocal dependency edits allow at most one winner", async () => {
+	const { service } = fixture();
+	const first = await service.create(actor, { projectId, title: "A", description: "" });
+	const second = await service.create(actor, { projectId, title: "B", description: "" });
+	const results = await Promise.allSettled([
+		service.update(actor, first.id, { projectId, title: "A", description: "", dependencyIds: [second.id] }),
+		service.update(actor, second.id, { projectId, title: "B", description: "", dependencyIds: [first.id] }),
+	]);
+	expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+	const rejected = results.find((result) => result.status === "rejected");
+	expect(rejected).toBeDefined();
+	expect((rejected as PromiseRejectedResult).reason).toMatchObject({ code: "invalid-request" });
+	const firstTicket = await service.get(actor, first.id);
+	const secondTicket = await service.get(actor, second.id);
+	expect([firstTicket.dependencyIds, secondTicket.dependencyIds]).toEqual(expect.arrayContaining([undefined]));
+	expect(firstTicket.dependencyIds ? firstTicket.dependencyIds : secondTicket.dependencyIds).toHaveLength(1);
 });

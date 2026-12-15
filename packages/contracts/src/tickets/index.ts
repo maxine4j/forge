@@ -115,6 +115,8 @@ export const ticketHistorySchema = z.strictObject({
 export type TicketHistoryEvent = z.infer<typeof ticketHistoryEventSchema>;
 export type TicketHistory = z.infer<typeof ticketHistorySchema>;
 export const ticketIdSchema = z.string().regex(/^TASK-[1-9]\d{0,14}$/u);
+/** Unique prerequisite ticket keys; graph validation lives outside the contract layer. */
+export const ticketDependencyIdsSchema = z.array(ticketIdSchema).refine((ids) => new Set(ids).size === ids.length);
 export const epicIdSchema = z.string().regex(/^EPIC-[1-9]\d{0,14}$/u);
 /** Workflow states that can drive a subtask progress indicator; planning and settle states are omitted. */
 export const ticketSubtaskProgressStates = [
@@ -138,6 +140,7 @@ export const createTicketSchema = z.strictObject({
 	epicId: epicIdSchema.nullable().optional(),
 	projectId: z.uuid(),
 	executionSettings: ticketExecutionSettingsSchema.optional(),
+	dependencyIds: ticketDependencyIdsSchema.optional(),
 	title: z.string().trim().min(1).max(120),
 	description: z.string().max(4000).default(""),
 });
@@ -153,6 +156,7 @@ export const ticketMessageSchema = z.strictObject({
 export const ticketSchema = z.strictObject({
 	epicId: epicIdSchema.nullable().optional(),
 	executionSettings: ticketExecutionSettingsSchema.optional(),
+	dependencyIds: ticketDependencyIdsSchema.optional(),
 	id: ticketIdSchema,
 	projectId: z.uuid().nullable(),
 	title: z.string().min(1).max(120),

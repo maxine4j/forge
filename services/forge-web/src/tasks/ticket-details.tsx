@@ -32,6 +32,7 @@ import { InlineTicketDescription, InlineTicketTitle } from "./inline-ticket-fiel
 import { ProjectSelection } from "./project-selection.tsx";
 import { TicketAgentSettings } from "./ticket-agent-settings.tsx";
 import { TicketCost } from "./ticket-cost.tsx";
+import { dependencyRowLabel, TicketDependenciesField, TicketDependencyList } from "./ticket-dependencies.tsx";
 import { TicketDiffPanel } from "./ticket-diff.tsx";
 import { TicketHistoryTimeline } from "./ticket-history.tsx";
 import { TicketActivityIcon, type TicketActivity } from "./ticket-indicator.tsx";
@@ -76,6 +77,7 @@ export const TicketDetails = ({
 	epics,
 	openEpic,
 	setParent,
+	tickets,
 }: {
 	presentation: TicketPresentation;
 	ticket: Ticket;
@@ -91,6 +93,7 @@ export const TicketDetails = ({
 	reading: Map<string, TicketReadingState>;
 	epics: EpicSummary[];
 	openEpic: (id: string) => void;
+	tickets: Ticket[];
 }) => {
 	const { notify } = useToast();
 	const navigation = useModalNavigation();
@@ -135,13 +138,20 @@ export const TicketDetails = ({
 	const titleInput = useRef<HTMLInputElement>(null);
 	const restoreTitleFocus = useRef(false);
 	const [descriptionDraft, setDescriptionDraft] = useState(state.descriptionDraft);
+	const [dependencyDraft, setDependencyDraft] = useState<string[]>();
+	const savedDependencies = ticket.dependencyIds ?? [];
+	const dependencyKey = (ids: string[]) => ids.join("\u0000");
+	const dependencyUnsaved =
+		dependencyDraft !== undefined && dependencyKey(dependencyDraft) !== dependencyKey(savedDependencies);
 	const release = useModalDraft(
 		(titleDraft !== undefined && titleDraft !== ticket.title)
-			|| (descriptionDraft !== undefined && descriptionDraft !== ticket.description),
+			|| (descriptionDraft !== undefined && descriptionDraft !== ticket.description)
+			|| dependencyUnsaved,
 		busy || acting || returnPending,
 		() => {
 			setTitleDraft(undefined);
 			setDescriptionDraft(undefined);
+			setDependencyDraft(undefined);
 			Object.assign(state, { descriptionDraft: undefined });
 		},
 		"ticket",
@@ -187,6 +197,21 @@ export const TicketDetails = ({
 			setParentError(err instanceof Error ? err.message : "Cannot save epic. Retry."),
 		);
 	};
+	const saveDependencies = async () => {
+		if (!editable || busy || acting || !dependencyUnsaved) return;
+		if (await saveScope({ dependencyIds: dependencyDraft! })) setDependencyDraft(undefined);
+	};
+	const cancelDependencyEdit = () => {
+		setDependencyDraft(undefined);
+	};
+	const dependencies = savedDependencies;
+	const unfinishedDependencies =
+		ticket.status === "todo"
+			? dependencies.filter((id) => {
+					const dependency = tickets.find((value) => value.id === id);
+					return !dependency || dependency.status !== "done";
+				})
+			: [];
 	const changeProject = async (id: string) => {
 		setPendingProject(id);
 		await saveScope({ projectId: id, ...(epic && epic.projectId !== id ? { epicId: null } : {}) });
@@ -825,6 +850,47 @@ export const TicketDetails = ({
 					save={() => void saveDescription()}
 					discard={finishDescriptionEdit}
 				/>
+				{editable ? (
+					<>
+						<TicketDependenciesField
+							tickets={tickets}
+							value={dependencyDraft ?? dependencies}
+							change={setDependencyDraft}
+							excludeId={ticket.id}
+							disabled={busy}
+						/>
+						<div className='ticket-dependency-actions'>
+							<button
+								type='button'
+								className='primary'
+								disabled={busy || !dependencyUnsaved}
+								onClick={() => void saveDependencies()}
+							>
+								{busy ? "Saving…" : "Save dependencies"}
+							</button>
+							<button type='button' disabled={busy || !dependencyUnsaved} onClick={cancelDependencyEdit}>
+								Cancel dependency changes
+							</button>
+						</div>
+					</>
+				) : (
+					<>
+						<TicketDependencyList tickets={tickets} ids={dependencies} />
+						{unfinishedDependencies.length > 0 && (
+							<p role='status' className='ticket-dependency-waiting'>
+								Waiting for prerequisites:{" "}
+								{unfinishedDependencies
+									.map((id) =>
+										dependencyRowLabel(
+											tickets.find((value) => value.id === id),
+											id,
+										),
+									)
+									.join(", ")}
+							</p>
+						)}
+					</>
+				)}
 				{job && <TicketSubtasks workflow={job} />}
 				{plan && (
 					<div className='ticket-plan-box'>

@@ -71,6 +71,11 @@ standalone thread claims against the current provider limit before either
 workload can claim capacity. The board-wide In progress cap counts non-archived
 In progress ticket statuses in the same critical section before a Ready ticket is
 saved as In progress; see [Agentic ticket board](tickets.md#agentic-ticket-board).
+Ticket dependencies gate admission earlier in that same serialized path: the
+scheduler skips a Ready ticket until every saved `dependencyIds` prerequisite
+is Done, and that check runs before the ticket claims any capacity, so a
+blocked ticket reserves nothing. See
+[ticket dependencies](tickets.md#ticket-dependencies).
 First sends check capacity before catalog lookup
 and recheck before persisting a claim. Catalog lookup and execution RPCs run
 outside the admission lock.

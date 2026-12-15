@@ -396,7 +396,7 @@ titles and hover text, and status hover text exposes the full label. Indicators
 align to the right edge of the title column before the status pill, stay vertically
 centered and do not shrink. Arrow keys, Home and End
 select views; ticket-open buttons and dialog tabs support keyboard navigation.
-The creation form contains Title, Description, Project and Epic, in that order.
+The creation form contains Title, Description, Project, Epic and Dependencies, in that order.
 Creation starts in Backlog with unset execution settings; configure agents in ticket
 details before execution. Scope and repository selection remain editable only
 in Backlog status, regardless of selected view; Ready and In progress retain
@@ -510,7 +510,7 @@ or pending merge must settle before archiving.
 | Stage                 | Behavior                                                                                                                                                                                                                                                                                                             |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Backlog               | The owner writes the scope.                                                                                                                                                                                                                                                                                          |
-| Ready for development | The scheduler checks Ready tickets in board order and can skip tickets waiting for Agent or provider capacity. It persists In progress and the phase reservation together before workspace setup. An unusable assignment leaves the ticket in Ready with Retry setup.                                                |
+| Ready for development | The scheduler checks Ready tickets in board order and skips tickets waiting for [dependencies](#ticket-dependencies), Agent or provider capacity. It persists In progress and the phase reservation together before workspace setup. An unusable assignment leaves the ticket in Ready with Retry setup.             |
 | In progress           | When planning is needed, a fresh Codex planner proposes a plan. The card shows an orange notification dot and Chat renders the Markdown plan and accepts feedback. Approve plan applies to the latest accepted revision. Implementation uses the same worktree and completed implementation goes to the merge queue. |
 | Done                  | Forge moves the ticket here after confirming its commit is in local main.                                                                                                                                                                                                                                            |
 
@@ -678,8 +678,8 @@ Browser contracts are exported from `@forge/contracts/tickets`:
 
 | Route                                                               | Contract                                                                                                                                                                            |
 | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET/POST /api/tickets`                                             | Ordered active tickets with attention flags and optional derived `agentStatus` / create scope and required project ownership.                                                       |
-| `GET/PATCH /api/tickets/:id`                                        | Read by ticket ID / edit scope and references in Backlog.                                                                                                                           |
+| `GET/POST /api/tickets`                                             | Ordered active tickets with attention flags and optional derived `agentStatus` / create scope with optional `dependencyIds`, and required project ownership.                        |
+| `GET/PATCH /api/tickets/:id`                                        | Read by ticket ID / edit scope, `dependencyIds` and references in Backlog.                                                                                                          |
 | `POST /api/tickets/:id/archive`                                     | Archive an eligible ticket and return it with `archivedAt`. Safe to retry.                                                                                                          |
 | `PATCH /api/tickets/:id/parent`                                     | Add, change or remove a ticket's parent epic at any stage, including archived tickets; requires `{ epicId: string \| null }`. Membership only.                                      |
 | `POST /api/tickets/:id/move`                                        | Reorder, start Backlog, return Ready/In progress to Backlog, or abandon In progress to Ready, with optional beforeId.                                                               |
@@ -863,6 +863,55 @@ and Remove epic action; each membership selection saves immediately. Typeahead
 matches both keys and titles without adding a visible search field.
 See [persistence](architecture.md#persistence-and-recovery)
 and [database backup guidance](development.md#development-databases).
+
+### Ticket dependencies
+
+Ticket create and scope edit accept an optional `dependencyIds`: an array of
+unique `TASK-*` keys naming the prerequisites that must be Done before the
+ticket can start. Forge ticket keys are globally unique, so dependencies may
+span projects. Omitting `dependencyIds` on create saves no dependencies.
+Omitting it on `PATCH /api/tickets/:id` preserves the saved list; sending
+`[]` clears it. A missing saved list behaves as an empty list. The contract
+schema rejects duplicate keys; unknown keys, self-dependencies and cycles are
+rejected with the existing 400 invalid-request response, and a rejected write
+leaves saved scope and dependencies unchanged. Validation runs inside the same
+serialized mutation path as scope edits and Ready transitions, so concurrent
+edits cannot introduce a cycle.
+
+Dependencies follow the existing scope-edit rules: they are editable at
+creation and on unarchived, non-resetting Backlog tickets. Ready tickets show
+their saved dependencies read-only and use the existing return-to-Backlog
+workflow to change them. Declaring dependencies never reorders the board or
+changes either ticket's position.
+
+Persisted `status === "done"` is the sole completion condition; an archived
+Done ticket satisfies a dependency. Newly selecting an archived unfinished
+ticket is rejected. A reference saved while a prerequisite was unfinished and
+later archived before Done is retained and keeps the dependent blocked until
+the owner removes it or the prerequisite reaches Done. A saved reference that
+can no longer be resolved blocks admission and remains visible by ID.
+
+The dependency gate runs before the capacity check in the serialized scheduler
+path: a Ready ticket with any prerequisite unfinished or unresolved is skipped
+before it claims capacity, changes to In progress, or starts either planning
+or implementation. The scheduler skips the blocked candidate and continues
+scanning the board, so board position, the In progress limit and Agent and
+provider capacity all remain subordinate to dependency eligibility. Moving or
+reordering a blocked Ready ticket stays allowed and its position is retained.
+When the last prerequisite reaches Done, the dependent is eligible on the next
+normal scheduler pass, subject to existing dispatch and capacity limits.
+
+The creation form and Backlog editing offer a searchable Dependencies
+multi-select. Typing filters candidates by ticket ID or title; at most 50
+candidates are listed and a status message prompts the owner to refine the
+search when more matches exist. Candidate rows show the key, title and status,
+and archived unfinished tickets are never candidates. The selected group lists
+each chosen prerequisite with an individual Remove button. Save dependencies
+persists through the same scope write as title and description; Cancel
+discards. Ticket details for a ticket that is not editable show the read-only
+list, and a Ready ticket with unfinished or missing prerequisites adds a
+“Waiting for prerequisites” line naming them; unresolved saved references
+appear by ID.
 
 ### Docker containers
 

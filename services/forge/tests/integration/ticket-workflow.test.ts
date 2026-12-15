@@ -8,14 +8,14 @@ import { fileURLToPath } from "node:url";
 
 import * as files from "@forge/backend-infrastructure/file";
 import { sleep } from "@forge/backend-infrastructure/sleep";
-import type { AgentOptions } from "@forge/contracts/agents";
+import type { AgentOptions, AgentView } from "@forge/contracts/agents";
 import { ticketCheckpointSchema, ticketManualMergeSchema, ticketWorkflowSchema } from "@forge/contracts/tickets";
 import { expect, test, vi } from "vitest";
 
 import { AccountProcess } from "../../src/accounts/account-process.ts";
 import { CodexConnection } from "../../src/accounts/codex-connection.ts";
 import { AgentExecutionTracker } from "../../src/agents/agent-execution-tracker.ts";
-import { AgentService } from "../../src/agents/agent-service.ts";
+import { AgentService, type ITicketAgents } from "../../src/agents/agent-service.ts";
 import { AgentThreadStore } from "../../src/agents/agent-thread-store.ts";
 import { AccessService } from "../../src/auth/access-service.ts";
 import { CodexAgentClient } from "../../src/codex/codex-agent-client.ts";
@@ -1880,6 +1880,229 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		expect(await restarted.pendingDockerResets()).toEqual([]);
 	} finally {
 		await git.close();
+		await db.close();
+		await files.rm(root, { recursive: true, force: true });
+	}
+}, 15_000);
+
+test("dependency gating holds the first-position Ready ticket until every prerequisite is Done", async () => {
+	const root = await files.mkdtemp(join(tmpdir(), "forge-dependency-gating-"));
+	const db = new SqliteDatabase(join(root, "forge.sqlite"));
+	await db.initialize();
+	const owner = { username: "owner" };
+	const access = new AccessService({ owner: owner.username, origin: "https://forge.example" });
+	try {
+		const projects = new ProjectStore(db);
+		await projects.initialize();
+		const createdAt = new Date().toISOString();
+		const main = { id: randomUUID(), name: "Main", status: "ready" as const, createdAt };
+		const other = { id: randomUUID(), name: "Other", status: "ready" as const, createdAt };
+		await projects.insert(main);
+		await projects.insert(other);
+		const ticketStore = new TicketStore(db);
+		await ticketStore.initialize();
+		const jobs = new TicketWorkflowStore(db);
+		await jobs.initialize();
+		const providerStore = new ModelProviderStore(db);
+		await providerStore.initialize();
+		const providers = new ModelProviderService(
+			providerStore,
+			access,
+			randomUUID,
+			async () => ({
+				models: [
+					{
+						id: "local",
+						name: "Local",
+						isDefault: true,
+						supportedReasoningEfforts: [{ reasoningEffort: "high", description: "High" }],
+					},
+				],
+				skills: [],
+			}),
+			undefined,
+			undefined,
+			async () => "healthy",
+		);
+		const provider = await providers.create(owner, {
+			kind: "ollama",
+			name: "Local",
+			endpoint: "http://ollama.example/v1",
+			maxConcurrentAgents: 5,
+		});
+		const taskAgentStore = new TaskAgentStore(db);
+		await taskAgentStore.initialize();
+		const taskAgents = new TaskAgentService(taskAgentStore, providers, access, randomUUID, () => 0);
+		const agent = await taskAgents.save(owner, {
+			name: "Developer",
+			models: [{ providerId: provider.id, model: "local" }],
+			maxConcurrentTickets: 5,
+		});
+		const views = new Map<string, AgentView>();
+		const titles: string[] = [];
+		const agents: ITicketAgents = {
+			stopTicket: async () => true,
+			assertRepositoryReady: async () => {},
+			catalogOptions: async () => ({
+				models: [
+					{
+						id: "local",
+						name: "Local",
+						isDefault: true,
+						supportedReasoningEfforts: [{ reasoningEffort: "high", description: "High" }],
+					},
+				],
+				skills: [],
+			}),
+			steer: async (_actor, id) => structuredClone(views.get(id)!),
+			createTicketThread: async (_actor, projectId, title, workspaceId) => {
+				titles.push(title);
+				const id = randomUUID();
+				const view: AgentView = {
+					thread: {
+						id,
+						projectId,
+						title,
+						workspaceId: workspaceId ?? randomUUID(),
+						createdAt,
+						status: "idle",
+					},
+					items: [],
+					requests: [],
+					truncated: false,
+				};
+				views.set(id, view);
+				return structuredClone(view);
+			},
+			dispatch: async (_actor, id) => {
+				const view = views.get(id)!;
+				view.thread.status = "running";
+				view.thread.turnId = `turn-${views.size}`;
+				return structuredClone(view);
+			},
+			plan: async () => undefined,
+			finalAnswer: async () => '{"status":"complete"}',
+			contextSample: async () => ({ used: 1000, peak: 1000, max: 128000, crossed: false }),
+			get: async (_actor, id) => structuredClone(views.get(id)!),
+			resume: async (_actor, id) => structuredClone(views.get(id)!),
+		};
+		const merges = {
+			isMerged: async () => false,
+			candidate: async () => "b".repeat(40),
+			merge: async () => ({ status: "merged" as const }),
+			base: async () => "a".repeat(40),
+		};
+		const workflow = new TicketWorkflowService(
+			jobs,
+			ticketStore,
+			agents,
+			merges,
+			{ cleanupMerged: async () => {} },
+			new TicketPrompts(),
+			access,
+			() => {},
+			() => "running",
+			{ cleanupAbandoned: async () => {} },
+			providers,
+			taskAgents,
+		);
+		const tickets = new TicketService(ticketStore, projects, access, () => new Date(), workflow, new EpicStore(db));
+		const oneShot = { implementerAgentId: agent.id, workflowPreset: "one-shot" as const };
+		const first = await tickets.create(owner, {
+			projectId: main.id,
+			title: "First",
+			description: "Cross-project prerequisite",
+			executionSettings: oneShot,
+		});
+		const second = await tickets.create(owner, {
+			projectId: other.id,
+			title: "Second",
+			description: "Prerequisite from another project",
+			executionSettings: oneShot,
+		});
+		const followOn = await tickets.create(owner, {
+			projectId: main.id,
+			title: "Follow-on",
+			description: "Eligible work behind the gated ticket",
+			executionSettings: oneShot,
+		});
+		const dependent = await tickets.create(owner, {
+			projectId: main.id,
+			title: "Dependent",
+			description: "Waits for both prerequisites",
+			executionSettings: { plannerAgentId: agent.id, implementerAgentId: agent.id },
+			dependencyIds: [first.id, second.id],
+		});
+		const doomed = await tickets.create(owner, { projectId: main.id, title: "Doomed", description: "" });
+		const doomedDependent = await tickets.create(owner, {
+			projectId: main.id,
+			title: "Doomed dependent",
+			description: "Prerequisite archived before Done",
+			executionSettings: oneShot,
+			dependencyIds: [doomed.id],
+		});
+		// A legacy-style reference to a missing ticket blocks admission and stays visible by ID.
+		const missing = await ticketStore.insert(
+			{
+				projectId: main.id,
+				title: "Missing reference",
+				description: "",
+				executionSettings: oneShot,
+				dependencyIds: ["TASK-999"],
+			},
+			createdAt,
+		);
+		await tickets.archive(owner, doomed.id);
+		await tickets.move(owner, first.id, { status: "todo" });
+		await tickets.move(owner, second.id, { status: "todo" });
+		await tickets.move(owner, followOn.id, { status: "todo" });
+		await tickets.move(owner, missing.id, { status: "todo" });
+		await tickets.move(owner, doomedDependent.id, { status: "todo" });
+		await tickets.move(owner, dependent.id, { status: "todo", beforeId: first.id });
+		const complete = (id: string) => {
+			views.get(id)!.thread.status = "completed";
+		};
+		const idle = async (id: string) => {
+			const job = await jobs.get(id);
+			expect(job?.state).toBe("queued");
+			expect(job?.reservation).toBeUndefined();
+			expect(job?.workspaceId).toBeUndefined();
+			expect(job?.executionRepositoryId).toBeUndefined();
+			expect((await ticketStore.get(id))?.status).toBe("todo");
+		};
+		await workflow.tick(owner);
+		// The gated first-position ticket reserves nothing and starts no work, while the scan continues past it.
+		await idle(dependent.id);
+		await idle(missing.id);
+		await idle(doomedDependent.id);
+		expect(titles.toSorted()).toEqual(
+			[`${first.id} implementation`, `${second.id} implementation`, `${followOn.id} implementation`].toSorted(),
+		);
+		expect((await ticketStore.get(first.id))?.status).toBe("in-progress");
+		expect((await ticketStore.get(second.id))?.status).toBe("in-progress");
+		expect((await ticketStore.get(followOn.id))?.status).toBe("in-progress");
+		// Partial completion leaves the dependent blocked.
+		complete((await jobs.get(first.id))!.implementerId!);
+		await workflow.tick(owner);
+		await workflow.tick(owner);
+		expect((await ticketStore.get(first.id))?.status).toBe("done");
+		await tickets.archive(owner, first.id);
+		await idle(dependent.id);
+		expect(titles).toHaveLength(3);
+		// Final completion permits admission on the next normal pass.
+		complete((await jobs.get(second.id))!.implementerId!);
+		await workflow.tick(owner);
+		await workflow.tick(owner);
+		expect((await ticketStore.get(second.id))?.status).toBe("done");
+		expect((await ticketStore.get(dependent.id))?.status).toBe("in-progress");
+		expect((await jobs.get(dependent.id))?.executionRepositoryId).toBe(main.id);
+		expect((await jobs.get(dependent.id))?.phase).toBe("planning");
+		expect(titles).toContain(`${dependent.id} planning`);
+		// The archived-unfinished and missing-reference dependents remain blocked.
+		await idle(missing.id);
+		await idle(doomedDependent.id);
+		expect(titles).toHaveLength(4);
+	} finally {
 		await db.close();
 		await files.rm(root, { recursive: true, force: true });
 	}

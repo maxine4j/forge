@@ -30,6 +30,7 @@ import { BacklogFilterControl, TaskBacklog } from "./task-backlog.tsx";
 import { TaskBoard } from "./task-board.tsx";
 import { TaskNotifications } from "./task-notifications.tsx";
 import { useTickets } from "./ticket-controller.tsx";
+import { TicketDependenciesField } from "./ticket-dependencies.tsx";
 const TicketEditor = ({
 	visible,
 	busy,
@@ -38,6 +39,7 @@ const TicketEditor = ({
 	epics,
 	initialEpic,
 	projectId,
+	tickets,
 }: {
 	visible: boolean;
 	busy: boolean;
@@ -46,6 +48,7 @@ const TicketEditor = ({
 	epics: EpicSummary[];
 	initialEpic: string | null;
 	projectId: string | null;
+	tickets: Ticket[];
 }) => {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const titleInput = useRef<HTMLInputElement>(null);
@@ -55,12 +58,16 @@ const TicketEditor = ({
 		id !== null && epics.some((epic) => epic.id === id && epic.projectId === projectId && !epic.archivedAt);
 	const initialSelection = epicAvailable(initialEpic) ? initialEpic : null;
 	const [epicId, setEpicId] = useState<string | null>(initialSelection);
+	const [dependencyIds, setDependencyIds] = useState<string[]>([]);
 	useEffect(() => {
 		setEpicId((current) => (epicAvailable(current) ? current : null));
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [epics, projectId, initialEpic]);
 	const [, setError] = useErrorState();
-	const release = useModalDraft(!!(title || description || epicId !== initialSelection), busy);
+	const release = useModalDraft(
+		!!(title || description || epicId !== initialSelection || dependencyIds.length),
+		busy,
+	);
 	const dismissal = useDialogDismissal(busy);
 	useModalDialog(dialog, visible);
 	useEffect(() => {
@@ -73,6 +80,7 @@ const TicketEditor = ({
 			description,
 			projectId,
 			epicId,
+			...(dependencyIds.length ? { dependencyIds } : {}),
 		});
 		if (!input.success) {
 			setError("Enter a title up to 120 characters and a description up to 4000 characters.");
@@ -123,6 +131,12 @@ const TicketEditor = ({
 					value={epicId}
 					change={setEpicId}
 					disabled={busy || !projectId}
+				/>
+				<TicketDependenciesField
+					tickets={tickets}
+					value={dependencyIds}
+					change={setDependencyIds}
+					disabled={busy}
 				/>
 
 				<div className='ticket-dialog-actions'>
@@ -404,6 +418,7 @@ export const Tasks = ({
 					epics={epics}
 					initialEpic={initialEpic}
 					projectId={projectId ?? epics.find((epic) => epic.id === initialEpic)?.projectId ?? null}
+					tickets={tickets}
 					key='new'
 					visible
 					busy={busy}

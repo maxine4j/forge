@@ -440,3 +440,90 @@ test("returning to Backlog settles the previous visit and same-column reorder re
 	const persisted = new TicketHistoryStore(reopened, () => new Date(createdAt));
 	expect((await persisted.read(ticket.id)).events).toEqual(events);
 });
+
+test("dependency lists persist, survive omitted updates and clear on an explicit empty list", async () => {
+	const db = new SqliteDatabase(":memory:");
+	cleanups.push(() => db.close());
+	await db.initialize();
+	const projects = new ProjectStore(db);
+	await projects.initialize();
+	await projects.insert({ id: projectId, name: "Project", status: "ready", createdAt });
+	const store = new TicketStore(db);
+	await store.initialize();
+	const first = await store.insert({ projectId, title: "First", description: "" }, createdAt);
+	expect((await store.get(first.id))?.dependencyIds).toBeUndefined();
+	expect((await store.list()).every((ticket) => ticket.dependencyIds === undefined)).toBe(true);
+	const second = await store.insert({ projectId, title: "Second", description: "" }, createdAt);
+	const dependent = await store.insert(
+		{ projectId, title: "Dependent", description: "", dependencyIds: [first.id, second.id] },
+		createdAt,
+	);
+	expect((await store.get(dependent.id))?.dependencyIds).toEqual([first.id, second.id]);
+	expect((await store.list()).find(({ id }) => id === dependent.id)?.dependencyIds).toEqual([first.id, second.id]);
+	// An omitted update preserves the saved list.
+	await store.update(dependent.id, { projectId, title: "Renamed", description: "" });
+	expect((await store.get(dependent.id))?.dependencyIds).toEqual([first.id, second.id]);
+	// An explicit empty list clears it, and a later list replaces the saved value.
+	await store.update(dependent.id, { projectId, title: "Renamed", description: "", dependencyIds: [] });
+	expect((await store.get(dependent.id))?.dependencyIds).toEqual([]);
+	await store.update(dependent.id, { projectId, title: "Renamed", description: "", dependencyIds: [first.id] });
+	expect((await store.get(dependent.id))?.dependencyIds).toEqual([first.id]);
+	// An invalid list fails without changing the saved dependencies.
+	await expect(
+		store.update(dependent.id, {
+			projectId,
+			title: "Renamed",
+			description: "",
+			dependencyIds: [first.id, first.id],
+		}),
+	).rejects.toThrow("ticket-unavailable");
+	expect((await store.get(dependent.id))?.dependencyIds).toEqual([first.id]);
+	await expect(
+		store.insert({ projectId, title: "Blocked", description: "", dependencyIds: [first.id, first.id] }, createdAt),
+	).rejects.toThrow("ticket-unavailable");
+	expect((await store.list()).map(({ id }) => id)).toEqual([first.id, second.id, dependent.id]);
+});
+
+test("legacy tickets tables gain a dependency column without losing existing rows", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-ticket-deps-"));
+	cleanups.push(() => rm(root, { recursive: true, force: true }));
+	const path = join(root, "forge.sqlite");
+	const db = new SqliteDatabase(path);
+	cleanups.push(() => db.close());
+	await db.initialize();
+	const projects = new ProjectStore(db);
+	await projects.initialize();
+	await projects.insert({ id: projectId, name: "Project", status: "ready", createdAt });
+	await db.transaction([
+		{
+			sql: "CREATE TABLE epics (number INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT GENERATED ALWAYS AS ('EPIC-' || number) STORED UNIQUE, title TEXT NOT NULL, description TEXT NOT NULL, createdAt TEXT NOT NULL)",
+		},
+		{
+			sql: "CREATE TABLE tickets (number INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT GENERATED ALWAYS AS ('TASK-' || number) STORED UNIQUE, epicId TEXT REFERENCES epics(id), title TEXT NOT NULL, description TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'backlog', position INTEGER NOT NULL, createdAt TEXT NOT NULL, archivedAt TEXT, executionSettings TEXT)",
+		},
+		{
+			sql: "INSERT INTO tickets(title,description,position,createdAt) VALUES ('Legacy','',1,?), ('Another','',2,?)",
+			parameters: [createdAt, createdAt],
+		},
+	]);
+	const store = new TicketStore(db);
+	await store.initialize();
+	await store.initialize();
+	expect((await store.list()).map((ticket) => [ticket.id, ticket.dependencyIds])).toEqual([
+		["TASK-1", undefined],
+		["TASK-2", undefined],
+	]);
+	const created = await store.insert(
+		{ projectId, title: "New", description: "", dependencyIds: ["TASK-1"] },
+		createdAt,
+	);
+	expect(created.dependencyIds).toEqual(["TASK-1"]);
+	await db.close();
+	const reopened = new SqliteDatabase(path);
+	cleanups.push(() => reopened.close());
+	await reopened.initialize();
+	const reopenedStore = new TicketStore(reopened);
+	await reopenedStore.initialize();
+	expect((await reopenedStore.get("TASK-1"))?.dependencyIds).toBeUndefined();
+	expect((await reopenedStore.get(created.id))?.dependencyIds).toEqual(["TASK-1"]);
+});

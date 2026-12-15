@@ -5,6 +5,7 @@ export interface CreateTicket {
 	epicId?: string | null;
 	projectId: string;
 	executionSettings?: import("./index.ts").TicketExecutionSettings;
+	dependencyIds?: string[];
 	title: string;
 	description: string;
 }

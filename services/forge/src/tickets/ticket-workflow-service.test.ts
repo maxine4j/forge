@@ -609,6 +609,118 @@ test("lowering the board limit leaves running work untouched and raising it resu
 	expect(f.agents.dispatch).toHaveBeenCalledTimes(3);
 });
 
+test("a dependency-blocked first-position Ready ticket claims no capacity until every prerequisite is Done", async () => {
+	const f = namedFixture();
+	const planner = await f.addAgent("Planner", undefined, 3);
+	await f.providers.update(actor, f.planner.id, { maxConcurrentAgents: 3 });
+	const blocked = f.create("TASK-1");
+	blocked.dependencyIds = ["TASK-2", "TASK-3"];
+	await f.service.settings(actor, blocked, { plannerAgentId: planner.id, implementerAgentId: planner.id });
+	await f.service.move(actor, blocked, { status: "todo" });
+	const prerequisite = f.create("TASK-2");
+	await f.service.settings(actor, prerequisite, {
+		implementerAgentId: planner.id,
+		workflowPreset: "one-shot",
+	});
+	await f.service.move(actor, prerequisite, { status: "todo" });
+	const waiting = f.create("TASK-3");
+	await f.service.tick(actor);
+	// The blocked ticket keeps its position and reserves nothing while the eligible work behind it starts.
+	expect(blocked.status).toBe("todo");
+	expect(f.jobs.get(blocked.id)).toMatchObject({ state: "queued" });
+	expect(f.jobs.get(blocked.id)?.reservation).toBeUndefined();
+	expect(f.jobs.get(blocked.id)?.workspaceId).toBeUndefined();
+	expect(f.jobs.get(blocked.id)?.executionRepositoryId).toBeUndefined();
+	expect(f.agents.createTicketThread).toHaveBeenCalledTimes(1);
+	expect(f.agents.createTicketThread.mock.calls[0]![2]).toBe("TASK-2 implementation");
+	expect(prerequisite.status).toBe("in-progress");
+	// Partial completion leaves the dependent blocked.
+	f.complete(f.jobs.get(prerequisite.id)!.implementerId!);
+	await f.service.tick(actor);
+	await f.service.tick(actor);
+	expect(f.tickets.get(prerequisite.id)?.status).toBe("done");
+	await f.service.tick(actor);
+	expect(blocked.status).toBe("todo");
+	expect(f.jobs.get(blocked.id)?.reservation).toBeUndefined();
+	expect(f.agents.createTicketThread).toHaveBeenCalledTimes(1);
+	// Final completion makes the dependent eligible on the next pass.
+	f.tickets.get(waiting.id)!.status = "done";
+	await f.service.tick(actor);
+	expect(blocked.status).toBe("in-progress");
+	expect(f.jobs.get(blocked.id)).toMatchObject({ phase: "planning" });
+	expect(f.agents.createTicketThread).toHaveBeenCalledTimes(2);
+	expect(f.agents.createTicketThread.mock.calls[1]![2]).toBe("TASK-1 planning");
+});
+
+test("archived Done satisfies a dependency while an unfinished archived prerequisite blocks admission", async () => {
+	const f = namedFixture();
+	const implementer = await f.addAgent("Implementer", [{ providerId: f.implementer.id, model: "local" }], 3);
+	await f.providers.update(actor, f.implementer.id, { maxConcurrentAgents: 3 });
+	const dependent = f.create("TASK-1");
+	dependent.dependencyIds = ["TASK-2", "TASK-3"];
+	await f.service.settings(actor, dependent, { implementerAgentId: implementer.id, workflowPreset: "one-shot" });
+	await f.service.move(actor, dependent, { status: "todo" });
+	const archivedDone = f.create("TASK-2");
+	archivedDone.status = "done";
+	archivedDone.archivedAt = "2026-11-04T00:00:00.000Z";
+	const unfinished = f.create("TASK-3");
+	unfinished.archivedAt = "2026-11-04T00:00:00.000Z";
+	await f.service.tick(actor);
+	expect(dependent.status).toBe("todo");
+	expect(f.jobs.get(dependent.id)).toMatchObject({ state: "queued" });
+	expect(f.jobs.get(dependent.id)?.reservation).toBeUndefined();
+	expect(f.agents.createTicketThread).not.toHaveBeenCalled();
+	// Persisted Done is the only completion condition, even for an archived prerequisite.
+	f.tickets.get(unfinished.id)!.status = "done";
+	await f.service.tick(actor);
+	expect(dependent.status).toBe("in-progress");
+	expect(f.jobs.get(dependent.id)).toMatchObject({ phase: "implementation" });
+	expect(f.agents.createTicketThread).toHaveBeenCalledTimes(1);
+	expect(f.agents.createTicketThread.mock.calls[0]![2]).toBe("TASK-1 implementation");
+});
+
+test("a missing dependency reference keeps the dependent blocked and visible by ID", async () => {
+	const f = namedFixture();
+	const implementer = await f.addAgent("Implementer", [{ providerId: f.implementer.id, model: "local" }], 3);
+	await f.providers.update(actor, f.implementer.id, { maxConcurrentAgents: 3 });
+	const dependent = f.create("TASK-1");
+	dependent.dependencyIds = ["TASK-2", "TASK-99"];
+	await f.service.settings(actor, dependent, { implementerAgentId: implementer.id, workflowPreset: "one-shot" });
+	await f.service.move(actor, dependent, { status: "todo" });
+	const known = f.create("TASK-2");
+	known.status = "done";
+	await f.service.tick(actor);
+	expect(dependent.status).toBe("todo");
+	expect(f.jobs.get(dependent.id)).toMatchObject({ state: "queued" });
+	expect(f.jobs.get(dependent.id)?.reservation).toBeUndefined();
+	expect(f.agents.createTicketThread).not.toHaveBeenCalled();
+});
+
+test("a prerequisite completed earlier in the same scheduler pass unblocks the dependent", async () => {
+	const f = namedFixture();
+	const implementer = await f.addAgent("Implementer", [{ providerId: f.implementer.id, model: "local" }], 3);
+	await f.providers.update(actor, f.implementer.id, { maxConcurrentAgents: 3 });
+	const first = f.create("TASK-1");
+	const second = f.create("TASK-2");
+	for (const ticket of [first, second]) {
+		await f.service.settings(actor, ticket, { implementerAgentId: implementer.id, workflowPreset: "one-shot" });
+		await f.service.move(actor, ticket, { status: "todo" });
+	}
+	const dependent = f.create("TASK-3");
+	dependent.dependencyIds = ["TASK-1", "TASK-2"];
+	await f.service.settings(actor, dependent, { implementerAgentId: implementer.id, workflowPreset: "one-shot" });
+	await f.service.move(actor, dependent, { status: "todo" });
+	await f.service.tick(actor);
+	expect([first.status, second.status, dependent.status]).toEqual(["in-progress", "in-progress", "todo"]);
+	f.complete(f.jobs.get(first.id)!.implementerId!);
+	f.complete(f.jobs.get(second.id)!.implementerId!);
+	await f.service.tick(actor);
+	await f.service.tick(actor);
+	// Fresh status reads let the pass that completes the prerequisites also admit the dependent.
+	expect(dependent.status).toBe("in-progress");
+	expect(f.agents.createTicketThread.mock.calls.map((call) => call[2])).toContain("TASK-3 implementation");
+});
+
 test("plan feedback rejects stale and approved revisions without queuing a turn", async () => {
 	const f = fixture();
 	const ticket = f.create();

@@ -1271,3 +1271,267 @@ test("ticket collection exposes compact subtask progress only for planner-subtas
 		queued.id,
 	]);
 });
+
+test("ticket dependency writes validate references, cycles, archive state, and concurrency", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-ticket-deps-http-"));
+	cleanups.push(() => rm(root, { recursive: true, force: true }));
+	const db = new SqliteDatabase(join(root, "forge.sqlite"));
+	cleanups.push(() => db.close());
+	await db.initialize();
+	const projects = new ProjectStore(db);
+	await projects.initialize();
+	await projects.insert({ id: projectId, name: "Forge", status: "ready", createdAt: "2026-11-03T00:00:00.000Z" });
+	const otherProjectId = "223e4567-e89b-42d3-a456-426614174000";
+	await projects.insert({
+		id: otherProjectId,
+		name: "Other",
+		status: "ready",
+		createdAt: "2026-11-03T00:00:00.000Z",
+	});
+	const store = new TicketStore(db);
+	await store.initialize();
+	const access = new AccessService({ owner: "owner", origin: "https://forge.example.com" });
+	const workflowStore = new TicketWorkflowStore(db);
+	await workflowStore.initialize();
+	const workflow = new TicketWorkflowService(
+		workflowStore,
+		store,
+		{
+			stopTicket: vi.fn(async () => true),
+			assertRepositoryReady: vi.fn(async () => {}),
+			catalogOptions: vi.fn(async () => ({ models: [], skills: [] })),
+			createTicketThread: vi.fn(),
+			dispatch: vi.fn(),
+			steer: vi.fn(),
+			get: vi.fn(),
+			resume: vi.fn(),
+			plan: vi.fn(),
+		},
+		{
+			isMerged: vi.fn(async () => false),
+			merge: vi.fn(),
+			base: vi.fn(),
+			candidate: vi.fn(),
+		},
+		{ cleanupMerged: vi.fn() },
+		new TicketPrompts(),
+		access,
+	);
+	const epics = new EpicStore(db);
+	await epics.initialize();
+	const service = new TicketService(
+		store,
+		projects,
+		access,
+		() => new Date("2026-11-03T00:00:00.000Z"),
+		workflow,
+		epics,
+	);
+	const taskAgents = new TaskAgentStore(db);
+	await taskAgents.initialize();
+	const server = createServer(
+		new HttpApplication(
+			{ create: () => new Router() } as unknown as ConstructorParameters<typeof HttpApplication>[0],
+			access,
+		)
+			.create([
+				new TicketRouter(service, workflow, new TicketHistoryService(new TicketHistoryStore(db), taskAgents)),
+			])
+			.callback(),
+	);
+	cleanups.push(
+		() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+	);
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("No listener");
+	const request = (path: string, method = "GET", body?: unknown) =>
+		fetch(`http://127.0.0.1:${address.port}/api/${path}`, {
+			method,
+			headers: {
+				"x-webauth-user": "owner",
+				origin: "https://forge.example.com",
+				"content-type": "application/json",
+			},
+			...(body === undefined ? {} : { body: JSON.stringify(body) }),
+		});
+	const create = async (body: Record<string, unknown>, project = projectId) => {
+		const response = await request("tickets", "POST", { projectId: project, ...body });
+		expect(response.status).toBe(201);
+		return response.json() as Promise<{ id: string; dependencyIds?: string[] }>;
+	};
+	const patch = async (id: string, body: Record<string, unknown>) => {
+		const response = await request(`tickets/${id}`, "PATCH", body);
+		expect(response.status).toBe(200);
+		return response.json() as Promise<{ id: string; dependencyIds?: string[] }>;
+	};
+	const boardCount = async () => ((await (await request("tickets?includeArchived=true")).json()) as unknown[]).length;
+
+	// Creation round-trips dependency IDs, including cross-project references; omission stays absent.
+	const first = await create({ title: "First", description: "" });
+	const second = await create({ title: "Second", description: "" });
+	const third = await create({ title: "Third", description: "" });
+	await create({ title: "Foreign", description: "" }, otherProjectId);
+	expect(first.dependencyIds).toBeUndefined();
+	expect(await create({ title: "Dependent", description: "", dependencyIds: ["TASK-1", "TASK-4"] })).toMatchObject({
+		id: "TASK-5",
+		dependencyIds: ["TASK-1", "TASK-4"],
+	});
+	const dependent = await request("tickets/TASK-5");
+	expect(dependent.status).toBe(200);
+	expect(await dependent.json()).toMatchObject({ id: "TASK-5", dependencyIds: ["TASK-1", "TASK-4"] });
+	expect(await boardCount()).toBe(5);
+
+	// Updates replace, preserve when omitted, and clear with an explicit empty list.
+	expect(
+		await patch("TASK-5", { projectId, title: "Dependent", description: "", dependencyIds: ["TASK-2"] }),
+	).toMatchObject({
+		dependencyIds: ["TASK-2"],
+	});
+	expect(await patch("TASK-5", { projectId, title: "Renamed", description: "" })).toMatchObject({
+		title: "Renamed",
+		dependencyIds: ["TASK-2"],
+	});
+	expect(await patch("TASK-5", { projectId, title: "Renamed", description: "", dependencyIds: [] })).toMatchObject({
+		dependencyIds: [],
+	});
+	expect(await (await request("tickets/TASK-5")).json()).toMatchObject({ dependencyIds: [] });
+
+	// Invalid writes fail without changing saved scope or dependencies.
+	expect(
+		(
+			await request("tickets/TASK-5", "PATCH", {
+				projectId,
+				title: "x",
+				description: "",
+				dependencyIds: ["TASK-999"],
+			})
+		).status,
+	).toBe(400);
+	expect(
+		(
+			await request("tickets/TASK-1", "PATCH", {
+				projectId,
+				title: "x",
+				description: "",
+				dependencyIds: ["TASK-1"],
+			})
+		).status,
+	).toBe(400);
+	expect(
+		(
+			await request("tickets", "POST", {
+				projectId,
+				title: "Duplicate",
+				description: "",
+				dependencyIds: ["TASK-1", "TASK-1"],
+			})
+		).status,
+	).toBe(400);
+	expect(await boardCount()).toBe(5);
+	expect(await (await request("tickets/TASK-5")).json()).toMatchObject({ title: "Renamed", dependencyIds: [] });
+
+	// Direct and indirect cycles back to the edited ticket are rejected.
+	expect(
+		await patch("TASK-1", { projectId, title: "First", description: "", dependencyIds: ["TASK-2"] }),
+	).toMatchObject({
+		dependencyIds: ["TASK-2"],
+	});
+	expect(
+		(
+			await request("tickets/TASK-2", "PATCH", {
+				projectId,
+				title: "x",
+				description: "",
+				dependencyIds: ["TASK-1"],
+			})
+		).status,
+	).toBe(400);
+	expect(
+		await patch("TASK-2", { projectId, title: "Second", description: "", dependencyIds: ["TASK-3"] }),
+	).toMatchObject({
+		dependencyIds: ["TASK-3"],
+	});
+	expect(
+		(
+			await request("tickets/TASK-3", "PATCH", {
+				projectId,
+				title: "x",
+				description: "",
+				dependencyIds: ["TASK-1"],
+			})
+		).status,
+	).toBe(400);
+	expect(await (await request("tickets/TASK-2")).json()).toMatchObject({
+		title: "Second",
+		dependencyIds: ["TASK-3"],
+	});
+	expect((await (await request("tickets/TASK-3")).json()).dependencyIds).toBeUndefined();
+
+	// An existing archived unfinished reference may be retained while other selections are edited.
+	const retaining = await create({ title: "Retaining", description: "", dependencyIds: ["TASK-3"] });
+	expect(retaining.id).toBe("TASK-6");
+	expect((await request(`tickets/${third.id}/archive`, "POST")).status).toBe(200);
+	expect(await patch("TASK-6", { projectId, title: "Retained", description: "" })).toMatchObject({
+		title: "Retained",
+		dependencyIds: ["TASK-3"],
+	});
+	expect(
+		await patch("TASK-6", { projectId, title: "Retained", description: "", dependencyIds: ["TASK-3"] }),
+	).toMatchObject({
+		dependencyIds: ["TASK-3"],
+	});
+	// A new selection of the archived unfinished target is rejected and leaves saved state untouched.
+	expect(
+		(await request("tickets", "POST", { projectId, title: "Newer", description: "", dependencyIds: ["TASK-3"] }))
+			.status,
+	).toBe(400);
+	expect(
+		(
+			await request("tickets/TASK-6", "PATCH", {
+				projectId,
+				title: "x",
+				description: "",
+				dependencyIds: ["TASK-3", "TASK-999"],
+			})
+		).status,
+	).toBe(400);
+	expect(await boardCount()).toBe(6);
+
+	// An archived Done prerequisite is an acceptable reference.
+	await store.move(second.id, { status: "done" });
+	expect((await request(`tickets/${second.id}/archive`, "POST")).status).toBe(200);
+	expect(
+		await patch("TASK-5", { projectId, title: "Renamed", description: "", dependencyIds: ["TASK-2"] }),
+	).toMatchObject({
+		dependencyIds: ["TASK-2"],
+	});
+	expect(
+		(
+			await request("tickets/TASK-5", "PATCH", {
+				projectId,
+				title: "x",
+				description: "",
+				dependencyIds: ["TASK-2", "TASK-3"],
+			})
+		).status,
+	).toBe(400);
+	expect(await (await request("tickets/TASK-5")).json()).toMatchObject({ dependencyIds: ["TASK-2"] });
+
+	// Concurrent reciprocal edits serialize through the service so at most one succeeds.
+	const results = await Promise.all([
+		request("tickets/TASK-1", "PATCH", { projectId, title: "First", description: "", dependencyIds: ["TASK-4"] }),
+		request("tickets/TASK-4", "PATCH", {
+			projectId: otherProjectId,
+			title: "Foreign",
+			description: "",
+			dependencyIds: ["TASK-1"],
+		}),
+	]);
+	expect(results.map((response) => response.status).filter((status) => status === 200)).toHaveLength(1);
+	const firstBody = (await (await request("tickets/TASK-1")).json()) as { dependencyIds?: string[] };
+	const foreignBody = (await (await request("tickets/TASK-4")).json()) as { dependencyIds?: string[] };
+	expect([firstBody.dependencyIds, foreignBody.dependencyIds]).toEqual(expect.arrayContaining([undefined]));
+	expect(firstBody.dependencyIds ?? foreignBody.dependencyIds).toHaveLength(1);
+});

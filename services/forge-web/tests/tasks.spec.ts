@@ -1312,6 +1312,7 @@ const setup = async (
 		createdAt: string;
 		completedAt?: string;
 		archivedAt?: string;
+		dependencyIds?: string[];
 		executionSettings?: import("@forge/contracts/tickets").TicketExecutionSettings;
 		needsAttention?: true;
 		agentStatus?: "queued" | "working";
@@ -5043,11 +5044,12 @@ test("plan subtasks follow workflow progress in Details", async ({ page, context
 	await page.goto(`${boardPath}?ticket=TASK-1&tab=details`);
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	const legends = dialog.locator("fieldset > legend");
-	await expect(legends).toHaveCount(4);
+	await expect(legends).toHaveCount(5);
 	await expect(legends.nth(0)).toHaveText("Description");
-	await expect(legends.nth(1)).toHaveText("Subtasks");
-	await expect(legends.nth(2)).toHaveText("Plan");
-	await expect(legends.nth(3)).toHaveText("Agent Settings");
+	await expect(legends.nth(1)).toHaveText("Dependencies");
+	await expect(legends.nth(2)).toHaveText("Subtasks");
+	await expect(legends.nth(3)).toHaveText("Plan");
+	await expect(legends.nth(4)).toHaveText("Agent Settings");
 	const subtasksGroup = dialog.getByRole("group", { name: "Subtasks", exact: true });
 	const planGroup = dialog.getByRole("group", { name: "Plan", exact: true });
 	const table = subtasksGroup.getByRole("table", { name: "Subtasks" });
@@ -6075,4 +6077,87 @@ test("bare legacy task and backlog links open the global home", async ({ page })
 	await page.goto("/tasks?ticket=TASK-2");
 	await expect(page).toHaveURL(new RegExp(`${backlogPath}\\?ticket=TASK-2(&tab=[a-z]+)?$`));
 	await expect(page.getByRole("dialog", { name: "TASK-2", exact: true })).toBeVisible();
+});
+
+test("dependency search selects across searches, saves, reopens, and clears", async ({ page }) => {
+	const fixture = await setup(page, true);
+	await page.getByRole("button", { name: "Create ticket", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
+	const search = dialog.getByLabel("Search dependencies", { exact: true });
+	await expect(dialog.locator(".ticket-dependency-option")).toHaveCount(50);
+	await expect(dialog.getByRole("status").filter({ hasText: "Showing 50 of 60" })).toContainText(
+		"Showing 50 of 60 matching tickets. Refine the search to find more.",
+	);
+	// TASK-60 sits outside the initial window; refining the search reveals it.
+	await search.fill("Task 6");
+	await expect(dialog.locator(".ticket-dependency-option")).toHaveCount(2);
+	const task60 = dialog.locator(".ticket-dependency-option").filter({ hasText: "TASK-60 ·" });
+	await task60.getByRole("checkbox").focus();
+	await task60.getByRole("checkbox").press(" ");
+	await expect(task60.getByRole("checkbox")).toBeChecked();
+	const selected = dialog.getByRole("group", { name: "Selected dependencies" });
+	await expect(selected).toContainText("TASK-60 · Task 60 · Ready for development");
+	await search.fill("Task 5");
+	await expect(dialog.locator(".ticket-dependency-option")).toHaveCount(11);
+	const task5 = dialog.locator(".ticket-dependency-option").filter({ hasText: "TASK-5 ·" });
+	await task5.getByRole("checkbox").focus();
+	await task5.getByRole("checkbox").press(" ");
+	// Selections stay visible independently of the active query.
+	await expect(selected).toContainText("TASK-5 · Task 5 · Backlog");
+	await expect(selected).toContainText("TASK-60 · Task 60 · Ready for development");
+	await dialog.getByLabel("Title", { exact: true }).fill("Dependent task");
+	await dialog.getByRole("button", { name: "Create", exact: true }).click();
+	await expect(dialog).toBeHidden();
+	expect(fixture.tickets().find((value) => value.id === "TASK-61")!.dependencyIds).toEqual(["TASK-60", "TASK-5"]);
+
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("button", { name: "TASK-61 Dependent task", exact: true }).click();
+	const ticket = page.getByRole("dialog", { name: "TASK-61", exact: true });
+	const saved = ticket.getByRole("group", { name: "Selected dependencies" });
+	await expect(saved).toContainText("TASK-60 · Task 60 · Ready for development");
+	await expect(saved).toContainText("TASK-5 · Task 5 · Backlog");
+	// Unsaved dependency edits are guarded on close.
+	await ticket.getByLabel("Search dependencies", { exact: true }).fill("Task 4");
+	const task4 = ticket.locator(".ticket-dependency-option").filter({ hasText: "TASK-4 ·" });
+	await task4.getByRole("checkbox").focus();
+	await task4.getByRole("checkbox").press(" ");
+	await ticket.getByRole("button", { name: "Close ticket", exact: true }).click();
+	const guard = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
+	await expect(guard).toBeVisible();
+	await guard.getByRole("button", { name: "Keep editing" }).click();
+	await ticket.getByRole("button", { name: "Cancel dependency changes", exact: true }).click();
+	await expect(saved).toContainText("TASK-60 · Task 60 · Ready for development");
+	await expect(saved).toContainText("TASK-5 · Task 5 · Backlog");
+	await saved.getByRole("button", { name: "Remove TASK-5 dependency" }).click();
+	await ticket.getByRole("button", { name: "Save dependencies", exact: true }).click();
+	await expect(ticket.getByRole("button", { name: "Save dependencies", exact: true })).toBeDisabled();
+	expect(fixture.tickets().find((value) => value.id === "TASK-61")!.dependencyIds).toEqual(["TASK-60"]);
+
+	await page.reload();
+	await expect(ticket).toBeVisible();
+	await expect(saved).toContainText("TASK-60 · Task 60 · Ready for development");
+	await expect(saved.getByRole("button")).toHaveCount(1);
+	await saved.getByRole("button", { name: "Remove TASK-60 dependency" }).click();
+	await ticket.getByRole("button", { name: "Save dependencies", exact: true }).click();
+	await expect(ticket.getByRole("button", { name: "Save dependencies", exact: true })).toBeDisabled();
+	expect(fixture.tickets().find((value) => value.id === "TASK-61")!.dependencyIds).toEqual([]);
+});
+
+test("Ready ticket shows read-only dependencies and names unfinished prerequisites", async ({ page }) => {
+	const fixture = await setup(page);
+	const first = fixture.tickets()[0]!;
+	first.status = "todo";
+	first.dependencyIds = ["TASK-2", "TASK-999"];
+	await page.reload();
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await expect(ticket.getByLabel("Search dependencies", { exact: true })).toHaveCount(0);
+	const list = ticket.locator(".ticket-dependency-selected");
+	await expect(list).toContainText("TASK-2 · Second task · Backlog");
+	await expect(list).toContainText("TASK-999 · Unavailable");
+	await expect(ticket.getByRole("status").filter({ hasText: "Waiting for prerequisites" })).toHaveText(
+		"Waiting for prerequisites: TASK-2 · Second task · Backlog, TASK-999 · Unavailable",
+	);
+	await ticket.getByRole("button", { name: "Close ticket", exact: true }).click();
+	await expect(ticket).toBeHidden();
 });

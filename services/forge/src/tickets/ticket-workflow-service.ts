@@ -1138,6 +1138,12 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		quotaExhausted: () => Promise<boolean>,
 		healthy: (id: string) => Promise<boolean>,
 	): Promise<Ticket | undefined> {
+		if (ticket.status === "todo" && ticket.dependencyIds?.length) {
+			for (const dependencyId of ticket.dependencyIds) {
+				const prerequisite = await this.tickets.get(dependencyId);
+				if (!prerequisite || prerequisite.status !== "done") return undefined;
+			}
+		}
 		if (ticket.status === "todo" && !(await this.boardConcurrency.mayAdmitTicket())) return undefined;
 		const next = { ...job, providerSelectionError: undefined };
 		if (!next.reservation && !next.plannerId && !next.implementerId) {

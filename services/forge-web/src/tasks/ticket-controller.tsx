@@ -282,6 +282,7 @@ export const TicketHost = ({ projectRoutes }: { projectRoutes: ProjectRouteIndex
 			ticket={tickets.find((ticket) => ticket.id === linkedId) ?? selectedTicket}
 			api={api}
 			epics={epics}
+			tickets={tickets}
 			busy={busy}
 			drafts={drafts}
 			reading={reading}

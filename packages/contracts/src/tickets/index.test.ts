@@ -185,6 +185,31 @@ test("ticket settings are optional on creation and independent of scope edits", 
 	);
 });
 
+test("dependencies are optional unique TASK keys on inputs and responses", () => {
+	expect(createTicketSchema.parse({ projectId, title: "Draft" })).not.toHaveProperty("dependencyIds");
+	expect(updateTicketSchema.parse({ projectId, title: "Draft" })).not.toHaveProperty("dependencyIds");
+	const dependencyIds = ["TASK-1", "TASK-2"];
+	expect(createTicketSchema.parse({ projectId, title: "Draft", dependencyIds }).dependencyIds).toEqual(dependencyIds);
+	// An update may replace the saved list with an explicitly empty one.
+	expect(updateTicketSchema.parse({ projectId, title: "Draft", dependencyIds: [] }).dependencyIds).toEqual([]);
+	for (const invalid of [["TASK-1", "TASK-1"], ["TASK-0"], ["TASK-01"], ["EPIC-1"], ["nope"], [1], "TASK-1"])
+		for (const schema of [createTicketSchema, updateTicketSchema])
+			expect(schema.safeParse({ projectId, title: "Draft", dependencyIds: invalid }).success).toBe(false);
+	const ticket = {
+		id: "TASK-3",
+		title: "Task",
+		description: "",
+		projectId: null,
+		status: "todo",
+		createdAt: "2026-11-03T00:00:00.000Z",
+	};
+	expect(ticketSchema.safeParse(ticket)).not.toHaveProperty("dependencyIds");
+	expect(ticketSchema.parse({ ...ticket, dependencyIds }).dependencyIds).toEqual(dependencyIds);
+	expect(ticketSchema.parse({ ...ticket, dependencyIds: [] }).dependencyIds).toEqual([]);
+	expect(ticketSchema.safeParse({ ...ticket, dependencyIds: ["TASK-1", "TASK-1"] }).success).toBe(false);
+	expect(ticketsSchema.parse([{ ...ticket, dependencyIds }])[0]?.dependencyIds).toEqual(dependencyIds);
+});
+
 test("tickets have bounded plain fields, immutable keys and explicit manual moves", () => {
 	expect(createTicketSchema.parse({ projectId, title: "  First task  ", description: "Details" })).toEqual({
 		title: "First task",
