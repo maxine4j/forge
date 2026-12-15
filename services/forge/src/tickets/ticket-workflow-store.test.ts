@@ -192,3 +192,100 @@ test("each committed Done transition atomically queues one nested Docker reset t
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("board summary orders queued candidates by board position then key across projects with ties", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-board-summary-order-"));
+	let db = new SqliteDatabase(join(root, "db.sqlite"));
+	try {
+		await db.initialize();
+		const projects = new ProjectStore(db);
+		await projects.initialize();
+		const firstProjectId = "123e4567-e89b-42d3-a456-426614174000";
+		const secondProjectId = "123e4567-e89b-42d3-a456-426614174001";
+		const createdAt = "2026-12-01T00:00:00.000Z";
+		await projects.insert({ id: firstProjectId, name: "First", status: "ready", createdAt });
+		await projects.insert({ id: secondProjectId, name: "Second", status: "ready", createdAt });
+		const tickets = new TicketStore(db);
+		await tickets.initialize();
+		let jobs = new TicketWorkflowStore(db);
+		await jobs.initialize();
+		const first = await tickets.insert({ projectId: firstProjectId, title: "First", description: "" }, createdAt);
+		const second = await tickets.insert(
+			{ projectId: secondProjectId, title: "Second", description: "" },
+			createdAt,
+		);
+		const third = await tickets.insert({ projectId: firstProjectId, title: "Third", description: "" }, createdAt);
+		const record = (ticketId: string) => ({
+			ticketId,
+			phase: "planning" as const,
+			state: "queued" as const,
+			mergeAttempts: 0,
+		});
+		await jobs.save(record(first.id), { status: "todo" });
+		await jobs.save(record(second.id), { status: "todo" });
+		await jobs.save(record(third.id), { status: "todo" });
+		const ordered = async () => {
+			const summary = (await jobs.boardSummary()).map((job) => job.ticketId);
+			const scheduled = (await jobs.list()).map((job) => job.ticketId);
+			expect(summary).toEqual([first.id, second.id, third.id]);
+			expect(scheduled).toEqual(summary);
+		};
+		await ordered();
+		// Equal positions fall back to the deterministic numeric ticket key, regardless of project.
+		await db.run("UPDATE tickets SET position=7 WHERE status='todo'");
+		await ordered();
+		await db.close();
+		db = new SqliteDatabase(join(root, "db.sqlite"));
+		await db.initialize();
+		jobs = new TicketWorkflowStore(db);
+		await ordered();
+		// A board move reorders both the summary and the scheduler without changing the tie rule.
+		await jobs.save(record(first.id), { status: "todo" });
+		expect((await jobs.boardSummary()).map((job) => job.ticketId)).toEqual([second.id, third.id, first.id]);
+		expect((await jobs.list()).map((job) => job.ticketId)).toEqual([second.id, third.id, first.id]);
+		// Queued records retain their structured plans and subtask index for the board projection.
+		const structured = {
+			goals: "Goal",
+			scope: "Scope",
+			decisions: "Decision",
+			acceptanceCriteria: "Criteria",
+			tests: "Tests",
+			subtasks: [
+				{
+					number: 1,
+					title: "First subtask",
+					files: "a.ts",
+					dependencies: "None",
+					expectedChanges: "Change",
+					exclusions: "None",
+					completionCriteria: "Done",
+				},
+				{
+					number: 2,
+					title: "Second subtask",
+					files: "b.ts",
+					dependencies: "None",
+					expectedChanges: "Change",
+					exclusions: "None",
+					completionCriteria: "Done",
+				},
+			],
+		};
+		await jobs.save({
+			...record(first.id),
+			phase: "implementation",
+			state: "running",
+			subtaskIndex: 1,
+			plan: { revision: 2, text: "Plan", structured },
+		});
+		const [running] = (await jobs.boardSummary()).filter((job) => job.ticketId === first.id);
+		expect(running?.plan?.structured?.subtasks.map((subtask) => subtask.title)).toEqual([
+			"First subtask",
+			"Second subtask",
+		]);
+		expect(running?.subtaskIndex).toBe(1);
+	} finally {
+		await db.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});

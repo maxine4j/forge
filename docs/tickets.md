@@ -151,8 +151,9 @@ automation covers and which device behaviors remain unverified.
 
 ## Task navigation
 
-Legacy Tasks and Backlog links redirect to the corresponding view. Saved ticket
-and epic links from the old Backlog resolve through their project where available.
+Legacy Tasks and Backlog links redirect to the corresponding view. Bare `/tasks`
+and `/backlog` links open the global active-tasks home. Saved ticket and epic
+links from the old Backlog resolve through their project where available.
 Every page accepts
 `ticket=TASK-n` and `tab=details|chat|diff|history|cost`, including repository sections.
 Ticket details render complete descriptions and plans as Markdown, with collapsed previews
@@ -227,6 +228,55 @@ dropdown priority. Archive, return and unsaved-change confirmations remain modal
 above every presentation. Loading and unavailable tickets use the same chosen
 surface with a close action. Ticket creation and epic details keep their existing
 presentation. See [site-wide navigation](foundation.md#navigation).
+
+## Global active tasks home
+
+The Forge brand and the Projects navigation name open the global home at `/`.
+It lists unarchived in-progress and Ready tickets across all projects in two
+sections in a fixed order: **In progress**, then **Ready for development**.
+Each section has its own empty state. Backlog, Done and archived tickets never
+appear, and the home offers no ticket or epic creation, filters, drag-and-drop,
+reordering or manual refresh. Project merge-check settings stay on project
+boards.
+
+In-progress tickets group by epic under a heading whose epic link opens the epic
+dialog, with a **No epic** group for tickets without an available epic. Within
+each group rows use the backlog comparator, and groups order by their first
+ticket under that same comparator.
+
+Ready rows preserve the `GET /api/tickets` order, which the ticket store keeps
+in scheduler scan order: board position, then numeric ticket key. Consecutive
+Ready tickets with the same epic form one group; an interleaved queue such as
+A1, B1, A2 renders under repeated headings A, B, A in that exact order. Tickets
+that need setup or wait for capacity remain visible in board order; the actual
+pickup can skip a blocked ticket, so the queue order is scan order, not a
+guaranteed run order.
+
+In-progress tickets whose saved workflow preset resolves to Planner + subtasks
+and whose saved structured plan has subtasks show numbered child rows directly
+beneath the parent, in saved plan order with `1.`, `2.` labels, blank key cells
+and no divider above each child. Their state and activity indicators use the
+same shared presentation as the Details Subtasks section. Tickets without saved
+structured subtasks show no child rows.
+
+The shared ticket collection carries an optional compact `subtaskProgress`
+field with ordered `titles`, `completedCount` and an optional `currentState`
+for the assigned subtask. It is derived from the existing workflow summary and
+refreshes through the same live board subscription and polling fallback; it
+carries display data only, never plan bodies, workflow IDs or execution
+metadata.
+
+Ticket and epic links from the home use the standard [modal history](#task-navigation)
+and support direct load, reload and Back/Forward; closing returns to home. The
+home dock presentation follows the shared navigation contract: details dock
+beside the grid at ≥1024px and open full-screen below it. See
+[navigation](foundation.md#navigation) and
+[workspace navigation](workspaces.md#navigation-history).
+
+The global header of the home exposes the account-wide Board controls: the
+shared Board settings dialog without the project-only merge check, the
+pause/resume dispatch action, and the account-wide OpenAI weekly allowance bar
+documented with the [project Board toolbar](#agentic-ticket-board).
 
 ## Agentic ticket board
 

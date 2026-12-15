@@ -24,6 +24,7 @@ export const indexProjectRoutes = (projects: readonly Project[]): ProjectRouteIn
 };
 
 export const resolveRoute = (pathname: string): ForgeRoute => {
+	if (matchPath("/", pathname)) return { page: "active-tasks" };
 	if (matchPath("/backlog", pathname) || matchPath("/tasks", pathname)) return { page: "legacy-backlog" };
 	if (matchPath("/notifications", pathname)) return { page: "notifications" };
 	if (matchPath("/projects", pathname)) return { page: "projects" };
@@ -62,6 +63,7 @@ export const settingsPath = "/settings";
 
 export const isTicketWorkspace = (route: ForgeRoute) =>
 	route.page === "notifications"
+	|| route.page === "active-tasks"
 	|| (route.page === "project" && (route.section === "board" || route.section === "backlog"));
 
 export const redirectRoute = (
@@ -72,7 +74,8 @@ export const redirectRoute = (
 ): string | undefined => {
 	const query = new URLSearchParams(search);
 	let path: string;
-	if (matchPath("/", pathname) || matchPath("/repos", pathname)) path = "/projects";
+	if (matchPath("/repos", pathname)) path = "/projects";
+	else if (matchPath("/", pathname)) return undefined;
 	else if (matchPath("/agents", pathname)) path = settingsPath;
 	else if (matchPath("/config", pathname)) {
 		path = settingsPath;
@@ -92,9 +95,9 @@ export const redirectRoute = (
 			path = legacyProjectSlug
 				? projectPath(legacyProjectSlug, "backlog")
 				: query.has("ticket")
-					? "/projects"
+					? "/"
 					: "/notifications";
-		} else path = "/projects";
+		} else path = "/";
 	} else {
 		const legacy = matchPath("/repos/:projectKey/:section", pathname);
 		const project = matchPath("/projects/:projectKey", pathname);

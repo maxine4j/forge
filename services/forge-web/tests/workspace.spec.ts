@@ -104,8 +104,9 @@ test("existing file edits remain local, navigation guards drafts, and typing dur
 	await expect(editor).toContainText("first snapshot");
 	await page.getByRole("link", { name: "Settings", exact: true }).click();
 	await page.getByRole("link", { name: "Forge home", exact: true }).click();
+	await expect(page).toHaveURL("/");
+	await page.goBack();
 	await expect(page).toHaveURL("/settings");
-	await expect(page.getByRole("alert").filter({ hasText: "Uncommitted drafts remain" })).toBeVisible();
 	await page.goBack();
 	await expect(editor).toContainText("first snapshot");
 	await page.getByLabel("Commit message").fill("Edit existing file");
@@ -130,7 +131,7 @@ test("existing file edits remain local, navigation guards drafts, and typing dur
 	await page.getByRole("button", { name: "Discard all drafts" }).click();
 	await expect(editor).toHaveCount(0);
 	await page.getByRole("link", { name: "Forge home", exact: true }).click();
-	await expect(page).toHaveURL("/projects");
+	await expect(page).toHaveURL("/");
 });
 
 test("an empty repository has no fabricated branch or checkout creation", async ({ page }) => {

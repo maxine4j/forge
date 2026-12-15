@@ -1318,6 +1318,11 @@ const setup = async (
 		assignee?: { name: string; avatarColour: string; avatarSymbol: string };
 		canReturnToBacklog?: true;
 		resetting?: true;
+		subtaskProgress?: {
+			titles: string[];
+			completedCount: number;
+			currentState?: TicketWorkflow["state"];
+		};
 	}[] = [
 		{
 			id: "TASK-1",
@@ -1793,6 +1798,16 @@ const dragToReady = async (page: Page, id = "TASK-1") => {
 	if (backlog) await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	await page.getByRole("button", { name: new RegExp(`^${id} `) }).click();
 };
+
+const switchProject = async (page: Page, name: string) => {
+	await page.getByRole("button", { name: "Switch project" }).click();
+	await page.getByRole("group", { name: "Switch project" }).getByRole("link", { name, exact: true }).click();
+};
+
+const rowLabels = async (region: Locator) =>
+	region
+		.locator("button.backlog-open")
+		.evaluateAll((elements) => elements.map((element) => element.getAttribute("aria-label")));
 
 const confirmReturn = async (page: Page) => {
 	await page.getByRole("button", { name: "Ticket actions" }).click();
@@ -3207,8 +3222,7 @@ for (const width of [1280, 390]) {
 		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		await expect(page.getByRole("heading", { name: "EPIC-1 · First project epic" })).toBeVisible();
 		await expect(page.getByRole("heading", { name: "EPIC-2 · Other project epic" })).toHaveCount(0);
-		await page.getByRole("link", { name: "Forge home", exact: true }).click();
-		await page.getByRole("link", { name: "Open Reference repo", exact: true }).click();
+		await switchProject(page, "Reference repo");
 		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 		await expect(page.getByRole("heading", { name: "EPIC-2 · Other project epic" })).toBeVisible();
 		await expect(page.getByRole("button", { name: "TASK-1 First task", exact: true })).toHaveCount(0);
@@ -3223,13 +3237,11 @@ for (const width of [1280, 390]) {
 		await expect(dialog).toBeHidden();
 		await expect(page.getByRole("button", { name: "TASK-3 Other project's task", exact: true })).toBeVisible();
 		expect(fixture.tickets().at(-1)).toMatchObject({ projectId: otherProject, epicId: "EPIC-2" });
-		await page.getByRole("link", { name: "Forge home", exact: true }).click();
-		await page.getByRole("link", { name: "Open Forge", exact: true }).click();
+		await switchProject(page, "Forge");
 		await page.getByRole("tab", { name: "Board", exact: true }).click();
 		await expect(page.getByRole("button", { name: "TASK-1 First task", exact: true })).toBeVisible();
 		await expect(page.getByRole("button", { name: "TASK-3 Other project's task", exact: true })).toHaveCount(0);
-		await page.getByRole("link", { name: "Forge home", exact: true }).click();
-		await page.getByRole("link", { name: "Open Reference repo", exact: true }).click();
+		await switchProject(page, "Reference repo");
 		await page.getByRole("tab", { name: "Board", exact: true }).click();
 		await expect(page.getByRole("button", { name: "TASK-3 Other project's task", exact: true })).toBeVisible();
 		await expect(page.getByRole("button", { name: "TASK-1 First task", exact: true })).toHaveCount(0);
@@ -3247,7 +3259,8 @@ for (const width of [1280, 390]) {
 
 test("Back protects creation drafts and discarded forms restore empty through Forward", async ({ page }) => {
 	await setup(page);
-	await page.getByRole("link", { name: "Forge home", exact: true }).click();
+	await page.getByRole("button", { name: "Switch project" }).click();
+	await page.getByRole("group", { name: "Switch project" }).getByRole("link", { name: "View all projects" }).click();
 	await expect(page.getByRole("heading", { name: /^Projects/ })).toBeVisible();
 	await page.getByRole("link", { name: "Open Forge", exact: true }).click();
 	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
@@ -5846,3 +5859,220 @@ for (const width of [390, 820, 1280]) {
 		await expect(page.getByLabel("Message", { exact: true })).toHaveValue(grownDraft);
 	});
 }
+
+test("home groups active work by epic across projects and keeps the ready queue in scheduler order", async ({
+	page,
+}) => {
+	const live = await mockLiveUpdates(page);
+	const fixture = await setup(page);
+	const otherProjectId = "123e4567-e89b-42d3-a456-426614174001";
+	fixture.epics.push(
+		{ id: "EPIC-1", projectId, title: "Shared epic", description: "", createdAt },
+		{ id: "EPIC-2", projectId: otherProjectId, title: "Other epic", description: "", createdAt },
+		{ id: "EPIC-3", projectId, title: "Alpha epic", description: "", createdAt },
+		{ id: "EPIC-4", projectId, title: "Beta epic", description: "", createdAt },
+	);
+	const tickets = fixture.tickets();
+	tickets[0]!.status = "in-progress";
+	tickets[0]!.epicId = "EPIC-1";
+	tickets[1]!.status = "in-progress";
+	tickets[1]!.epicId = "EPIC-1";
+	tickets.push(
+		{
+			id: "TASK-3",
+			projectId: otherProjectId,
+			title: "Unassigned work",
+			description: "",
+			status: "in-progress",
+			createdAt,
+		},
+		{ id: "TASK-4", projectId, epicId: "EPIC-3", title: "A1 ready", description: "", status: "todo", createdAt },
+		{ id: "TASK-5", projectId, epicId: "EPIC-4", title: "B1 ready", description: "", status: "todo", createdAt },
+		{ id: "TASK-6", projectId, epicId: "EPIC-3", title: "A2 ready", description: "", status: "todo", createdAt },
+		{ id: "TASK-7", projectId, title: "Backlog work", description: "", status: "backlog", createdAt },
+		{ id: "TASK-8", projectId, title: "Done work", description: "", status: "done", createdAt },
+		{
+			id: "TASK-9",
+			projectId,
+			epicId: "EPIC-3",
+			title: "Archived work",
+			description: "",
+			status: "in-progress",
+			createdAt,
+			archivedAt: createdAt,
+		},
+	);
+	await page.goto("/");
+	await live("board");
+	const inProgress = page.getByRole("region", { name: "In progress", exact: true });
+	const ready = page.getByRole("region", { name: "Ready for development", exact: true });
+	await expect(inProgress.locator(".active-task-group-header h3")).toHaveText(["EPIC-1 · Shared epic", "No epic"]);
+	expect(await rowLabels(inProgress)).toEqual(["TASK-1 First task", "TASK-2 Second task", "TASK-3 Unassigned work"]);
+	expect(await rowLabels(ready)).toEqual(["TASK-4 A1 ready", "TASK-5 B1 ready", "TASK-6 A2 ready"]);
+	await expect(ready.locator(".active-task-group-header h3")).toHaveText([
+		"EPIC-3 · Alpha epic",
+		"EPIC-4 · Beta epic",
+		"EPIC-3 · Alpha epic",
+	]);
+	for (const id of ["TASK-7", "TASK-8", "TASK-9"])
+		await expect(page.locator("button.backlog-open", { hasText: id })).toHaveCount(0);
+});
+
+test("home shows numbered subtask child rows only for saved structured progress", async ({ page }) => {
+	const live = await mockLiveUpdates(page);
+	const fixture = await setup(page);
+	const tickets = fixture.tickets();
+	tickets[0]!.status = "in-progress";
+	tickets[0]!.subtaskProgress = {
+		titles: ["Read the plan", "Patch the store", "Cover regressions"],
+		completedCount: 1,
+		currentState: "running",
+	};
+	tickets[1]!.status = "todo";
+	await page.goto("/");
+	await live("board");
+	const rows = page.locator("tr.ticket-subtask-row");
+	await expect(rows).toHaveCount(3);
+	await expect(rows.nth(0).locator("td").nth(1)).toContainText("1. Read the plan");
+	await expect(rows.nth(1).locator("td").nth(1)).toContainText("2. Patch the store");
+	await expect(rows.nth(2).locator("td").nth(1)).toContainText("3. Cover regressions");
+	await expect(rows.nth(0).locator("td").first()).toBeEmpty();
+	await expect(rows.nth(0).locator(".backlog-status")).toHaveText("Done");
+	await expect(rows.nth(1).locator(".backlog-status")).toHaveText("In progress");
+	await expect(rows.nth(2).locator(".backlog-status")).toHaveText("Pending");
+	const borderTop = await rows
+		.nth(1)
+		.locator("td")
+		.first()
+		.evaluate((element) => getComputedStyle(element).borderTopWidth);
+	expect(borderTop).toBe("0px");
+	// Ready tickets without saved progress show no child rows.
+	const ready = page.getByRole("region", { name: "Ready for development", exact: true });
+	await expect(ready.locator("tr.ticket-subtask-row")).toHaveCount(0);
+	// The child state labels match the shared Details presentation.
+	for (const [state, label] of [
+		["queued", "Queued"],
+		["failed", "Failed"],
+		["uncertain", "Action required"],
+	] as const) {
+		tickets[0]!.subtaskProgress = { titles: ["Only child"], completedCount: 0, currentState: state };
+		await live("board");
+		await expect(page.locator("tr.ticket-subtask-row .backlog-status")).toHaveText([label]);
+	}
+	// An empty title list renders no children.
+	tickets[0]!.subtaskProgress = { titles: [], completedCount: 0 };
+	await live("board");
+	await expect(page.locator("tr.ticket-subtask-row")).toHaveCount(0);
+});
+
+test("home queue updates live and a failed background read keeps the last successful rows", async ({ page }) => {
+	const live = await mockLiveUpdates(page);
+	const fixture = await setup(page);
+	await page.goto("/");
+	const inProgress = page.getByRole("region", { name: "In progress", exact: true });
+	await expect(inProgress).toContainText("No tickets in progress.");
+	fixture.tickets()[0]!.status = "in-progress";
+	await live("board");
+	await expect(page.getByRole("button", { name: "TASK-1 First task", exact: true })).toBeVisible();
+	fixture.failLists(true);
+	await live("board");
+	await expect(page.getByRole("button", { name: "TASK-1 First task", exact: true })).toBeVisible();
+	fixture.failLists(false);
+	fixture.setTitle("Recovered from the failed read");
+	await live("board");
+	await expect(
+		page.getByRole("button", { name: "TASK-1 Recovered from the failed read", exact: true }),
+	).toBeVisible();
+});
+
+test("home exposes global board controls and weekly usage without project-only actions", async ({ page }) => {
+	await setup(page);
+	await page.goto("/");
+	const actions = page.getByRole("group", { name: "Board actions", exact: true });
+	await expect(actions.getByRole("button", { name: "Board settings", exact: true })).toBeVisible();
+	await expect(actions.getByRole("button", { name: "Pause new tickets", exact: true })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Create ticket", exact: true })).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Create epic", exact: true })).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Filters", exact: true })).toHaveCount(0);
+	// Without the costs API the weekly bar reports that usage is unavailable.
+	await expect(page.locator(".board-weekly-limit")).toContainText("Unavailable");
+	await actions.getByRole("button", { name: "Pause new tickets", exact: true }).click();
+	await expect(actions.getByRole("button", { name: "Resume ticket dispatch", exact: true })).toBeVisible();
+	// The paused scheduler state carries across routes.
+	await page.goto(boardPath);
+	await expect(
+		page
+			.getByRole("group", { name: "Board actions", exact: true })
+			.getByRole("button", { name: "Resume ticket dispatch", exact: true }),
+	).toBeVisible();
+	await page.route("**/api/costs", (route) =>
+		route.fulfill({
+			json: {
+				limits: {
+					windows: [
+						{ bucketId: "codex", bucket: "openai", usedPercent: 42, minutes: 10080, resetsAt: createdAt },
+					],
+				},
+			},
+		}),
+	);
+	await page.goto("/");
+	await expect(page.locator(".board-weekly-limit")).toContainText("58% remaining");
+	await page.getByRole("button", { name: "Board settings", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "Board settings", exact: true });
+	await expect(dialog).toBeVisible();
+	await expect(dialog.getByLabel("Required merge check")).toHaveCount(0);
+	await expect(dialog.getByRole("button", { name: "Stop all agents", exact: true })).toBeVisible();
+	await dialog.getByRole("button", { name: "Close board settings", exact: true }).click();
+	await expect(dialog).toBeHidden();
+});
+
+test("home ticket and epic links support direct load, reload, and history", async ({ page }) => {
+	const fixture = await setup(page);
+	fixture.tickets()[0]!.status = "in-progress";
+	fixture.tickets()[0]!.epicId = "EPIC-1";
+	fixture.epics.push({ id: "EPIC-1", projectId, title: "Shared epic", description: "", createdAt });
+	await page.goto("/?ticket=TASK-1");
+	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await expect(dialog).toBeVisible();
+	await page.reload();
+	await expect(dialog).toBeVisible();
+	// Desktop docks the details beside the grid while a phone fills the screen.
+	await expect(page.locator("main.ticket-docked-layout")).toHaveCount(1);
+	expect(await dialog.evaluate((element) => element.matches(":modal"))).toBe(false);
+	await page.setViewportSize({ width: 390, height: 800 });
+	await expect(page.locator("main.ticket-docked-layout")).toHaveCount(0);
+	expect(await dialog.evaluate((element) => element.matches(":modal"))).toBe(true);
+	await page.setViewportSize({ width: 1280, height: 900 });
+	await dialog.getByRole("button", { name: "Close ticket" }).click();
+	await expect(page).toHaveURL("/");
+	// A row link pushes a history entry that Back reopens and Forward leaves.
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	await expect(page).toHaveURL(/\/\?ticket=TASK-1/);
+	await page.getByRole("button", { name: "Close ticket" }).click();
+	await expect(page).toHaveURL("/");
+	await page.goForward();
+	await expect(dialog).toBeVisible();
+	await page.goBack();
+	await expect(dialog).toBeHidden();
+	// The epic group heading opens the epic and dismissal returns home.
+	await page.getByRole("button", { name: "EPIC-1 · Shared epic", exact: true }).click();
+	await expect(page).toHaveURL("/?epic=EPIC-1");
+	const epic = page.getByRole("dialog", { name: "EPIC-1", exact: true });
+	await expect(epic).toBeVisible();
+	await epic.getByRole("button", { name: "Close epic", exact: true }).click();
+	await expect(page).toHaveURL("/");
+});
+
+test("bare legacy task and backlog links open the global home", async ({ page }) => {
+	await setup(page);
+	await page.goto("/tasks");
+	await expect(page).toHaveURL("/");
+	await expect(page.getByRole("region", { name: "In progress", exact: true })).toBeVisible();
+	await page.goto("/backlog");
+	await expect(page).toHaveURL("/");
+	// Legacy links that name a ticket keep their existing resolution.
+	await page.goto("/tasks?ticket=TASK-2");
+	await expect(page).toHaveURL(new RegExp(`${backlogPath}\\?ticket=TASK-2(&tab=[a-z]+)?$`));
+	await expect(page.getByRole("dialog", { name: "TASK-2", exact: true })).toBeVisible();
+});

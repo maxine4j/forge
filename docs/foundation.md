@@ -2,14 +2,16 @@
 
 ## Navigation
 
-Forge opens Projects (`/projects`). The right-aligned global navigation contains
-Projects, Settings (`/settings`) and a
+Forge opens the global active-tasks home at `/`, a cross-project view of
+unarchived in-progress and Ready tickets with the global Board controls. See the
+[home queue contract](tickets.md#global-active-tasks-home). The right-aligned
+global navigation contains Projects, Settings (`/settings`) and a
 [notification bell](tickets.md#pending-notifications) (`/notifications`).
-Projects handles repository creation, import and retry. A project opens at Code and
+The Projects navigation control displays the current ready project, or the first ready project when none is selected. Its name opens the global home; within a project it opens that project at Code. Its chevron opens a searchable switcher and a separate View all projects link, which is the only in-app entry to the Projects page (`/projects`). Switching to another ready project from the switcher keeps the selected project tab: the destination opens at the same section's base URL, without the source project's ticket, chat, branch, file, pipeline run or fragment. On global pages such as Projects, Settings and Notifications the switcher opens Code. The switcher renders even with no ready projects, and View all projects still opens the Projects list, which handles repository creation, import and retry. `/projects` stays directly addressable for legacy bookmarks. A project opens at Code and
 offers Code, Board, [Backlog](tickets.md#agentic-ticket-board), Pipelines, Terminals and
 [Chats](workspaces.md#project-chats) tabs. Settings offers
 Model providers, Agents, [Costs](agents.md#cost-and-usage), Git, CI providers and Disk usage tabs.
-The Projects navigation control displays the current ready project, or the first ready project when none is selected. Its name opens that project at Code; its chevron opens a searchable switcher and a separate View all projects link. Switching to another ready project from the switcher keeps the selected project tab: the destination opens at the same section's base URL, without the source project's ticket, chat, branch, file, pipeline run or fragment. On global pages such as Projects, Settings and Notifications the switcher opens Code. With no ready projects, Projects opens the project list. See [project navigation details](workspaces.md#navigation-history).
+See [project navigation details](workspaces.md#navigation-history).
 
 Project browser URLs use the local repository name, for example
 `/projects/homelab-dashboard/code`. Slugs use lowercase ASCII letters, digits,
@@ -50,7 +52,9 @@ The editor retains its commit/discard exit restriction. See
 [workspace navigation](workspaces.md#navigation-history).
 
 Legacy `/repos`, `/tasks`, `/agents`, `/config` and `/costs` browser URLs redirect to the
-corresponding views and preserve ticket deep links. Old provider links open in Model providers.
+corresponding views and preserve ticket deep links. Bare `/tasks` and `/backlog` links open the
+global home, while legacy links that name a ticket, epic or view keep their existing resolution.
+Old provider links open in Model providers.
 Old Config links without a provider open in Git.
 Project APIs use the `/api/projects` namespace; tickets use
 owner-authorized `GET/POST /api/tickets` and ticket-ID routes instead. See the

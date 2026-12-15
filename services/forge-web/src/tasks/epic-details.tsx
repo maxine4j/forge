@@ -143,7 +143,7 @@ export const EpicDetails = ({
 	close: () => void;
 	refresh: () => void;
 	save: (input: EditEpic | CreateEpic) => Promise<void>;
-	create: () => void;
+	create?: () => void;
 	open: (ticket: Ticket) => void;
 	archive?: () => Promise<void>;
 }) => {
@@ -284,7 +284,7 @@ export const EpicDetails = ({
 					<div className='backlog-section-header'>
 						<h3 id='epic-children-title'>Child work items</h3>
 						<EpicProgress done={epic.done} total={epic.total} />
-						{!archived && (
+						{!archived && create && (
 							<button className='backlog-epic-create' disabled={busy} onClick={create}>
 								<span aria-hidden='true'>+</span> Create ticket
 							</button>

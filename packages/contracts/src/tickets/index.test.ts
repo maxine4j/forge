@@ -7,6 +7,7 @@ import {
 	moveTicketSchema,
 	ticketSchema,
 	ticketsSchema,
+	ticketSubtaskProgressSchema,
 	epicSchema,
 	epicSummarySchema,
 	ticketStatuses,
@@ -119,6 +120,36 @@ test("return capability is optional and only true when supplied", () => {
 	expect(ticketSchema.safeParse(ticket).success).toBe(true);
 	expect(ticketSchema.parse({ ...ticket, canReturnToBacklog: true }).canReturnToBacklog).toBe(true);
 	expect(ticketSchema.safeParse({ ...ticket, canReturnToBacklog: false }).success).toBe(false);
+});
+
+test("subtask progress stays a compact optional display projection", () => {
+	const ticket = {
+		id: "TASK-1",
+		title: "Task",
+		description: "",
+		projectId: null,
+		status: "in-progress" as const,
+		createdAt: "2026-11-03T00:00:00.000Z",
+	};
+	// Omitted progress remains valid and absent from the parsed ticket.
+	expect(ticketSchema.safeParse(ticket).success).toBe(true);
+	expect(ticketSchema.parse(ticket)).not.toHaveProperty("subtaskProgress");
+	const progress = { titles: ["First", "Second"], completedCount: 1 };
+	expect(ticketSchema.parse({ ...ticket, subtaskProgress: progress }).subtaskProgress).toEqual(progress);
+	// Only the six live-workflow states may drive the indicator; plan bodies and metadata are rejected.
+	for (const currentState of ["queued", "dispatching", "running", "setup-failed", "failed", "uncertain"])
+		expect(ticketSubtaskProgressSchema.safeParse({ ...progress, currentState }).success).toBe(true);
+	for (const value of [
+		{ ...progress, completedCount: -1 },
+		{ ...progress, completedCount: 0.5 },
+		{ ...progress, titles: [""] },
+		{ ...progress, currentState: "idle" },
+		{ ...progress, currentState: "merge-queued" },
+		{ ...progress, currentState: "resetting" },
+		{ ...progress, body: "plan text" },
+		{ ...progress, plan: { revision: 1 } },
+	])
+		expect(ticketSchema.safeParse({ ...ticket, subtaskProgress: value }).success).toBe(false);
 });
 
 test("board exposes exactly four workflow stages", () => {

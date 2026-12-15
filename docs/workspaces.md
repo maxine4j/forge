@@ -33,6 +33,10 @@ Editor drafts require commit
 or discard before leaving their retained repository; the shared
 [application guard](foundation.md#navigation) preserves this restriction.
 Task modal ancestry follows the [task navigation contract](tickets.md#task-navigation).
+The global active-tasks home at `/` is a global destination like Projects: its
+ticket and epic links use this same modal history, and its switcher's View all
+projects link is the only in-app entry to `/projects`. See the
+[home queue contract](tickets.md#global-active-tasks-home).
 
 ### Project Chats
 

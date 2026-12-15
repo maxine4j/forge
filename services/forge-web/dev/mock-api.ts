@@ -751,6 +751,15 @@ export class MockApi implements IMockApi {
 					agentStatus: "working",
 					assignee: planner,
 					createdAt: date,
+					subtaskProgress: {
+						titles: [
+							"Normalize the query and searchable fields for case-insensitive matching",
+							"Preserve the existing filters and empty-query ordering",
+							"Verify match order, ties, and queries with no results",
+						],
+						completedCount: 1,
+						currentState: "running",
+					},
 				},
 				{
 					id: `TASK-${project.id === projects.at(0)!.id ? 1 : 4}`,

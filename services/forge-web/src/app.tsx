@@ -223,7 +223,8 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 		};
 	}, []);
 	const settings = route.page === "settings";
-	const global = settings || route.page === "notifications" || route.page === "legacy-backlog";
+	const global =
+		settings || route.page === "notifications" || route.page === "legacy-backlog" || route.page === "active-tasks";
 	const [retained, setRetained] = useState<Project>();
 	const [projects, setProjects] = useState<Project[]>();
 	const [projectSearch, setProjectSearch] = useState("");
@@ -255,6 +256,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 				&& next.page !== "settings"
 				&& next.page !== "notifications"
 				&& next.page !== "legacy-backlog"
+				&& next.page !== "active-tasks"
 				&& !(
 					selected
 					&& next.page === "project"
@@ -388,13 +390,13 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 			<style>{`.shell { --forge-viewport-height: ${viewport.height}px; --forge-viewport-top: ${viewport.top}px; } .shell-constrained { height: ${viewport.height}px; top: ${viewport.top}px; }`}</style>
 			{redirect && <Navigate to={redirect} state={location.state} replace />}
 			<header>
-				<Link className='brand' to='/projects' aria-label='Forge home'>
+				<Link className='brand' to='/' aria-label='Forge home'>
 					<img src='/assets/anvil.svg' alt='' width={32} height={32} />
 					<span className='brand-name'>forge</span>
 				</Link>
 				<nav className='global-nav' aria-label='Forge'>
 					<div
-						className={`project-navigation${route.page === "projects" || route.page === "project" ? " active" : ""}`}
+						className={`project-navigation${route.page === "projects" || route.page === "project" || (route.page === "active-tasks" && !navigationProject) ? " active" : ""}`}
 					>
 						<Link
 							to={
@@ -403,10 +405,10 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 											projectRoutes.get(navigationProject.id)?.slug ?? navigationProject.id,
 											"code",
 										)
-									: "/projects"
+									: "/"
 							}
 							aria-current={
-								route.page === "project" || (route.page === "projects" && !navigationProject)
+								route.page === "project" || (route.page === "active-tasks" && !navigationProject)
 									? "page"
 									: undefined
 							}
@@ -414,67 +416,65 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 							<InterfaceIcon name='repos' />
 							<span className='project-navigation-name'>{navigationProject?.name ?? "Projects"}</span>
 						</Link>
-						{navigationProject && (
-							<DropdownSurface
-								label='Switch project'
-								className='project-switcher'
-								trigger={null}
-								onOpen={() => setProjectSearch("")}
-							>
-								{(close, open) => (
-									<div
-										className='project-switcher-content'
-										onKeyDown={(event) => {
-											if (event.key !== "Escape") event.stopPropagation();
-										}}
-									>
-										<strong>Switch project</strong>
-										{open && (
-											<input
-												autoFocus
-												type='search'
-												aria-label='Search projects'
-												placeholder='Search projects'
-												value={projectSearch}
-												onChange={(event) => setProjectSearch(event.target.value)}
-											/>
-										)}
-										<div className='project-switcher-list'>
-											{projects
-												?.filter(
-													(project) =>
-														project.status === "ready"
-														&& project.name
-															.toLowerCase()
-															.includes(projectSearch.trim().toLowerCase()),
-												)
-												.map((project) => (
-													<Link
-														key={project.id}
-														to={projectPath(
-															projectRoutes.get(project.id)?.slug ?? project.id,
-															switcherSection,
-														)}
-														aria-current={
-															project.id === navigationProject.id ? "page" : undefined
-														}
-														onClick={() => close()}
-													>
-														<InterfaceIcon name='repos' />
-														{project.name}
-														{project.id === navigationProject.id && (
-															<span aria-hidden='true'>✓</span>
-														)}
-													</Link>
-												))}
-										</div>
-										<Link className='project-switcher-all' to='/projects' onClick={() => close()}>
-											View all projects
-										</Link>
+						<DropdownSurface
+							label='Switch project'
+							className='project-switcher'
+							trigger={null}
+							onOpen={() => setProjectSearch("")}
+						>
+							{(close, open) => (
+								<div
+									className='project-switcher-content'
+									onKeyDown={(event) => {
+										if (event.key !== "Escape") event.stopPropagation();
+									}}
+								>
+									<strong>Switch project</strong>
+									{open && (
+										<input
+											autoFocus
+											type='search'
+											aria-label='Search projects'
+											placeholder='Search projects'
+											value={projectSearch}
+											onChange={(event) => setProjectSearch(event.target.value)}
+										/>
+									)}
+									<div className='project-switcher-list'>
+										{projects
+											?.filter(
+												(project) =>
+													project.status === "ready"
+													&& project.name
+														.toLowerCase()
+														.includes(projectSearch.trim().toLowerCase()),
+											)
+											.map((project) => (
+												<Link
+													key={project.id}
+													to={projectPath(
+														projectRoutes.get(project.id)?.slug ?? project.id,
+														switcherSection,
+													)}
+													aria-current={
+														project.id === navigationProject?.id ? "page" : undefined
+													}
+													onClick={() => close()}
+												>
+													<InterfaceIcon name='repos' />
+													{project.name}
+													{project.id === navigationProject?.id && (
+														<span aria-hidden='true'>✓</span>
+													)}
+												</Link>
+											))}
 									</div>
-								)}
-							</DropdownSurface>
-						)}
+									<Link className='project-switcher-all' to='/projects' onClick={() => close()}>
+										View all projects
+									</Link>
+								</div>
+							)}
+						</DropdownSurface>
 					</div>
 					<NotificationLink selected={route.page === "notifications"} />
 					<Link
@@ -499,6 +499,13 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 					<div className='tasks-view'>
 						<AgentOptionsRevision.Provider value={agentOptionsRevision}>
 							<Tasks api={workspaceApi} view='notifications' />
+						</AgentOptionsRevision.Provider>
+					</div>
+				)}
+				{route.page === "active-tasks" && (
+					<div className='tasks-view'>
+						<AgentOptionsRevision.Provider value={agentOptionsRevision}>
+							<Tasks api={workspaceApi} view='active' />
 						</AgentOptionsRevision.Provider>
 					</div>
 				)}

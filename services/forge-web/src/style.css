@@ -1794,6 +1794,12 @@
 .backlog-number-column {
 	width: 40px;
 }
+.backlog-scroll .active-task-group-header {
+	position: static;
+}
+.backlog-table .ticket-subtask-row td {
+	border-top: 0;
+}
 .ticket-dialog.ticket-details {
 	position: fixed;
 	top: var(--forge-viewport-top, 0px);

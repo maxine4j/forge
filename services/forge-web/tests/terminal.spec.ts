@@ -137,14 +137,15 @@ test("terminal automatically creates, fits, reconnects, replaces lost shells and
 		expect(disconnected).toBe(beforeLeaving);
 		expect(attaches).toBe(retainedAttachments);
 	}
-	await page.getByRole("link", { name: "Forge home", exact: true }).click();
+	await page.getByRole("button", { name: "Switch project" }).click();
+	await page.getByRole("group", { name: "Switch project" }).getByRole("link", { name: "View all projects" }).click();
 	await expect.poll(() => disconnected).toBeGreaterThan(beforeLeaving);
 	const detached = attaches;
 	await page.waitForTimeout(1500);
 	expect(attaches).toBe(detached);
 	status = "lost";
 	session = current();
-	await page.getByRole("link", { name: "Open Project" }).click();
+	await page.getByRole("navigation", { name: "Forge" }).getByRole("link", { name: "Project", exact: true }).click();
 	await page.getByRole("tab", { name: "Terminals", exact: true }).click();
 	await expect.poll(() => creates).toBe(4);
 	await expect.poll(() => attaches).toBe(5);

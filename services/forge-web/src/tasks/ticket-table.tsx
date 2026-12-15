@@ -1,5 +1,5 @@
 import type { EpicSummary, Ticket } from "@forge/contracts/tickets";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 
 import { compareBacklogTickets } from "./backlog-sort.ts";
 import { TicketIndicator } from "./ticket-indicator.tsx";
@@ -36,6 +36,7 @@ export const EpicProgress = ({ done, total }: Pick<EpicSummary, "done" | "total"
 };
 
 export const TicketListRow = ({
+	className,
 	leading,
 	title,
 	indicator,
@@ -43,6 +44,7 @@ export const TicketListRow = ({
 	statusClassName,
 	needsAttention,
 }: {
+	className?: string;
 	leading: ReactNode;
 	title: string;
 	indicator?: ReactNode;
@@ -50,7 +52,7 @@ export const TicketListRow = ({
 	statusClassName: string;
 	needsAttention?: boolean;
 }) => (
-	<tr className={needsAttention ? "needs-attention" : ""}>
+	<tr className={[needsAttention ? "needs-attention" : "", className].filter(Boolean).join(" ")}>
 		<td>{leading}</td>
 		<td className='backlog-title'>
 			<div className='backlog-title-content'>
@@ -77,6 +79,8 @@ export const TicketTable = ({
 	open,
 	emptyMessage,
 	className,
+	order = "backlog",
+	subtaskChildren,
 }: {
 	tickets: Ticket[];
 	labelId: string;
@@ -86,6 +90,10 @@ export const TicketTable = ({
 	open: (ticket: Ticket) => void;
 	emptyMessage?: string;
 	className?: string;
+	/** Render rows in the given order instead of the default backlog sorting. */
+	order?: "backlog" | "input";
+	/** Extra rows rendered directly beneath each parent row, such as saved-plan subtasks. */
+	subtaskChildren?: (ticket: Ticket) => ReactNode;
 }) => (
 	<table
 		className={`backlog-table${className ? ` ${className}` : ""}`}
@@ -99,33 +107,37 @@ export const TicketTable = ({
 			<col className='backlog-status-column' />
 		</colgroup>
 		<tbody>
-			{tickets.toSorted(compareBacklogTickets).map((ticket) => (
-				<TicketListRow
-					key={ticket.id}
-					needsAttention={ticket.needsAttention}
-					title={ticket.title}
-					indicator={<TicketIndicator ticket={ticket} />}
-					statusText={ticket.archivedAt ? "Archived" : ticketLabels[ticket.status]}
-					statusClassName={`ticket-status-${ticket.archivedAt ? "archived" : ticket.status}`}
-					leading={
-						<button
-							className='backlog-open'
-							disabled={busy}
-							aria-label={`${ticket.id} ${ticket.title}`}
-							title={ticket.title}
-							onClick={() => open(ticket)}
-						>
-							<span
-								className={`ticket-type ${ticket.status === "done" ? "ticket-complete" : ""}`}
-								aria-hidden='true'
+			{(order === "input" ? tickets : tickets.toSorted(compareBacklogTickets)).flatMap((ticket) => {
+				const row = (
+					<TicketListRow
+						key={ticket.id}
+						needsAttention={ticket.needsAttention}
+						title={ticket.title}
+						indicator={<TicketIndicator ticket={ticket} />}
+						statusText={ticket.archivedAt ? "Archived" : ticketLabels[ticket.status]}
+						statusClassName={`ticket-status-${ticket.archivedAt ? "archived" : ticket.status}`}
+						leading={
+							<button
+								className='backlog-open'
+								disabled={busy}
+								aria-label={`${ticket.id} ${ticket.title}`}
+								title={ticket.title}
+								onClick={() => open(ticket)}
 							>
-								✓
-							</span>
-							{ticket.id}
-						</button>
-					}
-				/>
-			))}
+								<span
+									className={`ticket-type ${ticket.status === "done" ? "ticket-complete" : ""}`}
+									aria-hidden='true'
+								>
+									✓
+								</span>
+								{ticket.id}
+							</button>
+						}
+					/>
+				);
+				const children = subtaskChildren?.(ticket);
+				return children ? [row, <Fragment key={`${ticket.id}-subtasks`}>{children}</Fragment>] : [row];
+			})}
 			{!tickets.length && emptyMessage && (
 				<tr>
 					<td colSpan={3}>{emptyMessage}</td>

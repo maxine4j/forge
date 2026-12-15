@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { indexProjectRoutes, redirectRoute, resolveRoute } from "./routes.ts";
+import { indexProjectRoutes, isTicketWorkspace, redirectRoute, resolveRoute } from "./routes.ts";
 
 test("repository slugs resolve to the same projects as legacy UUIDs", () => {
 	const firstId = "123e4567-e89b-42d3-a456-426614174000";
@@ -21,6 +21,7 @@ test("repository slugs resolve to the same projects as legacy UUIDs", () => {
 });
 
 test("recognizes global views and project sections", () => {
+	expect(resolveRoute("/")).toEqual({ page: "active-tasks" });
 	for (const page of ["projects", "notifications", "settings"]) expect(resolveRoute(`/${page}`)).toEqual({ page });
 	for (const section of ["code", "pipelines", "board", "backlog", "terminals"])
 		expect(resolveRoute(`/projects/repository/${section}`)).toEqual({
@@ -31,7 +32,13 @@ test("recognizes global views and project sections", () => {
 });
 
 test("redirects retired URLs and preserves ticket deep links", () => {
-	expect(redirectRoute("/", "", "")).toBe("/projects");
+	expect(redirectRoute("/", "", "")).toBeUndefined();
+	expect(redirectRoute("/", "?ticket=TASK-1", "#reading")).toBeUndefined();
+	expect(redirectRoute("/repos", "", "")).toBe("/projects");
+	expect(redirectRoute("/tasks", "", "")).toBe("/");
+	expect(redirectRoute("/backlog", "", "#top")).toBe("/#top");
+	expect(redirectRoute("/tasks", "?ticket=TASK-1", "", null)).toBe("/?ticket=TASK-1");
+	expect(redirectRoute("/backlog", "?epic=EPIC-1", "", null)).toBe("/notifications?epic=EPIC-1");
 	expect(redirectRoute("/tasks", "?view=backlog&ticket=TASK-1&tab=chat", "#reading", "repository")).toBe(
 		"/projects/repository/backlog?ticket=TASK-1&tab=chat#reading",
 	);
@@ -39,7 +46,7 @@ test("redirects retired URLs and preserves ticket deep links", () => {
 	expect(redirectRoute("/backlog", "?view=notifications&ticket=TASK-1&tab=chat", "#reading")).toBe(
 		"/notifications?ticket=TASK-1&tab=chat#reading",
 	);
-	expect(redirectRoute("/backlog", "", "")).toBe("/projects");
+	expect(redirectRoute("/backlog", "", "")).toBe("/");
 	expect(redirectRoute("/tasks", "?view=agents", "")).toBe("/settings?view=agents");
 	expect(redirectRoute("/config", "?ticket=TASK-1", "#reading")).toBe("/settings?ticket=TASK-1&view=git#reading");
 	expect(redirectRoute("/config", "?provider=new", "")).toBe("/settings?provider=new");
@@ -51,6 +58,17 @@ test("redirects retired URLs and preserves ticket deep links", () => {
 		"/projects/repository/code?file=docs%2fmy%20file#reading",
 	);
 	expect(redirectRoute("/projects/repository", "", "")).toBe("/projects/repository/code");
+});
+
+test("classifies ticket workspaces for home, notifications, and project boards", () => {
+	expect(isTicketWorkspace(resolveRoute("/"))).toBe(true);
+	expect(isTicketWorkspace(resolveRoute("/notifications"))).toBe(true);
+	for (const section of ["board", "backlog"])
+		expect(isTicketWorkspace(resolveRoute(`/projects/repository/${section}`))).toBe(true);
+	expect(isTicketWorkspace(resolveRoute("/projects"))).toBe(false);
+	expect(isTicketWorkspace(resolveRoute("/settings"))).toBe(false);
+	expect(isTicketWorkspace(resolveRoute("/missing"))).toBe(false);
+	expect(isTicketWorkspace(resolveRoute("/projects/repository/code"))).toBe(false);
 });
 
 test("unknown paths and nested non-chat routes show not found", () => {

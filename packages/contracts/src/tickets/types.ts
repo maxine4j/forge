@@ -22,6 +22,7 @@ export interface Ticket extends Omit<CreateTicket, "projectId"> {
 	needsAttention?: true;
 	agentStatus?: "queued" | "working";
 	assignee?: TicketAssignee;
+	subtaskProgress?: import("./index.ts").TicketSubtaskProgress;
 	canReturnToBacklog?: true;
 	resetting?: true;
 }

@@ -53,7 +53,7 @@ import {
 } from "./ticket-prompts.ts";
 import type { ITicketStore } from "./ticket-store.ts";
 import type { ITicketWorkflowStore, ProviderCapacityCheck } from "./ticket-workflow-store.ts";
-import { ticketWorkflowSummary, type TicketWorkflowRecord } from "./types.ts";
+import { ticketSubtaskProgress, ticketWorkflowSummary, type TicketWorkflowRecord } from "./types.ts";
 
 /** Workflow states with live or unsettled work that block archiving. */
 const archiveBlockedStates: TicketWorkflowRecord["state"][] = [
@@ -85,7 +85,9 @@ export interface ITicketWorkflowService {
 		tickets: readonly Ticket[],
 	): Promise<Map<string, Pick<Ticket, "assignee" | "canReturnToBacklog" | "resetting">>>;
 	get(actor: Actor, id: string): Promise<TicketWorkflow>;
-	boardSummary(actor: Actor): Promise<Map<string, Pick<Ticket, "agentStatus" | "needsAttention">>>;
+	boardSummary(
+		actor: Actor,
+	): Promise<Map<string, Pick<Ticket, "agentStatus" | "needsAttention" | "subtaskProgress">>>;
 	approve(actor: Actor, ticket: Ticket, revision: number): Promise<TicketWorkflow>;
 	queueMerge(actor: Actor, ticket: Ticket): Promise<TicketWorkflow>;
 	commitCheckpoint(actor: Actor, id: string): Promise<TicketCheckpoint>;
@@ -541,12 +543,14 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		if (!(await this.tickets.get(id))) throw new TicketError("ticket-not-found");
 		return this.summary(await this.record(id));
 	}
-	async boardSummary(actor: Actor): Promise<Map<string, Pick<Ticket, "agentStatus" | "needsAttention">>> {
+	async boardSummary(
+		actor: Actor,
+	): Promise<Map<string, Pick<Ticket, "agentStatus" | "needsAttention" | "subtaskProgress">>> {
 		this.access.assertOwner(actor);
 		const jobs = await this.store.boardSummary();
 		const entries = await Promise.all(
 			jobs.map(async (job) => {
-				const flags: Pick<Ticket, "agentStatus" | "needsAttention"> = {};
+				const flags: Pick<Ticket, "agentStatus" | "needsAttention" | "subtaskProgress"> = {};
 				if (
 					["setup-failed", "failed", "uncertain"].includes(job.state)
 					|| (job.state === "idle" && (job.phase === "review" || (job.phase === "planning" && job.plan)))
@@ -570,6 +574,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 						flags.needsAttention = true;
 					}
 				}
+				const progress = ticketSubtaskProgress(ticketWorkflowSummary(job));
+				if (progress) flags.subtaskProgress = progress;
 				return [job.ticketId, flags] as const;
 			}),
 		);

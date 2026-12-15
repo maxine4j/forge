@@ -9,8 +9,10 @@ import {
 import { useEffect, useId, useRef, useState } from "react";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
-import { useDialogDismissal, useModalDialog } from "../navigation/controller.tsx";
+import { useDialogDismissal, useModalDialog, useModalNavigation } from "../navigation/controller.tsx";
+import { InterfaceIcon } from "../navigation/interface-icon.tsx";
 import { useErrorState } from "../toasts/toasts.tsx";
+import { ToolbarButton } from "../toolbar-button.tsx";
 import { DockerSettings } from "./docker-settings.tsx";
 
 export const useBoardSettings = (api: IWorkspaceApi, visible: boolean) => {
@@ -81,6 +83,41 @@ export const useBoardSettings = (api: IWorkspaceApi, visible: boolean) => {
 };
 
 const boardConcurrencyStops = [1, 2, 3, 4, 5, 10];
+
+export const BoardToolbarControls = ({
+	board,
+	disabled,
+}: {
+	board: ReturnType<typeof useBoardSettings>;
+	disabled: boolean;
+}) => {
+	const navigation = useModalNavigation();
+	const { settings, busy, dispatchLabel, toggleDispatch } = board;
+	return (
+		<>
+			<ToolbarButton
+				type='button'
+				className='board-icon-button'
+				aria-label='Board settings'
+				title='Board settings'
+				disabled={disabled}
+				onClick={() => navigation.open("board-settings")}
+			>
+				<InterfaceIcon name='settings' />
+			</ToolbarButton>
+			<ToolbarButton
+				type='button'
+				className='board-icon-button'
+				aria-label={dispatchLabel}
+				title={dispatchLabel}
+				disabled={!settings || busy || disabled}
+				onClick={() => void toggleDispatch()}
+			>
+				<InterfaceIcon name={settings?.dispatch === "running" ? "pause" : "play"} />
+			</ToolbarButton>
+		</>
+	);
+};
 
 export const BoardSettingsDialog = ({
 	api,

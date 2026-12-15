@@ -19,11 +19,11 @@ import {
 	useModalNavigation,
 	useDialogDismissal,
 } from "../navigation/controller.tsx";
-import { InterfaceIcon } from "../navigation/interface-icon.tsx";
 import { useErrorState, useFailureToast } from "../toasts/toasts.tsx";
 import { ToolbarButton } from "../toolbar-button.tsx";
+import { ActiveTasks } from "./active-tasks.tsx";
 import { backlogFiltersKey, readBacklogFilters, type BacklogFilters } from "./backlog-filters.ts";
-import { BoardSettingsDialog, useBoardSettings } from "./board-settings-dialog.tsx";
+import { BoardSettingsDialog, BoardToolbarControls, useBoardSettings } from "./board-settings-dialog.tsx";
 import { BoardWeeklyLimit } from "./board-weekly-limit.tsx";
 import { EpicDetails, EpicSelection } from "./epic-details.tsx";
 import { BacklogFilterControl, TaskBacklog } from "./task-backlog.tsx";
@@ -145,6 +145,7 @@ export const Tasks = ({
 }: { api: IWorkspaceApi } & (
 	| { view: "notifications"; project?: never }
 	| { view: "board" | "backlog"; project: Project }
+	| { view: "active"; project?: never }
 )) => {
 	const projectId = project?.id;
 	const location = useLocation();
@@ -236,7 +237,7 @@ export const Tasks = ({
 		move,
 	} = useTickets();
 	const showSettings = navigation.modal?.owner === "board-settings";
-	const board = useBoardSettings(api, view === "board");
+	const board = useBoardSettings(api, view === "board" || view === "active");
 	const epics = projectId ? allEpics.filter((epic) => epic.projectId === projectId) : allEpics;
 	const closeTicket = () => navigation.dismiss();
 	useFailureToast(
@@ -305,59 +306,42 @@ export const Tasks = ({
 	};
 	return (
 		<div className='tasks'>
-			{project && (
+			{(project || view === "active") && (
 				<div className={`tasks-toolbar tasks-toolbar-${view}`}>
-					{view === "board" && <BoardWeeklyLimit api={api} />}
+					{(view === "board" || view === "active") && <BoardWeeklyLimit api={api} />}
 					<div
 						className='task-board-actions'
 						role='group'
-						aria-label={view === "board" ? "Board actions" : "Backlog actions"}
+						aria-label={view === "backlog" ? "Backlog actions" : "Board actions"}
 					>
-						{view === "board" ? (
+						{(view === "board" || view === "active") && (
+							<BoardToolbarControls board={board} disabled={view === "board" && dragging} />
+						)}
+						{view === "backlog" && <BacklogFilterControl filters={filters} changeFilter={changeFilter} />}
+						{project && (
 							<>
 								<ToolbarButton
 									type='button'
-									className='board-icon-button'
-									aria-label='Board settings'
-									title='Board settings'
-									disabled={dragging}
-									onClick={() => navigation.open("board-settings")}
+									disabled={actionsBusy}
+									onClick={() => {
+										rememberFocus();
+										navigation.open("create-epic");
+									}}
 								>
-									<InterfaceIcon name='settings' />
+									Create epic
 								</ToolbarButton>
 								<ToolbarButton
 									type='button'
-									className='board-icon-button'
-									aria-label={board.dispatchLabel}
-									title={board.dispatchLabel}
-									disabled={!board.settings || board.busy || dragging}
-									onClick={() => void board.toggleDispatch()}
+									className='primary'
+									aria-label='Create ticket'
+									title='Create ticket'
+									disabled={actionsBusy}
+									onClick={create}
 								>
-									<InterfaceIcon name={board.settings?.dispatch === "running" ? "pause" : "play"} />
+									Create ticket
 								</ToolbarButton>
 							</>
-						) : null}
-						{view === "backlog" && <BacklogFilterControl filters={filters} changeFilter={changeFilter} />}
-						<ToolbarButton
-							type='button'
-							disabled={actionsBusy}
-							onClick={() => {
-								rememberFocus();
-								navigation.open("create-epic");
-							}}
-						>
-							Create epic
-						</ToolbarButton>
-						<ToolbarButton
-							type='button'
-							className='primary'
-							aria-label='Create ticket'
-							title='Create ticket'
-							disabled={actionsBusy}
-							onClick={create}
-						>
-							Create ticket
-						</ToolbarButton>
+						)}
 					</div>
 				</div>
 			)}
@@ -386,7 +370,7 @@ export const Tasks = ({
 						onDragChange={setDragging}
 						reportError={setError}
 					/>
-				) : (
+				) : view === "backlog" ? (
 					<TaskBacklog
 						epics={backlogEpics}
 						collapsed={collapsed}
@@ -399,6 +383,16 @@ export const Tasks = ({
 						loading={loading}
 						error={error}
 						open={open}
+					/>
+				) : (
+					<ActiveTasks
+						tickets={tickets}
+						epics={epics}
+						busy={busy}
+						loading={loading}
+						error={error}
+						open={open}
+						openEpic={openEpic}
 					/>
 				)}
 			</div>
@@ -451,7 +445,7 @@ export const Tasks = ({
 							close={closeEpic}
 							refresh={refresh}
 							open={open}
-							create={() => epic && createInEpic(epic.id)}
+							create={view === "active" ? undefined : () => epic && createInEpic(epic.id)}
 							archive={
 								epic && !epic.archivedAt
 									? () =>

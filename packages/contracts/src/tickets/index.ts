@@ -116,6 +116,24 @@ export type TicketHistoryEvent = z.infer<typeof ticketHistoryEventSchema>;
 export type TicketHistory = z.infer<typeof ticketHistorySchema>;
 export const ticketIdSchema = z.string().regex(/^TASK-[1-9]\d{0,14}$/u);
 export const epicIdSchema = z.string().regex(/^EPIC-[1-9]\d{0,14}$/u);
+/** Workflow states that can drive a subtask progress indicator; planning and settle states are omitted. */
+export const ticketSubtaskProgressStates = [
+	"queued",
+	"dispatching",
+	"running",
+	"setup-failed",
+	"failed",
+	"uncertain",
+] as const;
+export const ticketSubtaskProgressStateSchema = z.enum(ticketSubtaskProgressStates);
+export type TicketSubtaskProgressState = z.infer<typeof ticketSubtaskProgressStateSchema>;
+/** Display-only summary of a saved structured plan; never carries plan bodies or execution metadata. */
+export const ticketSubtaskProgressSchema = z.strictObject({
+	titles: z.array(z.string().min(1)),
+	completedCount: z.number().int().nonnegative(),
+	currentState: ticketSubtaskProgressStateSchema.optional(),
+});
+export type TicketSubtaskProgress = z.infer<typeof ticketSubtaskProgressSchema>;
 export const createTicketSchema = z.strictObject({
 	epicId: epicIdSchema.nullable().optional(),
 	projectId: z.uuid(),
@@ -146,6 +164,7 @@ export const ticketSchema = z.strictObject({
 	needsAttention: z.literal(true).optional(),
 	agentStatus: z.enum(["queued", "working"]).optional(),
 	assignee: ticketAssigneeSchema.optional(),
+	subtaskProgress: ticketSubtaskProgressSchema.optional(),
 	canReturnToBacklog: z.literal(true).optional(),
 	resetting: z.literal(true).optional(),
 });

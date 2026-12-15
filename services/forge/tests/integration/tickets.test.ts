@@ -979,3 +979,295 @@ test("epic archive cascade and parent-only writes enforce authorization, validat
 	const racedDetail = (await (await request(`epics/${racedEpic.id}`)).json()) as { archivedAt?: string };
 	expect(racedDetail.archivedAt).toBe("2026-11-03T00:00:00.000Z");
 });
+
+test("ticket collection exposes compact subtask progress only for planner-subtasks In progress tickets", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-subtask-progress-http-"));
+	cleanups.push(() => rm(root, { recursive: true, force: true }));
+	const db = new SqliteDatabase(join(root, "forge.sqlite"));
+	cleanups.push(() => db.close());
+	await db.initialize();
+	const projects = new ProjectStore(db);
+	await projects.initialize();
+	const createdAt = "2026-11-03T00:00:00.000Z";
+	await projects.insert({ id: projectId, name: "Forge", status: "ready", createdAt });
+	const otherProjectId = "123e4567-e89b-42d3-a456-426614174001";
+	await projects.insert({ id: otherProjectId, name: "Other", status: "ready", createdAt });
+	const store = new TicketStore(db);
+	await store.initialize();
+	const access = new AccessService({ owner: "owner", origin: "https://forge.example.com" });
+	const workflowStore = new TicketWorkflowStore(db);
+	await workflowStore.initialize();
+	const workflow = new TicketWorkflowService(
+		workflowStore,
+		store,
+		{
+			stopTicket: vi.fn(async () => true),
+			assertRepositoryReady: vi.fn(async () => {}),
+			catalogOptions: vi.fn(async () => ({ models: [], skills: [] })),
+			createTicketThread: vi.fn(),
+			dispatch: vi.fn(),
+			steer: vi.fn(),
+			get: vi.fn(),
+			resume: vi.fn(),
+			plan: vi.fn(),
+		},
+		{
+			isMerged: vi.fn(async () => false),
+			merge: vi.fn(),
+			base: vi.fn(),
+			candidate: vi.fn(),
+		},
+		{ cleanupMerged: vi.fn() },
+		new TicketPrompts(),
+		access,
+	);
+	const epics = new EpicStore(db);
+	await epics.initialize();
+	const service = new TicketService(store, projects, access, () => new Date(createdAt), workflow, epics);
+	const epicService = new EpicService(epics, service, access, () => new Date(createdAt), projects);
+	const notificationStore = new NotificationStore(db, () => new Date(createdAt));
+	await notificationStore.initialize();
+	const taskAgents = new TaskAgentStore(db);
+	await taskAgents.initialize();
+	const notifications = new NotificationService(
+		notificationStore,
+		service,
+		epics,
+		{ get: async () => undefined, pendingStandaloneRequests: async () => [] },
+		access,
+	);
+	const projectService = new ProjectService(
+		projects,
+		{
+			prepare: async () => {},
+			verify: async () => {},
+			hasUpstream: async () => false,
+			configureUpstream: async () => {},
+			upstreamUrl: async () => {
+				throw new Error("No upstream");
+			},
+		},
+		access,
+		() => projectId,
+		() => new Date(),
+	);
+	const server = createServer(
+		new HttpApplication(new ProjectRouter(projectService), access)
+			.create([
+				new TicketRouter(
+					service,
+					workflow,
+					new TicketHistoryService(new TicketHistoryStore(db), taskAgents),
+					notifications,
+				),
+				new EpicRouter(epicService),
+			])
+			.callback(),
+	);
+	cleanups.push(
+		() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+	);
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("No listener");
+	const request = (path: string, method = "GET", body?: unknown) =>
+		fetch(`http://127.0.0.1:${address.port}/api/${path}`, {
+			method,
+			headers: {
+				"x-webauth-user": "owner",
+				origin: "https://forge.example.com",
+				"content-type": "application/json",
+			},
+			...(body === undefined ? {} : { body: JSON.stringify(body) }),
+		});
+	const structured = {
+		goals: "Goal",
+		scope: "Scope",
+		decisions: "Decision",
+		acceptanceCriteria: "Criteria",
+		tests: "Tests",
+		subtasks: [
+			{
+				number: 1,
+				title: "First",
+				files: "a.ts",
+				dependencies: "None",
+				expectedChanges: "Change",
+				exclusions: "None",
+				completionCriteria: "Done",
+			},
+			{
+				number: 2,
+				title: "Second",
+				files: "b.ts",
+				dependencies: "None",
+				expectedChanges: "Change",
+				exclusions: "None",
+				completionCriteria: "Done",
+			},
+			{
+				number: 3,
+				title: "Third",
+				files: "c.ts",
+				dependencies: "None",
+				expectedChanges: "Change",
+				exclusions: "None",
+				completionCriteria: "Done",
+			},
+		],
+	};
+	const create = async (body: Record<string, unknown>) => {
+		const response = await request("tickets", "POST", { description: "", ...body });
+		expect(response.status).toBe(201);
+		return response.json() as Promise<{ id: string }>;
+	};
+	const collection = async (query = "") =>
+		(await (await request(`tickets${query}`)).json()) as Array<{
+			id: string;
+			status: string;
+			subtaskProgress?: { titles: string[]; completedCount: number; currentState?: string };
+		}>;
+	const progressOf = async (id: string) => (await collection()).find((ticket) => ticket.id === id)?.subtaskProgress;
+	// TASK-1 runs an approved planner-subtasks implementation with one completed subtask.
+	const active = await create({ projectId, title: "Active" });
+	await store.move(active.id, { status: "in-progress" });
+	await workflowStore.save({
+		ticketId: active.id,
+		phase: "implementation",
+		state: "running",
+		mergeAttempts: 0,
+		plan: { revision: 2, text: "Plan", structured },
+		approvedRevision: 2,
+		subtaskIndex: 1,
+	});
+	expect(await progressOf(active.id)).toEqual({
+		titles: ["First", "Second", "Third"],
+		completedCount: 1,
+		currentState: "running",
+	});
+	// Legacy one-shot settings, an explicit planner-implementer preset, Todo, and Backlog rows stay absent.
+	const oneShot = await create({ projectId, title: "One shot", executionSettings: { skipPlanning: true } });
+	await store.move(oneShot.id, { status: "in-progress" });
+	await workflowStore.save({
+		ticketId: oneShot.id,
+		phase: "implementation",
+		state: "running",
+		mergeAttempts: 0,
+		plan: { revision: 1, text: "Plan", structured },
+		approvedRevision: 1,
+		subtaskIndex: 0,
+	});
+	const implementer = await create({
+		projectId,
+		title: "Implementer",
+		executionSettings: { workflowPreset: "planner-implementer" },
+	});
+	await store.move(implementer.id, { status: "in-progress" });
+	await workflowStore.save({
+		ticketId: implementer.id,
+		phase: "implementation",
+		state: "running",
+		mergeAttempts: 0,
+		plan: { revision: 1, text: "Plan", structured },
+		approvedRevision: 1,
+		subtaskIndex: 0,
+	});
+	const queued = await create({ projectId: otherProjectId, title: "Queued" });
+	await store.move(queued.id, { status: "todo" });
+	await workflowStore.save({
+		ticketId: queued.id,
+		phase: "planning",
+		state: "queued",
+		mergeAttempts: 0,
+		plan: { revision: 1, text: "Plan", structured },
+	});
+	await create({ projectId, title: "Backlog" });
+	const archived = await create({ projectId, title: "Archived" });
+	await store.move(archived.id, { status: "in-progress" });
+	await workflowStore.save({
+		ticketId: archived.id,
+		phase: "implementation",
+		state: "running",
+		mergeAttempts: 0,
+		plan: { revision: 1, text: "Plan", structured },
+		approvedRevision: 1,
+		subtaskIndex: 0,
+	});
+	await store.archive(archived.id, createdAt);
+	for (const ticket of await collection())
+		if (ticket.id !== active.id) expect(ticket).not.toHaveProperty("subtaskProgress");
+	// Archived rows never expose progress, even with the inclusive query.
+	for (const ticket of await collection("?includeArchived=true"))
+		if (ticket.id !== active.id) expect(ticket).not.toHaveProperty("subtaskProgress");
+	// Progress tracks the saved revision and completed subtask count, and only current implementations report state.
+	await workflowStore.save({ ...(await workflowStore.get(active.id))!, subtaskIndex: 2 });
+	expect(await progressOf(active.id)).toEqual({
+		titles: ["First", "Second", "Third"],
+		completedCount: 2,
+		currentState: "running",
+	});
+	await workflowStore.save({
+		...(await workflowStore.get(active.id))!,
+		plan: { revision: 3, text: "Revised plan", structured },
+	});
+	expect(await progressOf(active.id)).toEqual({ titles: ["First", "Second", "Third"], completedCount: 0 });
+	await workflowStore.save({
+		...(await workflowStore.get(active.id))!,
+		approvedRevision: 3,
+		state: "failed",
+		subtaskIndex: 0,
+	});
+	expect(await progressOf(active.id)).toEqual({
+		titles: ["First", "Second", "Third"],
+		completedCount: 0,
+		currentState: "failed",
+	});
+	await workflowStore.save({ ...(await workflowStore.get(active.id))!, phase: "planning" });
+	expect(await progressOf(active.id)).toEqual({ titles: ["First", "Second", "Third"], completedCount: 0 });
+	await workflowStore.save({
+		...(await workflowStore.get(active.id))!,
+		phase: "implementation",
+		state: "idle",
+		approvedRevision: 3,
+		subtaskIndex: 3,
+	});
+	// Every subtask complete leaves no current state to report.
+	expect(await progressOf(active.id)).toEqual({ titles: ["First", "Second", "Third"], completedCount: 3 });
+	// Ready rows keep scheduler order across projects, with position ties resolved by ticket key.
+	const readyIds = async () =>
+		(await collection()).filter((ticket) => ticket.status === "todo").map((ticket) => ticket.id);
+	expect(await readyIds()).toEqual([queued.id]);
+	const extra = await create({ projectId, title: "Extra" });
+	await store.move(extra.id, { status: "todo" });
+	await workflowStore.save({
+		ticketId: extra.id,
+		phase: "planning",
+		state: "queued",
+		mergeAttempts: 0,
+		plan: { revision: 1, text: "Plan" },
+	});
+	const extraOther = await create({ projectId: otherProjectId, title: "Extra other" });
+	await store.move(extraOther.id, { status: "todo" });
+	await workflowStore.save({
+		ticketId: extraOther.id,
+		phase: "planning",
+		state: "queued",
+		mergeAttempts: 0,
+		plan: { revision: 1, text: "Plan" },
+	});
+	await db.run("UPDATE tickets SET position=7 WHERE status='todo'");
+	const tied = [queued.id, extra.id, extraOther.id];
+	expect(await readyIds()).toEqual([...tied].sort((left, right) => Number(left.slice(5)) - Number(right.slice(5))));
+	expect((await workflowStore.list()).map((job) => job.ticketId).filter((id) => tied.includes(id))).toEqual(
+		[...tied].sort((left, right) => Number(left.slice(5)) - Number(right.slice(5))),
+	);
+	// A board move reorders the collection and the queued scheduler view together.
+	await store.move(queued.id, { status: "todo" });
+	expect(await readyIds()).toEqual([extra.id, extraOther.id, queued.id]);
+	expect((await workflowStore.list()).map((job) => job.ticketId).filter((id) => tied.includes(id))).toEqual([
+		extra.id,
+		extraOther.id,
+		queued.id,
+	]);
+});

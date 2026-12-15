@@ -1,6 +1,7 @@
 import {
 	createTicketSchema,
 	moveTicketSchema,
+	resolveTicketWorkflowPreset,
 	ticketIdSchema,
 	updateTicketParentSchema,
 	epicIdSchema,
@@ -60,13 +61,24 @@ export class TicketService implements ITicketService {
 			this.workflow.boardSummary(actor),
 		]);
 		const capabilities = await this.workflow.boardCapabilities(actor, tickets);
-		return tickets.map((ticket) => ({
-			...ticket,
-			...capabilities.get(ticket.id),
-			...(ticket.archivedAt || ticket.status === "done" || ticket.status === "backlog"
-				? {}
-				: (summary.get(ticket.id) ?? (ticket.status === "todo" ? { agentStatus: "queued" as const } : {}))),
-		}));
+		return tickets.map((ticket) => {
+			const board: Pick<Ticket, "agentStatus" | "needsAttention" | "subtaskProgress"> =
+				ticket.archivedAt || ticket.status === "done" || ticket.status === "backlog"
+					? {}
+					: (summary.get(ticket.id) ?? (ticket.status === "todo" ? { agentStatus: "queued" as const } : {}));
+			const { subtaskProgress, ...flags } = board;
+			const showProgress =
+				!ticket.archivedAt
+				&& ticket.status === "in-progress"
+				&& resolveTicketWorkflowPreset(ticket.executionSettings) === "planner-subtasks"
+				&& subtaskProgress?.titles.length;
+			return {
+				...ticket,
+				...capabilities.get(ticket.id),
+				...flags,
+				...(showProgress ? { subtaskProgress } : {}),
+			};
+		});
 	}
 	async create(actor: Actor, input: CreateTicket): Promise<Ticket> {
 		this.access.assertOwner(actor);

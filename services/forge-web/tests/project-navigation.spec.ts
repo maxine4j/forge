@@ -127,12 +127,16 @@ test("repository slugs are shareable and legacy paths preserve the section, quer
 	);
 });
 
-test("project navigation falls back to the list when there are no projects", async ({ page }) => {
+test("project navigation falls back to the home view when there are no projects", async ({ page }) => {
 	await page.route("**/api/projects", (route) => route.fulfill({ json: [] }));
 	await page.goto("/projects");
 	const nav = page.getByRole("navigation", { name: "Forge" });
-	await expect(nav.getByRole("link", { name: "Projects", exact: true })).toHaveAttribute("href", "/projects");
-	await expect(nav.getByRole("button", { name: "Switch project" })).toHaveCount(0);
+	await expect(nav.getByRole("link", { name: "Projects", exact: true })).toHaveAttribute("href", "/");
+	await nav.getByRole("link", { name: "Projects", exact: true }).click();
+	await expect(page).toHaveURL("/");
+	await nav.getByRole("button", { name: "Switch project" }).click();
+	await switcherGroup(page).getByRole("link", { name: "View all projects" }).click();
+	await expect(page).toHaveURL("/projects");
 });
 
 for (const failedDuring of ["file preparation", "shell connection"]) {
@@ -298,7 +302,7 @@ test("dark project tabs hide infrastructure and keep model account setup in Sett
 	await page.routeWebSocket("**/api/terminals/*/socket?after=*", (socket) => {
 		socket.send(JSON.stringify({ type: "status", session }));
 	});
-	await page.goto("/");
+	await page.goto("/projects");
 	await expect(page.getByRole("link", { name: "Open Forge" })).toHaveAttribute("href", "/projects/forge/code");
 	await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
 	await page.getByRole("link", { name: "Open Forge" }).click();

@@ -1005,8 +1005,8 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 		`/api/model-providers/${ollama}/model-options`,
 	]);
 
-	await page.getByRole("link", { name: "Forge home", exact: true }).click();
-	await page.getByRole("link", { name: "Open Forge", exact: true }).click();
+	await page.getByRole("button", { name: "Switch project" }).click();
+	await page.getByRole("group", { name: "Switch project" }).getByRole("link", { name: "Forge", exact: true }).click();
 	await page.getByRole("tab", { name: "Board", exact: true }).click();
 	await expect(page.locator(".provider-metrics-grid")).toHaveCount(0);
 	await page.waitForTimeout(100);

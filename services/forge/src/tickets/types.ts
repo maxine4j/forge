@@ -1,5 +1,11 @@
 import { workflowPathSchema } from "@forge/contracts/pipelines";
-import { ticketWorkflowSchema, type TicketHistoryEvent, type TicketWorkflow } from "@forge/contracts/tickets";
+import {
+	ticketSubtaskProgressStateSchema,
+	ticketWorkflowSchema,
+	type TicketHistoryEvent,
+	type TicketSubtaskProgress,
+	type TicketWorkflow,
+} from "@forge/contracts/tickets";
 import { z } from "zod";
 
 import { providerSnapshotSchema } from "../model-providers/types.ts";
@@ -138,4 +144,23 @@ export function normalizeTicketWorkflow(input: unknown): TicketWorkflowRecord {
 		record.implementationProviderSnapshot ??= legacy.providerSnapshot;
 	}
 	return record;
+}
+
+/**
+ * Display-only summary of the saved plan's ordered subtasks for the board collection.
+ * Includes currentState only while an approved current revision is implementing with remaining subtasks.
+ */
+export function ticketSubtaskProgress(workflow: TicketWorkflow): TicketSubtaskProgress | undefined {
+	const titles = workflow.plan?.structured?.subtasks.map((subtask) => subtask.title) ?? [];
+	if (!titles.length) return undefined;
+	const completedCount = workflow.completedSubtaskCount ?? 0;
+	const state = ticketSubtaskProgressStateSchema.safeParse(workflow.state);
+	return {
+		titles,
+		completedCount,
+		...(state.success
+			&& workflow.phase === "implementation"
+			&& workflow.approvedRevision === workflow.plan?.revision
+			&& completedCount < titles.length && { currentState: state.data }),
+	};
 }
