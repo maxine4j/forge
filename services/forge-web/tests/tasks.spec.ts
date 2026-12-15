@@ -4045,6 +4045,36 @@ test("History appends live milestones from earlier visits and preserves reading 
 	await page.screenshot({ path: "../../artifacts/forge-browser/ticket-history-mobile.png" });
 });
 
+test("History shows named agent assignments on cursor-loaded pages", async ({ page }) => {
+	await mockLiveUpdates(page);
+	await setup(page);
+	const history = historyFixture("TASK-1");
+	await page.route("**/api/tickets/TASK-1/history?*", (route) => {
+		const after = Number(new URL(route.request().url()).searchParams.get("after"));
+		const events = history.events.filter((event) => event.id > after);
+		return route.fulfill({
+			json: { ...history, events: events.slice(0, 3), ...(events.length > 3 && { nextCursor: events[2]!.id }) },
+		});
+	});
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const modal = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await modal.getByRole("tab", { name: "History", exact: true }).click();
+	const panel = modal.getByRole("tabpanel", { name: "History", exact: true });
+	await expect(panel.locator(".history-phase")).toHaveCount(1);
+	// The first cursor page stops before the assignment rows.
+	await expect(panel.getByText("Planner: Atlas")).toHaveCount(0);
+	await expect(panel.getByText("Implementer: Mercury")).toHaveCount(0);
+	await panel.getByRole("button", { name: "Load more history" }).click();
+	await expect(panel.locator(".history-phase")).toHaveCount(2);
+	// The cursor-loaded page brings the named assignments into the Backlog phase.
+	const backlog = panel.locator(".history-phase").first().getByRole("button");
+	await backlog.click();
+	const assignments = panel.getByText("Agent assigned", { exact: true });
+	await expect(assignments).toHaveCount(2);
+	await expect(panel.getByText("Planner: Atlas")).toBeVisible();
+	await expect(panel.getByText("Implementer: Mercury")).toBeVisible();
+});
+
 test("History exposes loading, retryable errors, empty data and cursor pages", async ({ page }) => {
 	const publish = await mockLiveUpdates(page);
 	await setup(page);

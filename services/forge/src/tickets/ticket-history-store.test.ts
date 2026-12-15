@@ -361,7 +361,7 @@ test("agent synchronization records waiting/resume independently, suppresses rep
 test("cursor pages are bounded and deterministic even when timestamps tie", async () => {
 	const { tickets, history, ticket } = await setup();
 	for (let i = 0; i < 105; i++) await tickets.move(ticket.id, { status: i % 2 ? "backlog" : "todo" });
-	const service = new TicketHistoryService(history);
+	const service = new TicketHistoryService(history, { get: async () => undefined });
 	const first = await service.read(ticket.id, 0);
 	const second = await service.read(ticket.id, first.nextCursor!);
 	expect(first.events).toHaveLength(100);

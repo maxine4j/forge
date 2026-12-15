@@ -1704,7 +1704,7 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 					new TicketRouter(
 						tickets,
 						workflow,
-						new TicketHistoryService(historyStore),
+						new TicketHistoryService(historyStore, { get: async () => undefined }),
 						undefined,
 						new TicketDiffService(
 							jobs,

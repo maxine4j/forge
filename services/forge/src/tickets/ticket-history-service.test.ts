@@ -1,6 +1,8 @@
+import type { TaskAgent } from "@forge/contracts/task-agents";
 import type { TicketHistoryEvent } from "@forge/contracts/tickets";
 import { expect, test } from "vitest";
 
+import type { ITaskAgentStore } from "../task-agents/task-agent-store.ts";
 import { TicketHistoryService } from "./ticket-history-service.ts";
 
 const status: TicketHistoryEvent = {
@@ -18,10 +20,42 @@ const step = (
 	outcome: TicketHistoryEvent["outcome"],
 ): TicketHistoryEvent => ({ ...status, id, type, outcome });
 
-const historyFor = (events: TicketHistoryEvent[]) =>
-	new TicketHistoryService({
-		read: async () => ({ recordedFrom: status.at, bootstrapped: true, events }),
-	});
+const assigned = (id: number, reason?: string): TicketHistoryEvent => ({
+	...step(id, "agent-assigned", "completed"),
+	reason,
+});
+
+const agentFor = (id: string, name: string, retired = false): TaskAgent => ({
+	id,
+	name,
+	models: [],
+	maxConcurrentTickets: 1,
+	retired,
+	avatarColour: "Coral",
+	avatarSymbol: "Robot",
+});
+
+/** Tracks lookup calls so each distinct recorded ID resolves once per page. */
+const agentLookup = (names: Map<string, string>, state: { retired?: boolean } = {}) => {
+	const calls: string[] = [];
+	const store: ITaskAgentStore = {
+		async get(id) {
+			calls.push(id);
+			const name = names.get(id);
+			return name === undefined ? undefined : agentFor(id, name, !!state.retired);
+		},
+		list: async () => [],
+		save: async () => {},
+		retire: async () => false,
+	};
+	return { calls, store };
+};
+
+const historyFor = (events: TicketHistoryEvent[], names = new Map<string, string>()) =>
+	new TicketHistoryService(
+		{ read: async () => ({ recordedFrom: status.at, bootstrapped: true, events }) },
+		agentLookup(names).store,
+	);
 
 test("a resumed bootstrapped execution shows active work without inventing earlier milestones", async () => {
 	const history = historyFor([status, step(2, "recovery", "action-required"), step(3, "resumed", "working")]);
@@ -144,4 +178,97 @@ test("group headers use the latest child even when it arrives after a page bound
 	const last = await history.read(status.ticketId, first.nextCursor!);
 	expect(last.phaseOutcomes).toEqual({ "1": "failed" });
 	expect(last.events.at(-1)).toMatchObject({ id: 150, outcome: "failed", phaseId: 1 });
+});
+
+test("assignment rows show saved names, resolve each ID once, and preserve other reasons", async () => {
+	const planner = "11111111-1111-4111-8111-111111111111";
+	const implementer = "22222222-2222-4222-8222-222222222222";
+	const missing = "33333333-3333-4333-8333-333333333333";
+	const lookup = agentLookup(
+		new Map([
+			[planner, "Atlas"],
+			[implementer, "Mercury"],
+		]),
+	);
+	const events = [
+		status,
+		assigned(2, `Planner: ${planner}`),
+		assigned(3, `Implementer: ${implementer}`),
+		assigned(4, `Planner: ${planner}`),
+		assigned(5, "Planner: removed"),
+		assigned(6, `Planner: ${missing}`),
+		assigned(7, "Planner: invented"),
+		{ ...step(8, "revising-plan", "completed"), reason: `Planner: ${planner}` },
+	];
+	const history = new TicketHistoryService(
+		{ read: async () => ({ recordedFrom: status.at, bootstrapped: true, events }) },
+		lookup.store,
+	);
+	const { events: rows } = await history.read(status.ticketId, 0);
+	expect(rows.filter((event) => event.type === "agent-assigned").map((event) => event.reason)).toEqual([
+		"Planner: Atlas",
+		"Implementer: Mercury",
+		"Planner: Atlas",
+		"Planner: removed",
+		"Planner: Unknown agent",
+		"Planner: invented",
+	]);
+	// Reasons outside the exact recorded format stay untouched, including on unrelated event types.
+	expect(rows.at(-1)).toMatchObject({ type: "revising-plan", reason: `Planner: ${planner}` });
+	// Each distinct recorded ID resolves once per page.
+	expect(lookup.calls).toEqual([planner, implementer, missing]);
+	// Source events keep their original IDs, timestamps and reasons.
+	expect(events.map(({ id, reason }) => [id, reason])).toEqual([
+		[1, undefined],
+		[2, `Planner: ${planner}`],
+		[3, `Implementer: ${implementer}`],
+		[4, `Planner: ${planner}`],
+		[5, "Planner: removed"],
+		[6, `Planner: ${missing}`],
+		[7, "Planner: invented"],
+		[8, `Planner: ${planner}`],
+	]);
+});
+
+test("a fresh read reflects renames and keeps a retired agent's saved name", async () => {
+	const planner = "11111111-1111-4111-8111-111111111111";
+	const names = new Map([[planner, "Atlas"]]);
+	const state: { retired?: boolean } = {};
+	const history = historyFor([status, assigned(2, `Planner: ${planner}`)], names);
+	const reason = async () => (await history.read(status.ticketId, 0)).events[1]?.reason;
+	expect(await reason()).toBe("Planner: Atlas");
+	names.set(planner, "Atlas renamed");
+	expect(await reason()).toBe("Planner: Atlas renamed");
+	state.retired = true;
+	const lookup = agentLookup(names, state);
+	const retired = new TicketHistoryService(
+		{
+			read: async () => ({
+				recordedFrom: status.at,
+				bootstrapped: true,
+				events: [status, assigned(2, `Planner: ${planner}`)],
+			}),
+		},
+		lookup.store,
+	);
+	expect((await retired.read(status.ticketId, 0)).events[1]?.reason).toBe("Planner: Atlas renamed");
+});
+
+test("assignment names project onto cursor-loaded pages", async () => {
+	const planner = "11111111-1111-4111-8111-111111111111";
+	const history = historyFor(
+		[
+			status,
+			...Array.from({ length: 100 }, (_, index) => step(index + 2, "plan-adjusted", "completed")),
+			assigned(102, `Planner: ${planner}`),
+		],
+		new Map([[planner, "Atlas"]]),
+	);
+	const first = await history.read(status.ticketId, 0);
+	expect(first.events).toHaveLength(100);
+	expect(first.nextCursor).toBe(100);
+	expect(first.events.some((event) => event.type === "agent-assigned")).toBe(false);
+	const second = await history.read(status.ticketId, first.nextCursor!);
+	expect(second.events.at(-1)).toMatchObject({ type: "agent-assigned", reason: "Planner: Atlas", phaseId: 1 });
+	expect(second.nextCursor).toBeUndefined();
 });

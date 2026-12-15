@@ -779,7 +779,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 			new TicketRouter(
 				tickets,
 				workflow,
-				new TicketHistoryService(ticketHistory),
+				new TicketHistoryService(ticketHistory, taskAgentStore),
 				notifications,
 				new TicketDiffService(workflowStore, workspaces, git, differences, workspaceDiffs),
 			),

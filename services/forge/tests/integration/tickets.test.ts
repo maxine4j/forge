@@ -17,6 +17,7 @@ import { HttpApplication } from "../../src/http/http-application.ts";
 import { ProjectRouter } from "../../src/projects/project-router.ts";
 import { ProjectService } from "../../src/projects/project-service.ts";
 import { ProjectStore } from "../../src/projects/project-store.ts";
+import { TaskAgentStore } from "../../src/task-agents/task-agent-store.ts";
 import { NotificationService } from "../../src/tickets/notification-service.ts";
 import { NotificationStore } from "../../src/tickets/notification-store.ts";
 import { TicketHistoryService } from "../../src/tickets/ticket-history-service.ts";
@@ -102,6 +103,8 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 	);
 	const notificationStore = new NotificationStore(db, () => new Date());
 	await notificationStore.initialize();
+	const taskAgents = new TaskAgentStore(db);
+	await taskAgents.initialize();
 	const notifications = new NotificationService(
 		notificationStore,
 		service,
@@ -115,7 +118,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 				new TicketRouter(
 					service,
 					workflow,
-					new TicketHistoryService(new TicketHistoryStore(db)),
+					new TicketHistoryService(new TicketHistoryStore(db), taskAgents),
 					notifications,
 				),
 				new EpicRouter(epicService),
@@ -283,6 +286,69 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 	expect((await (await request(`tickets/${ticket.id}`)).json()).executionSettings).toMatchObject({
 		autoApprovePlan: false,
 	});
+	// Named assignments resolve to the current saved display name on fresh history reads.
+	const atlas = "ab000000-0000-4000-8000-000000000001";
+	const mercury = "ab000000-0000-4000-8000-000000000002";
+	const missing = "ab000000-0000-4000-8000-000000000003";
+	const agent = (id: string, name: string): Parameters<TaskAgentStore["save"]>[0] => ({
+		id,
+		name,
+		models: [{ providerId: projectId }],
+		maxConcurrentTickets: 1,
+		retired: false,
+		avatarColour: "Coral",
+		avatarSymbol: "Robot",
+	});
+	await taskAgents.save(agent(atlas, "Atlas"));
+	await taskAgents.save(agent(mercury, "Mercury"));
+	const assignmentReasons = async () =>
+		ticketHistorySchema
+			.parse(await (await request(`tickets/${ticket.id}/history`)).json())
+			.events.filter((event) => event.type === "agent-assigned")
+			.map((event) => event.reason);
+	expect(
+		(
+			await request(`tickets/${ticket.id}/settings`, "PATCH", {
+				...executionSettings,
+				plannerAgentId: atlas,
+				implementerAgentId: mercury,
+			})
+		).status,
+	).toBe(200);
+	expect(await assignmentReasons()).toEqual(["Planner: Atlas", "Implementer: Mercury"]);
+	await taskAgents.save(agent(atlas, "Atlas renamed"));
+	expect(await assignmentReasons()).toEqual(["Planner: Atlas renamed", "Implementer: Mercury"]);
+	await taskAgents.retire(atlas);
+	expect(await assignmentReasons()).toEqual(["Planner: Atlas renamed", "Implementer: Mercury"]);
+	expect(
+		(
+			await request(`tickets/${ticket.id}/settings`, "PATCH", {
+				...executionSettings,
+				plannerAgentId: missing,
+				implementerAgentId: mercury,
+			})
+		).status,
+	).toBe(200);
+	expect(await assignmentReasons()).toEqual([
+		"Planner: Atlas renamed",
+		"Implementer: Mercury",
+		"Planner: Unknown agent",
+	]);
+	expect(
+		(
+			await request(`tickets/${ticket.id}/settings`, "PATCH", {
+				...executionSettings,
+				plannerAgentId: undefined,
+				implementerAgentId: mercury,
+			})
+		).status,
+	).toBe(200);
+	expect(await assignmentReasons()).toEqual([
+		"Planner: Atlas renamed",
+		"Implementer: Mercury",
+		"Planner: Unknown agent",
+		"Planner: removed",
+	]);
 	for (const key of ["skipPlanning", "acceptRecommendations", "autoApprovePlan"]) {
 		expect((await request(`tickets/${ticket.id}/settings`, "PATCH", { [key]: "true" })).status).toBe(400);
 	}
@@ -325,6 +391,10 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 		["ticket-created", "completed", "backlog"],
 		["title-updated", "completed", "backlog"],
 		["description-updated", "completed", "backlog"],
+		["agent-assigned", "completed", "backlog"],
+		["agent-assigned", "completed", "backlog"],
+		["agent-assigned", "completed", "backlog"],
+		["agent-assigned", "completed", "backlog"],
 		["status", "completed", "todo"],
 		["planning", "canceled", "todo"],
 		["canceled", "canceled", "todo"],
@@ -695,13 +765,15 @@ test("epic archive cascade and parent-only writes enforce authorization, validat
 		wake,
 	);
 	const epicService = new EpicService(epics, service, access, () => new Date("2026-11-03T00:00:00.000Z"), projects);
+	const taskAgents = new TaskAgentStore(db);
+	await taskAgents.initialize();
 	const server = createServer(
 		new HttpApplication(
 			{ create: () => new Router() } as unknown as ConstructorParameters<typeof HttpApplication>[0],
 			access,
 		)
 			.create([
-				new TicketRouter(service, workflow, new TicketHistoryService(new TicketHistoryStore(db))),
+				new TicketRouter(service, workflow, new TicketHistoryService(new TicketHistoryStore(db), taskAgents)),
 				new EpicRouter(epicService),
 			])
 			.callback(),

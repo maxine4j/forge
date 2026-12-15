@@ -1000,6 +1000,8 @@ An invalid configuration returns 400, an unknown record returns 404, and an acti
 name collision or modification of a retired record returns 409. Retirement retains
 the name on existing assignments and hides the Agent from the Agents tab and
 new selections. Retiring a provider leaves its Agents visible for editing.
+The [ticket history](#ticket-history) shows each saved display name in place of
+the recorded assignment UUID, including after a rename or retirement.
 
 ### Ticket cost
 
@@ -1135,6 +1137,15 @@ milestone refers to an earlier visit. Each page contains up to 100 events.
 `nextCursor` identifies the last returned event when another page exists. Omitted
 `after` starts at zero; invalid cursors return 400, missing tickets 404. Archived
 tickets remain readable. Private attempt identities and runtime data are excluded.
+On each returned page the history service projects recorded `agent-assigned`
+reasons from their `Planner: <UUID>` or `Implementer: <UUID>` form to the
+agent's current saved display name, resolved once per distinct recorded ID from
+the [named Agents](#named-agents) records: a rename shows on the next fresh
+read, and a retired Agent keeps its last saved name. A recorded ID with no
+matching record shows `Planner: Unknown agent` or `Implementer: Unknown agent`
+without exposing the UUID; removal keeps `Planner: removed` or
+`Implementer: removed`. Stored events keep their original IDs, timestamps and
+reasons.
 `outcomeUpdates` carries the current outcomes of revisable rows at or before
 the cursor, keyed by ID. The tab applies these updates in place, preserving row
 order and reading position. It loads on selection and refreshes after history

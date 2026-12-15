@@ -1,5 +1,7 @@
 import type { TicketHistory, TicketHistoryEvent } from "@forge/contracts/tickets";
+import { z } from "zod";
 
+import type { ITaskAgentStore } from "../task-agents/task-agent-store.ts";
 import type { ITicketHistoryStore } from "./ticket-history-store.ts";
 
 export interface ITicketHistoryService {
@@ -40,7 +42,10 @@ interface PhaseRun {
 }
 
 export class TicketHistoryService implements ITicketHistoryService {
-	constructor(private readonly store: ITicketHistoryStore) {}
+	constructor(
+		private readonly store: ITicketHistoryStore,
+		private readonly agents: Pick<ITaskAgentStore, "get">,
+	) {}
 
 	async read(ticketId: string, after: number): Promise<TicketHistory> {
 		const { events: recorded, ...metadata } = await this.store.read(ticketId);
@@ -76,6 +81,7 @@ export class TicketHistoryService implements ITicketHistoryService {
 				grouped = true;
 			}
 		}
+		await this.projectAssignments(events);
 		return {
 			...metadata,
 			events,
@@ -83,6 +89,26 @@ export class TicketHistoryService implements ITicketHistoryService {
 			...(grouped && { phaseOutcomes }),
 			...(nextCursor !== undefined && { nextCursor }),
 		};
+	}
+
+	/** Swap recorded Planner/Implementer UUID reasons for each agent's current saved display name. */
+	private async projectAssignments(events: TicketHistoryEvent[]): Promise<void> {
+		const labels = new Map<string, string>();
+		for (const event of events) {
+			if (event.type !== "agent-assigned") continue;
+			const match = /^(Planner|Implementer): (\S+)$/u.exec(event.reason ?? "");
+			if (!match) continue;
+			const [, role, id] = match;
+			if (role === undefined || id === undefined) continue;
+			if (!z.uuid().safeParse(id).success) continue;
+			let label = labels.get(id);
+			if (label === undefined) {
+				const agent = await this.agents.get(id);
+				label = agent ? `${role}: ${agent.name}` : `${role}: Unknown agent`;
+				labels.set(id, label);
+			}
+			event.reason = label;
+		}
 	}
 
 	/** Keys each contiguous visitId run by its first event ID; headers follow the latest child. */
