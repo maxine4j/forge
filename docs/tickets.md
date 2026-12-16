@@ -245,7 +245,9 @@ each group rows use the backlog comparator, and groups order by their first
 ticket under that same comparator.
 
 Ready rows preserve the `GET /api/tickets` order, which the ticket store keeps
-in scheduler scan order: board position, then numeric ticket key. Consecutive
+in scheduler scan order: priority, then board position, then numeric ticket key.
+See [ticket priority and P0 preemption](#ticket-priority-and-p0-preemption).
+Consecutive
 Ready tickets with the same epic form one group; an interleaved queue such as
 A1, B1, A2 renders under repeated headings A, B, A in that exact order. Tickets
 that need setup or wait for capacity remain visible in board order; the actual
@@ -303,6 +305,64 @@ archiving, deletion and workflow actions are outside the tool catalog.
 
 See [listener scope](architecture.md#private-backlog-mcp) and
 [verification](development.md#backlog-mcp-verification).
+
+### Ticket priority and P0 preemption
+
+Every ticket carries a priority on the wire as `P0` Critical, `P1` Major,
+`P2` High, `P3` Standard or `P4` Low. Creation accepts an optional priority and
+omitted values default to `P3`; the creation form and ticket details offer the
+same labelled dropdown, and every ticket response includes the saved value. An
+idempotent startup upgrade adds the column and defaults every existing row,
+including archived ones, to `P3`. Priority edits preserve status and board
+position, and archived and Done tickets display the priority read-only.
+
+The owner API and the private MCP share one mutation: owner-only `PATCH
+/api/tickets/:id/priority` and the `set_ticket_priority` tool
+[described with the backlog tools](agents.md#project-backlog-tools) validate
+the value with the same schema, serialize eligibility and project-scope checks
+with workflow transitions under the ticket workflow lock, and wake scheduling
+after commit. Only non-archived Backlog, Ready and In progress tickets are
+eligible; Done and archived tickets reject the write. The MCP tool scopes every
+call to the saved thread project and maps unknown or other-project keys to
+`not-found`, so an MCP promotion to P0 wakes the same scheduler path as an
+owner edit.
+
+The scheduler scans the global Ready queue in priority, then stored position,
+then numeric ticket key order, across projects. It skips candidates that cannot
+dispatch and continues scanning, so a blocked higher-priority ticket never holds
+back other dispatchable work, and equal priorities follow column order.
+
+When dispatch is enabled and the global In progress count equals the board cap,
+a dispatchable Ready P0 can make room by displacing the lowest-priority
+feasible In progress ticket. Victims rank from P4 through P1, then by later In
+progress position and higher ticket number, and must be a non-archived non-P0
+ticket whose released slot and claims would let the P0 dispatch under the same
+eligibility rules as ordinary admission. P1–P4 Ready work never triggers
+preemption, and P0 tickets and standalone chats never yield to it. A paused
+board, an available slot, a count above a lowered cap, and blockers that one
+victim cannot clear leave ordinary scheduling untouched. Preemption models only
+the release of the victim's slot and claims; it never reverses a landed merge.
+
+At most one unsettled preemption intent exists across the board, persisted in
+its own SQLite table and bound to workflow saves in one transaction. While the
+intent is unsettled the victim keeps its status and reservations, Forge starts
+no new work on it, and owner feedback, approval and merge mutations conflict.
+Repeated ticks and restarts never duplicate the displacement or release capacity
+early. Forge confirms agent ownership, turn settlement and any queued or
+retryable merge outcome before releasing the slot; a committed intent settles
+across later ticks and restart. After settlement, ordinary scheduling
+reevaluates priorities, capacity and pause state with current data: the victim
+rejoins the top of global Ready ahead of existing tickets of the same priority,
+so a dispatchable P1 or P2 still precedes a displaced P3.
+
+Settlement preserves the victim's workspace, branch, commits, plan, approval
+state, thread, provider pin and phase context, and releases its reservations
+and the intent atomically. On readmission Forge reacquires capacity for the
+saved phase, resumes interrupted work in the same thread, or restores the
+parked approval, failure or merge state under its existing rules. This flow is
+separate from the manual [abandonment and restart](#abandonment-and-restart)
+workflow, which removes the worktree and unmerged branch; manual Return to
+Ready and drag-and-drop behavior are unchanged.
 
 ### Structured Planner revisions
 
@@ -396,12 +456,14 @@ titles and hover text, and status hover text exposes the full label. Indicators
 align to the right edge of the title column before the status pill, stay vertically
 centered and do not shrink. Arrow keys, Home and End
 select views; ticket-open buttons and dialog tabs support keyboard navigation.
-The creation form contains Title, Description, Epic and Dependencies, in that order.
+The creation form contains Title, Description, Epic, Dependencies and Priority,
+with the priority defaulting to P3 Standard.
 Creation starts in Backlog with unset execution settings; configure agents in ticket
 details before execution. Scope and repository selection remain editable only
 in Backlog status, regardless of selected view; Ready and In progress retain
 their chat workflow. Inline editing, search, table reordering, bulk
-actions, sprints, priorities and assignees are deferred.
+actions, sprints and assignees are deferred. Priorities follow the rules in
+[ticket priority and P0 preemption](#ticket-priority-and-p0-preemption).
 
 See [epics and grouped backlog](#epics-and-grouped-backlog) for grouping and
 membership. The board has four columns: Backlog, Ready for development, In progress and
@@ -507,12 +569,12 @@ ticket and workflow remain readable by ID.
 Queued work can be archived before it starts. A running turn, unresolved dispatch
 or pending merge must settle before archiving.
 
-| Stage                 | Behavior                                                                                                                                                                                                                                                                                                             |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Backlog               | The owner writes the scope.                                                                                                                                                                                                                                                                                          |
-| Ready for development | The scheduler checks Ready tickets in board order and skips tickets waiting for [dependencies](#ticket-dependencies), Agent or provider capacity. It persists In progress and the phase reservation together before workspace setup. An unusable assignment leaves the ticket in Ready with Retry setup.             |
-| In progress           | When planning is needed, a fresh Codex planner proposes a plan. The card shows an orange notification dot and Chat renders the Markdown plan and accepts feedback. Approve plan applies to the latest accepted revision. Implementation uses the same worktree and completed implementation goes to the merge queue. |
-| Done                  | Forge moves the ticket here after confirming its commit is in local main.                                                                                                                                                                                                                                            |
+| Stage                 | Behavior                                                                                                                                                                                                                                                                                                                 |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Backlog               | The owner writes the scope.                                                                                                                                                                                                                                                                                              |
+| Ready for development | The scheduler checks Ready tickets in priority, then board order, and skips tickets waiting for [dependencies](#ticket-dependencies), Agent or provider capacity. It persists In progress and the phase reservation together before workspace setup. An unusable assignment leaves the ticket in Ready with Retry setup. |
+| In progress           | When planning is needed, a fresh Codex planner proposes a plan. The card shows an orange notification dot and Chat renders the Markdown plan and accepts feedback. Approve plan applies to the latest accepted revision. Implementation uses the same worktree and completed implementation goes to the merge queue.     |
+| Done                  | Forge moves the ticket here after confirming its commit is in local main.                                                                                                                                                                                                                                                |
 
 The serialized scheduler walks the assigned Agent's models in order. It skips
 retired providers, unresolved models, selections incompatible with ticket

@@ -211,6 +211,7 @@ test("pinned Codex preserves scoped TypeScript, backlog and preview tools across
 			expect(tools?.map(({ name }) => name).sort()).toEqual([
 				"create_epic",
 				"create_ticket",
+				"set_ticket_priority",
 				"update_epic",
 				"update_ticket",
 			]);

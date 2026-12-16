@@ -75,6 +75,8 @@ export interface IAgentService {
 export interface ITicketAgents {
 	/** Reconciles and interrupts only these managed threads. True requires confirmed settlement. */
 	stopTicket(actor: Actor, ids: string[], report?: (id: string, reason: TicketStopReason) => void): Promise<boolean>;
+	/** Requests interruption of one preempted managed thread, keeping it usable. True requires confirmed settlement. */
+	preemptTicket(actor: Actor, id: string): Promise<boolean>;
 	catalogOptions(actor: Actor, threadId?: string): Promise<AgentOptions>;
 	assertRepositoryReady(actor: Actor, id: string): Promise<void>;
 	steer(actor: Actor, id: string, turnId: string, text: string): Promise<AgentView>;
@@ -150,6 +152,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	private readonly queues = new Map<string, Promise<unknown>>();
 	private readonly identities = new Map<string, string>();
 	private readonly abandoning = new Set<string>();
+	private readonly preempting = new Set<string>();
 	private readonly ticketThreads = new Set<string>();
 	private readonly legacyAtStartup = new Set<string>();
 	private readonly recoveryHistoryNeeded = new Set<string>();
@@ -442,6 +445,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			if (
 				record.abandoned
 				|| this.abandoning.has(id)
+				|| this.preempting.has(id)
 				|| !record.managed
 				|| record.upstreamRecovery
 				|| !record.codexId
@@ -592,6 +596,8 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				}
 				record.status = "running";
 				await this.store.update(record);
+				// A fresh dispatch reopens the preempted thread for steering and replies.
+				this.preempting.delete(id);
 				if (
 					this.abandoning.has(id)
 					|| (bulkStoppable && (this.stopping || revision !== this.stopRevision))
@@ -843,6 +849,61 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		);
 		return settled.every(Boolean);
 	}
+	/**
+	 * P0 preemption: reconcile and interrupt the victim thread, but keep the record, requests, and
+	 * thread usable for continuation. Blocks replies and steering until a fresh dispatch clears it.
+	 */
+	async preemptTicket(actor: Actor, id: string): Promise<boolean> {
+		this.authorize(actor);
+		return this.serialize(id, async () => {
+			let record = await this.require(id);
+			if (!record.managed || record.upstreamRecovery) throw new AgentError("agent-conflict");
+			this.preempting.add(id);
+			if (!isActive(record.status)) return true;
+			let owner = record.executionOwner;
+			const ownership = owner
+				? this.client.executionState?.(owner)
+				: this.legacyAtStartup.has(id)
+					? this.client.executionState?.()
+					: undefined;
+			if (owner === null || ownership === "terminated") return true;
+			if (owner && ownership !== "current") return false;
+			if (owner && !record.codexId) return false;
+			const reconcile = async (current: AgentThreadRecord) => {
+				const path = current.codexId
+					? await this.workspaces.resolve(actor, current.workspaceId).then(
+							(location) => location.path,
+							() => undefined,
+						)
+					: undefined;
+				if (current.codexId && !path) return undefined;
+				try {
+					return await this.reconcile(actor, current, {
+						path,
+						unverifiedLegacy: this.client.executionState !== undefined && owner === undefined,
+						owner: owner ?? undefined,
+						onActiveOwner: (newOwner) => {
+							owner = newOwner;
+							current.executionOwner = newOwner;
+						},
+					});
+				} catch {
+					return undefined;
+				}
+			};
+			const result = await reconcile(record);
+			if (!result) return false;
+			if (result.state !== "active") return true;
+			try {
+				await this.client.interrupt(record.codexId!, result.turnId, ...(owner ? [owner] : []));
+			} catch {
+				return false;
+			}
+			// Keep the slot until reconciliation proves termination, even after acknowledgment.
+			const after = await reconcile(await this.require(id));
+			return !!after && after.state !== "active";
+		}).catch(() => false);
+	}
 	async reply(actor: Actor, id: string, input: AgentReply): Promise<AgentView> {
 		this.authorize(actor);
 		return this.serialize(id, async () => {
@@ -851,6 +912,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				record.upstreamRecovery
 				|| record.abandoned
 				|| this.abandoning.has(id)
+				|| this.preempting.has(id)
 				|| !record.codexId
 				|| record.status !== "waiting"
 			)

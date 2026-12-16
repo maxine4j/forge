@@ -2,7 +2,9 @@ import type { LiveTopic } from "@forge/contracts";
 import type { DockerOverview, DockerOperation } from "@forge/contracts/docker";
 import { defaultForgeSettings } from "@forge/contracts/settings";
 import {
+	createTicketSchema,
 	defaultBoardSettings,
+	ticketPrioritySchema,
 	type Epic,
 	type TicketWorkflow,
 	type TicketNotification,
@@ -392,6 +394,7 @@ const notificationFixture = (
 		description: "",
 		projectId: null,
 		status: "in-progress",
+		priority: "P3",
 		createdAt,
 		needsAttention: true,
 	},
@@ -1179,6 +1182,79 @@ test("both ticket phases can save the same named agent independently", async ({ 
 	await expect(implementer).toHaveValue(projectId);
 });
 
+test("ticket creation defaults to P3, honors an explicit priority, and board labels survive a reload", async ({
+	page,
+}) => {
+	const f = await setup(page);
+	await page.getByRole("button", { name: "Create ticket", exact: true }).click();
+	let editor = page.getByRole("dialog", { name: "Create ticket", exact: true });
+	const priority = editor.getByRole("combobox", { name: "Priority", exact: true });
+	await expect(priority).toHaveValue("P3");
+	await editor.getByLabel("Title", { exact: true }).fill("Standard ticket");
+	let created = page.waitForRequest(
+		(request) => new URL(request.url()).pathname === "/api/tickets" && request.method() === "POST",
+	);
+	await editor.getByRole("button", { name: "Create", exact: true }).click();
+	expect((await created).postDataJSON()).toMatchObject({ priority: "P3" });
+	await expect(editor).toHaveCount(0);
+	expect(f.tickets().at(-1)).toMatchObject({ title: "Standard ticket", priority: "P3" });
+	await page.getByRole("button", { name: "Create ticket", exact: true }).click();
+	editor = page.getByRole("dialog", { name: "Create ticket", exact: true });
+	await editor.getByRole("combobox", { name: "Priority", exact: true }).selectOption("P1");
+	await editor.getByLabel("Title", { exact: true }).fill("Major ticket");
+	created = page.waitForRequest(
+		(request) => new URL(request.url()).pathname === "/api/tickets" && request.method() === "POST",
+	);
+	await editor.getByRole("button", { name: "Create", exact: true }).click();
+	expect((await created).postDataJSON()).toMatchObject({ priority: "P1" });
+	await expect(editor).toHaveCount(0);
+	expect(f.tickets().at(-1)).toMatchObject({ title: "Major ticket", priority: "P1" });
+	await expect(page.locator('[data-ticket-id="TASK-3"] .ticket-priority')).toHaveText("P3 Standard");
+	await expect(page.locator('[data-ticket-id="TASK-4"] .ticket-priority')).toHaveText("P1 Major");
+	await expect(page.locator('[data-ticket-id="TASK-1"] .ticket-priority')).toHaveText("P3 Standard");
+	await page.reload();
+	await expect(page.locator('[data-ticket-id="TASK-4"] .ticket-priority')).toHaveText("P1 Major");
+	await expect(page.locator('[data-ticket-id="TASK-3"] .ticket-priority')).toHaveText("P3 Standard");
+});
+
+test("priority edits save in eligible states, retain the saved value on failure, and turn read-only when settled", async ({
+	page,
+}) => {
+	const publish = await mockLiveUpdates(page);
+	const f = await setup(page, false, true);
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await dialog.getByRole("tab", { name: "Details", exact: true }).click();
+	const priority = dialog.getByRole("combobox", { name: "Priority", exact: true });
+	await expect(priority).toHaveValue("P3");
+	let request = page.waitForRequest(
+		(candidate) =>
+			new URL(candidate.url()).pathname === "/api/tickets/TASK-1/priority" && candidate.method() === "PATCH",
+	);
+	await priority.selectOption("P0");
+	expect((await request).postDataJSON()).toEqual({ priority: "P0" });
+	await expect.poll(() => f.tickets()[0]!.priority).toBe("P0");
+	await expect(page.locator('[data-ticket-id="TASK-1"] .ticket-priority')).toHaveText("P0 Critical");
+	await expect(priority).toHaveValue("P0");
+	f.failSaves(true);
+	await priority.selectOption("P2");
+	await expect(page.getByRole("alert").filter({ hasText: "unavailable" }).first()).toBeVisible();
+	await expect(priority).toHaveValue("P0");
+	expect(f.tickets()[0]!.priority).toBe("P0");
+	f.failSaves(false);
+	await priority.selectOption("P2");
+	await expect.poll(() => f.tickets()[0]!.priority).toBe("P2");
+	await expect(priority).toHaveValue("P2");
+	f.tickets()[0]!.status = "done";
+	await publish("board");
+	await expect(dialog.getByRole("combobox", { name: "Priority", exact: true })).toHaveCount(0);
+	await expect(dialog.getByText("P2 High", { exact: true })).toBeVisible();
+	f.tickets()[0]!.archivedAt = createdAt;
+	await publish("board");
+	await expect(dialog.getByText("Archived · Read only", { exact: true })).toBeVisible();
+	await expect(dialog.getByText("P2 High", { exact: true })).toBeVisible();
+});
+
 test("in-progress ticket unlocks only the Implementer in Details and Chat", async ({ page }) => {
 	await setup(page, false, true);
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
@@ -1309,6 +1385,7 @@ const setup = async (
 		title: string;
 		description: string;
 		status: string;
+		priority?: import("@forge/contracts/tickets").TicketPriority;
 		createdAt: string;
 		completedAt?: string;
 		archivedAt?: string;
@@ -1619,9 +1696,10 @@ const setup = async (
 			if (path.endsWith("/tickets")) {
 				if (method === "POST") {
 					if (failSave) return route.fulfill({ status: 503, json: { error: "ticket-unavailable" } });
+					const parsed = createTicketSchema.safeParse(route.request().postDataJSON());
+					if (!parsed.success) return route.fulfill({ status: 400, json: { error: "invalid-request" } });
 					const ticket = {
-						projectId: null,
-						...route.request().postDataJSON(),
+						...parsed.data,
 						id: `TASK-${tickets.length + 1}`,
 						status: "backlog",
 						createdAt,
@@ -1658,6 +1736,19 @@ const setup = async (
 					if (!ticket || !target || target.archivedAt || target.projectId !== ticket.projectId)
 						return route.fulfill({ status: 409, json: { error: "invalid-request" } });
 					ticket.epicId = requested;
+					return route.fulfill({ json: ticket });
+				}
+				if (path.endsWith("/priority") && method === "PATCH") {
+					operations.push("priority");
+					if (failSave) return route.fulfill({ status: 503, json: { error: "ticket-unavailable" } });
+					const body = route.request().postDataJSON() as { priority?: unknown } | undefined;
+					const parsed = ticketPrioritySchema.safeParse(
+						body && typeof body === "object" ? (body as Record<string, unknown>)["priority"] : undefined,
+					);
+					if (!parsed.success) return route.fulfill({ status: 400, json: { error: "invalid-request" } });
+					if (!ticket || ticket.archivedAt || ticket.status === "done")
+						return route.fulfill({ status: 409, json: { error: "ticket-conflict" } });
+					ticket.priority = parsed.data;
 					return route.fulfill({ json: ticket });
 				}
 				if (path.endsWith("/archive") && method === "POST") {

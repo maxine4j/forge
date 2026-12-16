@@ -1,6 +1,8 @@
 import {
 	resolveTicketWorkflowPreset,
 	ticketExecutionSettingsSchema,
+	ticketPrioritySchema,
+	type TicketPriority,
 	type TicketExecutionSettings,
 } from "@forge/contracts/tickets";
 import {
@@ -25,7 +27,7 @@ export const ticketCompletionsTable: SqlStatement = {
 };
 
 const fields =
-	"id, epicId, title, description, status, createdAt, archivedAt, executionSettings, projectId, dependencyIds";
+	"id, epicId, title, description, status, createdAt, archivedAt, executionSettings, projectId, dependencyIds, priority";
 const columns = `${fields},
  CASE WHEN status='done' THEN COALESCE(
   (SELECT at FROM ticket_history WHERE ticketId=tickets.id AND type='status' AND status='done' AND bootstrapped=0 ORDER BY id DESC LIMIT 1),
@@ -94,9 +96,13 @@ export interface ITicketStore {
 	update(id: string, input: CreateTicket): Promise<void>;
 	/** Writes only the epic membership; all other ticket fields stay untouched. */
 	updateParent(id: string, epicId: string | null): Promise<void>;
+	/** Writes only the ticket priority; status, position, and all other fields stay untouched. */
+	updatePriority(id: string, priority: TicketPriority): Promise<void>;
 	move(id: string, input: MoveTicket): Promise<void>;
 	/** Number of non-archived tickets currently on the board as In progress. */
 	countInProgress(): Promise<number>;
+	/** The first non-archived Ready ticket in board order; undefined when the Ready column is empty. */
+	firstReady(): Promise<string | undefined>;
 }
 export interface ITicketBranchLookup {
 	findByWorkspaceBranch(projectId: string, branch: string): Promise<Ticket | undefined>;
@@ -111,7 +117,7 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 			this.database.transaction([
 				epicTable,
 				{
-					sql: "CREATE TABLE IF NOT EXISTS tickets (number INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT GENERATED ALWAYS AS ('TASK-' || number) STORED UNIQUE, epicId TEXT REFERENCES epics(id), title TEXT NOT NULL, description TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'backlog' CHECK(status IN ('backlog','todo','in-progress','done')), position INTEGER NOT NULL, createdAt TEXT NOT NULL, archivedAt TEXT, executionSettings TEXT, projectId TEXT REFERENCES projects(id))",
+					sql: "CREATE TABLE IF NOT EXISTS tickets (number INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT GENERATED ALWAYS AS ('TASK-' || number) STORED UNIQUE, epicId TEXT REFERENCES epics(id), title TEXT NOT NULL, description TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'backlog' CHECK(status IN ('backlog','todo','in-progress','done')), position INTEGER NOT NULL, createdAt TEXT NOT NULL, archivedAt TEXT, executionSettings TEXT, projectId TEXT REFERENCES projects(id), priority TEXT NOT NULL DEFAULT 'P3' CHECK(priority IN ('P0','P1','P2','P3','P4')))",
 				},
 				{
 					sql: "CREATE INDEX IF NOT EXISTS tickets_board ON tickets(status,position,number) WHERE archivedAt IS NULL",
@@ -143,6 +149,16 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 			if (!columns.length) await this.database.run("ALTER TABLE tickets ADD COLUMN dependencyIds TEXT");
 		});
 		await this.guard(async () => {
+			// Legacy databases may predate priorities; every existing row keeps the P3 default.
+			const columns = await this.database.all(
+				"SELECT name FROM pragma_table_info('tickets') WHERE name='priority'",
+			);
+			if (!columns.length)
+				await this.database.run(
+					"ALTER TABLE tickets ADD COLUMN priority TEXT NOT NULL DEFAULT 'P3' CHECK(priority IN ('P0','P1','P2','P3','P4'))",
+				);
+		});
+		await this.guard(async () => {
 			const columns = await this.database.all(
 				"SELECT name FROM pragma_table_info('ticket_history') WHERE name='subtaskNumber'",
 			);
@@ -155,8 +171,8 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 			const ticket = createTicketSchema.parse(input);
 			ticketSchema.shape.createdAt.parse(createdAt);
 			const rows = await this.database.all(
-				`INSERT INTO tickets(title,description,createdAt,executionSettings,epicId,projectId,dependencyIds,position)
-				 VALUES(?,?,?,?,?,?,?,COALESCE((SELECT MAX(position)+1 FROM tickets WHERE status='backlog' AND archivedAt IS NULL),1))
+				`INSERT INTO tickets(title,description,createdAt,executionSettings,epicId,projectId,dependencyIds,priority,position)
+				 VALUES(?,?,?,?,?,?,?,?,COALESCE((SELECT MAX(position)+1 FROM tickets WHERE status='backlog' AND archivedAt IS NULL),1))
 				 RETURNING ${fields}, NULL AS completedAt`,
 				[
 					ticket.title,
@@ -166,6 +182,7 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 					ticket.epicId ?? null,
 					ticket.projectId,
 					ticket.dependencyIds ? JSON.stringify(ticket.dependencyIds) : null,
+					ticket.priority,
 				],
 			);
 			return decode(rows.at(0));
@@ -247,6 +264,13 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 				throw new TicketError("ticket-not-found");
 		});
 	}
+	async updatePriority(id: string, priority: TicketPriority): Promise<void> {
+		await this.guard(async () => {
+			ticketPrioritySchema.parse(priority);
+			if ((await this.database.run("UPDATE tickets SET priority=? WHERE id=?", [priority, id])) !== 1)
+				throw new TicketError("ticket-not-found");
+		});
+	}
 	async update(id: string, input: CreateTicket): Promise<void> {
 		await this.guard(async () => {
 			const fields = createTicketSchema.parse(input);
@@ -325,6 +349,14 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 				"SELECT COUNT(*) AS count FROM tickets WHERE status='in-progress' AND archivedAt IS NULL",
 			);
 			return z.object({ count: z.int().nonnegative() }).parse(rows.at(0)).count;
+		});
+	}
+	async firstReady(): Promise<string | undefined> {
+		return this.guard(async () => {
+			const rows = await this.database.all(
+				"SELECT id FROM tickets WHERE status='todo' AND archivedAt IS NULL ORDER BY position,number LIMIT 1",
+			);
+			return rows.length ? z.object({ id: z.string() }).parse(rows[0]).id : undefined;
 		});
 	}
 	private async guard<T>(operation: () => Promise<T>): Promise<T> {

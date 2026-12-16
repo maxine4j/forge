@@ -3,8 +3,10 @@ import {
 	createTicketSchema,
 	ticketSchema,
 	epicDetailSchema,
+	ticketPriorities,
 	type EpicSummary,
 	type CreateTicket,
+	type TicketPriority,
 	type Ticket,
 } from "@forge/contracts/tickets";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -31,6 +33,7 @@ import { TaskBoard } from "./task-board.tsx";
 import { TaskNotifications } from "./task-notifications.tsx";
 import { useTickets } from "./ticket-controller.tsx";
 import { TicketDependenciesField } from "./ticket-dependencies.tsx";
+import { ticketPriorityLabels } from "./ticket-labels.ts";
 const TicketEditor = ({
 	visible,
 	busy,
@@ -54,6 +57,7 @@ const TicketEditor = ({
 	const titleInput = useRef<HTMLInputElement>(null);
 	const [title, setTitle] = useState("");
 	const [description, setDescription] = useState("");
+	const [priority, setPriority] = useState<TicketPriority>("P3");
 	const epicAvailable = (id: string | null) =>
 		id !== null && epics.some((epic) => epic.id === id && epic.projectId === projectId && !epic.archivedAt);
 	const initialSelection = epicAvailable(initialEpic) ? initialEpic : null;
@@ -81,6 +85,7 @@ const TicketEditor = ({
 			projectId,
 			epicId,
 			...(dependencyIds.length ? { dependencyIds } : {}),
+			priority,
 		});
 		if (!input.success) {
 			setError("Enter a title up to 120 characters and a description up to 4000 characters.");
@@ -139,6 +144,20 @@ const TicketEditor = ({
 					change={setDependencyIds}
 					disabled={busy}
 				/>
+				<label>
+					Priority
+					<select
+						value={priority}
+						disabled={busy}
+						onChange={(event) => setPriority(event.target.value as TicketPriority)}
+					>
+						{ticketPriorities.map((value) => (
+							<option key={value} value={value}>
+								{ticketPriorityLabels[value]}
+							</option>
+						))}
+					</select>
+				</label>
 
 				<div className='ticket-dialog-actions'>
 					<button type='button' disabled={busy} onClick={close}>

@@ -3,11 +3,13 @@ import {
 	moveTicketSchema,
 	resolveTicketWorkflowPreset,
 	ticketIdSchema,
+	ticketPrioritySchema,
 	updateTicketParentSchema,
 	epicIdSchema,
 	type CreateTicket,
 	type MoveTicket,
 	type UpdateTicketParent,
+	type TicketPriority,
 	type Ticket,
 } from "@forge/contracts/tickets";
 
@@ -31,6 +33,11 @@ export interface ITicketService {
 		projectId: string,
 		input: Pick<CreateTicket, "title" | "description" | "epicId">,
 	): Promise<Ticket>;
+	/**
+	 * Dedicated priority mutation for non-archived Backlog, Ready, and In progress tickets. Identity
+	 * and optional project scope are checked inside workflow serialization; wakes scheduling after commit.
+	 */
+	setPriority(actor: Actor, id: string, priority: TicketPriority, projectId?: string): Promise<Ticket>;
 	/** Hides the ticket from the board and returns its retained data. */
 	archive(actor: Actor, id: string): Promise<Ticket>;
 	/** Adds, moves, or removes a ticket's parent epic in any state, including archived tickets. */
@@ -133,6 +140,14 @@ export class TicketService implements ITicketService {
 			await this.workflow.update(actor, id, parsed.data);
 			return this.get(actor, id);
 		});
+	}
+	async setPriority(actor: Actor, id: string, priority: TicketPriority, projectId?: string): Promise<Ticket> {
+		this.access.assertOwner(actor);
+		if (!ticketIdSchema.safeParse(id).success) throw new TicketError("invalid-request");
+		const parsed = ticketPrioritySchema.safeParse(priority);
+		if (!parsed.success) throw new TicketError("invalid-request");
+		await this.workflow.setPriority(actor, id, parsed.data, projectId);
+		return this.get(actor, id);
 	}
 	async archive(actor: Actor, id: string): Promise<Ticket> {
 		this.access.assertOwner(actor);

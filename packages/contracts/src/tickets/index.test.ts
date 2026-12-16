@@ -11,6 +11,8 @@ import {
 	epicSchema,
 	epicSummarySchema,
 	ticketStatuses,
+	ticketPriorities,
+	ticketPrioritySchema,
 	ticketExecutionSettingsSchema,
 	ticketPhaseSettings,
 	ticketAgentMetricsSchema,
@@ -84,10 +86,36 @@ test("ticket collections can include retained archives beyond active board capac
 		description: "",
 		projectId: null,
 		status: "done",
+		priority: "P3",
 		createdAt: "2026-11-03T00:00:00.000Z",
 		archivedAt: "2026-11-04T00:00:00.000Z",
 	}));
 	expect(ticketsSchema.parse(archived)).toEqual(archived);
+});
+
+test("priorities form a closed P0-P4 enum with P3 as the omitted default", () => {
+	expect(ticketPriorities).toEqual(["P0", "P1", "P2", "P3", "P4"]);
+	for (const priority of ticketPriorities) {
+		expect(ticketPrioritySchema.safeParse(priority).success).toBe(true);
+		expect(createTicketSchema.parse({ projectId, title: "Task", priority }).priority).toBe(priority);
+	}
+	for (const priority of ["P5", "p0", "", "P-1", "P00", " P3", 0, null, ["P3"]])
+		expect(ticketPrioritySchema.safeParse(priority).success).toBe(false);
+	for (const priority of ["P5", "p0", "", null, 0])
+		expect(createTicketSchema.safeParse({ projectId, title: "Task", priority }).success).toBe(false);
+	// Omitted creation values default to P3 and every saved response carries a priority.
+	expect(createTicketSchema.parse({ projectId, title: "Task" }).priority).toBe("P3");
+	const saved = {
+		id: "TASK-1",
+		title: "Task",
+		description: "",
+		projectId: null,
+		status: "todo" as const,
+		createdAt: "2026-11-03T00:00:00.000Z",
+	};
+	expect(ticketSchema.parse(saved).priority).toBe("P3");
+	expect(ticketSchema.parse({ ...saved, priority: "P0" }).priority).toBe("P0");
+	for (const priority of ["P5", "p0", ""]) expect(ticketSchema.safeParse({ ...saved, priority }).success).toBe(false);
 });
 
 test("ticket-only flags are optional booleans with omitted values off", () => {
@@ -174,7 +202,7 @@ test("ticket settings are optional on creation and independent of scope edits", 
 		projectId,
 		executionSettings: { model: "runtime-id", reasoningEffort: "high", permissions: "full-access" },
 	};
-	expect(createTicketSchema.parse(input)).toEqual({ ...input, description: "" });
+	expect(createTicketSchema.parse(input)).toEqual({ ...input, description: "", priority: "P3" });
 	expect(updateTicketSchema.safeParse(input).success).toBe(false);
 	expect(
 		createTicketSchema.safeParse({ projectId, title: "Ticket", executionSettings: { reasoningEffort: "" } })
@@ -215,6 +243,7 @@ test("tickets have bounded plain fields, immutable keys and explicit manual move
 		title: "First task",
 		description: "Details",
 		projectId,
+		priority: "P3",
 	});
 	for (const value of [
 		{ projectId, title: " " },

@@ -527,3 +527,84 @@ test("legacy tickets tables gain a dependency column without losing existing row
 	expect((await reopenedStore.get("TASK-1"))?.dependencyIds).toBeUndefined();
 	expect((await reopenedStore.get(created.id))?.dependencyIds).toEqual(["TASK-1"]);
 });
+
+test("priorities default to P3, accept every wire value and survive unrelated edits and restarts", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-ticket-priority-"));
+	cleanups.push(() => rm(root, { recursive: true, force: true }));
+	const path = join(root, "forge.sqlite");
+	const db = new SqliteDatabase(path);
+	cleanups.push(() => db.close());
+	await db.initialize();
+	const projects = new ProjectStore(db);
+	await projects.initialize();
+	await projects.insert({ id: projectId, name: "Project", status: "ready", createdAt });
+	const store = new TicketStore(db);
+	await store.initialize();
+	await store.initialize();
+	expect((await store.insert({ projectId, title: "Default", description: "" }, createdAt)).priority).toBe("P3");
+	for (const priority of ["P0", "P1", "P2", "P3", "P4"] as const)
+		expect(
+			(await store.insert({ projectId, title: `Task ${priority}`, description: "", priority }, createdAt))
+				.priority,
+		).toBe(priority);
+	expect((await store.list()).map(({ priority }) => priority)).toEqual(["P3", "P0", "P1", "P2", "P3", "P4"]);
+	expect((await store.get("TASK-2"))?.priority).toBe("P0");
+	await expect(
+		store.insert({ projectId, title: "Invalid", description: "", priority: "P5" as "P3" }, createdAt),
+	).rejects.toThrow("ticket-unavailable");
+	// The constrained column rejects invalid values even when written outside the schema.
+	await expect(db.run("UPDATE tickets SET priority='P5' WHERE id='TASK-1'")).rejects.toThrow(
+		"Database operation failed",
+	);
+	expect((await store.get("TASK-1"))?.priority).toBe("P3");
+	// Unrelated edits keep the saved priority.
+	await store.update("TASK-2", { projectId, title: "Renamed", description: "Rescoped" });
+	await store.updateSettings("TASK-2", { skipPlanning: true });
+	await store.updateParent("TASK-2", null);
+	await store.move("TASK-2", { status: "in-progress" });
+	await store.archive("TASK-3", createdAt);
+	expect((await store.get("TASK-2"))?.priority).toBe("P0");
+	expect((await store.get("TASK-3"))?.priority).toBe("P1");
+	await db.close();
+	const reopened = new SqliteDatabase(path);
+	cleanups.push(() => reopened.close());
+	await reopened.initialize();
+	const persisted = new TicketStore(reopened);
+	await persisted.initialize();
+	await persisted.initialize();
+	expect((await persisted.list(true)).map(({ priority }) => priority)).toEqual(["P3", "P0", "P1", "P2", "P3", "P4"]);
+	expect(
+		(await persisted.insert({ projectId, title: "Critical", description: "", priority: "P0" }, createdAt)).priority,
+	).toBe("P0");
+});
+
+test("legacy databases add the constrained priority column and default every existing row to P3", async () => {
+	const db = new SqliteDatabase(":memory:");
+	cleanups.push(() => db.close());
+	await db.initialize();
+	const projects = new ProjectStore(db);
+	await projects.initialize();
+	await projects.insert({ id: projectId, name: "Project", status: "ready", createdAt });
+	await db.transaction([
+		{
+			sql: "CREATE TABLE tickets (number INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT GENERATED ALWAYS AS ('TASK-' || number) STORED UNIQUE, epicId TEXT, title TEXT NOT NULL, description TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'backlog', position INTEGER NOT NULL, createdAt TEXT NOT NULL, archivedAt TEXT)",
+		},
+		{
+			sql: "INSERT INTO tickets(epicId,title,description,position,createdAt,archivedAt) VALUES (NULL,'Legacy','',1,?,NULL), (NULL,'Legacy archived','',2,?,?)",
+			parameters: [createdAt, createdAt, createdAt],
+		},
+	]);
+	const store = new TicketStore(db);
+	await store.initialize();
+	await store.initialize();
+	expect(await db.all("SELECT name FROM pragma_table_info('tickets') WHERE name='priority'")).toHaveLength(1);
+	expect((await store.list(true)).map(({ priority }) => priority)).toEqual(["P3", "P3"]);
+	expect(await db.all("PRAGMA foreign_key_check")).toEqual([]);
+	await expect(db.run("UPDATE tickets SET priority='P5' WHERE id='TASK-1'")).rejects.toThrow(
+		"Database operation failed",
+	);
+	const saved = await store.insert({ projectId, title: "Critical", description: "", priority: "P0" }, createdAt);
+	expect(saved.priority).toBe("P0");
+	expect((await store.list(true)).map(({ priority }) => priority)).toEqual(["P3", "P3", "P0"]);
+	expect((await store.list()).map(({ priority }) => priority)).toEqual(["P3", "P0"]);
+});

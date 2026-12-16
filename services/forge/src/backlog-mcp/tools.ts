@@ -1,4 +1,11 @@
-import { createTicketSchema, epicIdSchema, ticketIdSchema, type Epic, type Ticket } from "@forge/contracts/tickets";
+import {
+	createTicketSchema,
+	epicIdSchema,
+	ticketIdSchema,
+	ticketPrioritySchema,
+	type Epic,
+	type Ticket,
+} from "@forge/contracts/tickets";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
@@ -11,7 +18,7 @@ import type { ITicketService } from "../tickets/ticket-service.ts";
 
 export type BacklogServices = {
 	actor: Actor;
-	tickets: Pick<ITicketService, "create" | "updateInProject">;
+	tickets: Pick<ITicketService, "create" | "updateInProject" | "setPriority">;
 	epics: Pick<IEpicService, "create" | "updateInProject">;
 };
 
@@ -20,13 +27,14 @@ function saved({ id, projectId, title, description }: Epic) {
 }
 
 function savedTicket(ticket: Ticket) {
-	return { ...saved(ticket), status: ticket.status, epicId: ticket.epicId ?? null };
+	return { ...saved(ticket), status: ticket.status, priority: ticket.priority, epicId: ticket.epicId ?? null };
 }
 
 function tool<Input extends z.ZodType>(
 	description: string,
 	schema: Input,
 	write: (input: z.output<Input>) => Promise<Record<string, unknown>>,
+	conflictMessage = "Only active Backlog tickets can be edited.",
 ) {
 	return {
 		description,
@@ -47,7 +55,7 @@ function tool<Input extends z.ZodType>(
 						case "epic-not-found":
 							return failure("not-found", "No item with that key in this project.");
 						case "ticket-conflict":
-							return failure("ticket-conflict", "Only active Backlog tickets can be edited.");
+							return failure("ticket-conflict", conflictMessage);
 						case "invalid-request":
 							return failure("invalid-request", "Invalid backlog fields or epic assignment.");
 					}
@@ -74,7 +82,7 @@ export function backlogServer({ actor, tickets, epics }: BacklogServices, projec
 	const catalog = {
 		create_ticket: tool(
 			"Create a ticket in the current project's Backlog.",
-			create.extend({ epicId: epicIdSchema.optional() }),
+			create.extend({ epicId: epicIdSchema.optional(), priority: ticketPrioritySchema.optional() }),
 			async (input) =>
 				savedTicket(await tickets.create(actor, { ...input, projectId, description: input.description ?? "" })),
 		),
@@ -83,6 +91,13 @@ export function backlogServer({ actor, tickets, epics }: BacklogServices, projec
 			edit.extend({ ticketId: ticketIdSchema, epicId: epicIdSchema.nullable().optional() }),
 			async ({ ticketId, ...input }) =>
 				savedTicket(await tickets.updateInProject(actor, ticketId, projectId, input)),
+		),
+		set_ticket_priority: tool(
+			"Set a ticket's priority (P0 critical, P1 major, P2 high, P3 standard, P4 low) by TASK key. Only active Backlog, Ready, and In progress tickets are eligible; priority edits preserve status and position.",
+			z.strictObject({ ticketId: ticketIdSchema, priority: ticketPrioritySchema }),
+			async ({ ticketId, priority }) =>
+				savedTicket(await tickets.setPriority(actor, ticketId, priority, projectId)),
+			"Only active Backlog, Ready, and In progress tickets have an editable priority.",
 		),
 		create_epic: tool("Create an epic in the current project.", create, async (input) =>
 			saved(await epics.create(actor, { ...input, projectId })),

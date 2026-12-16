@@ -10,6 +10,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type PointerEvent }
 import { EpicIcon } from "./epic-icon.tsx";
 import { ticketLabels as labels } from "./ticket-details.tsx";
 import { TicketIndicator } from "./ticket-indicator.tsx";
+import { ticketPriorityLabels } from "./ticket-labels.ts";
 type Drop = { status: TicketStatus; beforeId?: string };
 type Drag = { ticket: Ticket; x: number; y: number; drop?: Drop };
 const doneWindow = 604_800_000;
@@ -230,6 +231,9 @@ export const TaskBoard = ({
 												onClick={() => open(ticket)}
 											>
 												<span className='ticket-title'>{ticket.title}</span>
+												<span className='ticket-priority'>
+													{ticketPriorityLabels[ticket.priority]}
+												</span>
 												<TicketCardKey ticket={ticket} />
 												<TicketIndicator ticket={ticket} />
 											</button>

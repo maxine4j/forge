@@ -7,6 +7,7 @@ import {
 	type EpicSummary,
 	type MoveTicket,
 	type Ticket,
+	type TicketPriority,
 } from "@forge/contracts/tickets";
 import { createContext, useContext, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
@@ -19,7 +20,7 @@ import { isTicketWorkspace, projectPath, resolveRoute } from "../navigation/rout
 import type { ProjectRouteIndex } from "../navigation/types.ts";
 import { useErrorState, useFailureToast, ToastVisibility } from "../toasts/toasts.tsx";
 import { TicketDetails, type TicketReadingState } from "./ticket-details.tsx";
-import { ticketLabels as labels } from "./ticket-labels.ts";
+import { ticketLabels as labels, ticketPriorityLabels } from "./ticket-labels.ts";
 import { useTicketPresentation, useTicketDialog, useDockedDismissal } from "./ticket-presentation.tsx";
 
 const useController = (api: IWorkspaceApi) => {
@@ -167,6 +168,13 @@ const useController = (api: IWorkspaceApi) => {
 			if (!active.current) return;
 			setNotice(epicId ? `${id} belongs to ${epicId} now.` : `${id} no longer belongs to an epic.`);
 		});
+	const setPriority = async (id: string, priority: TicketPriority) =>
+		mutate(async () => {
+			await api.read(`tickets/${encodeURIComponent(id)}/priority`, ticketSchema, "PATCH", { priority });
+			if (!active.current) return;
+			setTickets((current) => current.map((ticket) => (ticket.id === id ? { ...ticket, priority } : ticket)));
+			setNotice(`${id} priority is now ${ticketPriorityLabels[priority]}.`);
+		});
 
 	return {
 		api,
@@ -195,6 +203,7 @@ const useController = (api: IWorkspaceApi) => {
 		mutate,
 		move,
 		setParent,
+		setPriority,
 	};
 };
 const TicketContext = createContext<ReturnType<typeof useController> | null>(null);
@@ -240,6 +249,7 @@ export const TicketHost = ({ projectRoutes }: { projectRoutes: ProjectRouteIndex
 		move,
 		setNotice,
 		setParent,
+		setPriority,
 	} = useTickets();
 	const location = useLocation();
 	const navigate = useNavigate();
@@ -291,6 +301,7 @@ export const TicketHost = ({ projectRoutes }: { projectRoutes: ProjectRouteIndex
 			refreshBoard={load}
 			move={move}
 			setParent={(epicId) => setParent(linkedId, epicId)}
+			setPriority={(priority) => setPriority(linkedId, priority)}
 			archive={() =>
 				mutate(async () => {
 					await api.read(`tickets/${linkedId}/archive`, ticketSchema, "POST");

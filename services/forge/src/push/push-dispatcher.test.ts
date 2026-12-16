@@ -69,6 +69,7 @@ const ticketEntry = (
 		title,
 		description: "",
 		status: "in-progress",
+		priority: "P3",
 		createdAt: fixtureAt,
 	},
 	workflow: { ticketId: "TASK-195", phase: "planning", state: "idle", mergeAttempts: 0 },

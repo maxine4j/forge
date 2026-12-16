@@ -9,6 +9,7 @@ const ticket = (fields: Partial<Ticket> = {}): Ticket => ({
 	description: "",
 	projectId: null,
 	status: "backlog",
+	priority: "P3",
 	createdAt: "2026-11-14T00:00:00.000Z",
 	...fields,
 });

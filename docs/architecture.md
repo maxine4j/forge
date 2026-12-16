@@ -76,6 +76,13 @@ scheduler skips a Ready ticket until every saved `dependencyIds` prerequisite
 is Done, and that check runs before the ticket claims any capacity, so a
 blocked ticket reserves nothing. See
 [ticket dependencies](tickets.md#ticket-dependencies).
+Ready admission scans the global queue in priority, then stored position, then
+numeric ticket key order, skipping candidates that cannot dispatch. When the In
+progress count equals the cap, a dispatchable Ready P0 can displace the
+lowest-priority feasible In progress ticket; at most one unsettled preemption
+intent is persisted at a time, and confirmed settlement releases the victim's
+reservations and requeues it at the top of Ready in one transaction. See
+[ticket priority and P0 preemption](tickets.md#ticket-priority-and-p0-preemption).
 First sends check capacity before catalog lookup
 and recheck before persisting a claim. Catalog lookup and execution RPCs run
 outside the admission lock.
@@ -293,6 +300,11 @@ Project chat archive membership and the latest recorded owner message or reply a
   and [upgrades](development.md#named-provider-upgrades).
 - SQLite stores projects, project foreign keys on globally keyed tickets and epics, plan revisions, PRs, reviews, jobs, execution
   state, Codex identifiers, pipeline runs/jobs/steps, and durable application events.
+- SQLite stores each ticket's priority (`P0`–`P4`, defaulting to `P3` for new and
+  upgraded rows) and a `ticket_preemptions` table holding the single unsettled
+  P0 preemption intent. Workflow saves bind any intent change and the
+  settlement board move in one transaction. See [ticket priority and P0
+  preemption](tickets.md#ticket-priority-and-p0-preemption).
 - Pipeline records in `pipeline_runs` retain provider, remote dispatch intent and
   matched GitHub run and attempt. Forge never stores pipeline log output; a
   startup migration drops the retired log table and purges historical act

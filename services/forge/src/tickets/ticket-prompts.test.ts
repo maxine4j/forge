@@ -146,6 +146,7 @@ test("initial phase prompts include only the scope needed for that phase and fol
 		title: "Search files",
 		description: "Filter by extension.",
 		status: "in-progress",
+		priority: "P3",
 		createdAt: "2026-11-03T00:00:00.000Z",
 	};
 	const job: TicketWorkflow = { ticketId: ticket.id, phase: "planning", state: "queued", mergeAttempts: 0 };

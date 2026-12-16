@@ -1397,3 +1397,66 @@ test("authorization precedes storage/workspace/runtime access; failed worktree v
 		await expect(operation()).rejects.toThrow("Access denied");
 	await service.shutdown();
 });
+test("preemption interrupts the victim turn, keeps the record usable, and blocks reply and steering until a fresh dispatch", async () => {
+	const f = setup();
+	const { thread } = await f.service.createTicketThread(owner, projectId, "Victim");
+	await f.service.dispatch(owner, thread.id, "Implement", { ticketId: "TASK-1", phase: "implementation" });
+	const codexId = f.records.get(thread.id)!.codexId!;
+	f.client.interrupt.mockImplementation(async (id: string, turnId: string) => {
+		expect(turnId).toBe("turn");
+		f.views.get(id)!.status = "interrupted";
+	});
+	expect(await f.service.preemptTicket(owner, thread.id)).toBe(true);
+	expect(f.client.interrupt).toHaveBeenCalledWith(codexId, "turn");
+	// Preemption keeps the thread record, its identity, and never abandons it.
+	expect(f.records.get(thread.id)).toMatchObject({ codexId, status: "interrupted" });
+	expect(f.records.get(thread.id)!.abandoned).toBeUndefined();
+	// Steering and approval replies conflict until a fresh dispatch clears the block.
+	f.records.get(thread.id)!.status = "running";
+	await expect(f.service.steer(owner, thread.id, "turn", "Feedback")).rejects.toThrow("agent-conflict");
+	f.records.get(thread.id)!.status = "waiting";
+	await expect(f.service.reply(owner, thread.id, { requestId: "approval", decision: "accept" })).rejects.toThrow(
+		"agent-conflict",
+	);
+	expect(f.client.reply).not.toHaveBeenCalled();
+	// A fresh dispatch reopens the same thread for steering and a new turn.
+	f.records.get(thread.id)!.status = "interrupted";
+	await f.service.dispatch(owner, thread.id, "Continue", { ticketId: "TASK-1", phase: "implementation" });
+	expect(f.records.get(thread.id)).toMatchObject({ codexId, status: "running" });
+	expect(f.client.send).toHaveBeenCalledTimes(2);
+	await f.service.steer(owner, thread.id, "turn", "Focus on tests");
+	expect(f.client.steer).toHaveBeenCalledWith(
+		codexId,
+		"turn",
+		"Focus on tests",
+		`/data/worktrees/${f.records.get(thread.id)!.workspaceId}`,
+	);
+	await f.service.shutdown();
+});
+test("preemption stays unsettled while ownership is unverified or the interrupt fails", async () => {
+	const f = setup();
+	const { thread } = await f.service.createTicketThread(owner, projectId, "Victim");
+	await f.service.dispatch(owner, thread.id, "Implement", { ticketId: "TASK-1", phase: "implementation" });
+	f.records.get(thread.id)!.executionOwner = "exec-1";
+	f.client.executionState = () => "unknown";
+	expect(await f.service.preemptTicket(owner, thread.id)).toBe(false);
+	expect(f.client.interrupt).not.toHaveBeenCalled();
+	f.client.executionState = () => "current";
+	f.client.interrupt.mockRejectedValueOnce(new Error("runtime down"));
+	expect(await f.service.preemptTicket(owner, thread.id)).toBe(false);
+	expect(f.client.interrupt).toHaveBeenCalledOnce();
+	f.client.interrupt.mockImplementation(async (id: string) => {
+		f.views.get(id)!.status = "interrupted";
+	});
+	expect(await f.service.preemptTicket(owner, thread.id)).toBe(true);
+	expect(f.client.interrupt).toHaveBeenCalledTimes(2);
+	expect(f.records.get(thread.id)!.abandoned).toBeUndefined();
+	await f.service.shutdown();
+});
+test("preemption never targets standalone chats and requires owner authorization", async () => {
+	const f = setup();
+	const chat = await f.service.create(owner, projectId, "Chat");
+	expect(await f.service.preemptTicket(owner, chat.thread.id)).toBe(false);
+	await expect(f.service.preemptTicket({ username: "outsider" }, chat.thread.id)).rejects.toThrow("Access denied");
+	await f.service.shutdown();
+});

@@ -74,6 +74,14 @@ export const ticketWorkflowRecordSchema = ticketWorkflowSchema.omit({ completedS
 
 export type TicketWorkflowRecord = z.infer<typeof ticketWorkflowRecordSchema>;
 
+/** One unsettled P0 preemption intent: the victim ticket and its saved execution identity. */
+export const ticketPreemptionSchema = z.object({
+	ticketId: z.string().min(1).max(64),
+	threadId: z.string().min(1).max(256).optional(),
+	turnId: z.string().min(1).max(256).optional(),
+});
+export type TicketPreemption = z.infer<typeof ticketPreemptionSchema>;
+
 /** One public projection for workflow reads and notification payloads. */
 export function ticketWorkflowSummary({
 	previousTurnId: _previous,

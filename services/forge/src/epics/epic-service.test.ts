@@ -53,6 +53,7 @@ const fixture = () => {
 		projectId,
 		createdAt: epic.createdAt,
 		status,
+		priority: "P3",
 		epicId,
 	});
 	return { service, children, child, store, tickets, epic };

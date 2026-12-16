@@ -94,6 +94,34 @@ test("SDK client writes project backlog through SQLite and listener drains befor
 			expect(rejected).toMatchObject({ isError: true, structuredContent: { code: "not-found" } });
 			expect(await call(tool, { ...input, [key]: missingId })).toEqual(rejected);
 		}
+		fixture.wake.mockClear();
+		expect(await call("set_ticket_priority", { ticketId: ticket.id, priority: "P0" })).toMatchObject({
+			structuredContent: { id: ticket.id, projectId, priority: "P0", status: "backlog" },
+		});
+		expect(await fixture.db.all("SELECT priority FROM tickets WHERE id=?", [ticket.id])).toEqual([
+			{ priority: "P0" },
+		]);
+		expect(fixture.wake).toHaveBeenCalledTimes(1);
+		for (const args of [
+			{ ticketId: ticket.id, priority: "P5" },
+			{ ticketId: ticket.id, priority: "p0" },
+			{ ticketId: ticket.id, priority: 0 },
+			{ ticketId: ticket.id },
+			{ ticketId: ticket.id, priority: "P0", projectId },
+			{ ticketId: "TASK-0", priority: "P0" },
+		])
+			expect(await call("set_ticket_priority", args)).toMatchObject({
+				isError: true,
+				structuredContent: { code: "invalid-request" },
+			});
+		fixture.wake.mockClear();
+		const deniedPriority = await call("set_ticket_priority", { ticketId: foreignTicket.id, priority: "P0" });
+		expect(deniedPriority).toMatchObject({ isError: true, structuredContent: { code: "not-found" } });
+		expect(await call("set_ticket_priority", { ticketId: "TASK-999", priority: "P0" })).toEqual(deniedPriority);
+		expect(fixture.wake).not.toHaveBeenCalled();
+		expect(await call("create_ticket", { title: "Urgent", priority: "P0" })).toMatchObject({
+			structuredContent: { projectId, priority: "P0", status: "backlog" },
+		});
 		const child = await fixture.tickets.create(owner, {
 			projectId,
 			title: "Child",
@@ -101,6 +129,13 @@ test("SDK client writes project backlog through SQLite and listener drains befor
 			epicId: epic.id,
 		});
 		await fixture.ticketStore.move(child.id, { status: "done" });
+		expect(await call("set_ticket_priority", { ticketId: child.id, priority: "P0" })).toMatchObject({
+			isError: true,
+			structuredContent: {
+				code: "ticket-conflict",
+				message: "Only active Backlog, Ready, and In progress tickets have an editable priority.",
+			},
+		});
 		expect(await fixture.epics.get(owner, epic.id)).toMatchObject({ complete: true });
 		const updatedEpic = { ...epic, title: "Edited epic", description: "Still complete" };
 		expect(
@@ -141,7 +176,11 @@ test("SDK client writes project backlog through SQLite and listener drains befor
 		listener = await fixture.listener();
 		const next = listener.options(projectId);
 		expect(await post(settings.http_headers, ["{}"], new URL(next.url))).toBe(401);
-		expect(await fixture.tickets.get(owner, ticket.id)).toMatchObject({ title: "Drained", status: "backlog" });
+		expect(await fixture.tickets.get(owner, ticket.id)).toMatchObject({
+			title: "Drained",
+			status: "backlog",
+			priority: "P0",
+		});
 		expect(await fixture.epics.get(owner, epic.id)).toMatchObject({ ...updatedEpic, complete: true });
 	} finally {
 		await client.close();

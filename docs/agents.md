@@ -13,24 +13,32 @@ and standalone project chats on thread start, resume and recovery. The saved
 thread project determines tool scope. Forge reloads the current process-local
 credential on each start or resume, alongside the existing MCP and provider
 settings. The server is optional for Codex startup. Forge grants per-server
-approval for its four project-scoped tools through the
+approval for its five project-scoped tools through the
 [pinned Codex configuration](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/core/config.schema.json).
 
-| Tool            | Arguments                                                      |
-| --------------- | -------------------------------------------------------------- |
-| `create_ticket` | `title`, optional `description`, optional `epicId`             |
-| `update_ticket` | `ticketId`, `title`, `description`, optional nullable `epicId` |
-| `create_epic`   | `title`, optional `description`                                |
-| `update_epic`   | `epicId`, `title`, `description`                               |
+| Tool                  | Arguments                                                               |
+| --------------------- | ----------------------------------------------------------------------- |
+| `create_ticket`       | `title`, optional `description`, optional `epicId`, optional `priority` |
+| `update_ticket`       | `ticketId`, `title`, `description`, optional nullable `epicId`          |
+| `set_ticket_priority` | `ticketId`, `priority` (`P0`–`P4`)                                      |
+| `create_epic`         | `title`, optional `description`                                         |
+| `update_epic`         | `epicId`, `title`, `description`                                        |
 
 Success returns the saved `id`, `projectId`, `title` and `description`. Ticket
-results also return `status` and nullable `epicId`. Failed calls surface in MCP
+results also return `status`, `priority` and nullable `epicId`. Failed calls surface in MCP
 activity and return `isError` with a short message and a stable code.
-`invalid-request` covers invalid arguments or epic assignment. Unknown and
-other-project edit keys share `not-found`. `ticket-conflict` means the ticket
-is ineligible for editing. `unknown-tool` identifies an unregistered tool name.
+`invalid-request` covers invalid arguments, invalid priority values or epic
+assignment. Unknown and other-project keys share `not-found`. `ticket-conflict`
+means the ticket is ineligible for the write. `unknown-tool` identifies an
+unregistered tool name.
 `unavailable` means Forge could not confirm the write. Forge never
 automatically replays a write after a lost response.
+
+The priority tool accepts only the wire values `P0` through `P4` and edits
+non-archived Backlog, Ready and In progress tickets, preserving status and
+position. Priority edits wake the managed scheduler after commit, so a
+promotion to P0 follows the same scheduling path as an owner edit. See
+[ticket priority and P0 preemption](tickets.md#ticket-priority-and-p0-preemption).
 
 See [backlog write rules](tickets.md#agent-backlog-writes),
 [listener lifecycle](architecture.md#private-backlog-mcp) and

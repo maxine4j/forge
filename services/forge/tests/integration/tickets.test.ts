@@ -56,6 +56,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 		store,
 		{
 			stopTicket,
+			preemptTicket: vi.fn(async () => true),
 			assertRepositoryReady: vi.fn(async () => {}),
 			catalogOptions: vi.fn(async () => ({ models: [], skills: [] })),
 			createTicketThread: vi.fn(),
@@ -733,6 +734,7 @@ test("epic archive cascade and parent-only writes enforce authorization, validat
 		store,
 		{
 			stopTicket: vi.fn(async () => true),
+			preemptTicket: vi.fn(async () => true),
 			assertRepositoryReady: vi.fn(async () => {}),
 			catalogOptions: vi.fn(async () => ({ models: [], skills: [] })),
 			createTicketThread: vi.fn(),
@@ -1002,6 +1004,7 @@ test("ticket collection exposes compact subtask progress only for planner-subtas
 		store,
 		{
 			stopTicket: vi.fn(async () => true),
+			preemptTicket: vi.fn(async () => true),
 			assertRepositoryReady: vi.fn(async () => {}),
 			catalogOptions: vi.fn(async () => ({ models: [], skills: [] })),
 			createTicketThread: vi.fn(),
@@ -1298,6 +1301,7 @@ test("ticket dependency writes validate references, cycles, archive state, and c
 		store,
 		{
 			stopTicket: vi.fn(async () => true),
+			preemptTicket: vi.fn(async () => true),
 			assertRepositoryReady: vi.fn(async () => {}),
 			catalogOptions: vi.fn(async () => ({ models: [], skills: [] })),
 			createTicketThread: vi.fn(),
@@ -1534,4 +1538,131 @@ test("ticket dependency writes validate references, cycles, archive state, and c
 	const foreignBody = (await (await request("tickets/TASK-4")).json()) as { dependencyIds?: string[] };
 	expect([firstBody.dependencyIds, foreignBody.dependencyIds]).toEqual(expect.arrayContaining([undefined]));
 	expect(firstBody.dependencyIds ?? foreignBody.dependencyIds).toHaveLength(1);
+});
+
+test("priority HTTP mutation enforces owner, origin, strict input, and eligibility", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-ticket-priority-http-"));
+	cleanups.push(() => rm(root, { recursive: true, force: true }));
+	const db = new SqliteDatabase(join(root, "forge.sqlite"));
+	cleanups.push(() => db.close());
+	await db.initialize();
+	const projects = new ProjectStore(db);
+	await projects.initialize();
+	await projects.insert({ id: projectId, name: "Forge", status: "ready", createdAt: "2026-11-03T00:00:00.000Z" });
+	const store = new TicketStore(db);
+	await store.initialize();
+	const access = new AccessService({ owner: "owner", origin: "https://forge.example.com" });
+	const workflowStore = new TicketWorkflowStore(db);
+	await workflowStore.initialize();
+	const wake = vi.fn();
+	const workflow = new TicketWorkflowService(
+		workflowStore,
+		store,
+		{
+			stopTicket: vi.fn(async () => true),
+			preemptTicket: vi.fn(async () => true),
+			assertRepositoryReady: vi.fn(async () => {}),
+			catalogOptions: vi.fn(async () => ({ models: [], skills: [] })),
+			createTicketThread: vi.fn(),
+			dispatch: vi.fn(),
+			steer: vi.fn(),
+			get: vi.fn(),
+			resume: vi.fn(),
+			plan: vi.fn(),
+		},
+		{ isMerged: vi.fn(async () => false), merge: vi.fn(), base: vi.fn(), candidate: vi.fn() },
+		{ cleanupMerged: vi.fn() },
+		new TicketPrompts(),
+		access,
+		wake,
+	);
+	const epics = new EpicStore(db);
+	await epics.initialize();
+	const service = new TicketService(
+		store,
+		projects,
+		access,
+		() => new Date("2026-11-03T00:00:00.000Z"),
+		workflow,
+		epics,
+	);
+	const taskAgents = new TaskAgentStore(db);
+	await taskAgents.initialize();
+	const server = createServer(
+		new HttpApplication(
+			new TicketRouter(service, workflow, new TicketHistoryService(new TicketHistoryStore(db), taskAgents)),
+			access,
+		)
+			.create([])
+			.callback(),
+	);
+	cleanups.push(
+		() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+	);
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("No listener");
+	const request = (path: string, method = "GET", body?: unknown) =>
+		fetch(`http://127.0.0.1:${address.port}/api/${path}`, {
+			method,
+			headers: {
+				"x-webauth-user": "owner",
+				origin: "https://forge.example.com",
+				"content-type": "application/json",
+			},
+			...(body === undefined ? {} : { body: JSON.stringify(body) }),
+		});
+	const created = await request("tickets", "POST", { projectId, title: "Priority" });
+	expect(created.status).toBe(201);
+	const ticket = (await created.json()) as { id: string; priority: string };
+	expect(ticket.priority).toBe("P3");
+	for (const headers of [
+		{ "x-webauth-user": "stranger", origin: "https://forge.example.com" },
+		{ "x-webauth-user": "owner", origin: "https://other.example.com" },
+	])
+		expect(
+			(
+				await fetch(`http://127.0.0.1:${address.port}/api/tickets/${ticket.id}/priority`, {
+					method: "PATCH",
+					headers: { ...headers, "content-type": "application/json" },
+					body: JSON.stringify({ priority: "P0" }),
+				})
+			).status,
+		).toBe(403);
+	expect(wake).not.toHaveBeenCalled();
+	for (const body of [
+		undefined,
+		{},
+		{ priority: "P5" },
+		{ priority: "p0" },
+		{ priority: 0 },
+		{ priority: "P0", title: "x" },
+	])
+		expect((await request(`tickets/${ticket.id}/priority`, "PATCH", body)).status).toBe(400);
+	expect((await request("tickets/TASK-999/priority", "PATCH", { priority: "P0" })).status).toBe(404);
+	expect((await request("tickets/invalid/priority", "PATCH", { priority: "P0" })).status).toBe(400);
+	expect(wake).not.toHaveBeenCalled();
+	const edited = await request(`tickets/${ticket.id}`, "PATCH", { title: "Renamed", description: "", projectId });
+	expect(edited.status).toBe(200);
+	expect((await edited.json()).priority).toBe("P3");
+	expect(await (await request(`tickets/${ticket.id}`)).json()).toMatchObject({ title: "Renamed", priority: "P3" });
+	wake.mockClear();
+	for (const [status, priority] of [
+		["backlog", "P0"],
+		["todo", "P1"],
+		["in-progress", "P4"],
+	] as const) {
+		await store.move(ticket.id, { status });
+		const response = await request(`tickets/${ticket.id}/priority`, "PATCH", { priority });
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ id: ticket.id, status, priority });
+		expect((await store.get(ticket.id))?.priority).toBe(priority);
+	}
+	expect(wake).toHaveBeenCalledTimes(3);
+	await store.move(ticket.id, { status: "done" });
+	expect((await request(`tickets/${ticket.id}/priority`, "PATCH", { priority: "P0" })).status).toBe(409);
+	await store.archive(ticket.id, "2026-11-03T00:00:00.000Z");
+	expect((await request(`tickets/${ticket.id}/priority`, "PATCH", { priority: "P0" })).status).toBe(409);
+	expect(wake).toHaveBeenCalledTimes(3);
 });

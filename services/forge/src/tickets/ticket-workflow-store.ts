@@ -15,7 +15,13 @@ import {
 	type WorkflowHistoryIntent,
 } from "./ticket-history-store.ts";
 import { boardMoveStatements, ticketCompletionsTable } from "./ticket-store.ts";
-import { normalizeTicketWorkflow, ticketWorkflowRecordSchema, type TicketWorkflowRecord } from "./types.ts";
+import {
+	normalizeTicketWorkflow,
+	ticketPreemptionSchema,
+	ticketWorkflowRecordSchema,
+	type TicketPreemption,
+	type TicketWorkflowRecord,
+} from "./types.ts";
 
 const providerReservations = `FROM ticket_workflows w JOIN tickets t ON t.id=w.ticketId
 	WHERE (t.archivedAt IS NULL OR json_array_length(w.record,'$.manualCleanupThreads')>0)
@@ -26,15 +32,21 @@ export const dockerResetQueueTable: SqlStatement = {
 	sql: "CREATE TABLE IF NOT EXISTS docker_reset_queue (ticketId TEXT PRIMARY KEY, queuedAt TEXT NOT NULL)",
 };
 
+/** At most one unsettled P0 preemption intent lives in this table across the board. */
+export const ticketPreemptionsTable: SqlStatement = {
+	sql: "CREATE TABLE IF NOT EXISTS ticket_preemptions (ticketId TEXT PRIMARY KEY, record TEXT NOT NULL)",
+};
+
 /** Call under workflow serialization, including the write that consumes capacity. */
-export type ProviderCapacityCheck = (providerId: string, limit: number) => Promise<boolean>;
+export type ProviderCapacityCheck = (providerId: string, limit: number, excludingTicketId?: string) => Promise<boolean>;
 
 export function providerCapacityCheck(
 	tickets: Pick<ITicketWorkflowStore, "countReservations">,
 	threads: { countClaims(providerId: string): Promise<number> },
 ): ProviderCapacityCheck {
-	return async (providerId, limit) =>
-		(await tickets.countReservations(providerId)) + (await threads.countClaims(providerId)) < limit;
+	return async (providerId, limit, excludingTicketId) =>
+		(await tickets.countReservations(providerId, excludingTicketId)) + (await threads.countClaims(providerId))
+		< limit;
 }
 
 export interface ITicketWorkflowStore {
@@ -45,13 +57,28 @@ export interface ITicketWorkflowStore {
 	getMany(ids: readonly string[]): Promise<TicketWorkflowRecord[]>;
 	/** Active jobs in board position order, globally paginated across the board. Idle/failed jobs are read by ID. */
 	list(): Promise<TicketWorkflowRecord[]>;
+	/** Dispatchable Ready jobs across every project, in priority, then position, then ticket-number order. */
+	readyList(): Promise<TicketWorkflowRecord[]>;
 	/** Done tickets with a recorded merge candidate and worktree, including archived tickets. */
 	pendingCleanup(manualOnly?: boolean): Promise<TicketWorkflowRecord[]>;
 	boardSummary(): Promise<TicketWorkflowRecord[]>;
-	countReservations(providerId: string): Promise<number>;
-	countAgentReservations(agentId: string): Promise<number>;
-	/** Persists job intent and any board move in one transaction. */
-	save(record: TicketWorkflowRecord, move?: MoveTicket, history?: WorkflowHistoryIntent): Promise<void>;
+	/** Provider reservations board-wide; excludingTicketId projects the release of that ticket's claim. */
+	countReservations(providerId: string, excludingTicketId?: string): Promise<number>;
+	/** Agent reservations board-wide; excludingTicketId projects the release of that ticket's claim. */
+	countAgentReservations(agentId: string, excludingTicketId?: string): Promise<number>;
+	/** Persists job intent, any board move, and an optional preemption-intent change in one transaction. */
+	save(
+		record: TicketWorkflowRecord,
+		move?: MoveTicket,
+		history?: WorkflowHistoryIntent,
+		preemption?: TicketPreemption | null,
+	): Promise<void>;
+	/** The single unsettled P0 preemption intent, if any. */
+	preemption(): Promise<TicketPreemption | undefined>;
+	/** Writes or clears the unsettled preemption intent; null removes it. */
+	setPreemption(preemption: TicketPreemption | null): Promise<void>;
+	/** Non-P0 In progress victims in descending priority, then later position, then higher number. */
+	preemptible(): Promise<TicketWorkflowRecord[]>;
 	/** Pending nested daemon resets in insertion order. */
 	pendingDockerResets(limit?: number): Promise<string[]>;
 	/** Removes one acknowledged reset request. */
@@ -69,6 +96,7 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 		await this.database.transaction([
 			ticketCompletionsTable,
 			dockerResetQueueTable,
+			ticketPreemptionsTable,
 			{
 				sql: "CREATE TABLE IF NOT EXISTS ticket_workflows (ticketId TEXT PRIMARY KEY REFERENCES tickets(id), record TEXT NOT NULL)",
 			},
@@ -143,14 +171,33 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 			if (page.length < 500) return jobs;
 		}
 	}
+	async readyList(): Promise<TicketWorkflowRecord[]> {
+		const jobs: TicketWorkflowRecord[] = [];
+		for (let offset = 0; ; offset += 500) {
+			const page = await this.read(
+				`SELECT w.record FROM ticket_workflows w JOIN tickets t ON t.id=w.ticketId
+				 WHERE t.archivedAt IS NULL AND t.status='todo'
+				   AND (w.record->>'$.state' IN ('queued','running','dispatching','uncertain','merge-queued')
+				     OR (w.record->>'$.state'='failed' AND w.record->>'$.mergeCheck.state'='blocked'
+				         AND w.record->>'$.mergeRetryEligible'=1 AND json_type(w.record,'$.checkPolicy')='object'))
+				 ORDER BY t.priority,t.position,t.number LIMIT 500 OFFSET ?`,
+				[String(offset)],
+			);
+			jobs.push(...page);
+			if (page.length < 500) return jobs;
+		}
+	}
 	async boardSummary(): Promise<TicketWorkflowRecord[]> {
 		return this.read(
 			"SELECT w.record FROM ticket_workflows w JOIN tickets t ON t.id=w.ticketId WHERE t.archivedAt IS NULL AND t.status IN ('todo','in-progress') ORDER BY t.position,t.number",
 			[],
 		);
 	}
-	async countReservations(providerId: string): Promise<number> {
-		const rows = await this.database.all(`SELECT COUNT(*) AS count ${providerReservations}`, [providerId]);
+	async countReservations(providerId: string, excludingTicketId?: string): Promise<number> {
+		const rows = await this.database.all(
+			`SELECT COUNT(*) AS count ${providerReservations} AND (? IS NULL OR t.id<>?)`,
+			[providerId, excludingTicketId ?? null, excludingTicketId ?? null],
+		);
 		return z.object({ count: z.int().nonnegative() }).parse(rows.at(0)).count;
 	}
 	async reservationBlocker(providerId: string): Promise<{ id: string; key: string } | undefined> {
@@ -162,12 +209,13 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 		const { id } = z.object({ id: z.string().regex(/^TASK-\d+$/) }).parse(rows[0]);
 		return { id, key: id };
 	}
-	async countAgentReservations(agentId: string): Promise<number> {
+	async countAgentReservations(agentId: string, excludingTicketId?: string): Promise<number> {
 		// Reset records use the destination phase, so identify the abandoned implementation by its thread or pin.
 		const rows = await this.database.all(
 			`SELECT COUNT(*) AS count FROM ticket_workflows w JOIN tickets t ON t.id=w.ticketId
 			 WHERE (t.archivedAt IS NULL OR json_array_length(w.record,'$.manualCleanupThreads')>0)
 			 AND json_extract(w.record,'$.reservation') IS NOT NULL
+			 AND (? IS NULL OR t.id<>?)
 			 AND CASE WHEN CASE WHEN w.record->>'$.state'='resetting'
 			   THEN w.record->>'$.abandonment.implementerId' IS NOT NULL
 			     OR w.record->>'$.implementationProviderSnapshot.providerId'=w.record->>'$.reservation'
@@ -175,7 +223,7 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 			   THEN COALESCE(w.record->>'$.implementationProviderSnapshot.agentId', t.executionSettings->>'$.implementerAgentId')
 			   ELSE COALESCE(w.record->>'$.planningProviderSnapshot.agentId', t.executionSettings->>'$.plannerAgentId')
 			 END=?`,
-			[agentId],
+			[excludingTicketId ?? null, excludingTicketId ?? null, agentId],
 		);
 		return z.object({ count: z.int().nonnegative() }).parse(rows.at(0)).count;
 	}
@@ -194,10 +242,52 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 			if (page.length < 500) return jobs;
 		}
 	}
-	async save(record: TicketWorkflowRecord, move?: MoveTicket, history?: WorkflowHistoryIntent): Promise<void> {
-		const operation = this.saveTail.then(() => this.persist(record, move, history));
+	async save(
+		record: TicketWorkflowRecord,
+		move?: MoveTicket,
+		history?: WorkflowHistoryIntent,
+		preemption?: TicketPreemption | null,
+	): Promise<void> {
+		const operation = this.saveTail.then(() => this.persist(record, move, history, preemption));
 		this.saveTail = operation.catch(() => {});
 		return operation;
+	}
+	async preemption(): Promise<TicketPreemption | undefined> {
+		try {
+			const rows = await this.database.all("SELECT record FROM ticket_preemptions ORDER BY rowid LIMIT 1");
+			return rows.length
+				? ticketPreemptionSchema.parse(JSON.parse(z.object({ record: z.string() }).parse(rows[0]).record))
+				: undefined;
+		} catch (cause) {
+			throw new TicketError("ticket-unavailable", { cause });
+		}
+	}
+	async setPreemption(preemption: TicketPreemption | null): Promise<void> {
+		try {
+			if (preemption === null) await this.database.run("DELETE FROM ticket_preemptions");
+			else {
+				// Keep the single-intent invariant: a new intent replaces any other unsettled one.
+				await this.database.run("DELETE FROM ticket_preemptions WHERE ticketId<>?", [preemption.ticketId]);
+				await this.database.run(
+					"INSERT INTO ticket_preemptions(ticketId,record) VALUES(?,?) ON CONFLICT(ticketId) DO UPDATE SET record=excluded.record",
+					[preemption.ticketId, JSON.stringify(ticketPreemptionSchema.parse(preemption))],
+				);
+			}
+		} catch (cause) {
+			throw new TicketError("ticket-unavailable", { cause });
+		}
+	}
+	async preemptible(): Promise<TicketWorkflowRecord[]> {
+		return this.read(
+			`SELECT w.record FROM ticket_workflows w JOIN tickets t ON t.id=w.ticketId
+			 WHERE t.status='in-progress' AND t.archivedAt IS NULL AND t.priority<>'P0'
+			   AND w.record->>'$.state'<>'resetting'
+			   AND json_type(w.record,'$.manualMergeSha') IS NULL
+			   AND json_type(w.record,'$.manualCleanupThreads') IS NULL
+			   AND COALESCE(w.record->>'$.mergeCheck.state','') NOT IN ('waiting','running')
+			 ORDER BY t.priority DESC,t.position DESC,t.number DESC`,
+			[],
+		);
 	}
 	async pendingDockerResets(limit?: number): Promise<string[]> {
 		return (
@@ -213,6 +303,7 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 		record: TicketWorkflowRecord,
 		move?: MoveTicket,
 		history?: WorkflowHistoryIntent,
+		preemption?: TicketPreemption | null,
 	): Promise<void> {
 		try {
 			const value = ticketWorkflowRecordSchema.parse(record);
@@ -277,6 +368,24 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 				...planningAttemptSettlements(value.ticketId, previous, value, move),
 				// Settle tracked implementation work rows from the same persisted facts.
 				...implementationAttemptSettlements(value.ticketId, previous, value, move, history),
+				// Bind the preemption-intent change to the same transaction as the settlement move.
+				...(preemption === undefined
+					? []
+					: preemption === null
+						? [{ sql: "DELETE FROM ticket_preemptions" }]
+						: [
+								{
+									sql: "DELETE FROM ticket_preemptions WHERE ticketId<>?",
+									parameters: [ticketPreemptionSchema.parse(preemption).ticketId],
+								},
+								{
+									sql: "INSERT INTO ticket_preemptions(ticketId,record) VALUES(?,?) ON CONFLICT(ticketId) DO UPDATE SET record=excluded.record",
+									parameters: [
+										ticketPreemptionSchema.parse(preemption).ticketId,
+										JSON.stringify(ticketPreemptionSchema.parse(preemption)),
+									],
+								},
+							]),
 			]);
 			if (move?.status === "done") this.dockerResetWake?.(value.ticketId);
 			await this.notifications?.syncWorkflow(value, at);

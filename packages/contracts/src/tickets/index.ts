@@ -56,6 +56,8 @@ export function ticketPhaseSettings(settings: TicketExecutionSettings = {}, phas
 
 export const ticketStatuses = ["backlog", "todo", "in-progress", "done"] as const;
 export const ticketStatusSchema = z.enum(ticketStatuses);
+export const ticketPriorities = ["P0", "P1", "P2", "P3", "P4"] as const;
+export const ticketPrioritySchema = z.enum(ticketPriorities);
 export const ticketHistoryEventSchema = z.strictObject({
 	id: z.number().int().positive(),
 	ticketId: z.string().regex(/^TASK-[1-9]\d{0,14}$/u),
@@ -143,6 +145,7 @@ export const createTicketSchema = z.strictObject({
 	dependencyIds: ticketDependencyIdsSchema.optional(),
 	title: z.string().trim().min(1).max(120),
 	description: z.string().max(4000).default(""),
+	priority: ticketPrioritySchema.default("P3"),
 });
 export const updateTicketSchema = createTicketSchema.omit({ executionSettings: true });
 export const updateTicketParentSchema = z.strictObject({ epicId: epicIdSchema.nullable() });
@@ -163,6 +166,7 @@ export const ticketSchema = z.strictObject({
 	description: z.string().max(4000),
 	status: ticketStatusSchema,
 	createdAt: z.iso.datetime(),
+	priority: ticketPrioritySchema.default("P3"),
 	completedAt: z.iso.datetime().optional(),
 	archivedAt: z.iso.datetime().optional(),
 	needsAttention: z.literal(true).optional(),
@@ -314,5 +318,5 @@ export function ticketMoveTargets(ticket: z.infer<typeof ticketSchema>): z.infer
 	if (!ticket.canReturnToBacklog) return [];
 	return ticket.status === "in-progress" ? ["backlog", "todo"] : ["backlog"];
 }
-export type { Ticket, TicketStatus, CreateTicket, MoveTicket } from "./types.ts";
+export type { Ticket, TicketStatus, TicketPriority, CreateTicket, MoveTicket } from "./types.ts";
 export * from "./board-settings.ts";

@@ -11,6 +11,7 @@ import {
 	ticketManualMergeSchema,
 	type Ticket,
 	type MoveTicket,
+	type TicketPriority,
 	type TicketWorkflow,
 	type EpicSummary,
 	type TicketExecutionSettings,
@@ -37,6 +38,7 @@ import { TicketDiffPanel } from "./ticket-diff.tsx";
 import { TicketHistoryTimeline } from "./ticket-history.tsx";
 import { TicketActivityIcon, type TicketActivity } from "./ticket-indicator.tsx";
 import { ticketLabels } from "./ticket-labels.ts";
+import { ticketPriorityLabels, ticketPriorityOrder } from "./ticket-labels.ts";
 import { useTicketDialog, useDockedDismissal, type TicketPresentation } from "./ticket-presentation.tsx";
 import { TicketSubtasks } from "./ticket-subtasks.tsx";
 import { TicketTextPreview } from "./ticket-text-preview.tsx";
@@ -77,6 +79,7 @@ export const TicketDetails = ({
 	epics,
 	openEpic,
 	setParent,
+	setPriority,
 	tickets,
 }: {
 	presentation: TicketPresentation;
@@ -88,6 +91,7 @@ export const TicketDetails = ({
 	save: (input: UpdateTicket) => Promise<void>;
 	move: (id: string, input: MoveTicket) => Promise<void>;
 	setParent: (epicId: string | null) => Promise<void>;
+	setPriority: (priority: TicketPriority) => Promise<void>;
 	refreshBoard: () => void;
 	drafts: Map<string, string>;
 	reading: Map<string, TicketReadingState>;
@@ -163,6 +167,19 @@ export const TicketDetails = ({
 	const restoreDescriptionFocus = useRef(false);
 	const resetting = ticket.resetting || job?.state === "resetting";
 	const editable = !archived && !resetting && ticket.status === "backlog";
+	const [pendingPriority, setPendingPriority] = useState<TicketPriority>();
+	const [, setPriorityError] = useErrorState();
+	const priorityEditable = !archived && !resetting && ticket.status !== "done";
+	const changePriority = (value: TicketPriority) => {
+		if (value === ticket.priority || !priorityEditable || busy) return;
+		setPriorityError("");
+		setPendingPriority(value);
+		void setPriority(value)
+			.catch((err: unknown) =>
+				setPriorityError(err instanceof Error ? err.message : "Cannot save priority. Retry."),
+			)
+			.finally(() => setPendingPriority(undefined));
+	};
 	const parentId = ticket.epicId ?? null;
 	const epic = epics.find(({ id }) => id === parentId);
 	const saveScope = async (changes: Partial<UpdateTicket>) => {
@@ -824,6 +841,24 @@ export const TicketDetails = ({
 				</button>
 			)}
 			<div className='ticket-fields' {...panel("details")}>
+				{priorityEditable ? (
+					<label className='ticket-priority-field'>
+						Priority
+						<select
+							value={pendingPriority ?? ticket.priority}
+							disabled={busy || acting}
+							onChange={(event) => changePriority(event.target.value as TicketPriority)}
+						>
+							{ticketPriorityOrder.map((value) => (
+								<option key={value} value={value}>
+									{ticketPriorityLabels[value]}
+								</option>
+							))}
+						</select>
+					</label>
+				) : (
+					<p className='ticket-priority ticket-priority-readonly'>{ticketPriorityLabels[ticket.priority]}</p>
+				)}
 				<InlineTicketDescription
 					markdown
 					value={ticket.description}

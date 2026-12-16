@@ -1644,6 +1644,7 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		});
 		const agents = {
 			stopTicket: runtimeUnavailable,
+			preemptTicket: runtimeUnavailable,
 			catalogOptions: runtimeUnavailable,
 			assertRepositoryReady: runtimeUnavailable,
 			steer: runtimeUnavailable,
@@ -1942,6 +1943,7 @@ test("dependency gating holds the first-position Ready ticket until every prereq
 		const titles: string[] = [];
 		const agents: ITicketAgents = {
 			stopTicket: async () => true,
+			preemptTicket: async () => true,
 			assertRepositoryReady: async () => {},
 			catalogOptions: async () => ({
 				models: [

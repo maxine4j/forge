@@ -17,9 +17,11 @@ import {
 	ticketUtilityRequestSchema,
 	ticketAgentMetricsSchema,
 	ticketDiffSchema,
+	ticketPrioritySchema,
 } from "@forge/contracts/tickets";
 import { ticketNotificationsSchema } from "@forge/contracts/tickets";
 import Router from "@koa/router";
+import { z } from "zod";
 
 import type { Actor } from "../auth/types.ts";
 import type { IHttpRouter } from "../http/http-application.ts";
@@ -158,6 +160,13 @@ export class TicketRouter implements IHttpRouter {
 			const input = updateTicketParentSchema.safeParse(ctx.request.body);
 			if (!input.success) throw new TicketError("invalid-request");
 			ctx.body = ticketSchema.parse(await this.service.setParent(ctx.state.actor, ctx.params["id"]!, input.data));
+		});
+		router.patch("/api/tickets/:id/priority", async (ctx) => {
+			const input = z.strictObject({ priority: ticketPrioritySchema }).safeParse(ctx.request.body);
+			if (!input.success) throw new TicketError("invalid-request");
+			ctx.body = ticketSchema.parse(
+				await this.service.setPriority(ctx.state.actor, ctx.params["id"]!, input.data.priority),
+			);
 		});
 		router.post("/api/tickets/:id/archive", async (ctx) => {
 			ctx.body = ticketSchema.parse(await this.service.archive(ctx.state.actor, ctx.params["id"]!));

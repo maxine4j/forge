@@ -30,7 +30,13 @@ const fixture = () => {
 			[...tickets.values()].filter((ticket) => includeArchived || !ticket.archivedAt),
 		),
 		update: vi.fn(async (id, input) => {
-			Object.assign(tickets.get(id)!, input);
+			const { priority: _priority, ...rest } = input;
+			Object.assign(tickets.get(id)!, rest);
+		}),
+		updatePriority: vi.fn(async (id: string, priority) => {
+			const ticket = tickets.get(id);
+			if (!ticket) throw new TicketError("ticket-not-found");
+			ticket.priority = priority;
 		}),
 		archive: vi.fn(async (id: string, archivedAt: string) => {
 			tickets.get(id)!.archivedAt ??= archivedAt;
@@ -44,6 +50,7 @@ const fixture = () => {
 			tickets.get(id)!.status = input.status;
 		}),
 		countInProgress: vi.fn(async () => 0),
+		firstReady: vi.fn(async () => undefined),
 	} satisfies ITicketStore;
 	const projects = {
 		get: vi.fn(async () => ({
@@ -70,6 +77,7 @@ const fixture = () => {
 			capabilities: vi.fn(async () => ({})),
 			boardCapabilities: vi.fn(async () => new Map()),
 			update: async (_actor, id, input) => store.update(id, input),
+			setPriority: async (_actor, id, priority) => store.updatePriority(id, priority),
 			settings: vi.fn(),
 			validateSettings: vi.fn(),
 			archive: async (_actor, ticket, archivedAt) => store.archive(ticket.id, archivedAt),
@@ -366,6 +374,7 @@ test("create validates dependency references and allows cross-project and archiv
 		title: "Done foreign",
 		description: "",
 		status: "done" as const,
+		priority: "P3",
 		createdAt: now.toISOString(),
 		archivedAt: now.toISOString(),
 	});
@@ -383,6 +392,7 @@ test("create validates dependency references and allows cross-project and archiv
 		title: "Archived unfinished",
 		description: "",
 		status: "backlog" as const,
+		priority: "P3",
 		createdAt: now.toISOString(),
 		archivedAt: now.toISOString(),
 	});
@@ -478,4 +488,35 @@ test("concurrent reciprocal dependency edits allow at most one winner", async ()
 	const secondTicket = await service.get(actor, second.id);
 	expect([firstTicket.dependencyIds, secondTicket.dependencyIds]).toEqual(expect.arrayContaining([undefined]));
 	expect(firstTicket.dependencyIds ? firstTicket.dependencyIds : secondTicket.dependencyIds).toHaveLength(1);
+});
+
+test("priority mutation validates input and delegates eligible writes with project scope", async () => {
+	const { service, tickets, store } = fixture();
+	const ticket = await service.create(actor, { projectId, title: "Task", description: "" });
+	expect(ticket.priority).toBe("P3");
+	await expect(service.setPriority({ username: "guest" }, ticket.id, "P0")).rejects.toThrow("Access denied");
+	for (const priority of ["P5", "p0", "", null, 0, ["P3"]] as const)
+		await expect(service.setPriority(actor, ticket.id, priority as never)).rejects.toThrow("invalid-request");
+	await expect(service.setPriority(actor, "invalid", "P0")).rejects.toThrow("invalid-request");
+	expect(store.updatePriority).not.toHaveBeenCalled();
+	await expect(service.setPriority(actor, "TASK-999", "P0")).rejects.toThrow("ticket-not-found");
+	expect(store.updatePriority).toHaveBeenCalledTimes(1);
+	store.updatePriority.mockClear();
+	for (const status of ["backlog", "todo", "in-progress"] as const) {
+		tickets.get(ticket.id)!.status = status;
+		expect((await service.setPriority(actor, ticket.id, "P0")).priority).toBe("P0");
+		expect(tickets.get(ticket.id)).toMatchObject({ priority: "P0", status });
+	}
+	expect(store.updatePriority).toHaveBeenCalledTimes(3);
+	expect(store.updatePriority).toHaveBeenNthCalledWith(1, ticket.id, "P0");
+	await service.setPriority(actor, ticket.id, "P1", projectId);
+	expect(store.updatePriority).toHaveBeenLastCalledWith(ticket.id, "P1");
+});
+
+test("priority mutations preserve status and position through unrelated edits", async () => {
+	const { service } = fixture();
+	const ticket = await service.create(actor, { projectId, title: "Task", description: "", priority: "P0" });
+	expect(ticket.priority).toBe("P0");
+	const updated = await service.update(actor, ticket.id, { title: "Renamed", description: "", projectId });
+	expect(updated).toMatchObject({ priority: "P0", status: "backlog", title: "Renamed" });
 });

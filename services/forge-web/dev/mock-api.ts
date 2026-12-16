@@ -10,7 +10,13 @@ import {
 import type { PipelineRun } from "@forge/contracts/pipelines";
 import { defaultForgeSettings } from "@forge/contracts/settings";
 import type { TaskAgent } from "@forge/contracts/task-agents";
-import { defaultBoardSettings, type EpicDetail, type Ticket } from "@forge/contracts/tickets";
+import {
+	createTicketSchema,
+	defaultBoardSettings,
+	ticketPrioritySchema,
+	type EpicDetail,
+	type Ticket,
+} from "@forge/contracts/tickets";
 import type { Plugin } from "vite";
 
 import { costFixture } from "./cost-fixture.ts";
@@ -334,6 +340,7 @@ export interface IMockApi {
 
 export class MockApi implements IMockApi {
 	private readonly routes = new Map<string, (url: URL) => unknown>();
+	private readonly boardTickets: Ticket[] = [];
 
 	constructor() {
 		const planner = { name: "Planner", avatarColour: "Sky", avatarSymbol: "Robot" } as const;
@@ -441,7 +448,7 @@ export class MockApi implements IMockApi {
 			github: { connection: "available", login: { state: "idle" } },
 		}));
 		const samplesByTicket = new Map<string, CostSample[]>();
-		const boardTickets: Ticket[] = [];
+		const boardTickets = this.boardTickets;
 		this.routes.set("/api/tickets/notifications", () =>
 			boardTickets
 				.filter((ticket) => ticket.needsAttention)
@@ -738,6 +745,7 @@ export class MockApi implements IMockApi {
 					epicId,
 					description: "Support keyboard shortcuts.",
 					status: "todo",
+					priority: "P3",
 					agentStatus: "queued",
 					assignee: planner,
 					createdAt: date,
@@ -748,6 +756,7 @@ export class MockApi implements IMockApi {
 					title: "Improve search results",
 					description: "Implement search ranking.",
 					status: "in-progress",
+					priority: "P3",
 					agentStatus: "working",
 					assignee: planner,
 					createdAt: date,
@@ -768,6 +777,7 @@ export class MockApi implements IMockApi {
 					epicId,
 					description: "Write a small, clear scope before starting work.",
 					status: "backlog",
+					priority: "P3",
 					createdAt: date,
 				},
 				{
@@ -778,6 +788,7 @@ export class MockApi implements IMockApi {
 					description:
 						"Review the completed navigation plan. The orange card and notification dot remain until the plan is approved.",
 					status: "in-progress",
+					priority: "P3",
 					needsAttention: true,
 					assignee: planner,
 					createdAt: date,
@@ -789,6 +800,7 @@ export class MockApi implements IMockApi {
 					epicId,
 					description: "Create the initial repository.",
 					status: "done",
+					priority: "P3",
 					createdAt: date,
 				},
 				{
@@ -797,6 +809,7 @@ export class MockApi implements IMockApi {
 					title: "Explore initial requirements",
 					description: "Capture requirements for the first release.",
 					status: "done",
+					priority: "P3",
 					createdAt: date,
 					archivedAt: date,
 				},
@@ -808,6 +821,7 @@ export class MockApi implements IMockApi {
 					title: `Archived preview task ${index + 1}`,
 					description: "Completed preview task.",
 					status: "done",
+					priority: "P3",
 					createdAt: date,
 					archivedAt: date,
 				})),
@@ -828,6 +842,7 @@ export class MockApi implements IMockApi {
 									: index % 7 !== 1 && index % 5 === 0
 										? "in-progress"
 										: "done",
+						priority: "P3",
 						createdAt: date,
 						archivedAt: index > 1 && index % 7 === 1 ? date : undefined,
 					})),
@@ -1163,6 +1178,42 @@ export class MockApi implements IMockApi {
 		return this.routes.get(url.pathname)?.(url);
 	}
 
+	/** Enforces the owner ticket contract for the priority mutation and ticket creation; other writes stay read-only. */
+	write(url: URL, method: string, body: unknown): { status: number; value: unknown } {
+		if (method === "POST" && url.pathname === "/api/tickets") {
+			const input = createTicketSchema.safeParse(body);
+			if (!input.success) return { status: 400, value: { error: "invalid-request" } };
+			const next = Math.max(0, ...this.boardTickets.map((ticket) => Number(ticket.id.slice(5)) || 0)) + 1;
+			const ticket: Ticket = {
+				...input.data,
+				id: `TASK-${next}`,
+				status: "backlog",
+				createdAt: iso(Date.now()),
+			};
+			this.boardTickets.push(ticket);
+			return { status: 201, value: ticket };
+		}
+		const priority = url.pathname.match(/^\/api\/tickets\/([^/]+)\/priority$/u);
+		if (method === "PATCH" && priority) {
+			const record =
+				typeof body === "object" && body !== null && !Array.isArray(body)
+					? (body as Record<string, unknown>)
+					: undefined;
+			const input =
+				record && Object.keys(record).length === 1 && Object.hasOwn(record, "priority")
+					? ticketPrioritySchema.safeParse(record["priority"])
+					: undefined;
+			if (!input?.success) return { status: 400, value: { error: "invalid-request" } };
+			const ticket = this.boardTickets.find((value) => value.id === decodeURIComponent(priority[1]!));
+			if (!ticket) return { status: 404, value: { error: "ticket-not-found" } };
+			if (ticket.archivedAt || ticket.status === "done")
+				return { status: 409, value: { error: "ticket-conflict" } };
+			ticket.priority = input.data;
+			return { status: 200, value: ticket };
+		}
+		return { status: 405, value: { error: "mock-read-only" } };
+	}
+
 	private validBranch(url: URL): boolean {
 		return ["main", "feature/navigation"].includes(url.searchParams.get("branch") ?? "main");
 	}
@@ -1211,11 +1262,31 @@ export const mockApi = (): Plugin => ({
 			if (url.pathname !== "/api" && !url.pathname.startsWith("/api/")) return next();
 			response.setHeader("Content-Type", "application/json");
 			response.setHeader("Cache-Control", "no-store");
-			response.setHeader("X-Forge-Mock", "read-only");
-			if (request.method !== "GET" && request.method !== "HEAD") {
+			response.setHeader("X-Forge-Mock", "ticket-priority-only");
+			const method = request.method ?? "GET";
+			const writable =
+				(method === "POST" && url.pathname === "/api/tickets")
+				|| (method === "PATCH" && /^\/api\/tickets\/[^/]+\/priority$/u.test(url.pathname));
+			if (method !== "GET" && method !== "HEAD" && !writable) {
 				response.statusCode = 405;
 				response.setHeader("Allow", "GET, HEAD");
 				response.end(JSON.stringify({ error: "mock-read-only" }));
+				return;
+			}
+			if (method !== "GET" && method !== "HEAD") {
+				const chunks: Buffer[] = [];
+				request.on("data", (chunk: Buffer) => chunks.push(chunk));
+				request.on("end", () => {
+					let body: unknown;
+					try {
+						body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+					} catch {
+						body = undefined;
+					}
+					const result = api.write(url, method, body);
+					response.statusCode = result.status;
+					response.end(JSON.stringify(result.value));
+				});
 				return;
 			}
 			if (/^\/api\/agents\/[^/]+\/events$/u.test(url.pathname)) {

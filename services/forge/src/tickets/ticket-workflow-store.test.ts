@@ -289,3 +289,256 @@ test("board summary orders queued candidates by board position then key across p
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("ready list orders dispatchable work by priority, then position, then key across projects", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-ready-list-"));
+	let db = new SqliteDatabase(join(root, "db.sqlite"));
+	try {
+		await db.initialize();
+		const projects = new ProjectStore(db);
+		await projects.initialize();
+		const firstProjectId = "123e4567-e89b-42d3-a456-426614174000";
+		const secondProjectId = "123e4567-e89b-42d3-a456-426614174001";
+		const createdAt = "2026-12-01T00:00:00.000Z";
+		await projects.insert({ id: firstProjectId, name: "First", status: "ready", createdAt });
+		await projects.insert({ id: secondProjectId, name: "Second", status: "ready", createdAt });
+		const tickets = new TicketStore(db);
+		await tickets.initialize();
+		let jobs = new TicketWorkflowStore(db);
+		await jobs.initialize();
+		const record = (ticketId: string) => ({
+			ticketId,
+			phase: "planning" as const,
+			state: "queued" as const,
+			mergeAttempts: 0,
+		});
+		const low = await tickets.insert(
+			{ projectId: firstProjectId, title: "Low", description: "", priority: "P3" },
+			createdAt,
+		);
+		const critical = await tickets.insert(
+			{ projectId: secondProjectId, title: "Critical", description: "", priority: "P0" },
+			createdAt,
+		);
+		const major = await tickets.insert(
+			{ projectId: firstProjectId, title: "Major", description: "", priority: "P1" },
+			createdAt,
+		);
+		const lateStandard = await tickets.insert(
+			{ projectId: secondProjectId, title: "Late standard", description: "", priority: "P3" },
+			createdAt,
+		);
+		const minor = await tickets.insert(
+			{ projectId: firstProjectId, title: "Minor", description: "", priority: "P4" },
+			createdAt,
+		);
+		await jobs.save(record(low.id), { status: "todo" });
+		await jobs.save(record(critical.id), { status: "todo" });
+		await jobs.save(record(major.id), { status: "todo" });
+		await jobs.save(record(lateStandard.id), { status: "todo" });
+		await jobs.save(record(minor.id), { status: "todo" });
+		const ordered = async () => (await jobs.readyList()).map((job) => job.ticketId);
+		expect(await ordered()).toEqual([critical.id, major.id, low.id, lateStandard.id, minor.id]);
+		// A priority edit re-ranks the queue without moving any ticket on the board.
+		await tickets.updatePriority(lateStandard.id, "P0");
+		expect(await ordered()).toEqual([critical.id, lateStandard.id, major.id, low.id, minor.id]);
+		// Equal priorities follow the stored board position, which beats the numeric ticket key.
+		await db.run("UPDATE tickets SET position=0 WHERE id=?", [lateStandard.id]);
+		expect(await ordered()).toEqual([lateStandard.id, critical.id, major.id, low.id, minor.id]);
+		// Archived, done, backlog, and non-dispatchable states stay out of the ready scan.
+		await tickets.archive(critical.id, createdAt);
+		const done = await tickets.insert({ projectId: firstProjectId, title: "Done", description: "" }, createdAt);
+		await jobs.save(record(done.id), { status: "done" });
+		const backlog = await tickets.insert(
+			{ projectId: firstProjectId, title: "Backlog", description: "" },
+			createdAt,
+		);
+		await jobs.save(record(backlog.id));
+		await jobs.save({ ...record(minor.id), state: "idle" });
+		await jobs.save({ ...record(major.id), state: "failed" });
+		expect(await ordered()).toEqual([lateStandard.id, low.id]);
+		// The ranking is query-time state, so it survives a Forge restart unchanged.
+		await db.close();
+		db = new SqliteDatabase(join(root, "db.sqlite"));
+		await db.initialize();
+		jobs = new TicketWorkflowStore(db);
+		expect(await ordered()).toEqual([lateStandard.id, low.id]);
+	} finally {
+		await db.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("reservation counts share predicates and project the release of one ticket", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-reservation-counts-"));
+	let db = new SqliteDatabase(join(root, "db.sqlite"));
+	try {
+		await db.initialize();
+		const projects = new ProjectStore(db);
+		await projects.initialize();
+		const firstProjectId = "123e4567-e89b-42d3-a456-426614174000";
+		const secondProjectId = "123e4567-e89b-42d3-a456-426614174001";
+		const createdAt = "2026-12-01T00:00:00.000Z";
+		await projects.insert({ id: firstProjectId, name: "First", status: "ready", createdAt });
+		await projects.insert({ id: secondProjectId, name: "Second", status: "ready", createdAt });
+		const tickets = new TicketStore(db);
+		await tickets.initialize();
+		const jobs = new TicketWorkflowStore(db);
+		await jobs.initialize();
+		const providerId = "123e4567-e89b-42d3-a456-426614174009";
+		const agentId = "123e4567-e89b-42d3-a456-426614174010";
+		const record = (ticketId: string) => ({
+			ticketId,
+			phase: "planning" as const,
+			state: "queued" as const,
+			mergeAttempts: 0,
+			reservation: providerId,
+			planningProviderSnapshot: {
+				providerId,
+				providerName: "Local",
+				configuration: { kind: "ollama" as const, endpoint: "http://local/v1", model: "local-model" },
+				agentId,
+				model: "local-model",
+			},
+		});
+		const first = await tickets.insert({ projectId: firstProjectId, title: "First", description: "" }, createdAt);
+		const second = await tickets.insert({ projectId: firstProjectId, title: "Second", description: "" }, createdAt);
+		const other = await tickets.insert({ projectId: secondProjectId, title: "Other", description: "" }, createdAt);
+		await jobs.save(record(first.id));
+		await jobs.save(record(second.id));
+		await jobs.save(record(other.id));
+		expect(await jobs.countReservations(providerId)).toBe(3);
+		expect(await jobs.countReservations(providerId, first.id)).toBe(2);
+		expect(await jobs.countAgentReservations(agentId)).toBe(3);
+		expect(await jobs.countAgentReservations(agentId, other.id)).toBe(2);
+		// Archiving a ticket releases its claims from the base counts, and exclusion still applies to the remainder.
+		await tickets.archive(first.id, createdAt);
+		expect(await jobs.countReservations(providerId)).toBe(2);
+		expect(await jobs.countReservations(providerId, second.id)).toBe(1);
+		expect(await jobs.countAgentReservations(agentId)).toBe(2);
+		expect(await jobs.countAgentReservations(agentId, other.id)).toBe(1);
+	} finally {
+		await db.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("preemption candidates rank by priority, position, and key with exclusions, and settle atomically", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-preemption-store-"));
+	let db = new SqliteDatabase(join(root, "db.sqlite"));
+	try {
+		await db.initialize();
+		const projects = new ProjectStore(db);
+		await projects.initialize();
+		const firstProjectId = "123e4567-e89b-42d3-a456-426614174000";
+		const secondProjectId = "123e4567-e89b-42d3-a456-426614174001";
+		const createdAt = "2026-12-01T00:00:00.000Z";
+		await projects.insert({ id: firstProjectId, name: "First", status: "ready", createdAt });
+		await projects.insert({ id: secondProjectId, name: "Second", status: "ready", createdAt });
+		let tickets = new TicketStore(db);
+		await tickets.initialize();
+		let jobs = new TicketWorkflowStore(db);
+		await jobs.initialize();
+		const record = (ticketId: string, overrides: Record<string, unknown> = {}) => ({
+			ticketId,
+			phase: "planning" as const,
+			state: "queued" as const,
+			mergeAttempts: 0,
+			...overrides,
+		});
+		const make = async (
+			title: string,
+			priority: "P0" | "P1" | "P2" | "P3" | "P4",
+			projectId = firstProjectId,
+			overrides: Record<string, unknown> = {},
+		) => {
+			const ticket = await tickets.insert({ projectId, title, description: "", priority }, createdAt);
+			await jobs.save(record(ticket.id, overrides), { status: "in-progress" });
+			return ticket;
+		};
+		const low = await make("Low", "P4");
+		const lowTwin = await make("Low twin", "P4", secondProjectId);
+		const standard = await make("Standard", "P3");
+		await make("Critical", "P0");
+		const archived = await make("Archived", "P4");
+		await tickets.archive(archived.id, createdAt);
+		await make("Resetting", "P2", firstProjectId, { state: "resetting" });
+		await make("Merging", "P1", firstProjectId, { manualMergeSha: "a".repeat(40) });
+		await make("Cleanup", "P1", firstProjectId, { manualCleanupThreads: ["123e4567-e89b-42d3-a456-426614174099"] });
+		await make("Checking", "P1", firstProjectId, {
+			mergeCheck: { state: "waiting", runId: "123e4567-e89b-42d3-a456-426614174098" },
+		});
+		await make("Running check", "P1", secondProjectId, {
+			mergeCheck: { state: "running", runId: "123e4567-e89b-42d3-a456-426614174097" },
+		});
+		const blockedCheck = await make("Blocked check", "P1");
+		const waiting = await tickets.insert(
+			{ projectId: firstProjectId, title: "Waiting", description: "", priority: "P4" },
+			createdAt,
+		);
+		await jobs.save(record(waiting.id));
+		const ordered = async () => (await jobs.preemptible()).map((job) => job.ticketId);
+		// P0, archived, resetting, merging, cleaning, waiting/running merge-check, and Ready
+		// tickets stay out; later positions lead, and the higher numeric key breaks ties.
+		expect(await ordered()).toEqual([lowTwin.id, low.id, standard.id, blockedCheck.id]);
+		// A later position displaces an earlier one, and equal positions follow the numeric key.
+		await db.run("UPDATE tickets SET position=5 WHERE id=?", [low.id]);
+		expect(await ordered()).toEqual([low.id, lowTwin.id, standard.id, blockedCheck.id]);
+		await db.run("UPDATE tickets SET position=5 WHERE id=?", [lowTwin.id]);
+		expect(await ordered()).toEqual([lowTwin.id, low.id, standard.id, blockedCheck.id]);
+		// The single intent upserts by ticket and survives a Forge restart.
+		await jobs.setPreemption({
+			ticketId: low.id,
+			threadId: "123e4567-e89b-42d3-a456-426614174096",
+			turnId: "turn-1",
+		});
+		await jobs.setPreemption({ ticketId: lowTwin.id });
+		expect(await jobs.preemption()).toEqual({ ticketId: lowTwin.id });
+		await db.close();
+		db = new SqliteDatabase(join(root, "db.sqlite"));
+		await db.initialize();
+		jobs = new TicketWorkflowStore(db);
+		tickets = new TicketStore(db);
+		expect(await jobs.preemption()).toEqual({ ticketId: lowTwin.id });
+		await jobs.setPreemption(null);
+		expect(await jobs.preemption()).toBeUndefined();
+		await db.close();
+		db = new SqliteDatabase(join(root, "db.sqlite"));
+		await db.initialize();
+		jobs = new TicketWorkflowStore(db);
+		tickets = new TicketStore(db);
+		expect(await jobs.preemption()).toBeUndefined();
+		// The settlement save clears the intent, requeues the victim, and commits together.
+		await jobs.setPreemption({ ticketId: low.id, threadId: "123e4567-e89b-42d3-a456-426614174096" });
+		await db.run(
+			"CREATE TRIGGER reject_todo BEFORE UPDATE OF status ON tickets WHEN NEW.status='todo' BEGIN SELECT RAISE(ABORT,'blocked'); END",
+		);
+		await expect(
+			jobs.save(record(low.id), { status: "todo", beforeId: lowTwin.id }, undefined, null),
+		).rejects.toThrow("ticket-unavailable");
+		expect(await jobs.preemption()).toEqual({
+			ticketId: low.id,
+			threadId: "123e4567-e89b-42d3-a456-426614174096",
+		});
+		expect((await tickets.get(low.id))?.status).toBe("in-progress");
+		await db.run("DROP TRIGGER reject_todo");
+		await jobs.save(record(low.id), { status: "todo" }, undefined, null);
+		expect(await jobs.preemption()).toBeUndefined();
+		expect((await tickets.get(low.id))?.status).toBe("todo");
+		expect((await jobs.preemptible()).map((job) => job.ticketId)).toEqual([
+			lowTwin.id,
+			standard.id,
+			blockedCheck.id,
+		]);
+		// The requeued victim becomes the first Ready ticket by position, then key, never archived.
+		await jobs.save(record(waiting.id), { status: "todo" });
+		expect(await tickets.firstReady()).toBe(low.id);
+		await db.run("UPDATE tickets SET position=-5 WHERE id=?", [waiting.id]);
+		expect(await tickets.firstReady()).toBe(waiting.id);
+		await tickets.archive(waiting.id, createdAt);
+		expect(await tickets.firstReady()).toBe(low.id);
+	} finally {
+		await db.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});

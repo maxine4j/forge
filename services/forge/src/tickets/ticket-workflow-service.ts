@@ -16,6 +16,7 @@ import type {
 	Ticket,
 	CreateTicket,
 	MoveTicket,
+	TicketPriority,
 	TicketCheckpoint,
 	TicketWorkflow,
 } from "@forge/contracts/tickets";
@@ -67,6 +68,11 @@ const archiveBlockedStates: TicketWorkflowRecord["state"][] = [
 export interface ITicketWorkflowService {
 	agentMetrics(actor: Actor): Promise<TicketAgentMetrics>;
 	update(actor: Actor, id: string, input: CreateTicket): Promise<void>;
+	/**
+	 * Dedicated priority write for non-archived Backlog, Ready, and In progress tickets. Serialized
+	 * with workflow transitions; wakes scheduling after commit. Status and position stay untouched.
+	 */
+	setPriority(actor: Actor, id: string, priority: TicketPriority, projectId?: string): Promise<void>;
 	options(actor: Actor, ticketId?: string, phase?: TicketAgentPhase): Promise<AgentOptions>;
 	validateSettings(actor: Actor, settings: TicketExecutionSettings): Promise<void>;
 	settings(actor: Actor, ticket: Ticket, settings: TicketExecutionSettings): Promise<void>;
@@ -336,6 +342,17 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			await this.tickets.update(id, input);
 		});
 	}
+	async setPriority(actor: Actor, id: string, priority: TicketPriority, projectId?: string): Promise<void> {
+		this.access.assertOwner(actor);
+		await this.serialize(async () => {
+			const ticket = await this.tickets.get(id);
+			if (!ticket || (projectId !== undefined && ticket.projectId !== projectId))
+				throw new TicketError("ticket-not-found");
+			if (ticket.archivedAt || ticket.status === "done") throw new TicketError("ticket-conflict");
+			await this.tickets.updatePriority(id, priority);
+			this.wake();
+		});
+	}
 	async archive(actor: Actor, ticket: Ticket, archivedAt: string): Promise<void> {
 		this.access.assertOwner(actor);
 		await this.serialize(async () => {
@@ -584,6 +601,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 	async approve(actor: Actor, ticket: Ticket, revision: number): Promise<TicketWorkflow> {
 		this.access.assertOwner(actor);
 		return this.serialize(async () => {
+			await this.assertNotPreempting(ticket.id);
 			const job = await this.inProgress(actor, ticket.id);
 			if (
 				job.phase !== "planning"
@@ -612,6 +630,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 	async queueMerge(actor: Actor, ticket: Ticket): Promise<TicketWorkflow> {
 		this.access.assertOwner(actor);
 		return this.serialize(async () => {
+			await this.assertNotPreempting(ticket.id);
 			const job = await this.inProgress(actor, ticket.id);
 			if (
 				job.contextFailure
@@ -646,6 +665,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 	): Promise<TicketWorkflow> {
 		this.access.assertOwner(actor);
 		return this.serialize(async () => {
+			await this.assertNotPreempting(ticket.id);
 			const job = await this.inProgress(actor, ticket.id);
 			if (
 				revision !== undefined
@@ -723,7 +743,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		this.access.assertOwner(actor);
 		await this.processResets(actor);
 		for (const job of await this.store.pendingCleanup(true)) this.scheduleManualCleanup(actor, job);
-		return this.serialize(async () => {
+		await this.serialize(async () => {
 			let quota: Promise<boolean> | undefined;
 			const quotaExhausted = () => (quota ??= this.openAIQuotaExhausted());
 			const providerHealth = new Map<string, Promise<boolean>>();
@@ -735,61 +755,77 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				providerHealth.set(id, check);
 				return check;
 			};
-			for (const job of await this.store.list()) {
-				if (job.manualMergeSha) {
-					await this.reconcileManualMerge(actor, job).catch((err: unknown) => {
-						this.log.error({ err, ticketId: job.ticketId }, "Manual merge recovery is pending");
-					});
-					continue;
-				}
-				let ticket = await this.tickets.get(job.ticketId);
-				if (!ticket || ticket.archivedAt || ticket.status === "backlog" || ticket.status === "done") continue;
-				if (job.state === "queued") {
-					if (!this.canDispatch(ticket)) continue;
-					const admitted = await this.admit(actor, ticket, job, quotaExhausted, healthy);
-					if (!admitted) continue;
-					ticket = admitted;
-				}
-				try {
-					if (["running", "uncertain", "dispatching"].includes(job.state)) await this.observe(actor, job);
-					else if (
-						job.state === "merge-queued"
-						|| (job.state === "failed" && job.mergeCheck?.state === "blocked")
-					)
-						await this.merge(actor, ticket, job);
-					else if (job.state === "queued") await this.dispatch(actor, ticket, job);
-				} catch (err) {
-					if (err instanceof AgentError && err.code === "agent-capacity") {
-						if (job.state === "dispatching") await this.store.save({ ...job, state: "queued" });
-						continue;
-					}
-					this.log.error({ err, ticketId: ticket.id }, "Ticket execution needs attention");
-					const setupFailed =
-						job.state === "queued"
-						|| err instanceof AgentCatalogError
-						|| (err instanceof AgentError && err.code === "unsupported-settings");
-					const state = setupFailed ? "setup-failed" : job.state === "dispatching" ? "uncertain" : "failed";
-					const current = job.state === "merge-queued" ? await this.store.get(job.ticketId) : undefined;
-					await this.store.save({
-						...(current ?? job),
-						state,
-						...(current?.mergeCheck && {
-							mergeCheck: {
-								...current.mergeCheck,
-								state: "blocked",
-								reason: "The verified candidate could not be merged. Check the worktree and retry.",
-							},
-						}),
-						...(job.state === "merge-queued" && job.resultSha ? { mergeRetryEligible: true as const } : {}),
-						providerSelectionError: err instanceof ModelProviderError || undefined,
-					});
-				}
-			}
+			const preempted = (await this.store.preemption())?.ticketId;
+			// Reconcile and advance existing work first; then scan the global Ready queue by priority.
+			for (const job of await this.store.list())
+				await this.processJob(actor, job, quotaExhausted, healthy, false, preempted);
+			for (const job of await this.store.readyList())
+				await this.processJob(actor, job, quotaExhausted, healthy, true, preempted);
+			await this.planPreemption(actor, quotaExhausted, healthy);
 		});
+		await this.settlePreemption(actor);
+	}
+	/** Process one scheduled job: reconcile a manual merge, admit queued Ready work, then observe, merge, or dispatch. */
+	private async processJob(
+		actor: Actor,
+		job: TicketWorkflowRecord,
+		quotaExhausted: () => Promise<boolean>,
+		healthy: (id: string) => Promise<boolean>,
+		ready: boolean,
+		preemptedTicketId?: string,
+	): Promise<void> {
+		if (job.manualMergeSha) {
+			await this.reconcileManualMerge(actor, job).catch((err: unknown) => {
+				this.log.error({ err, ticketId: job.ticketId }, "Manual merge recovery is pending");
+			});
+			return;
+		}
+		let ticket = await this.tickets.get(job.ticketId);
+		if (!ticket || ticket.archivedAt || ticket.status === "backlog" || ticket.status === "done") return;
+		if (ready !== (ticket.status === "todo")) return;
+		if (job.state === "queued") {
+			if (!this.canDispatch(ticket)) return;
+			const admitted = await this.admit(actor, ticket, job, quotaExhausted, healthy);
+			if (!admitted) return;
+			ticket = admitted;
+		}
+		try {
+			if (["running", "uncertain", "dispatching"].includes(job.state)) await this.observe(actor, job);
+			else if (job.state === "merge-queued" || (job.state === "failed" && job.mergeCheck?.state === "blocked"))
+				await this.merge(actor, ticket, job);
+			else if (job.state === "queued" && job.ticketId !== preemptedTicketId)
+				await this.dispatch(actor, ticket, job);
+		} catch (err) {
+			if (err instanceof AgentError && err.code === "agent-capacity") {
+				if (job.state === "dispatching") await this.store.save({ ...job, state: "queued" });
+				return;
+			}
+			this.log.error({ err, ticketId: ticket.id }, "Ticket execution needs attention");
+			const setupFailed =
+				job.state === "queued"
+				|| err instanceof AgentCatalogError
+				|| (err instanceof AgentError && err.code === "unsupported-settings");
+			const state = setupFailed ? "setup-failed" : job.state === "dispatching" ? "uncertain" : "failed";
+			const current = job.state === "merge-queued" ? await this.store.get(job.ticketId) : undefined;
+			await this.store.save({
+				...(current ?? job),
+				state,
+				...(current?.mergeCheck && {
+					mergeCheck: {
+						...current.mergeCheck,
+						state: "blocked",
+						reason: "The verified candidate could not be merged. Check the worktree and retry.",
+					},
+				}),
+				...(job.state === "merge-queued" && job.resultSha ? { mergeRetryEligible: true as const } : {}),
+				providerSelectionError: err instanceof ModelProviderError || undefined,
+			});
+		}
 	}
 	async recover(actor: Actor, ticketId?: string): Promise<void> {
 		this.access.assertOwner(actor);
 		await this.processResets(actor, ticketId);
+		await this.settlePreemption(actor);
 		return this.serialize(async () => {
 			if (ticketId) {
 				const ticket = await this.tickets.get(ticketId);
@@ -890,6 +926,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		this.manualMerges.add(id);
 		try {
 			return await this.serialize(async () => {
+				await this.assertNotPreempting(id);
 				const job = await this.inProgress(actor, id);
 				const { workspaceId } = job;
 				if (!workspaceId || !this.recoveryWorkspaces) throw new TicketError("ticket-workspace-invalid");
@@ -1124,6 +1161,15 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		const mode = this.dispatchMode();
 		return mode === "running" || (mode === "paused" && ticket.status === "in-progress");
 	}
+	/** Ready work waits until every saved prerequisite is Done; the gate precedes any capacity claim. */
+	private async dependenciesSatisfied(ticket: Ticket): Promise<boolean> {
+		if (ticket.status !== "todo" || !ticket.dependencyIds?.length) return true;
+		for (const dependencyId of ticket.dependencyIds) {
+			const prerequisite = await this.tickets.get(dependencyId);
+			if (!prerequisite || prerequisite.status !== "done") return false;
+		}
+		return true;
+	}
 	private async requireExecutionRepository(actor: Actor, id: string): Promise<void> {
 		try {
 			await this.agents.assertRepositoryReady(actor, id);
@@ -1138,43 +1184,16 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		quotaExhausted: () => Promise<boolean>,
 		healthy: (id: string) => Promise<boolean>,
 	): Promise<Ticket | undefined> {
-		if (ticket.status === "todo" && ticket.dependencyIds?.length) {
-			for (const dependencyId of ticket.dependencyIds) {
-				const prerequisite = await this.tickets.get(dependencyId);
-				if (!prerequisite || prerequisite.status !== "done") return undefined;
-			}
-		}
+		if (!(await this.dependenciesSatisfied(ticket))) return undefined;
 		if (ticket.status === "todo" && !(await this.boardConcurrency.mayAdmitTicket())) return undefined;
-		const next = { ...job, providerSelectionError: undefined };
-		if (!next.reservation && !next.plannerId && !next.implementerId) {
-			next.phase = this.initialPhase(ticket, next);
-			next.approvedRevision = next.plan?.revision;
-		}
-		if (this.taskAgents && !next.reservation) {
-			const phase = next.phase === "planning" ? "planning" : "implementation";
-			const snapshotKey = phase === "planning" ? "planningProviderSnapshot" : "implementationProviderSnapshot";
-			const id = ticketAgentId(ticket.executionSettings, phase);
-			let usable = false;
-			for await (const option of this.taskAgents.candidates(actor, id, ticket.executionSettings?.permissions)) {
-				if (
-					!usable
-					&& id
-					&& option.agentLimit !== null
-					&& (await this.store.countAgentReservations(id)) >= option.agentLimit
-				)
-					return undefined;
-				usable = true;
-				if (!(await this.hasProviderCapacity(option.providerId, option.limit))) continue;
-				if (option.snapshot.configuration.kind === "openai") {
-					if (await quotaExhausted()) continue;
-				} else if (!(await healthy(option.providerId))) continue;
-				next[snapshotKey] = option.snapshot;
-				next.reservation = option.providerId;
-				break;
-			}
+		const evaluation = await this.evaluateAdmission(actor, ticket, job, quotaExhausted, healthy);
+		if (evaluation.aborted) return undefined;
+		const { next } = evaluation;
+		if (this.taskAgents && !job.reservation) {
 			if (!this.canDispatch(ticket)) return undefined;
 			if (!next.reservation) {
-				if (!usable) await this.store.save({ ...next, state: "setup-failed", providerSelectionError: true });
+				if (!evaluation.usable)
+					await this.store.save({ ...next, state: "setup-failed", providerSelectionError: true });
 				return undefined;
 			}
 		}
@@ -1185,6 +1204,148 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		}
 		Object.assign(job, next);
 		return starting ? { ...ticket, status: "in-progress" } : ticket;
+	}
+	/**
+	 * Feasibility projection of a queued candidate: the record it would occupy and whether the
+	 * Agent limit gate admitted it, without moving the ticket or reserving a provider.
+	 */
+	private async evaluateAdmission(
+		actor: Actor,
+		ticket: Ticket,
+		job: TicketWorkflowRecord,
+		quotaExhausted: () => Promise<boolean>,
+		healthy: (id: string) => Promise<boolean>,
+		excludingTicketId?: string,
+	): Promise<{ next: TicketWorkflowRecord; usable: boolean; aborted: boolean }> {
+		const next = { ...job, providerSelectionError: undefined };
+		if (!next.reservation && !next.plannerId && !next.implementerId) {
+			next.phase = this.initialPhase(ticket, next);
+			next.approvedRevision = next.plan?.revision;
+		}
+		if (this.taskAgents && !next.reservation) {
+			const phase = next.phase === "planning" ? "planning" : "implementation";
+			const snapshotKey = phase === "planning" ? "planningProviderSnapshot" : "implementationProviderSnapshot";
+			const id = ticketAgentId(ticket.executionSettings, phase);
+			let usable = false;
+			let aborted = false;
+			for await (const option of this.taskAgents.candidates(actor, id, ticket.executionSettings?.permissions)) {
+				if (
+					!usable
+					&& id
+					&& option.agentLimit !== null
+					&& (await this.store.countAgentReservations(id, excludingTicketId)) >= option.agentLimit
+				) {
+					aborted = true;
+					break;
+				}
+				usable = true;
+				if (!(await this.hasProviderCapacity(option.providerId, option.limit, excludingTicketId))) continue;
+				if (option.snapshot.configuration.kind === "openai") {
+					if (await quotaExhausted()) continue;
+				} else if (!(await healthy(option.providerId))) continue;
+				next[snapshotKey] = option.snapshot;
+				next.reservation = option.providerId;
+				break;
+			}
+			return { next, usable, aborted };
+		}
+		return { next, usable: true, aborted: false };
+	}
+	/** Owner mutations conflict while an unsettled preemption intent holds the ticket. */
+	private async assertNotPreempting(id: string): Promise<void> {
+		if ((await this.store.preemption())?.ticketId === id) throw new TicketError("ticket-conflict");
+	}
+	/**
+	 * With dispatch running and the global In progress count at the cap, a Ready P0 makes room by
+	 * displacing the lowest-priority feasible In progress ticket. At most one intent is unsettled.
+	 */
+	private async planPreemption(
+		actor: Actor,
+		quotaExhausted: () => Promise<boolean>,
+		healthy: (id: string) => Promise<boolean>,
+	): Promise<void> {
+		if (await this.store.preemption()) return;
+		if (this.dispatchMode() !== "running") return;
+		if ((await this.tickets.countInProgress()) !== this.boardConcurrency.limit()) return;
+		const victims = await this.store.preemptible();
+		if (!victims.length) return;
+		for (const job of await this.store.readyList()) {
+			const ticket = await this.tickets.get(job.ticketId);
+			if (!ticket || ticket.archivedAt || ticket.status !== "todo" || ticket.priority !== "P0") continue;
+			if (!(await this.dependenciesSatisfied(ticket))) continue;
+			for (const candidate of victims) {
+				const victim = await this.tickets.get(candidate.ticketId);
+				if (!victim || victim.archivedAt || victim.status !== "in-progress") continue;
+				const { aborted, usable } = await this.evaluateAdmission(
+					actor,
+					ticket,
+					candidate,
+					quotaExhausted,
+					healthy,
+					candidate.ticketId,
+				);
+				if (aborted || !usable) continue;
+				const threadId = candidate.phase === "planning" ? candidate.plannerId : candidate.implementerId;
+				await this.store.setPreemption({
+					ticketId: candidate.ticketId,
+					...(threadId ? { threadId } : {}),
+					...(candidate.turnId ? { turnId: candidate.turnId } : {}),
+				});
+				this.wake();
+				return;
+			}
+		}
+	}
+	/** Requests interruption of the preempted thread, then atomically requeues the victim once settlement is confirmed. */
+	private async settlePreemption(actor: Actor): Promise<void> {
+		const intent = await this.store.preemption();
+		if (!intent) return;
+		let settled = true;
+		if (intent.threadId) {
+			try {
+				settled = await this.agents.preemptTicket(actor, intent.threadId);
+			} catch (err) {
+				this.log.error({ err, ticketId: intent.ticketId }, "Could not interrupt the preempted ticket");
+				settled = false;
+			}
+		}
+		await this.serialize(async () => {
+			const current = await this.store.preemption();
+			if (!current || current.ticketId !== intent.ticketId) return;
+			const job = await this.record(current.ticketId);
+			const ticket = await this.tickets.get(current.ticketId);
+			if (!ticket || ticket.archivedAt || ticket.status !== "in-progress") {
+				// The victim left In progress on its own; the intent is stale.
+				await this.store.setPreemption(null);
+				this.wake();
+				return;
+			}
+			const threadId = job.phase === "planning" ? job.plannerId : job.implementerId;
+			if (threadId !== current.threadId) {
+				// The saved execution identity moved; re-key the intent and retry on a later tick.
+				await this.store.setPreemption({ ticketId: current.ticketId, ...(threadId ? { threadId } : {}) });
+				return;
+			}
+			if (!settled) return;
+			if (job.manualMergeSha || job.manualCleanupThreads) return;
+			if (job.mergeCheck && ["waiting", "running"].includes(job.mergeCheck.state)) return;
+			const continuation: TicketWorkflowRecord = {
+				...job,
+				reservation: undefined,
+				turnId: undefined,
+				state: ["running", "dispatching", "uncertain", "merge-queued"].includes(job.state)
+					? "queued"
+					: job.state,
+			};
+			// Save the continuation, clear the intent, and requeue at the top of Ready in one transaction.
+			await this.store.save(
+				continuation,
+				{ status: "todo", beforeId: await this.tickets.firstReady() },
+				undefined,
+				null,
+			);
+			this.wake();
+		});
 	}
 	private async dispatch(actor: Actor, current: Ticket, job: TicketWorkflowRecord): Promise<void> {
 		const phase = job.phase === "planning" ? "planning" : "implementation";
