@@ -5588,6 +5588,37 @@ test("the docked board shifts only enough to fit beside the ticket panel", async
 	}
 });
 
+test("closing a docked ticket keeps the wide project board still throughout the transition", async ({ page }) => {
+	await page.setViewportSize({ width: 3152, height: 900 });
+	await setup(page);
+	const board = page.getByRole("tabpanel", { name: "Board", exact: true });
+	await board.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await expect(ticket).toBeVisible();
+	await board.evaluate(async (element) => {
+		const layout = element.closest("main")!;
+		await Promise.all(layout.getAnimations().map((animation) => animation.finished));
+		const start = element.getBoundingClientRect().x;
+		let movement = 0;
+		const sample = () => {
+			movement = Math.max(movement, Math.abs(element.getBoundingClientRect().x - start));
+			if (layout.getAnimations().length) requestAnimationFrame(sample);
+			else layout.dataset["boardMovement"] = String(movement);
+		};
+		const observer = new MutationObserver(() => {
+			if (layout.classList.contains("ticket-docked-layout")) return;
+			observer.disconnect();
+			sample();
+		});
+		observer.observe(layout, { attributeFilter: ["class"] });
+	});
+	await ticket.getByRole("button", { name: "Close ticket" }).click();
+	await expect(ticket).toBeHidden();
+	await expect
+		.poll(async () => Number((await page.locator("main").getAttribute("data-board-movement")) ?? "Infinity"))
+		.toBeLessThanOrEqual(1);
+});
+
 test("the desktop ticket panel slides in once when switching between tickets", async ({ page }) => {
 	await page.setViewportSize({ width: 1280, height: 900 });
 	await setup(page);

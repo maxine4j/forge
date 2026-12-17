@@ -2631,12 +2631,16 @@ main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden]), > .settings
 	margin-inline: auto;
 }
 @media (min-width: 1024px) {
-	.shell-constrained .ticket-docked-layout .workbench:has(> #panel-Board:not([hidden])) {
+	.shell-constrained .workbench:has(> #panel-Board:not([hidden])) {
 		margin-inline-start: clamp(
 			0px,
-			calc((100cqw - var(--workbench-max-width)) / 2 - 16px),
-			calc(100% - var(--workbench-max-width) - 16px)
+			calc((100cqw - var(--workbench-max-width)) / 2 - var(--project-view-inline-start, 32px)),
+			calc(100% - var(--workbench-max-width) - var(--board-panel-gap, 0px))
 		);
+	}
+	.shell-constrained .ticket-docked-layout .workbench {
+		--project-view-inline-start: 16px;
+		--board-panel-gap: 16px;
 	}
 }
 @media (max-width: 700px) {
