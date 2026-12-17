@@ -2625,9 +2625,19 @@ main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden]), > .settings
 	min-height: 0;
 }
 .shell-constrained .workbench {
+	--workbench-max-width: 1376px;
 	width: 100%;
-	max-width: 1376px;
+	max-width: var(--workbench-max-width);
 	margin-inline: auto;
+}
+@media (min-width: 1024px) {
+	.shell-constrained .ticket-docked-layout .workbench:has(> #panel-Board:not([hidden])) {
+		margin-inline-start: clamp(
+			0px,
+			calc((100cqw - var(--workbench-max-width)) / 2 - 16px),
+			calc(100% - var(--workbench-max-width) - 16px)
+		);
+	}
 }
 @media (max-width: 700px) {
 	main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden]), > .settings-view) {

@@ -2559,7 +2559,7 @@ test("epic details edit with retry, restore history, link Done children and pres
 	let dialog = page.getByRole("dialog", { name: "Create epic", exact: true });
 	await dialog.getByLabel("Title", { exact: true }).fill("First milestone");
 	await dialog.getByLabel("Description", { exact: true }).fill("Epic scope");
-	await expect(dialog.getByLabel("Project", { exact: true })).toHaveValue(projectId);
+	await expect(dialog.getByRole("combobox", { name: "Project", exact: true })).toHaveText("Forge");
 	f.failSaves(true);
 	await dialog.getByRole("button", { name: "Create", exact: true }).click();
 	await expect(dialog.getByRole("alert")).toContainText("Epics are unavailable");
@@ -5536,6 +5536,56 @@ test("docked ticket switching guards drafts, retains one owner and restores the 
 	await page.keyboard.press("Escape");
 	await expect(page).toHaveURL(boardPath);
 	await expect(first).toBeFocused();
+});
+
+test("the ticket Project dropdown opens a listbox and saves a keyboard selection", async ({ page }) => {
+	await setup(page);
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await ticket.getByRole("tab", { name: "Details" }).click();
+	const project = ticket.getByRole("combobox", { name: "Project", exact: true });
+	await expect(project).toBeEnabled();
+	await project.press("Enter");
+	const options = ticket.getByRole("listbox", { name: "Project", exact: true });
+	await expect(options).toBeVisible();
+	await expect(options.getByRole("option", { name: "Forge" })).toHaveAttribute("aria-selected", "true");
+	await project.press("Escape");
+	await expect(options).toBeHidden();
+	await expect(ticket).toBeVisible();
+	await expect(project).toBeFocused();
+	const save = page.waitForRequest(
+		(request) => new URL(request.url()).pathname === "/api/tickets/TASK-1" && request.method() === "PATCH",
+	);
+	await project.press("Enter");
+	await project.press("ArrowDown");
+	await project.press("Enter");
+	expect((await save).postDataJSON()).toMatchObject({ projectId: "123e4567-e89b-42d3-a456-426614174001" });
+	await expect(project).toHaveText("Reference repo");
+});
+
+test("the docked board shifts only enough to fit beside the ticket panel", async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await setup(page);
+	const board = page.getByRole("tabpanel", { name: "Board", exact: true });
+	for (const width of [3152, 2100, 1280]) {
+		await page.setViewportSize({ width, height: 900 });
+		const before = (await board.boundingBox())!;
+		await board.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+		const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
+		await expect(ticket).toBeVisible();
+		const panel = (await ticket.boundingBox())!;
+		const after = (await board.boundingBox())!;
+		if (width === 1280) {
+			expect(after.x).toBeLessThan(before.x);
+			expect(after.width).toBeLessThan(before.width);
+		} else {
+			expect(after.width).toBeCloseTo(before.width);
+			expect(after.x).toBeCloseTo(Math.min(before.x, panel.x - before.width - 16));
+		}
+		expect(after.x + after.width).toBeLessThanOrEqual(panel.x);
+		await ticket.getByRole("button", { name: "Close ticket" }).click();
+		await expect(ticket).toBeHidden();
+	}
 });
 
 test("the desktop ticket panel slides in once when switching between tickets", async ({ page }) => {

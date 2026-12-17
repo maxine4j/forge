@@ -213,7 +213,9 @@ At viewport widths of at least 1024px, project backlogs, boards and Notification
 right column below the usable global header. The board shrinks in place as the panel first slides in from the right
 (without animation under reduced motion). Selecting another ticket keeps the open panel in place.
 Its non-modal dialog has no backdrop
-or focus trap; outside clicks leave it open. Toolbars wrap, board columns retain
+or focus trap; outside clicks leave it open. The project board stays centered in
+the viewport while it fits beside the panel. It moves left as needed and narrows
+when the remaining width cannot fit the full board. Toolbars wrap, board columns retain
 horizontal scrolling, and backlog overflow stays inside the reduced task area.
 As the board narrows, it scrolls horizontally only as needed to reveal the selected ticket's entire column, with a 12px gap beside the panel.
 Backlog and Notifications content has a 16px inset beside the docked panel.

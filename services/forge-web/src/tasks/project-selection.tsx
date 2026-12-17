@@ -2,6 +2,7 @@ import { projectsSchema, type Project } from "@forge/contracts";
 import { useEffect, useState } from "react";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import { Dropdown, DropdownOption } from "../dropdown.tsx";
 import { useErrorState } from "../toasts/toasts.tsx";
 
 export const ProjectSelection = ({
@@ -36,22 +37,21 @@ export const ProjectSelection = ({
 	return (
 		<label>
 			Project
-			<select
+			<Dropdown
 				aria-label='Project'
 				value={value ?? ""}
 				disabled={disabled || !projects?.length}
-				onChange={(event) => change(event.target.value)}
-				required
+				onChange={change}
 			>
-				<option value='' disabled>
+				<DropdownOption value='' disabled>
 					{projects?.length === 0 ? "No projects available" : "Select a project"}
-				</option>
+				</DropdownOption>
 				{projects?.map((project) => (
-					<option key={project.id} value={project.id}>
+					<DropdownOption key={project.id} value={project.id}>
 						{project.name}
-					</option>
+					</DropdownOption>
 				))}
-			</select>
+			</Dropdown>
 			{error && (
 				<button type='button' onClick={() => retry(revision + 1)}>
 					Retry loading projects
