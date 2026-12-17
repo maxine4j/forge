@@ -50,6 +50,7 @@ let origin: string;
 beforeAll(async () => {
 	server = await createServer({
 		mode: "mock",
+		cacheDir: "node_modules/.vite-mock-api-test",
 		optimizeDeps: { noDiscovery: true, include: [], entries: [] },
 		server: { host: "127.0.0.1", port: 5179 },
 		logLevel: "silent",
@@ -389,4 +390,13 @@ test("mock preview serves the app HTML without a preview banner", async () => {
 	const html = await response.text();
 	expect(html).toContain('<div id="root"></div>');
 	expect(html).not.toContain("Forge mock preview");
+});
+
+test("mock preview can serve lazy ticket Markdown on first use", async () => {
+	const response = await fetch(new URL("/src/agents/agent-activity.tsx", origin));
+	expect(response.status).toBe(200);
+	const markdownImport = (await response.text()).match(/import\("([^"]+\/react-markdown\.js\?v=[^"]+)"\)/)?.[1];
+	expect(markdownImport).toBeDefined();
+	const markdown = await fetch(new URL(markdownImport!, origin));
+	expect(markdown.status).toBe(200);
 });
