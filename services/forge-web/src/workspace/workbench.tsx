@@ -5,14 +5,81 @@ import { useLocation } from "react-router";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { InterfaceIcon } from "../navigation/interface-icon.tsx";
 import { projectPath, resolveRoute } from "../navigation/routes.ts";
+import type { ProjectSection } from "../navigation/types.ts";
 import { Pipelines } from "../pipelines/pipelines.tsx";
 import { SectionTabs, SectionTab } from "../section-tabs.tsx";
 import { Tasks } from "../tasks/tasks.tsx";
 import { ToastVisibility, useErrorState } from "../toasts/toasts.tsx";
 import { ToolbarButton } from "../toolbar-button.tsx";
 import { ProjectChats } from "./project-chats.tsx";
+import { ProjectTabSkeleton } from "./project-skeleton.tsx";
 import { RepositoryBrowser } from "./repository-browser.tsx";
 import { WorkspaceTerminal } from "./terminal.tsx";
+
+const projectTabs = {
+	code: "Code",
+	chats: "Chats",
+	board: "Board",
+	backlog: "Backlog",
+	pipelines: "Pipelines",
+	terminals: "Terminals",
+} satisfies Record<ProjectSection, string>;
+
+const ProjectTabs = ({
+	tab,
+	projectSlug,
+	url,
+	loading,
+}: {
+	tab: string;
+	projectSlug: string;
+	url: string;
+	loading?: boolean;
+}) => (
+	<SectionTabs aria-label='Project sections' inert={loading}>
+		{(Object.keys(projectTabs) as ProjectSection[]).map((section) => {
+			const name = projectTabs[section];
+			return (
+				<SectionTab
+					key={name}
+					id={`tab-${name}`}
+					selected={tab === name}
+					onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+						if (event.currentTarget.getAttribute("href") === url) event.preventDefault();
+					}}
+					panel={`panel-${name}`}
+					icon={<InterfaceIcon name={section === "chats" ? "agents" : section} />}
+					to={
+						(section === "board" || section === "backlog") && tab === name
+							? url
+							: projectPath(projectSlug, section)
+					}
+				>
+					{name}
+				</SectionTab>
+			);
+		})}
+	</SectionTabs>
+);
+
+export const LoadingWorkbench = ({ section, projectKey }: { section: ProjectSection; projectKey: string }) => {
+	const location = useLocation();
+	const tab = projectTabs[section];
+	return (
+		<div className='project-view'>
+			<section className='workbench' aria-label='Project'>
+				<ProjectTabs tab={tab} projectSlug={projectKey} url={location.pathname + location.search} loading />
+				<section id={`panel-${tab}`} role='tabpanel' aria-label={tab}>
+					<ProjectTabSkeleton
+						section={section}
+						label={`Loading ${tab}`}
+						search={new URLSearchParams(location.search)}
+					/>
+				</section>
+			</section>
+		</div>
+	);
+};
 
 const ProjectTerminal = ({ projectId, api }: { projectId: string; api: IWorkspaceApi }) => {
 	const [workspace, setWorkspace] = useState<Workspace>();
@@ -145,37 +212,7 @@ export const Workbench = ({
 	}, [dirty]);
 	return (
 		<section className='workbench' aria-label='Project'>
-			<SectionTabs aria-label='Project sections'>
-				{(
-					[
-						["Code", "code"],
-						["Chats", "chats"],
-						["Board", "board"],
-						["Backlog", "backlog"],
-						["Pipelines", "pipelines"],
-						["Terminals", "terminals"],
-					] as const
-				).map(([name, section]) => (
-					<SectionTab
-						key={name}
-						id={`tab-${name}`}
-						selected={tab === name}
-						onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-							if (event.currentTarget.getAttribute("href") === location.pathname + location.search)
-								event.preventDefault();
-						}}
-						panel={`panel-${name}`}
-						icon={<InterfaceIcon name={section === "chats" ? "agents" : section} />}
-						to={
-							(section === "board" || section === "backlog") && tab === name
-								? url
-								: projectPath(projectSlug, section)
-						}
-					>
-						{name}
-					</SectionTab>
-				))}
-			</SectionTabs>
+			<ProjectTabs tab={tab} projectSlug={projectSlug} url={url} />
 			<section id='panel-Code' role='tabpanel' aria-labelledby='tab-Code' hidden={tab !== "Code"}>
 				<div>
 					<ToastVisibility value={tab === "Code" && projectActive}>

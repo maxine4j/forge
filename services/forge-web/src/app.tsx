@@ -37,7 +37,8 @@ import { Tasks } from "./tasks/tasks.tsx";
 import { TicketProvider, TicketHost, useTickets } from "./tasks/ticket-controller.tsx";
 import { useTicketPresentation } from "./tasks/ticket-presentation.tsx";
 import { useErrorState, useFailureToast, ToastVisibility } from "./toasts/toasts.tsx";
-import { Workbench } from "./workspace/workbench.tsx";
+import { ProjectsSkeleton } from "./workspace/project-skeleton.tsx";
+import { LoadingWorkbench, Workbench } from "./workspace/workbench.tsx";
 
 const CostDashboard = lazy(() => import("./cost/cost-dashboard.tsx"));
 
@@ -640,13 +641,16 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 						<Link to='/projects'>View projects</Link>
 					</section>
 				)}
-				{route.page === "project" && !selected && (
-					<section>
-						<h1>{!projects && !projectError ? "Loading project…" : "Project unavailable"}</h1>
-
-						<Link to='/projects'>View projects</Link>
-					</section>
-				)}
+				{route.page === "project"
+					&& !selected
+					&& (!projects && !projectError ? (
+						<LoadingWorkbench section={route.section} projectKey={route.projectKey} />
+					) : (
+						<section>
+							<h1>Project unavailable</h1>
+							<Link to='/projects'>View projects</Link>
+						</section>
+					))}
 				{selected && (
 					<div className='project-view' hidden={global}>
 						<AgentOptionsRevision.Provider value={agentOptionsRevision}>
@@ -674,7 +678,11 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 						</div>
 
 						{!projects ? (
-							<div className='empty'>Loading projects…</div>
+							projectError ? (
+								<div className='empty'>Projects unavailable.</div>
+							) : (
+								<ProjectsSkeleton />
+							)
 						) : projects.length === 0 ? (
 							<div className='empty'>
 								<span aria-hidden='true'>＋</span>

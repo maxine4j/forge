@@ -26,6 +26,7 @@ import { ToolbarButton } from "../toolbar-button.tsx";
 import { CommitView } from "./commit-view.tsx";
 import { Editor } from "./editor.tsx";
 import { FileIcon } from "./file-icon.tsx";
+import { CodeSkeleton, FileSkeletonRows, LoadingStatus, ReadmePanel, ReadmeSkeleton } from "./project-skeleton.tsx";
 import { RepositoryFileTree } from "./repository-file-tree.tsx";
 import { recoveryActive, recoveryOutcome, UpstreamRecoveryDialog } from "./upstream-recovery-dialog.tsx";
 
@@ -176,6 +177,8 @@ const BranchBrowser = ({
 	const readmeKey = `${revision}:${readmePath ?? ""}`;
 	const readme = readmeResult?.key === readmeKey ? readmeResult.file : undefined;
 	const readmeError = readmeResult?.key === readmeKey ? readmeResult.error : undefined;
+	const loadingFiles = loading && !tree;
+	const loadingReadme = !readme && !readmeError && (loadingFiles || !!readmePath);
 	useFailureToast(readmeError);
 	const loadTree = useCallback(
 		(directory: string) =>
@@ -601,7 +604,7 @@ const BranchBrowser = ({
 				)}
 			</div>
 
-			{loading && !tree && <p role='status'>Loading files…</p>}
+			{loadingFiles && <LoadingStatus label='Loading files' />}
 			{!tree && !loading && (
 				<ToolbarButton
 					onClick={() => {
@@ -796,6 +799,7 @@ const BranchBrowser = ({
 											</tr>
 										</thead>
 										<tbody>
+											{loadingFiles && <FileSkeletonRows />}
 											{path && (
 												<tr>
 													<td>
@@ -854,14 +858,16 @@ const BranchBrowser = ({
 					)}
 				</div>
 			</div>
-			{!active && !showingHistory && (readme || readmeError) && (
-				<section className='repository-readme' aria-label='README'>
-					<div className='readme-heading'>
-						<FileIcon name='README.md' />
-						<strong>README</strong>
-					</div>
-					{readme ? <Readme content={drafts[readme.path]?.content ?? readme.content} /> : null}
-				</section>
+			{!active && !showingHistory && (loadingReadme || readme || readmeError) && (
+				<ReadmePanel>
+					{loadingReadme && (
+						<>
+							{!loadingFiles && <LoadingStatus label='Loading README' />}
+							<ReadmeSkeleton />
+						</>
+					)}
+					{readme && <Readme content={drafts[readme.path]?.content ?? readme.content} />}
+				</ReadmePanel>
 			)}
 			{dirty && (
 				<form
@@ -955,11 +961,13 @@ export const RepositoryBrowser = ({
 	const navigate = useNavigate();
 	const route = resolveRoute(location.pathname);
 	const inCode = route.page === "project" && route.section === "code";
-	const showingCommit = inCode && new URLSearchParams(location.search).get("view") === "commit";
+	const selection = new URLSearchParams(location.search);
+	const showingCommit = inCode && selection.get("view") === "commit";
 	const [branches, setBranches] = useState<RepositoryBranch[]>([]);
+	const [loadingBranches, setLoadingBranches] = useState(true);
 	const [retainedBranch, setRetainedBranch] = useState("");
 	const defaultBranch = branches.find((value) => value.name === "main")?.name ?? branches.at(0)?.name ?? "";
-	const branch = inCode ? (new URLSearchParams(location.search).get("branch") ?? defaultBranch) : retainedBranch;
+	const branch = inCode ? (selection.get("branch") ?? defaultBranch) : retainedBranch;
 	const branchExists = branches.some((value) => value.name === branch);
 	useFailureToast(!showingCommit && branches.length > 0 && !branchExists ? "Branch unavailable." : undefined, branch);
 	const branchLocations = useRef(new Map<string, string>());
@@ -977,10 +985,13 @@ export const RepositoryBrowser = ({
 		},
 		[dirtyChange],
 	);
-	const refreshBranch = useCallback((name: string) => {
-		setBranchVersions((current) => ({ ...current, [name]: (current[name] ?? 0) + 1 }));
-		setRevision((value) => value + 1);
-	}, []);
+	const refreshBranch = useCallback(
+		(name: string) => {
+			setBranchVersions((current) => ({ ...current, [name]: (current[name] ?? 0) + 1 }));
+			setRevision((value) => value + 1);
+		},
+		[setRevision],
+	);
 	if (inCode && branchExists) {
 		if (retainedBranch !== branch) setRetainedBranch(branch);
 		if (!visited.includes(branch)) setVisited([...visited, branch]);
@@ -1000,6 +1011,9 @@ export const RepositoryBrowser = ({
 			})
 			.catch(() => {
 				if (!cancelled) setError("Branch list unavailable.");
+			})
+			.finally(() => {
+				if (!cancelled) setLoadingBranches(false);
 			});
 		return () => {
 			cancelled = true;
@@ -1008,6 +1022,9 @@ export const RepositoryBrowser = ({
 	return (
 		<div className='repository-browser'>
 			{showingCommit && <CommitView root={root} api={api} />}
+			{!showingCommit && loadingBranches && (
+				<CodeSkeleton label='Loading branches' showReadme={!selection.has("file") && !selection.has("view")} />
+			)}
 			{!showingCommit && branches.length > 0 && !branchExists && (
 				<p>
 					<ToolbarButton onClick={() => void navigate(codePath)}>Open default branch</ToolbarButton>
@@ -1015,11 +1032,21 @@ export const RepositoryBrowser = ({
 			)}
 			{error && (
 				<p>
-					<ToolbarButton onClick={() => setRevision((value) => value + 1)}>Retry branches</ToolbarButton>
+					<ToolbarButton
+						onClick={() => {
+							if (!branches.length && !showingCommit) {
+								setLoadingBranches(true);
+								setError("");
+							}
+							setRevision((value) => value + 1);
+						}}
+					>
+						Retry branches
+					</ToolbarButton>
 				</p>
 			)}
-			{!showingCommit && !branches.length && !error && <p>No branches yet.</p>}
-			{inCode && !showingCommit && !branches.length && !error && upstreamSyncAvailable && (
+			{!showingCommit && !loadingBranches && !branches.length && !error && <p>No branches yet.</p>}
+			{inCode && !showingCommit && !loadingBranches && !branches.length && !error && upstreamSyncAvailable && (
 				<ToolbarButton
 					className='repository-sync-button'
 					type='button'

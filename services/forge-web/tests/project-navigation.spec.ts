@@ -18,6 +18,89 @@ const mockApiRoutes = async (page: Page) => {
 
 const switcherGroup = (page: Page) => page.getByRole("group", { name: "Switch project" });
 
+const holdResponse = async (page: Page, path: string, query?: string) => {
+	const { promise, resolve } = Promise.withResolvers<void>();
+	await page.route(
+		(url) => url.pathname === path && (query === undefined || url.searchParams.get("path") === query),
+		async (route) => {
+			await promise;
+			await route.fallback();
+		},
+	);
+	return resolve;
+};
+
+test("project reloads show a skeleton for the requested tab", async ({ page }) => {
+	await mockApiRoutes(page);
+	for (const tab of ["Code", "Chats", "Board", "Backlog", "Pipelines", "Terminals"]) {
+		const releaseProjects = await holdResponse(page, "/api/projects");
+		const path = `/projects/forge/${tab.toLowerCase()}`;
+		await page.goto(path);
+		await page.reload();
+		try {
+			const panel = page.getByRole("tabpanel", { name: tab, exact: true });
+			await expect(panel.getByRole("status", { name: `Loading ${tab}` })).toBeAttached();
+		} finally {
+			releaseProjects();
+		}
+		await expect(page.getByRole("link", { name: "Forge", exact: true })).toBeVisible();
+	}
+});
+
+test("the projects index shows placeholders while the project list loads", async ({ page }) => {
+	await mockApiRoutes(page);
+	const releaseProjects = await holdResponse(page, "/api/projects");
+	await page.goto("/projects");
+	try {
+		await expect(page.getByRole("status", { name: "Loading projects" })).toBeAttached();
+	} finally {
+		releaseProjects();
+	}
+	await expect(page.getByRole("link", { name: "Open Forge" })).toBeVisible();
+});
+
+const checkCodeLoading = async (page: Page) => {
+	await mockApiRoutes(page);
+	const root = "/api/projects/123e4567-e89b-42d3-a456-426614174000/repository";
+	const releaseBranches = await holdResponse(page, `${root}/branches`);
+	const releaseTree = await holdResponse(page, `${root}/tree`);
+	const releaseReadme = await holdResponse(page, `${root}/file`, "README.md");
+	await page.goto("/projects/forge/code");
+	try {
+		const readme = page.locator(".repository-readme");
+		await expect(page.getByRole("status", { name: "Loading branches" })).toBeAttached();
+		await expect(page.getByText("No branches yet.")).toHaveCount(0);
+		await expect(readme).toBeVisible();
+		const branchesTop = (await readme.boundingBox())!.y;
+		releaseBranches();
+		await expect(page.getByRole("combobox", { name: "Branch" })).toBeVisible();
+		await expect(page.getByRole("status", { name: "Loading files" })).toBeAttached();
+		const filesTop = (await readme.boundingBox())!.y;
+		expect(Math.abs(filesTop - branchesTop)).toBeLessThanOrEqual(2);
+		releaseTree();
+		await expect(page.getByRole("table", { name: "Repository files" })).toBeVisible();
+		await expect(page.getByRole("status", { name: "Loading README" })).toBeAttached();
+		const readmeTop = (await readme.boundingBox())!.y;
+		expect(Math.abs(readmeTop - filesTop)).toBeLessThanOrEqual(8);
+		releaseReadme();
+		await expect(readme.getByRole("heading", { name: "Forge" })).toBeVisible();
+		expect((await readme.boundingBox())?.y).toBe(readmeTop);
+	} finally {
+		releaseBranches();
+		releaseTree();
+		releaseReadme();
+	}
+};
+
+test("Code reserves space for branches, files and README through successive loads", async ({ page }) => {
+	await checkCodeLoading(page);
+});
+
+test("Code reserves the same space through successive loads on mobile", async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await checkCodeLoading(page);
+});
+
 test("the project switcher keeps the selected tab for every project section", async ({ page }) => {
 	await mockApiRoutes(page);
 	const sections: [string, string][] = [
