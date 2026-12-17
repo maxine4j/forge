@@ -3,7 +3,6 @@ import {
 	createTicketSchema,
 	ticketSchema,
 	epicDetailSchema,
-	ticketPriorities,
 	type EpicSummary,
 	type CreateTicket,
 	type TicketPriority,
@@ -33,7 +32,7 @@ import { TaskBoard } from "./task-board.tsx";
 import { TaskNotifications } from "./task-notifications.tsx";
 import { useTickets } from "./ticket-controller.tsx";
 import { TicketDependenciesField } from "./ticket-dependencies.tsx";
-import { ticketPriorityLabels } from "./ticket-labels.ts";
+import { TicketPrioritySelection } from "./ticket-priority.tsx";
 const TicketEditor = ({
 	visible,
 	busy,
@@ -144,20 +143,7 @@ const TicketEditor = ({
 					change={setDependencyIds}
 					disabled={busy}
 				/>
-				<label>
-					Priority
-					<select
-						value={priority}
-						disabled={busy}
-						onChange={(event) => setPriority(event.target.value as TicketPriority)}
-					>
-						{ticketPriorities.map((value) => (
-							<option key={value} value={value}>
-								{ticketPriorityLabels[value]}
-							</option>
-						))}
-					</select>
-				</label>
+				<TicketPrioritySelection value={priority} disabled={busy} change={setPriority} />
 
 				<div className='ticket-dialog-actions'>
 					<button type='button' disabled={busy} onClick={close}>
@@ -176,10 +162,11 @@ export const Tasks = ({
 	api,
 	view,
 	project,
+	projects,
 }: { api: IWorkspaceApi } & (
-	| { view: "notifications"; project?: never }
-	| { view: "board" | "backlog"; project: Project }
-	| { view: "active"; project?: never }
+	| { view: "notifications" | "active"; project?: never; projects?: never }
+	| { view: "board" | "backlog"; project: Project; projects?: never }
+	| { view: "board"; project?: never; projects: Project[] }
 )) => {
 	const projectId = project?.id;
 	const location = useLocation();
@@ -293,6 +280,16 @@ export const Tasks = ({
 	const actionsBusy = busy || loading || (view === "board" && dragging);
 	const opener = useRef<HTMLElement | null>(null);
 	const wasOpen = useRef(false);
+	const focusTab =
+		view === "notifications"
+			? "global-notifications"
+			: view === "active"
+				? "home-tab-overview"
+				: view === "backlog"
+					? "tab-Backlog"
+					: project
+						? "tab-Board"
+						: "home-tab-board";
 	useEffect(() => {
 		if (linkedId || creating || epicLink || creatingEpic) {
 			wasOpen.current = true;
@@ -302,13 +299,8 @@ export const Tasks = ({
 		wasOpen.current = false;
 		const target = opener.current;
 		if (target?.isConnected && !target.matches(":disabled")) target.focus();
-		else
-			document
-				.getElementById(
-					view === "notifications" ? "global-notifications" : view === "board" ? "tab-Board" : "tab-Backlog",
-				)
-				?.focus();
-	}, [linkedId, creating, epicLink, creatingEpic, busy, view, projectId]);
+		else document.getElementById(focusTab)?.focus();
+	}, [linkedId, creating, epicLink, creatingEpic, busy, focusTab]);
 	const rememberFocus = () => {
 		opener.current = document.activeElement as HTMLElement;
 	};
@@ -340,7 +332,7 @@ export const Tasks = ({
 	};
 	return (
 		<div className='tasks'>
-			{(project || view === "active") && (
+			{view !== "notifications" && (
 				<div className={`tasks-toolbar tasks-toolbar-${view}`}>
 					{(view === "board" || view === "active") && <BoardWeeklyLimit api={api} />}
 					<div
@@ -395,7 +387,8 @@ export const Tasks = ({
 				) : view === "board" ? (
 					<TaskBoard
 						selectedId={linkedId}
-						tickets={projectTickets.filter((ticket) => !ticket.archivedAt)}
+						tickets={(projects ? tickets : projectTickets).filter((ticket) => !ticket.archivedAt)}
+						projects={projects}
 						busy={busy}
 						loading={loading}
 						error={error || board.error}
@@ -419,15 +412,7 @@ export const Tasks = ({
 						open={open}
 					/>
 				) : (
-					<ActiveTasks
-						tickets={tickets}
-						epics={epics}
-						busy={busy}
-						loading={loading}
-						error={error}
-						open={open}
-						openEpic={openEpic}
-					/>
+					<ActiveTasks tickets={tickets} busy={busy} loading={loading} error={error} open={open} />
 				)}
 			</div>
 			{showSettings && (

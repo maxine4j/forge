@@ -127,14 +127,19 @@ test("global access and scope validation are independent of repository readiness
 	expect(store.update).not.toHaveBeenCalled();
 });
 
-test("global visibility includes other projects and board drops stay in one project", async () => {
-	const { service, tickets } = fixture();
+test("global moves can use another project as an anchor without changing ticket ownership", async () => {
+	const { service, tickets, store } = fixture();
 	const ticket = await service.create(actor, { title: "Task", description: "", projectId });
 	tickets.set("TASK-2", { ...ticket, id: "TASK-2", projectId: "123e4567-e89b-42d3-a456-426614174001" });
 	expect(await service.list(actor)).toHaveLength(2);
 	await expect(service.move(actor, ticket.id, { status: "backlog", beforeId: "TASK-2" })).rejects.toThrow(
 		"ticket-conflict",
 	);
+	const move = { status: "backlog", beforeId: "TASK-2", scope: "global" } as const;
+	await expect(service.move(actor, ticket.id, move)).resolves.toMatchObject({ projectId });
+	expect(store.move).toHaveBeenCalledWith(ticket.id, move);
+	tickets.set("TASK-2", { ...tickets.get("TASK-2")!, status: "todo", priority: "P0" });
+	await expect(service.move(actor, ticket.id, { ...move, status: "todo" })).rejects.toThrow("ticket-conflict");
 });
 
 test("scoped edits conceal foreign tickets and reject archived or non-Backlog tickets", async () => {
@@ -179,6 +184,17 @@ test("create backlog tickets, edit scope and delegate moves to the workflow", as
 		expect((await service.move(actor, value.id, { status })).status).toBe(status);
 	}
 	expect(await service.list(actor)).toHaveLength(1);
+});
+
+test("new tickets default to Full access and preserve explicitly selected permissions", async () => {
+	const { service } = fixture();
+	const input = { projectId, title: "Task", description: "" };
+	const defaulted = await service.create(actor, input);
+	expect((await service.get(actor, defaulted.id)).executionSettings).toEqual({ permissions: "full-access" });
+	const preset = await service.create(actor, { ...input, executionSettings: { workflowPreset: "one-shot" } });
+	expect(preset.executionSettings).toEqual({ workflowPreset: "one-shot", permissions: "full-access" });
+	const explicit = await service.create(actor, { ...input, executionSettings: { permissions: "ask" } });
+	expect(explicit.executionSettings).toEqual({ permissions: "ask" });
 });
 
 test("ready tickets without workflows retain their queued status; inactive cards have no icon", async () => {

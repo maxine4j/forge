@@ -1169,6 +1169,12 @@ test("both ticket phases can save the same named agent independently", async ({ 
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	const planner = dialog.getByRole("combobox", { name: "Planner", exact: true });
 	const implementer = dialog.getByRole("combobox", { name: "Implementer", exact: true });
+	await expect(planner).toBeVisible();
+	await expect(implementer).toBeVisible();
+	const plannerBounds = (await planner.boundingBox())!;
+	const implementerBounds = (await implementer.boundingBox())!;
+	expect(plannerBounds.x).toBeLessThan(implementerBounds.x);
+	expect(plannerBounds.y).toBeCloseTo(implementerBounds.y);
 	await planner.selectOption(projectId);
 	await implementer.selectOption(projectId);
 	await expect
@@ -1182,14 +1188,34 @@ test("both ticket phases can save the same named agent independently", async ({ 
 	await expect(implementer).toHaveValue(projectId);
 });
 
-test("ticket creation defaults to P3, honors an explicit priority, and board labels survive a reload", async ({
+const choosePriority = async (dialog: Locator, label: string) => {
+	await dialog.getByRole("combobox", { name: "Priority", exact: true }).click();
+	const option = dialog.getByRole("option", { name: label, exact: true });
+	await expect(option.locator("svg")).toBeVisible();
+	await option.click();
+};
+
+test("priority changes save without an inline Backlog confirmation", async ({ page }) => {
+	const fixture = await setup(page);
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await choosePriority(ticket, "P2 High");
+	await expect.poll(() => fixture.tickets()[0]!.priority).toBe("P2");
+	await expect(ticket.getByRole("combobox", { name: "Priority", exact: true })).toHaveText("P2 High");
+	await ticket.getByRole("button", { name: "Close ticket", exact: true }).click();
+	await expect(page.getByText("TASK-1 priority is now P2 High.", { exact: true })).toHaveCount(0);
+});
+
+test("ticket creation defaults to P3, honors an explicit priority, and board icons survive a reload", async ({
 	page,
 }) => {
 	const f = await setup(page);
 	await page.getByRole("button", { name: "Create ticket", exact: true }).click();
 	let editor = page.getByRole("dialog", { name: "Create ticket", exact: true });
 	const priority = editor.getByRole("combobox", { name: "Priority", exact: true });
-	await expect(priority).toHaveValue("P3");
+	await expect(priority).toHaveText("P3 Standard");
+	await expect(priority.locator("svg")).toBeVisible();
 	await editor.getByLabel("Title", { exact: true }).fill("Standard ticket");
 	let created = page.waitForRequest(
 		(request) => new URL(request.url()).pathname === "/api/tickets" && request.method() === "POST",
@@ -1200,7 +1226,7 @@ test("ticket creation defaults to P3, honors an explicit priority, and board lab
 	expect(f.tickets().at(-1)).toMatchObject({ title: "Standard ticket", priority: "P3" });
 	await page.getByRole("button", { name: "Create ticket", exact: true }).click();
 	editor = page.getByRole("dialog", { name: "Create ticket", exact: true });
-	await editor.getByRole("combobox", { name: "Priority", exact: true }).selectOption("P1");
+	await choosePriority(editor, "P1 Major");
 	await editor.getByLabel("Title", { exact: true }).fill("Major ticket");
 	created = page.waitForRequest(
 		(request) => new URL(request.url()).pathname === "/api/tickets" && request.method() === "POST",
@@ -1209,12 +1235,17 @@ test("ticket creation defaults to P3, honors an explicit priority, and board lab
 	expect((await created).postDataJSON()).toMatchObject({ priority: "P1" });
 	await expect(editor).toHaveCount(0);
 	expect(f.tickets().at(-1)).toMatchObject({ title: "Major ticket", priority: "P1" });
-	await expect(page.locator('[data-ticket-id="TASK-3"] .ticket-priority')).toHaveText("P3 Standard");
-	await expect(page.locator('[data-ticket-id="TASK-4"] .ticket-priority')).toHaveText("P1 Major");
-	await expect(page.locator('[data-ticket-id="TASK-1"] .ticket-priority')).toHaveText("P3 Standard");
+	const icon = (id: string, name: string) =>
+		page.locator(`[data-ticket-id="${id}"]`).getByTitle(name, { exact: true });
+	await expect(icon("TASK-3", "P3 Standard")).toBeVisible();
+	await expect(icon("TASK-4", "P1 Major")).toHaveText("");
+	await expect(page.getByRole("button", { name: "TASK-4 Major ticket", exact: true })).toHaveAccessibleDescription(
+		"P1 Major",
+	);
+	await expect(icon("TASK-1", "P3 Standard")).toBeVisible();
 	await page.reload();
-	await expect(page.locator('[data-ticket-id="TASK-4"] .ticket-priority')).toHaveText("P1 Major");
-	await expect(page.locator('[data-ticket-id="TASK-3"] .ticket-priority')).toHaveText("P3 Standard");
+	await expect(icon("TASK-4", "P1 Major")).toBeVisible();
+	await expect(icon("TASK-3", "P3 Standard")).toBeVisible();
 });
 
 test("priority edits save in eligible states, retain the saved value on failure, and turn read-only when settled", async ({
@@ -1225,26 +1256,34 @@ test("priority edits save in eligible states, retain the saved value on failure,
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await dialog.getByRole("tab", { name: "Details", exact: true }).click();
-	const priority = dialog.getByRole("combobox", { name: "Priority", exact: true });
-	await expect(priority).toHaveValue("P3");
+	const fields = dialog.getByRole("group", { name: "Fields", exact: true });
+	const agents = dialog.getByRole("group", { name: "Agent Settings", exact: true });
+	const priority = fields.getByRole("combobox", { name: "Priority", exact: true });
+	await expect(fields.getByRole("combobox", { name: "Project", exact: true })).toBeVisible();
+	await expect(fields.getByRole("group", { name: "Dependencies", exact: true })).toBeVisible();
+	await expect(priority).toHaveText("P3 Standard");
+	expect((await fields.boundingBox())!.y).toBeLessThan((await agents.boundingBox())!.y);
 	let request = page.waitForRequest(
 		(candidate) =>
 			new URL(candidate.url()).pathname === "/api/tickets/TASK-1/priority" && candidate.method() === "PATCH",
 	);
-	await priority.selectOption("P0");
+	await priority.press("ArrowDown");
+	await priority.press("Home");
+	await expect(dialog.getByRole("option", { name: "P0 Critical", exact: true }).locator("svg")).toBeVisible();
+	await priority.press("Enter");
 	expect((await request).postDataJSON()).toEqual({ priority: "P0" });
 	await expect.poll(() => f.tickets()[0]!.priority).toBe("P0");
-	await expect(page.locator('[data-ticket-id="TASK-1"] .ticket-priority')).toHaveText("P0 Critical");
-	await expect(priority).toHaveValue("P0");
+	await expect(page.locator('[data-ticket-id="TASK-1"]').getByTitle("P0 Critical", { exact: true })).toBeVisible();
+	await expect(priority).toHaveText("P0 Critical");
 	f.failSaves(true);
-	await priority.selectOption("P2");
+	await choosePriority(dialog, "P2 High");
 	await expect(page.getByRole("alert").filter({ hasText: "unavailable" }).first()).toBeVisible();
-	await expect(priority).toHaveValue("P0");
+	await expect(priority).toHaveText("P0 Critical");
 	expect(f.tickets()[0]!.priority).toBe("P0");
 	f.failSaves(false);
-	await priority.selectOption("P2");
+	await choosePriority(dialog, "P2 High");
 	await expect.poll(() => f.tickets()[0]!.priority).toBe("P2");
-	await expect(priority).toHaveValue("P2");
+	await expect(priority).toHaveText("P2 High");
 	f.tickets()[0]!.status = "done";
 	await publish("board");
 	await expect(dialog.getByRole("combobox", { name: "Priority", exact: true })).toHaveCount(0);
@@ -2997,16 +3036,17 @@ test("inline ticket title saves independently and supports keyboard save and but
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	const details = dialog.getByRole("tabpanel", { name: "Details" });
 	const settings = details.getByRole("group", { name: "Agent Settings", exact: true });
+	const fields = details.getByRole("group", { name: "Fields", exact: true });
 	const description = details.getByLabel("Description", { exact: true });
 	const edit = dialog.getByRole("button", { name: /^Edit title:/ });
 	const title = dialog.getByRole("textbox", { name: "Title", exact: true });
 	await expect(edit).toHaveText("First task");
 	await expect(title).toHaveCount(0);
 	const planner = settings.getByRole("combobox", { name: "Planner", exact: true });
-	const repositories = settings.getByRole("combobox", { name: "Project", exact: true });
+	const project = fields.getByRole("combobox", { name: "Project", exact: true });
 	await expect(planner).toBeVisible();
-	await expect(repositories).toBeVisible();
-	expect((await repositories.boundingBox())!.y).toBeGreaterThan((await planner.boundingBox())!.y);
+	await expect(project).toBeVisible();
+	expect((await project.boundingBox())!.y).toBeLessThan((await planner.boundingBox())!.y);
 	await details.getByRole("group", { name: "Edit description" }).click();
 	await description.fill("Unsaved scope");
 	await edit.click();
@@ -5139,7 +5179,7 @@ test("plan subtasks follow workflow progress in Details", async ({ page, context
 	await expect(legends.nth(0)).toHaveText("Description");
 	await expect(legends.nth(1)).toHaveText("Plan");
 	await expect(legends.nth(2)).toHaveText("Subtasks");
-	await expect(legends.nth(3)).toHaveText("Dependencies");
+	await expect(legends.nth(3)).toHaveText("Fields");
 	await expect(legends.nth(4)).toHaveText("Agent Settings");
 	const subtasksGroup = dialog.getByRole("group", { name: "Subtasks", exact: true });
 	const planGroup = dialog.getByRole("group", { name: "Plan", exact: true });
@@ -6034,7 +6074,7 @@ for (const width of [390, 820, 1280]) {
 	});
 }
 
-test("home groups active work by epic across projects and keeps the ready queue in scheduler order", async ({
+test("home groups active work by status across projects and keeps the ready queue in scheduler order", async ({
 	page,
 }) => {
 	const live = await mockLiveUpdates(page);
@@ -6049,6 +6089,7 @@ test("home groups active work by epic across projects and keeps the ready queue 
 	const tickets = fixture.tickets();
 	tickets[0]!.status = "in-progress";
 	tickets[0]!.epicId = "EPIC-1";
+	tickets[0]!.needsAttention = true;
 	tickets[1]!.status = "in-progress";
 	tickets[1]!.epicId = "EPIC-1";
 	tickets.push(
@@ -6058,6 +6099,7 @@ test("home groups active work by epic across projects and keeps the ready queue 
 			title: "Unassigned work",
 			description: "",
 			status: "in-progress",
+			agentStatus: "working",
 			createdAt,
 		},
 		{ id: "TASK-4", projectId, epicId: "EPIC-3", title: "A1 ready", description: "", status: "todo", createdAt },
@@ -6080,19 +6122,64 @@ test("home groups active work by epic across projects and keeps the ready queue 
 	await live("board");
 	const inProgress = page.getByRole("region", { name: "In progress", exact: true });
 	const ready = page.getByRole("region", { name: "Ready for development", exact: true });
-	await expect(inProgress.locator(".active-task-group-header h3")).toHaveText(["EPIC-1 · Shared epic", "No epic"]);
-	expect(await rowLabels(inProgress)).toEqual(["TASK-1 First task", "TASK-2 Second task", "TASK-3 Unassigned work"]);
+	const active = page.getByRole("region", { name: "Active tasks", exact: true });
+	await expect(active.getByRole("heading")).toHaveText(["In progress", "Ready for development"]);
+	await expect(active.getByRole("table")).toHaveCount(2);
+	await expect(inProgress.getByRole("table", { name: "In progress", exact: true })).toBeVisible();
+	await expect(ready.getByRole("table", { name: "Ready for development", exact: true })).toBeVisible();
+	expect(await rowLabels(inProgress)).toEqual(["TASK-1 First task", "TASK-3 Unassigned work", "TASK-2 Second task"]);
 	expect(await rowLabels(ready)).toEqual(["TASK-4 A1 ready", "TASK-5 B1 ready", "TASK-6 A2 ready"]);
-	await expect(ready.locator(".active-task-group-header h3")).toHaveText([
-		"EPIC-3 · Alpha epic",
-		"EPIC-4 · Beta epic",
-		"EPIC-3 · Alpha epic",
-	]);
 	for (const id of ["TASK-7", "TASK-8", "TASK-9"])
 		await expect(page.locator("button.backlog-open", { hasText: id })).toHaveCount(0);
 });
 
-test("home shows numbered subtask child rows only for saved structured progress", async ({ page }) => {
+test("home Board reorders the global Ready queue across projects within a priority", async ({ page }) => {
+	const fixture = await setup(page);
+	const otherProject = "123e4567-e89b-42d3-a456-426614174001";
+	const tickets = fixture.tickets();
+	Object.assign(tickets[0]!, { status: "todo", priority: "P3" });
+	Object.assign(tickets[1]!, { status: "todo", priority: "P3", projectId: otherProject });
+	tickets.push({
+		id: "TASK-3",
+		projectId,
+		title: "Urgent",
+		description: "",
+		status: "todo",
+		priority: "P1",
+		createdAt,
+	});
+	await page.goto("/");
+	await expect(page.getByRole("tab", { name: "Overview", exact: true })).toHaveAttribute("aria-selected", "true");
+	await page.getByRole("tab", { name: "Board", exact: true }).click();
+	await expect(page).toHaveURL("/board");
+	const ready = page.getByRole("region", { name: "Ready for development", exact: true });
+	const cards = ready.locator(".ticket-card");
+	await expect(cards).toHaveText([/Urgent/, /First task.*Forge/, /Second task.*Reference repo/]);
+	const target = (await cards.nth(1).boundingBox())!;
+	const moved = page.waitForRequest((request) => request.url().endsWith("/tickets/TASK-2/move"));
+	await ready.getByRole("button", { name: "Drag TASK-2", exact: true }).hover();
+	await page.mouse.down();
+	await page.mouse.move(target.x + 60, target.y + 4, { steps: 8 });
+	await expect(ready.locator(".ticket-drop-placeholder")).toBeVisible();
+	await page.mouse.up();
+	expect((await moved).postDataJSON()).toEqual({ status: "todo", beforeId: "TASK-1", scope: "global" });
+	await expect(cards).toHaveText([/Urgent/, /Second task/, /First task/]);
+	expect(fixture.tickets().find((ticket) => ticket.id === "TASK-2")?.projectId).toBe(otherProject);
+	await page.reload();
+	await expect(cards).toHaveText([/Urgent/, /Second task/, /First task/]);
+	await cards.nth(1).getByRole("button", { name: "TASK-2 Second task", exact: true }).click();
+	const details = page.getByRole("dialog", { name: "TASK-2", exact: true });
+	await details.getByRole("button", { name: "Close ticket", exact: true }).click();
+	await expect(page).toHaveURL("/board");
+	await page.getByRole("tab", { name: "Overview", exact: true }).click();
+	await expect(
+		page.getByRole("table", { name: "Ready for development", exact: true }).getByRole("button"),
+	).toHaveText([/TASK-3/, /TASK-2/, /TASK-1/]);
+	await page.goBack();
+	await expect(page.getByRole("tab", { name: "Board", exact: true })).toHaveAttribute("aria-selected", "true");
+});
+
+test("home shows only parent ticket rows even when tickets have saved subtasks", async ({ page }) => {
 	const live = await mockLiveUpdates(page);
 	const fixture = await setup(page);
 	const tickets = fixture.tickets();
@@ -6103,40 +6190,15 @@ test("home shows numbered subtask child rows only for saved structured progress"
 		currentState: "running",
 	};
 	tickets[1]!.status = "todo";
+	tickets[1]!.subtaskProgress = tickets[0]!.subtaskProgress;
 	await page.goto("/");
 	await live("board");
-	const rows = page.locator("tr.ticket-subtask-row");
-	await expect(rows).toHaveCount(3);
-	await expect(rows.nth(0).locator("td").nth(1)).toContainText("1. Read the plan");
-	await expect(rows.nth(1).locator("td").nth(1)).toContainText("2. Patch the store");
-	await expect(rows.nth(2).locator("td").nth(1)).toContainText("3. Cover regressions");
-	await expect(rows.nth(0).locator("td").first()).toBeEmpty();
-	await expect(rows.nth(0).locator(".backlog-status")).toHaveText("Done");
-	await expect(rows.nth(1).locator(".backlog-status")).toHaveText("In progress");
-	await expect(rows.nth(2).locator(".backlog-status")).toHaveText("Pending");
-	const borderTop = await rows
-		.nth(1)
-		.locator("td")
-		.first()
-		.evaluate((element) => getComputedStyle(element).borderTopWidth);
-	expect(borderTop).toBe("0px");
-	// Ready tickets without saved progress show no child rows.
-	const ready = page.getByRole("region", { name: "Ready for development", exact: true });
-	await expect(ready.locator("tr.ticket-subtask-row")).toHaveCount(0);
-	// The child state labels match the shared Details presentation.
-	for (const [state, label] of [
-		["queued", "Queued"],
-		["failed", "Failed"],
-		["uncertain", "Action required"],
-	] as const) {
-		tickets[0]!.subtaskProgress = { titles: ["Only child"], completedCount: 0, currentState: state };
-		await live("board");
-		await expect(page.locator("tr.ticket-subtask-row .backlog-status")).toHaveText([label]);
-	}
-	// An empty title list renders no children.
-	tickets[0]!.subtaskProgress = { titles: [], completedCount: 0 };
-	await live("board");
-	await expect(page.locator("tr.ticket-subtask-row")).toHaveCount(0);
+	const inProgress = page.getByRole("table", { name: "In progress", exact: true });
+	const ready = page.getByRole("table", { name: "Ready for development", exact: true });
+	await expect(inProgress.getByRole("button", { name: "TASK-1 First task", exact: true })).toBeVisible();
+	await expect(ready.getByRole("button", { name: "TASK-2 Second task", exact: true })).toBeVisible();
+	await expect(inProgress.getByRole("row")).toHaveCount(1);
+	await expect(ready.getByRole("row")).toHaveCount(1);
 });
 
 test("home queue updates live and a failed background read keeps the last successful rows", async ({ page }) => {
@@ -6229,9 +6291,7 @@ test("home ticket and epic links support direct load, reload, and history", asyn
 	await expect(dialog).toBeVisible();
 	await page.goBack();
 	await expect(dialog).toBeHidden();
-	// The epic group heading opens the epic and dismissal returns home.
-	await page.getByRole("button", { name: "EPIC-1 · Shared epic", exact: true }).click();
-	await expect(page).toHaveURL("/?epic=EPIC-1");
+	await page.goto("/?epic=EPIC-1");
 	const epic = page.getByRole("dialog", { name: "EPIC-1", exact: true });
 	await expect(epic).toBeVisible();
 	await epic.getByRole("button", { name: "Close epic", exact: true }).click();
@@ -6261,6 +6321,8 @@ test("dependency dropdown filters candidates, saves on change, and retains exist
 	await page.getByRole("button", { name: "Create ticket", exact: true }).click();
 	const dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
 	const trigger = dialog.getByRole("button", { name: "Dependencies", exact: true });
+	const epic = dialog.getByRole("combobox", { name: "Epic", exact: true });
+	expect((await trigger.boundingBox())!.width).toBeCloseTo((await epic.boundingBox())!.width);
 	const search = dialog.getByLabel("Search dependencies", { exact: true });
 	await expect(search).toBeHidden();
 	await trigger.press("Enter");
@@ -6295,7 +6357,9 @@ test("dependency dropdown filters candidates, saves on change, and retains exist
 	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	await page.getByRole("button", { name: "TASK-61 Dependent task", exact: true }).click();
 	const ticket = page.getByRole("dialog", { name: "TASK-61", exact: true });
-	const saved = ticket.getByRole("button", { name: "Dependencies", exact: true });
+	const saved = ticket
+		.getByRole("group", { name: "Fields", exact: true })
+		.getByRole("button", { name: "Dependencies", exact: true });
 	const filter = ticket.getByLabel("Search dependencies", { exact: true });
 	await expect(saved).toContainText("TASK-60");
 	await expect(saved).toContainText("TASK-5");

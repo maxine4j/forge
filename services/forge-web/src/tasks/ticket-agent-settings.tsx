@@ -55,8 +55,8 @@ export function TicketAgentSettings({
 			<div className='ticket-agent-roles'>
 				{(
 					[
-						["Implementer", "implementerAgentId", job?.implementationProvider, job?.implementerId],
 						["Planner", "plannerAgentId", job?.planningProvider, job?.plannerId],
+						["Implementer", "implementerAgentId", job?.implementationProvider, job?.implementerId],
 					] as const
 				)
 					.filter(

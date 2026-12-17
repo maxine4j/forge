@@ -95,9 +95,13 @@ export class TicketService implements ITicketService {
 			await this.requireProject(parsed.data.projectId);
 			await this.requireEpic(parsed.data.epicId, parsed.data.projectId);
 			await this.validateDependencies(undefined, parsed.data.dependencyIds, undefined);
-			if (parsed.data.executionSettings)
-				await this.workflow.validateSettings(actor, parsed.data.executionSettings);
-			return this.store.insert(parsed.data, this.now().toISOString());
+			const requestedSettings = parsed.data.executionSettings;
+			const executionSettings = {
+				...requestedSettings,
+				permissions: requestedSettings?.permissions ?? "full-access",
+			};
+			if (requestedSettings) await this.workflow.validateSettings(actor, executionSettings);
+			return this.store.insert({ ...parsed.data, executionSettings }, this.now().toISOString());
 		});
 	}
 	async get(actor: Actor, id: string): Promise<Ticket> {
@@ -193,8 +197,10 @@ export class TicketService implements ITicketService {
 					!target
 					|| target.archivedAt
 					|| target.id === id
-					|| target.projectId !== ticket.projectId
 					|| target.status !== parsed.data.status
+					|| (parsed.data.scope === "global"
+						? parsed.data.status === "todo" && target.priority !== ticket.priority
+						: target.projectId !== ticket.projectId)
 				)
 					throw new TicketError("ticket-conflict");
 			}

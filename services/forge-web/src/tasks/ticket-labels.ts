@@ -1,4 +1,4 @@
-import { ticketPriorities, type TicketPriority, type TicketStatus } from "@forge/contracts/tickets";
+import { ticketPriorities, type Ticket, type TicketPriority, type TicketStatus } from "@forge/contracts/tickets";
 
 export const ticketLabels: Record<TicketStatus, string> = {
 	backlog: "Backlog",
@@ -8,6 +8,10 @@ export const ticketLabels: Record<TicketStatus, string> = {
 };
 
 export const ticketPriorityOrder = ticketPriorities;
+
+/** Stable sorting keeps the API's board-position order within each priority. */
+export const compareTicketPriority = (left: Ticket, right: Ticket) =>
+	ticketPriorities.indexOf(left.priority) - ticketPriorities.indexOf(right.priority);
 
 export const ticketPriorityLabels: Record<TicketPriority, string> = {
 	P0: "P0 Critical",

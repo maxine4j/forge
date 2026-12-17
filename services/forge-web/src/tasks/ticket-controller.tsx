@@ -20,7 +20,7 @@ import { isTicketWorkspace, projectPath, resolveRoute } from "../navigation/rout
 import type { ProjectRouteIndex } from "../navigation/types.ts";
 import { useErrorState, useFailureToast, ToastVisibility } from "../toasts/toasts.tsx";
 import { TicketDetails, type TicketReadingState } from "./ticket-details.tsx";
-import { ticketLabels as labels, ticketPriorityLabels } from "./ticket-labels.ts";
+import { ticketLabels as labels } from "./ticket-labels.ts";
 import { useTicketPresentation, useTicketDialog, useDockedDismissal } from "./ticket-presentation.tsx";
 
 const useController = (api: IWorkspaceApi) => {
@@ -173,7 +173,6 @@ const useController = (api: IWorkspaceApi) => {
 			await api.read(`tickets/${encodeURIComponent(id)}/priority`, ticketSchema, "PATCH", { priority });
 			if (!active.current) return;
 			setTickets((current) => current.map((ticket) => (ticket.id === id ? { ...ticket, priority } : ticket)));
-			setNotice(`${id} priority is now ${ticketPriorityLabels[priority]}.`);
 		});
 
 	return {

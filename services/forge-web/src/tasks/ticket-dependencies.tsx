@@ -56,8 +56,8 @@ export const TicketDependenciesField = ({
 	const toggle = (id: string, checked: boolean) =>
 		change(checked ? [...value, id] : value.filter((item) => item !== id));
 	return (
-		<fieldset className='ticket-detail-section ticket-dependencies-field'>
-			<legend>Dependencies</legend>
+		<div className='ticket-dependencies-field'>
+			<span>Dependencies</span>
 			<DropdownSurface
 				label='Dependencies'
 				popupLabel='Select dependencies'
@@ -126,7 +126,7 @@ export const TicketDependenciesField = ({
 					</>
 				)}
 			</DropdownSurface>
-		</fieldset>
+		</div>
 	);
 };
 
@@ -134,8 +134,8 @@ export const TicketDependencyList = ({ tickets, ids }: { tickets: Ticket[]; ids:
 	const byId = useDependencyLookup(tickets);
 	const fieldId = useId();
 	return (
-		<fieldset className='ticket-detail-section ticket-dependencies-field'>
-			<legend id={`${fieldId}-legend`}>Dependencies</legend>
+		<div className='ticket-dependencies-field'>
+			<span id={`${fieldId}-legend`}>Dependencies</span>
 			<div className='ticket-dependency-selected' role='group' aria-labelledby={`${fieldId}-legend`}>
 				{ids.length === 0 && <p role='status'>No dependencies.</p>}
 				{ids.map((id) => {
@@ -148,6 +148,6 @@ export const TicketDependencyList = ({ tickets, ids }: { tickets: Ticket[]; ids:
 					);
 				})}
 			</div>
-		</fieldset>
+		</div>
 	);
 };

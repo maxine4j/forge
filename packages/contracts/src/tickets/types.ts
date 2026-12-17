@@ -14,6 +14,7 @@ export interface CreateTicket {
 export interface MoveTicket {
 	status: TicketStatus;
 	beforeId?: string;
+	scope?: "global";
 }
 export interface Ticket extends Omit<CreateTicket, "projectId" | "priority"> {
 	id: string;

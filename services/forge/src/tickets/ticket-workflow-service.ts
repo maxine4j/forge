@@ -388,10 +388,13 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			if (input.beforeId) {
 				const before = await this.tickets.get(input.beforeId);
 				if (
-					before?.id === ticket.id
-					|| before?.archivedAt
-					|| before?.projectId !== current.projectId
-					|| before?.status !== input.status
+					!before
+					|| before.id === ticket.id
+					|| before.archivedAt
+					|| before.status !== input.status
+					|| (input.scope === "global"
+						? input.status === "todo" && before.priority !== current.priority
+						: before.projectId !== current.projectId)
 				)
 					throw new TicketError("ticket-conflict");
 			}

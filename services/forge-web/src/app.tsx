@@ -503,10 +503,34 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 					</div>
 				)}
 				{route.page === "active-tasks" && (
-					<div className='tasks-view'>
-						<AgentOptionsRevision.Provider value={agentOptionsRevision}>
-							<Tasks api={workspaceApi} view='active' />
-						</AgentOptionsRevision.Provider>
+					<div className='tasks-view active-tasks-view'>
+						<SectionTabs aria-label='Home sections'>
+							<SectionTab
+								id='home-tab-overview'
+								to='/'
+								panel='home-panel'
+								selected={route.section === "overview"}
+							>
+								Overview
+							</SectionTab>
+							<SectionTab
+								id='home-tab-board'
+								to='/board'
+								panel='home-panel'
+								selected={route.section === "board"}
+							>
+								Board
+							</SectionTab>
+						</SectionTabs>
+						<div id='home-panel' role='tabpanel' aria-labelledby={`home-tab-${route.section}`}>
+							<AgentOptionsRevision.Provider value={agentOptionsRevision}>
+								{route.section === "board" ? (
+									<Tasks api={workspaceApi} view='board' projects={projects ?? []} />
+								) : (
+									<Tasks api={workspaceApi} view='active' />
+								)}
+							</AgentOptionsRevision.Provider>
+						</div>
 					</div>
 				)}
 				{settings && (

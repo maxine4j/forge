@@ -1613,6 +1613,39 @@
 	line-height: 1.45;
 	overflow-wrap: anywhere;
 }
+.ticket-priority,
+.ticket-priority-readonly > div {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+.ticket-card-project {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 11px;
+	color: #b1bac4;
+}
+.ticket-priority-icon {
+	display: block;
+	flex-shrink: 0;
+}
+.priority-P0 {
+	color: #ff7b72;
+}
+.priority-P1 {
+	color: #ffa657;
+}
+.priority-P2 {
+	color: #e3b341;
+}
+.priority-P3 {
+	color: #79c0ff;
+}
+.priority-P4 {
+	color: #a5b4fc;
+}
 .ticket-open .ticket-key {
 	margin-top: auto;
 }
@@ -1794,12 +1827,6 @@
 .backlog-number-column {
 	width: 40px;
 }
-.backlog-scroll .active-task-group-header {
-	position: static;
-}
-.backlog-table .ticket-subtask-row td {
-	border-top: 0;
-}
 .ticket-dialog.ticket-details {
 	position: fixed;
 	top: var(--forge-viewport-top, 0px);
@@ -1832,10 +1859,12 @@
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) 0px;
 		grid-template-rows: minmax(0, 1fr);
-		max-width: none;
 		padding: 0;
 		overflow: clip;
 		transition: grid-template-columns 180ms ease-out;
+	}
+	.shell.shell-constrained main:has(> .tasks-view:not([hidden], .active-tasks-view), > .project-view:not([hidden])) {
+		max-width: none;
 	}
 	.shell-constrained main > :is(.tasks-view, .project-view) {
 		grid-column: 1;
@@ -1843,7 +1872,7 @@
 		padding: 16px;
 		overflow: hidden;
 	}
-	.shell-constrained main:not(.ticket-docked-layout) > .project-view {
+	.shell-constrained main:not(.ticket-docked-layout) > :is(.active-tasks-view, .project-view) {
 		padding-inline: 32px;
 	}
 	.shell.shell-constrained main.ticket-docked-layout {
@@ -2298,7 +2327,7 @@
 	flex-shrink: 0;
 }
 .ticket-execution-flag {
-	margin-top: 12px;
+	margin-block: 12px 10px;
 }
 .ticket-agent-settings .ticket-execution-flag label {
 	display: flex;
@@ -2318,7 +2347,9 @@
 }
 .dropdown-trigger.ticket-dependencies-trigger {
 	width: 100%;
-	min-height: 38px;
+}
+.ticket-metadata-fields .dropdown-trigger {
+	border-color: #30363d;
 	background: #0d1117;
 }
 .ticket-dependency-values {
@@ -2507,8 +2538,8 @@ button.ticket-description-text:hover {
 .ticket-dialog-heading {
 	margin-bottom: 20px;
 }
-.ticket-dialog:not(.ticket-details) label,
-.ticket-fields label {
+.ticket-dialog:not(.ticket-details) :is(label, .ticket-dependencies-field),
+.ticket-fields :is(label, .ticket-dependencies-field, .ticket-priority-readonly) {
 	display: grid;
 	gap: 8px;
 	margin-bottom: 16px;
@@ -3434,7 +3465,7 @@ small {
 .task-agent-inline > .ticket-title-editor {
 	margin-right: 44px;
 }
-:is(.task-agent-editor, .ticket-agent-settings) select {
+:is(.task-agent-editor, .ticket-agent-settings, .ticket-metadata-fields) select {
 	min-width: 0;
 	max-width: 100%;
 	padding: 6px 8px;
@@ -5269,6 +5300,17 @@ summary {
 }
 .task-notifications-heading h1 {
 	margin: 0;
+}
+.task-notifications-empty {
+	display: grid;
+	justify-items: center;
+	gap: 14px;
+	padding: clamp(32px, 8vh, 88px) 16px 32px;
+	text-align: center;
+}
+.task-notifications-empty img {
+	width: min(100%, clamp(152px, 42vw, 220px));
+	height: auto;
 }
 .notification-settings-button {
 	display: grid;

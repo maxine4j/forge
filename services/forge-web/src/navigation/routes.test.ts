@@ -21,7 +21,8 @@ test("repository slugs resolve to the same projects as legacy UUIDs", () => {
 });
 
 test("recognizes global views and project sections", () => {
-	expect(resolveRoute("/")).toEqual({ page: "active-tasks" });
+	expect(resolveRoute("/")).toEqual({ page: "active-tasks", section: "overview" });
+	expect(resolveRoute("/board")).toEqual({ page: "active-tasks", section: "board" });
 	for (const page of ["projects", "notifications", "settings"]) expect(resolveRoute(`/${page}`)).toEqual({ page });
 	for (const section of ["code", "pipelines", "board", "backlog", "terminals"])
 		expect(resolveRoute(`/projects/repository/${section}`)).toEqual({
@@ -62,6 +63,7 @@ test("redirects retired URLs and preserves ticket deep links", () => {
 
 test("classifies ticket workspaces for home, notifications, and project boards", () => {
 	expect(isTicketWorkspace(resolveRoute("/"))).toBe(true);
+	expect(isTicketWorkspace(resolveRoute("/board"))).toBe(true);
 	expect(isTicketWorkspace(resolveRoute("/notifications"))).toBe(true);
 	for (const section of ["board", "backlog"])
 		expect(isTicketWorkspace(resolveRoute(`/projects/repository/${section}`))).toBe(true);

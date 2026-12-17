@@ -1,3 +1,4 @@
+import type { Project } from "@forge/contracts";
 import {
 	ticketStatuses,
 	ticketMoveTargets,
@@ -5,13 +6,14 @@ import {
 	type TicketStatus,
 	type MoveTicket,
 } from "@forge/contracts/tickets";
-import { Fragment, useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 
 import { EpicIcon } from "./epic-icon.tsx";
 import { ticketLabels as labels } from "./ticket-details.tsx";
 import { TicketIndicator } from "./ticket-indicator.tsx";
-import { ticketPriorityLabels } from "./ticket-labels.ts";
-type Drop = { status: TicketStatus; beforeId?: string };
+import { compareTicketPriority, ticketPriorityLabels } from "./ticket-labels.ts";
+import { TicketPriorityIcon } from "./ticket-priority.tsx";
+type Drop = MoveTicket;
 type Drag = { ticket: Ticket; x: number; y: number; drop?: Drop };
 const doneWindow = 604_800_000;
 const completionTime = (ticket: Ticket) => Date.parse(ticket.completedAt ?? "");
@@ -55,12 +57,20 @@ export const TaskBoard = ({
 	onDragChange,
 	reportError,
 	selectedId,
+	projects,
 }: TaskViewProps & {
 	move: (id: string, input: MoveTicket) => Promise<void>;
 	onDragChange: (dragging: boolean) => void;
 	reportError: (error: string) => void;
 	selectedId: string | null;
+	projects?: Project[];
 }) => {
+	const globalBoard = projects !== undefined;
+	const projectNames = useMemo(() => new Map(projects?.map(({ id, name }) => [id, name])), [projects]);
+	const projectName = (ticket: Ticket) => {
+		if (!globalBoard) return undefined;
+		return ticket.projectId ? (projectNames.get(ticket.projectId) ?? "Unknown project") : "No project";
+	};
 	const [drag, setDrag] = useState<Drag>();
 	const dragging = useRef<Drag | undefined>(undefined);
 	const board = useRef<HTMLDivElement>(null);
@@ -103,22 +113,29 @@ export const TaskBoard = ({
 		reveal();
 		return () => observer.disconnect();
 	}, [selectedId]);
-	const locate = useCallback((x: number, y: number, id: string): Drop | undefined => {
-		const element = document.elementFromPoint(x, y);
-		const column = element?.closest<HTMLElement>("[data-drop-status]");
-		if (!column || !board.current?.contains(column)) return;
-		const status = column.dataset["dropStatus"] as TicketStatus;
-		const source = dragging.current?.ticket.status;
-		if (source !== status && !(dragging.current && ticketMoveTargets(dragging.current.ticket).includes(status)))
-			return;
-		const cards = [...column.querySelectorAll<HTMLElement>("[data-ticket-id]")].filter(
-			(card) => card.dataset["ticketId"] !== id,
-		);
-		const before = cards.find(
-			(card) => y < card.getBoundingClientRect().top + card.getBoundingClientRect().height / 2,
-		);
-		return { status, ...(before ? { beforeId: before.dataset["ticketId"]! } : {}) };
-	}, []);
+	const locate = useCallback(
+		(x: number, y: number, ticket: Ticket): Drop | undefined => {
+			const element = document.elementFromPoint(x, y);
+			const column = element?.closest<HTMLElement>("[data-drop-status]");
+			if (!column || !board.current?.contains(column)) return;
+			const status = column.dataset["dropStatus"] as TicketStatus;
+			if (ticket.status !== status && !ticketMoveTargets(ticket).includes(status)) return;
+			const cards = [...column.querySelectorAll<HTMLElement>("[data-ticket-id]")].filter(
+				(card) =>
+					card.dataset["ticketId"] !== ticket.id
+					&& (!globalBoard || status !== "todo" || card.dataset["priority"] === ticket.priority),
+			);
+			const before = cards.find(
+				(card) => y < card.getBoundingClientRect().top + card.getBoundingClientRect().height / 2,
+			);
+			return {
+				status,
+				...(before && { beforeId: before.dataset["ticketId"]! }),
+				...(globalBoard && { scope: "global" }),
+			};
+		},
+		[globalBoard],
+	);
 	const cancelDrag = useCallback(() => {
 		dragging.current = undefined;
 		setDrag(undefined);
@@ -149,7 +166,7 @@ export const TaskBoard = ({
 					column.scrollBy(0, speed(current.y, rect.top + 45, rect.bottom));
 				}
 			}
-			const drop = locate(current.x, current.y, current.ticket.id);
+			const drop = locate(current.x, current.y, current.ticket);
 			if (drop?.status !== current.drop?.status || drop?.beforeId !== current.drop?.beforeId) {
 				dragging.current = { ...current, drop };
 				setDrag(dragging.current);
@@ -181,13 +198,13 @@ export const TaskBoard = ({
 			...current,
 			x: event.clientX,
 			y: event.clientY,
-			drop: locate(event.clientX, event.clientY, current.ticket.id),
+			drop: locate(event.clientX, event.clientY, current.ticket),
 		};
 		setDrag(dragging.current);
 	};
 	const finishDrag = (event: PointerEvent<HTMLButtonElement>) => {
 		const current = dragging.current;
-		const drop = current && locate(event.clientX, event.clientY, current.ticket.id);
+		const drop = current && locate(event.clientX, event.clientY, current.ticket);
 		cancelDrag();
 		if (current && drop)
 			void move(current.ticket.id, drop).catch((failure: unknown) => {
@@ -202,6 +219,14 @@ export const TaskBoard = ({
 						status === "done"
 							? doneColumn(tickets, now)
 							: tickets.filter((ticket) => ticket.status === status);
+					if (globalBoard && status === "todo") values.sort(compareTicketPriority);
+					const drop = drag?.drop?.status === status ? drag.drop : undefined;
+					// The end of a Ready priority group can be above cards of lower priority.
+					const placeholderBefore =
+						drop?.beforeId
+						?? (drop && globalBoard && status === "todo" && drag
+							? values.find((ticket) => compareTicketPriority(ticket, drag.ticket) > 0)?.id
+							: undefined);
 					return (
 						<section
 							key={status}
@@ -216,23 +241,37 @@ export const TaskBoard = ({
 							<div className='kanban-cards'>
 								{values.map((ticket) => (
 									<Fragment key={ticket.id}>
-										{drag?.drop?.status === status && drag.drop.beforeId === ticket.id && (
+										{placeholderBefore === ticket.id && (
 											<div className='ticket-drop-placeholder' aria-hidden='true' />
 										)}
 										<article
 											className={`ticket-card ${selectedId === ticket.id ? "is-selected" : ""} ${ticket.needsAttention ? "needs-attention" : ""} ${drag?.ticket.id === ticket.id ? "is-drag-source" : ""}`}
 											data-ticket-id={ticket.id}
+											data-priority={ticket.priority}
 										>
 											<button
 												className='ticket-open'
 												aria-label={`${ticket.id} ${ticket.title}`}
-												aria-description={ticket.epicId ?? undefined}
+												aria-description={[
+													projectName(ticket),
+													ticket.epicId,
+													ticketPriorityLabels[ticket.priority],
+												]
+													.filter(Boolean)
+													.join(" · ")}
 												disabled={busy || !!drag}
 												onClick={() => open(ticket)}
 											>
 												<span className='ticket-title'>{ticket.title}</span>
 												<span className='ticket-priority'>
-													{ticketPriorityLabels[ticket.priority]}
+													<span title={ticketPriorityLabels[ticket.priority]}>
+														<TicketPriorityIcon priority={ticket.priority} />
+													</span>
+													{globalBoard && (
+														<span className='ticket-card-project'>
+															{projectName(ticket)}
+														</span>
+													)}
 												</span>
 												<TicketCardKey ticket={ticket} />
 												<TicketIndicator ticket={ticket} />
@@ -255,7 +294,7 @@ export const TaskBoard = ({
 										</article>
 									</Fragment>
 								))}
-								{drag?.drop?.status === status && !drag.drop.beforeId && (
+								{drop && !placeholderBefore && (
 									<div className='ticket-drop-placeholder' aria-hidden='true' />
 								)}
 								{!values.length && (
@@ -271,6 +310,7 @@ export const TaskBoard = ({
 					<style>{`.ticket-drag-preview { left: ${Math.round(drag.x + 14)}px; top: ${Math.round(drag.y + 14)}px; }`}</style>
 					<div className='ticket-drag-preview' aria-hidden='true'>
 						<span className='ticket-title'>{drag.ticket.title}</span>
+						{globalBoard && <span className='ticket-card-project'>{projectName(drag.ticket)}</span>}
 						<TicketCardKey ticket={drag.ticket} />
 					</div>
 				</>

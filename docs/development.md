@@ -250,7 +250,8 @@ replacement hunks, renamed files, mode changes and binary placeholders. Preview
 fixtures support unified/split rendering and whitespace filtering. Commit browser
 coverage captures desktop/mobile screenshots under `artifacts/forge-browser/`.
 Both sample projects can be opened. Each has a Backlog, and the top navigation bell
-opens the shared notification feed. File navigation and client-side editor drafts
+opens the shared notification feed. Run `FORGE_MOCK_EMPTY_NOTIFICATIONS=1 pnpm dev:mock`
+to preview the empty feed. File navigation and client-side editor drafts
 work; all API mutations return 405 and no terminal session or
 WebSocket execution is provided. Unknown API paths, identities, branches and
 files return JSON 404 responses. Fixtures are not persisted. Normal Vite mode

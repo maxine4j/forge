@@ -1,12 +1,11 @@
-import type { TicketSubtaskProgress, TicketWorkflow } from "@forge/contracts/tickets";
+import type { TicketWorkflow } from "@forge/contracts/tickets";
 
 import { TicketActivityIcon, type TicketActivity } from "./ticket-indicator.tsx";
 import { TicketListRow } from "./ticket-table.tsx";
 
 type SubtaskPresentation = { label: string; activity: TicketActivity; status: string };
 
-/** Shared subtask state labels and activity indicators for the Details view and the home task grid. */
-export const subtaskStatePresentation: Partial<Record<TicketWorkflow["state"], SubtaskPresentation>> = {
+const subtaskStatePresentation: Partial<Record<TicketWorkflow["state"], SubtaskPresentation>> = {
 	queued: { label: "Queued", activity: "queued", status: "ready" },
 	dispatching: { label: "In progress", activity: "working", status: "in-progress" },
 	running: { label: "In progress", activity: "working", status: "in-progress" },
@@ -27,19 +26,16 @@ const SubtaskRow = ({
 	completed,
 	state,
 	leading,
-	className,
 }: {
 	index: number;
 	title: string;
 	completed: number;
 	state?: TicketWorkflow["state"];
-	leading: number | string;
-	className?: string;
+	leading: number;
 }) => {
 	const { done, current } = subtaskRowState(index, completed, state);
 	return (
 		<TicketListRow
-			className={className}
 			leading={leading}
 			title={title}
 			statusText={done ? "Done" : (current?.label ?? "Pending")}
@@ -77,25 +73,5 @@ export const TicketSubtasks = ({ workflow }: { workflow: TicketWorkflow }) => {
 				</tbody>
 			</table>
 		</fieldset>
-	);
-};
-
-/** Numbered child rows rendered directly beneath a qualifying parent row in the home task grid. */
-export const TicketSubtaskChildRows = ({ progress }: { progress: TicketSubtaskProgress }) => {
-	const completed = Math.min(progress.titles.length, progress.completedCount);
-	return (
-		<>
-			{progress.titles.map((title, index) => (
-				<SubtaskRow
-					key={index}
-					index={index}
-					title={`${index + 1}. ${title}`}
-					completed={completed}
-					state={progress.currentState}
-					leading=''
-					className='ticket-subtask-row'
-				/>
-			))}
-		</>
 	);
 };

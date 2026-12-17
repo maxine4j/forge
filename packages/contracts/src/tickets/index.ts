@@ -149,7 +149,11 @@ export const createTicketSchema = z.strictObject({
 });
 export const updateTicketSchema = createTicketSchema.omit({ executionSettings: true });
 export const updateTicketParentSchema = z.strictObject({ epicId: epicIdSchema.nullable() });
-export const moveTicketSchema = z.strictObject({ status: ticketStatusSchema, beforeId: ticketIdSchema.optional() });
+export const moveTicketSchema = z.strictObject({
+	status: ticketStatusSchema,
+	beforeId: ticketIdSchema.optional(),
+	scope: z.literal("global").optional(),
+});
 export const approveTicketPlanSchema = z.strictObject({ revision: z.number().int().positive() });
 export const ticketMessageSchema = z.strictObject({
 	text: z.string().trim().min(1).max(8000),

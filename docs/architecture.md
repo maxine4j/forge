@@ -5,8 +5,8 @@
 Forge is an all-in-one agentic development platform: local Git hosting, a Kanban
 board, pull requests, a browser IDE, and Codex agent interaction in one web GUI.
 Each project owns one repository, tickets and epics. The global Backlog lists tickets
-across projects, the global home at `/` lists active tickets across projects, and
-each project Board shows its own tickets. See
+across projects. Home Overview at `/` lists active tickets, Home Board at `/board`
+orders tickets across projects, and each project Board shows its own tickets. See
 [ticket persistence and execution](tickets.md#agentic-ticket-board), the
 [home queue contract](tickets.md#global-active-tasks-home) and
 [navigation](workspaces.md#slice-2-integrated-manual-workspace-and-pr-review).

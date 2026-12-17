@@ -12,6 +12,7 @@ import { PlanMarkdown } from "../agents/agent-activity.tsx";
 import { PlanReviewControls } from "../agents/plan-review-controls.tsx";
 import { RequestCard } from "../agents/request-card.tsx";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import sleepingNotifications from "../assets/notifications-sleeping.svg";
 import { InterfaceIcon } from "../navigation/interface-icon.tsx";
 import { projectPath } from "../navigation/routes.ts";
 import { PushControls } from "../push/push-controls.tsx";
@@ -337,9 +338,12 @@ export const TaskNotifications = ({
 				</p>
 			)}
 			{!loading && !error && !items.length && (
-				<h2 ref={empty} tabIndex={-1}>
-					No pending notifications
-				</h2>
+				<div className='task-notifications-empty'>
+					<img src={sleepingNotifications} alt='' width={240} height={176} />
+					<h2 ref={empty} tabIndex={-1}>
+						No pending notifications
+					</h2>
+				</div>
 			)}
 			{items.map((item) => (
 				<NotificationCard key={item.id} item={item} refresh={refresh} {...props} />

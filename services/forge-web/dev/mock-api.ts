@@ -342,7 +342,7 @@ export class MockApi implements IMockApi {
 	private readonly routes = new Map<string, (url: URL) => unknown>();
 	private readonly boardTickets: Ticket[] = [];
 
-	constructor() {
+	constructor(emptyNotifications = false) {
 		const planner = { name: "Planner", avatarColour: "Sky", avatarSymbol: "Robot" } as const;
 		const implementer = { name: "Local implementer", avatarColour: "Mint", avatarSymbol: "Terminal" } as const;
 		const plannerAgentId = "123e4567-e89b-42d3-a456-426614174090";
@@ -450,7 +450,7 @@ export class MockApi implements IMockApi {
 		const samplesByTicket = new Map<string, CostSample[]>();
 		const boardTickets = this.boardTickets;
 		this.routes.set("/api/tickets/notifications", () =>
-			boardTickets
+			(emptyNotifications ? [] : boardTickets)
 				.filter((ticket) => ticket.needsAttention)
 				.map((ticket) => ({
 					id: `plan-${ticket.id}`,
@@ -1256,7 +1256,7 @@ export const mockApi = (): Plugin => ({
 	name: "forge-mock-api",
 	apply: "serve",
 	configureServer(server) {
-		const api = new MockApi();
+		const api = new MockApi(process.env["FORGE_MOCK_EMPTY_NOTIFICATIONS"] === "1");
 		server.middlewares.use((request, response, next) => {
 			const url = new URL(request.url ?? "/", "http://forge.test");
 			if (url.pathname !== "/api" && !url.pathname.startsWith("/api/")) return next();

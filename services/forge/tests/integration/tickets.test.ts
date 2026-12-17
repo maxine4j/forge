@@ -205,7 +205,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 	});
 	expect(unassignedResponse.status).toBe(201);
 	const unassigned = await unassignedResponse.json();
-	expect(unassigned).toMatchObject({ projectId });
+	expect(unassigned).toMatchObject({ projectId, executionSettings: { permissions: "full-access" } });
 	expect((await request(`tickets/${unassigned.id}/model-options`)).status).toBe(200);
 	for (const phase of ["planning", "implementation"])
 		expect((await request(`tickets/${unassigned.id}/model-options?phase=${phase}`)).status).toBe(200);
@@ -276,7 +276,9 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 		skipPlanning: false,
 		acceptRecommendations: true,
 	});
-	expect((await (await request(`tickets/${unassigned.id}`)).json()).executionSettings).toBeUndefined();
+	expect((await (await request(`tickets/${unassigned.id}`)).json()).executionSettings).toEqual({
+		permissions: "full-access",
+	});
 	const autoApprovalSettings = { ...executionSettings, autoApprovePlan: true };
 	expect((await request(`tickets/${ticket.id}/settings`, "PATCH", autoApprovalSettings)).status).toBe(200);
 	expect((await (await request(`tickets/${ticket.id}`)).json()).executionSettings).toEqual(autoApprovalSettings);
@@ -1540,7 +1542,7 @@ test("ticket dependency writes validate references, cycles, archive state, and c
 	expect(firstBody.dependencyIds ?? foreignBody.dependencyIds).toHaveLength(1);
 });
 
-test("priority HTTP mutation enforces owner, origin, strict input, and eligibility", async () => {
+test("ticket priority and global moves preserve the scheduler's cross-project Ready order", async () => {
 	const root = await mkdtemp(join(tmpdir(), "forge-ticket-priority-http-"));
 	cleanups.push(() => rm(root, { recursive: true, force: true }));
 	const db = new SqliteDatabase(join(root, "forge.sqlite"));
@@ -1665,4 +1667,25 @@ test("priority HTTP mutation enforces owner, origin, strict input, and eligibili
 	await store.archive(ticket.id, "2026-11-03T00:00:00.000Z");
 	expect((await request(`tickets/${ticket.id}/priority`, "PATCH", { priority: "P0" })).status).toBe(409);
 	expect(wake).toHaveBeenCalledTimes(3);
+
+	const createdAt = "2026-11-03T00:00:00.000Z";
+	const otherProject = "123e4567-e89b-42d3-a456-426614174001";
+	await projects.insert({ id: otherProject, name: "Other", status: "ready", createdAt });
+	const first = await store.insert({ projectId, title: "First", description: "" }, createdAt);
+	const second = await store.insert({ projectId: otherProject, title: "Second", description: "" }, createdAt);
+	const urgent = await store.insert({ projectId, title: "Urgent", description: "", priority: "P1" }, createdAt);
+	for (const value of [first, second, urgent]) {
+		await workflowStore.save(
+			{ ticketId: value.id, phase: "planning", state: "queued", mergeAttempts: 0 },
+			{ status: "todo" },
+		);
+	}
+	const path = `tickets/${second.id}/move`;
+	const move = { status: "todo", beforeId: first.id };
+	expect((await request(path, "POST", move)).status).toBe(409);
+	expect((await request(path, "POST", { ...move, scope: "global", beforeId: urgent.id })).status).toBe(409);
+	const moved = await request(path, "POST", { ...move, scope: "global" });
+	expect(moved.status).toBe(200);
+	expect(await moved.json()).toMatchObject({ projectId: otherProject, priority: "P3", status: "todo" });
+	expect((await workflowStore.readyList()).map(({ ticketId }) => ticketId)).toEqual([urgent.id, second.id, first.id]);
 });

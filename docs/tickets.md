@@ -63,6 +63,7 @@ measurements. See [the agent performance contract](agents.md#latest-turn-inferen
 The bell in the global navigation opens `/notifications`. Ticket and epic
 links in the feed preserve that parent through reload and Back/Forward. The bell
 announces the count and shows an orange badge when positive.
+An empty feed shows a centered sleeping bell illustration above **No pending notifications**.
 New identities pulse for two seconds after the initial
 successful snapshot; unchanged snapshots and removals do not pulse. Reduced motion
 disables animation.
@@ -234,34 +235,30 @@ presentation. See [site-wide navigation](foundation.md#navigation).
 ## Global active tasks home
 
 The Forge brand and the Projects navigation name open the global home at `/`.
-It lists unarchived in-progress and Ready tickets across all projects in two
+The **Overview** tab lists unarchived in-progress and Ready tickets across all projects in two
 sections in a fixed order: **In progress**, then **Ready for development**.
 Each section has its own empty state. Backlog, Done and archived tickets never
-appear, and the home offers no ticket or epic creation, filters, drag-and-drop,
-reordering or manual refresh. Project merge-check settings stay on project
-boards.
+appear in Overview.
 
-In-progress tickets group by epic under a heading whose epic link opens the epic
-dialog, with a **No epic** group for tickets without an available epic. Within
-each group rows use the backlog comparator, and groups order by their first
-ticket under that same comparator.
+The **Board** tab at `/board` uses the project Board columns and move controls
+across all projects, with the project name on each card. Its Ready column follows
+scheduler scan order. Drag tickets between projects within the same Ready
+priority to set queue order. Use ticket Details to change priority. A global
+move keeps the ticket's owning project. Ticket and epic creation and project
+merge checks are available from project boards.
 
-Ready rows preserve the `GET /api/tickets` order, which the ticket store keeps
-in scheduler scan order: priority, then board position, then numeric ticket key.
+Each section lists tickets together across epics and projects. In-progress rows
+use the backlog comparator across the entire section.
+
+Ready rows sort by priority and preserve `GET /api/tickets` order within each
+priority. This matches the scheduler's priority, board position, and numeric ticket key order.
 See [ticket priority and P0 preemption](#ticket-priority-and-p0-preemption).
-Consecutive
-Ready tickets with the same epic form one group; an interleaved queue such as
-A1, B1, A2 renders under repeated headings A, B, A in that exact order. Tickets
-that need setup or wait for capacity remain visible in board order; the actual
+Tickets that need setup or wait for capacity remain visible in board order; the actual
 pickup can skip a blocked ticket, so the queue order is scan order, not a
 guaranteed run order.
 
-In-progress tickets whose saved workflow preset resolves to Planner + subtasks
-and whose saved structured plan has subtasks show numbered child rows directly
-beneath the parent, in saved plan order with `1.`, `2.` labels, blank key cells
-and no divider above each child. Their state and activity indicators use the
-same shared presentation as the Details Subtasks section. Tickets without saved
-structured subtasks show no child rows.
+Overview shows one row per ticket. Open a ticket's Details to see its saved plan
+subtasks and their progress.
 
 The shared ticket collection carries an optional compact `subtaskProgress`
 field with ordered `titles`, `completedCount` and an optional `currentState`
@@ -270,10 +267,11 @@ refreshes through the same live board subscription and polling fallback; it
 carries display data only, never plan bodies, workflow IDs or execution
 metadata.
 
-Ticket and epic links from the home use the standard [modal history](#task-navigation)
+Ticket and epic URLs on the home use the standard [modal history](#task-navigation)
 and support direct load, reload and Back/Forward; closing returns to home. The
 home dock presentation follows the shared navigation contract: details dock
-beside the grid at ≥1024px and open full-screen below it. See
+beside the grid at ≥1024px and open full-screen below it. With the dock closed,
+the home content uses the same centered maximum width as the Projects page. See
 [navigation](foundation.md#navigation) and
 [workspace navigation](workspaces.md#navigation-history).
 
@@ -312,8 +310,9 @@ See [listener scope](architecture.md#private-backlog-mcp) and
 
 Every ticket carries a priority on the wire as `P0` Critical, `P1` Major,
 `P2` High, `P3` Standard or `P4` Low. Creation accepts an optional priority and
-omitted values default to `P3`; the creation form and ticket details offer the
-same labelled dropdown, and every ticket response includes the saved value. An
+omitted values default to `P3`. Board cards show an accessible priority icon,
+and the creation form and ticket details use the same icons in labelled dropdowns.
+Every ticket response includes the saved value. An
 idempotent startup upgrade adds the column and defaults every existing row,
 including archived ones, to `P3`. Priority edits preserve status and board
 position, and archived and Done tickets display the priority read-only.
@@ -501,8 +500,10 @@ Dragging shares eligibility: Ready can move to Backlog, and In progress can move
 to Backlog or Ready. These moves abandon execution through the existing move API.
 Identity, project, scope, epic, settings and the latest saved plan
 survive; approval, feedback, candidate, retries and active execution references clear.
-Without `beforeId`, moves append to the destination. Existing ordering and destination
-validation apply. Done and archived tickets cannot return.
+Without `beforeId`, moves append to the destination. The move API defaults to a
+same-project anchor. Home Board sends `scope: "global"` to allow a cross-project
+anchor in the destination status. For Ready, a global anchor must share the
+moving ticket's priority. Done and archived tickets cannot return.
 
 ### Abandonment and restart
 
@@ -1070,10 +1071,15 @@ legacy `skipPlanning: true` resolves to `one-shot`; otherwise the resolved defau
 is `planner-subtasks`, including for existing tickets whose settings stay
 implicit. `workflowPreset` remains optional in the API and storage.
 Tickets accept optional `executionSettings: {plannerAgentId?, implementerAgentId?, permissions?, workflowPreset?, skipPlanning?, acceptRecommendations?, autoApprovePlan?}`
-on creation and return the saved selection on reads. Owner-authorized
-`PATCH /api/tickets/:id/settings` replaces those settings independently of scope,
+on creation and return the saved selection on reads. New tickets save **Full
+access** when permissions are omitted. An explicit choice takes precedence, and
+existing tickets retain their saved settings. See [Codex permission modes](agents.md#codex-harness-and-lifecycle).
+Owner-authorized `PATCH /api/tickets/:id/settings` replaces those settings independently of scope,
 with exact-origin checks. The Planner and Implementer selectors save immediately
-and can both select the same [Agent](#named-agents). Retired agents and agents with
+and can both select the same [Agent](#named-agents). In Details, Fields groups
+Priority, Dependencies and Project directly above Agent Settings. When both
+agent selectors fit side by side, Planner is on the left and Implementer is on the right.
+Retired agents and agents with
 unavailable providers remain visible where already assigned. The repository
 multiselect saves its ordered selection independently. Workflow, Agent input and
 Auto-approve plan save immediately in Backlog. Settings lock in Ready until the ticket

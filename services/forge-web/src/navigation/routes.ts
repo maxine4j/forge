@@ -24,7 +24,8 @@ export const indexProjectRoutes = (projects: readonly Project[]): ProjectRouteIn
 };
 
 export const resolveRoute = (pathname: string): ForgeRoute => {
-	if (matchPath("/", pathname)) return { page: "active-tasks" };
+	if (matchPath("/", pathname)) return { page: "active-tasks", section: "overview" };
+	if (matchPath("/board", pathname)) return { page: "active-tasks", section: "board" };
 	if (matchPath("/backlog", pathname) || matchPath("/tasks", pathname)) return { page: "legacy-backlog" };
 	if (matchPath("/notifications", pathname)) return { page: "notifications" };
 	if (matchPath("/projects", pathname)) return { page: "projects" };

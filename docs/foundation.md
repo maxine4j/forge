@@ -2,8 +2,9 @@
 
 ## Navigation
 
-Forge opens the global active-tasks home at `/`, a cross-project view of
-unarchived in-progress and Ready tickets with the global Board controls. See the
+Forge opens Home Overview at `/`, a cross-project view of unarchived in-progress
+and Ready tickets. The Home Board tab at `/board` lets the owner manage the queue
+across projects. See the
 [home queue contract](tickets.md#global-active-tasks-home). The right-aligned
 global navigation contains Projects, Settings (`/settings`) and a
 [notification bell](tickets.md#pending-notifications) (`/notifications`).

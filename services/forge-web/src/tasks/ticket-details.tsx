@@ -37,9 +37,9 @@ import { dependencyRowLabel, TicketDependenciesField, TicketDependencyList } fro
 import { TicketDiffPanel } from "./ticket-diff.tsx";
 import { TicketHistoryTimeline } from "./ticket-history.tsx";
 import { TicketActivityIcon, type TicketActivity } from "./ticket-indicator.tsx";
-import { ticketLabels } from "./ticket-labels.ts";
-import { ticketPriorityLabels, ticketPriorityOrder } from "./ticket-labels.ts";
+import { ticketLabels, ticketPriorityLabels } from "./ticket-labels.ts";
 import { useTicketDialog, useDockedDismissal, type TicketPresentation } from "./ticket-presentation.tsx";
+import { TicketPriorityIcon, TicketPrioritySelection } from "./ticket-priority.tsx";
 import { TicketSubtasks } from "./ticket-subtasks.tsx";
 import { TicketTextPreview } from "./ticket-text-preview.tsx";
 
@@ -841,24 +841,6 @@ export const TicketDetails = ({
 				</button>
 			)}
 			<div className='ticket-fields' {...panel("details")}>
-				{priorityEditable ? (
-					<label className='ticket-priority-field'>
-						Priority
-						<select
-							value={pendingPriority ?? ticket.priority}
-							disabled={busy || acting}
-							onChange={(event) => changePriority(event.target.value as TicketPriority)}
-						>
-							{ticketPriorityOrder.map((value) => (
-								<option key={value} value={value}>
-									{ticketPriorityLabels[value]}
-								</option>
-							))}
-						</select>
-					</label>
-				) : (
-					<p className='ticket-priority ticket-priority-readonly'>{ticketPriorityLabels[ticket.priority]}</p>
-				)}
 				<InlineTicketDescription
 					markdown
 					value={ticket.description}
@@ -915,33 +897,57 @@ export const TicketDetails = ({
 					</div>
 				)}
 				{job && <TicketSubtasks workflow={job} />}
-				{editable && ticket.projectId ? (
-					<TicketDependenciesField
-						tickets={tickets}
-						projectId={ticket.projectId}
-						value={dependencies}
-						change={(dependencyIds) => void saveScope({ dependencyIds })}
-						excludeId={ticket.id}
-						disabled={busy || acting}
+				<fieldset className='ticket-detail-section ticket-metadata-fields'>
+					<legend>Fields</legend>
+					{priorityEditable ? (
+						<TicketPrioritySelection
+							value={pendingPriority ?? ticket.priority}
+							disabled={busy || acting}
+							change={changePriority}
+						/>
+					) : (
+						<div className='ticket-priority-readonly'>
+							<span>Priority</span>
+							<div>
+								<TicketPriorityIcon priority={ticket.priority} />
+								<span>{ticketPriorityLabels[ticket.priority]}</span>
+							</div>
+						</div>
+					)}
+					{editable && ticket.projectId ? (
+						<TicketDependenciesField
+							tickets={tickets}
+							projectId={ticket.projectId}
+							value={dependencies}
+							change={(dependencyIds) => void saveScope({ dependencyIds })}
+							excludeId={ticket.id}
+							disabled={busy || acting}
+						/>
+					) : (
+						<>
+							<TicketDependencyList tickets={tickets} ids={dependencies} />
+							{unfinishedDependencies.length > 0 && (
+								<p role='status' className='ticket-dependency-waiting'>
+									Waiting for prerequisites:{" "}
+									{unfinishedDependencies
+										.map((id) =>
+											dependencyRowLabel(
+												tickets.find((value) => value.id === id),
+												id,
+											),
+										)
+										.join(", ")}
+								</p>
+							)}
+						</>
+					)}
+					<ProjectSelection
+						api={api}
+						value={pendingProject ?? ticket.projectId}
+						change={(id) => void changeProject(id)}
+						disabled={!editable || busy || !!pendingProject}
 					/>
-				) : (
-					<>
-						<TicketDependencyList tickets={tickets} ids={dependencies} />
-						{unfinishedDependencies.length > 0 && (
-							<p role='status' className='ticket-dependency-waiting'>
-								Waiting for prerequisites:{" "}
-								{unfinishedDependencies
-									.map((id) =>
-										dependencyRowLabel(
-											tickets.find((value) => value.id === id),
-											id,
-										),
-									)
-									.join(", ")}
-							</p>
-						)}
-					</>
-				)}
+				</fieldset>
 				<fieldset className='ticket-detail-section ticket-agent-settings'>
 					<legend>Agent Settings</legend>
 					<label>
@@ -983,12 +989,6 @@ export const TicketDetails = ({
 						implementerChange={ticket.status === "in-progress" ? changeImplementer : undefined}
 						disabled={settingsLocked}
 						statusLocked={ticket.status !== "backlog"}
-					/>
-					<ProjectSelection
-						api={api}
-						value={pendingProject ?? ticket.projectId}
-						change={(id) => void changeProject(id)}
-						disabled={!editable || busy || !!pendingProject}
 					/>
 					<label>
 						Agent input
