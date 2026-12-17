@@ -1009,7 +1009,7 @@ for (const width of [1280, 390]) {
 		await expect(settings).toHaveCount(0);
 		await page.goForward();
 		await expect(settings).toBeVisible();
-		await settings.getByRole("button", { name: "Close board settings" }).click();
+		await settings.getByRole("button", { name: "Cancel" }).click();
 		await expect(settings).toHaveCount(0);
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
@@ -1049,7 +1049,7 @@ for (const width of [1280, 390]) {
 		await expect(creation).toHaveCount(0);
 		await page.goForward();
 		await expect(creation.getByLabel("Title", { exact: true })).toHaveValue("");
-		await creation.getByRole("button", { name: "Close epic", exact: true }).click();
+		await creation.getByRole("button", { name: "Cancel", exact: true }).click();
 		await page.getByRole("button", { name: "EPIC-1 · Milestone", exact: true }).click();
 		const epic = page.getByRole("dialog", { name: "EPIC-1", exact: true });
 		await epic.getByRole("button", { name: "Edit title: Milestone", exact: true }).click();
@@ -3700,7 +3700,7 @@ test("board settings persist automatic sync and retain the confirmed value on fa
 	await checkbox.click();
 	expect((await enabled).postDataJSON()).toEqual({ autoSyncMain: true });
 	await expect(checkbox).toBeChecked();
-	await modal.getByRole("button", { name: "Close board settings" }).click();
+	await modal.getByRole("button", { name: "Cancel" }).click();
 	await button.click();
 	await expect(checkbox).toBeChecked();
 	const disabled = page.waitForRequest(
@@ -3745,7 +3745,7 @@ test("board settings control pause, stop and resume without a board-wide limit",
 	await expect(saveLimit).toBeDisabled();
 	await modal.getByRole("button", { name: "Pause new tickets" }).click();
 	await expect(modal.getByRole("status")).toHaveText("New tickets are paused.");
-	await modal.getByRole("button", { name: "Close board settings" }).click();
+	await modal.getByRole("button", { name: "Cancel" }).click();
 	await expect(toolbar.getByRole("button", { name: "Resume ticket dispatch" })).toBeEnabled();
 	await settings.click();
 	expect(fixture.stopRequests()).toBe(0);
@@ -3760,7 +3760,7 @@ test("board settings control pause, stop and resume without a board-wide limit",
 	await expect(modal.getByRole("status")).toHaveText("Interruption requested for 0 agents. Executions settled: 1.");
 	await modal.getByRole("button", { name: "Resume ticket dispatch" }).click();
 	await expect(modal.getByRole("status")).toHaveText("Ticket dispatch resumed.");
-	await modal.getByRole("button", { name: "Close board settings" }).click();
+	await modal.getByRole("button", { name: "Cancel" }).click();
 	await expect(settings).toBeFocused();
 	await settings.click();
 	await expect(modal.getByText("Ready tickets start when agent and provider capacity opens.")).toBeVisible();
@@ -3792,7 +3792,7 @@ test("project board settings select and clear a required check, including a save
 	await expect(selector).toHaveValue("");
 	await selector.selectOption({ label: "Continuous integration (ci.yml)" });
 	await expect(selector).toHaveValue(workflow.path);
-	await page.getByRole("button", { name: "Close board settings" }).click();
+	await page.getByRole("button", { name: "Cancel" }).click();
 	unavailable = true;
 	await button.click();
 	await expect(selector).toHaveValue(workflow.path);
@@ -3913,7 +3913,7 @@ test("Docker polls only while settings are visible and open, and unavailable Doc
 	});
 	await expect(page.getByRole("alert")).toContainText("Docker unavailable");
 	await expect(page.getByRole("button", { name: "Stop all agents", exact: true })).toBeEnabled();
-	await page.getByRole("button", { name: "Close board settings" }).click();
+	await page.getByRole("button", { name: "Cancel" }).click();
 	const closed = fixture.dockerReads();
 	await page.clock.fastForward(21_000);
 	expect(fixture.dockerReads()).toBe(closed);
@@ -3945,7 +3945,7 @@ test("Docker refreshes do not overlap and closing cancels a pending poll", async
 	await page.clock.fastForward(15000);
 	expect(reads).toBe(1);
 	await expect(page.getByRole("button", { name: "Refresh Docker" })).toBeDisabled();
-	await page.getByRole("button", { name: "Close board settings" }).click();
+	await page.getByRole("button", { name: "Cancel" }).click();
 	release();
 	await page.clock.fastForward(15000);
 	expect(reads).toBe(1);
@@ -6259,7 +6259,7 @@ test("home exposes global board controls and weekly usage without project-only a
 	await expect(dialog).toBeVisible();
 	await expect(dialog.getByLabel("Required merge check")).toHaveCount(0);
 	await expect(dialog.getByRole("button", { name: "Stop all agents", exact: true })).toBeVisible();
-	await dialog.getByRole("button", { name: "Close board settings", exact: true }).click();
+	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(dialog).toBeHidden();
 });
 

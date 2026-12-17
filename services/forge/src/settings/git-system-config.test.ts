@@ -13,7 +13,7 @@ test("system Git reads the published identity across homes, including escaped va
 		const system = join(directory, "system.gitconfig");
 		const included = join(directory, "identity.gitconfig");
 		await files.writeFile(system, `[include]\n\tpath = "${included}"\n`);
-		const git = new GitSystemConfig(included, files);
+		const git = new GitSystemConfig(included, files.atomicWriteFile);
 		const identity = { name: 'Forge "Dev" \\ Tools #1', email: "forge+dev@example.com" };
 		const config = (home: string) =>
 			execFileSync("git", ["config", "--list"], {
@@ -34,6 +34,7 @@ test("system Git reads the published identity across homes, including escaped va
 		expect((await files.stat(included)).mode & 0o777).toBe(0o644);
 		await git.publish(undefined);
 		expect(config(directory)).not.toMatch(/user\.(name|email)=/u);
+		expect((await files.stat(included)).mode & 0o777).toBe(0o644);
 	} finally {
 		await files.rm(directory, { recursive: true, force: true });
 	}

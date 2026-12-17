@@ -1,5 +1,5 @@
 import { defaultForgeSettings } from "@forge/contracts/settings";
-import { expect, test } from "@playwright/test";
+import { expect, test, type WebSocketRoute } from "@playwright/test";
 const id = "123e4567-e89b-42d3-a456-426614174000";
 const project = { id, name: "Documentation", status: "ready", createdAt: "2026-11-02T00:00:00.000Z" };
 const idle = { connection: "available", login: { state: "idle" } };
@@ -7,6 +7,8 @@ const idle = { connection: "available", login: { state: "idle" } };
 test("create/import and retry projects while account infrastructure is unavailable", async ({ page }) => {
 	let projects: unknown[] = [];
 	let created: unknown;
+	const { promise: liveUpdates, resolve: connected } = Promise.withResolvers<WebSocketRoute>();
+	await page.routeWebSocket("**/api/live", (socket) => connected(socket));
 	await page.route("**/api/accounts", (route) => route.fulfill({ status: 503, json: { error: "internal-error" } }));
 	await page.route("**/api/projects", async (route) => {
 		if (route.request().method() === "POST") {
@@ -37,6 +39,7 @@ test("create/import and retry projects while account infrastructure is unavailab
 	expect(created).toEqual({ name: "Documentation", source: "https://github.com/example/docs.git" });
 	projects = [{ ...project, status: "failed" }];
 	await page.route(`**/api/projects/${id}/retry`, (route) => route.fulfill({ json: project }));
+	(await liveUpdates).send(JSON.stringify(["projects"]));
 	await page.getByRole("button", { name: "Retry Documentation" }).click();
 	await expect(page.getByText("Ready", { exact: true })).toBeVisible();
 	await page.setViewportSize({ width: 390, height: 844 });
@@ -122,7 +125,7 @@ test("a failed create refreshes durable failed intent for explicit retry", async
 	await dialog.getByRole("button", { name: "Create project", exact: true }).click();
 	await expect(dialog.getByRole("alert")).toContainText("Repository operation failed");
 	await expect(dialog.getByLabel("Project name")).toHaveValue("Documentation");
-	await dialog.getByRole("button", { name: "Close project form" }).click();
+	await dialog.getByRole("button", { name: "Cancel" }).click();
 	await page
 		.getByRole("dialog", { name: "Unsaved changes" })
 		.getByRole("button", { name: "Discard changes" })
@@ -144,7 +147,7 @@ for (const width of [1280, 390]) {
 		const guard = page.getByRole("dialog", { name: "Unsaved changes" });
 		await guard.getByRole("button", { name: "Keep editing" }).click();
 		await expect(dialog.getByLabel("Project name")).toHaveValue("Draft repo");
-		await page.keyboard.press("Escape");
+		await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 		await guard.getByRole("button", { name: "Discard changes" }).click();
 		await expect(dialog).toBeHidden();
 		await expect(open).toBeFocused();

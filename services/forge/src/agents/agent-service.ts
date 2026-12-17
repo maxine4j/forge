@@ -784,63 +784,14 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 						this.tracker.observe(id, record.status);
 						return true;
 					}
-					let owner = record.executionOwner;
-					const ownership = owner
-						? this.client.executionState?.(owner)
-						: this.legacyAtStartup.has(id)
-							? this.client.executionState?.()
-							: undefined;
-					if (owner === null || ownership === "terminated") {
+					const result = await this.interruptTicketExecution(actor, record, { captureFailureReason: true });
+					if (result === "owner-terminated") {
 						await this.settleAbandoned(record);
 						return true;
 					}
-					const pending = (reason: TicketStopReason) => {
-						report?.(id, reason);
-						return false;
-					};
-					if (owner && ownership !== "current") return pending("ownership-unverified");
-					if (owner && !record.codexId) return pending("creation-unconfirmed");
-					const reconcile = async (current: AgentThreadRecord) => {
-						const path = current.codexId
-							? await this.workspaces.resolve(actor, current.workspaceId).then(
-									(location) => location.path,
-									() => {
-										report?.(id, "workspace-unavailable");
-										return undefined;
-									},
-								)
-							: undefined;
-						if (current.codexId && !path) return undefined;
-						let reason: TicketStopReason = "execution-unavailable";
-						try {
-							return await this.reconcile(actor, current, {
-								path,
-								unverifiedLegacy: this.client.executionState !== undefined && owner === undefined,
-								owner: owner ?? undefined,
-								onActiveOwner: (id) => {
-									owner = id;
-									current.executionOwner = id;
-								},
-								report: (failure) => {
-									reason = failure;
-								},
-							});
-						} catch {
-							report?.(id, reason);
-							return undefined;
-						}
-					};
-					const result = await reconcile(record);
-					if (!result) return false;
-					if (result.state !== "active") return true;
-					try {
-						await this.client.interrupt(record.codexId!, result.turnId, ...(owner ? [owner] : []));
-					} catch {
-						return pending("interrupt-unavailable");
-					}
-					// Keep the slot until reconciliation proves termination, even after acknowledgment.
-					const after = await reconcile(await this.require(id));
-					return !!after && (after.state !== "active" || pending("turn-active"));
+					if (result === "settled") return true;
+					report?.(id, result);
+					return false;
 				}).catch(() => {
 					report?.(id, "agent-record-unavailable");
 					return false;
@@ -856,53 +807,68 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	async preemptTicket(actor: Actor, id: string): Promise<boolean> {
 		this.authorize(actor);
 		return this.serialize(id, async () => {
-			let record = await this.require(id);
+			const record = await this.require(id);
 			if (!record.managed || record.upstreamRecovery) throw new AgentError("agent-conflict");
 			this.preempting.add(id);
 			if (!isActive(record.status)) return true;
-			let owner = record.executionOwner;
-			const ownership = owner
-				? this.client.executionState?.(owner)
-				: this.legacyAtStartup.has(id)
-					? this.client.executionState?.()
-					: undefined;
-			if (owner === null || ownership === "terminated") return true;
-			if (owner && ownership !== "current") return false;
-			if (owner && !record.codexId) return false;
-			const reconcile = async (current: AgentThreadRecord) => {
-				const path = current.codexId
-					? await this.workspaces.resolve(actor, current.workspaceId).then(
-							(location) => location.path,
-							() => undefined,
-						)
-					: undefined;
-				if (current.codexId && !path) return undefined;
-				try {
-					return await this.reconcile(actor, current, {
-						path,
-						unverifiedLegacy: this.client.executionState !== undefined && owner === undefined,
-						owner: owner ?? undefined,
-						onActiveOwner: (newOwner) => {
-							owner = newOwner;
-							current.executionOwner = newOwner;
-						},
-					});
-				} catch {
-					return undefined;
-				}
-			};
-			const result = await reconcile(record);
-			if (!result) return false;
-			if (result.state !== "active") return true;
-			try {
-				await this.client.interrupt(record.codexId!, result.turnId, ...(owner ? [owner] : []));
-			} catch {
-				return false;
-			}
-			// Keep the slot until reconciliation proves termination, even after acknowledgment.
-			const after = await reconcile(await this.require(id));
-			return !!after && after.state !== "active";
+			const result = await this.interruptTicketExecution(actor, record);
+			return result === "settled" || result === "owner-terminated";
 		}).catch(() => false);
+	}
+	private async interruptTicketExecution(
+		actor: Actor,
+		record: AgentThreadRecord,
+		{ captureFailureReason = false } = {},
+	): Promise<"settled" | "owner-terminated" | TicketStopReason> {
+		let owner = record.executionOwner;
+		const ownership = owner
+			? this.client.executionState?.(owner)
+			: this.legacyAtStartup.has(record.id)
+				? this.client.executionState?.()
+				: undefined;
+		if (owner === null || ownership === "terminated") return "owner-terminated";
+		if (owner && ownership !== "current") return "ownership-unverified";
+		if (owner && !record.codexId) return "creation-unconfirmed";
+		const reconcile = async (current: AgentThreadRecord) => {
+			const path = current.codexId
+				? await this.workspaces.resolve(actor, current.workspaceId).then(
+						(location) => location.path,
+						() => undefined,
+					)
+				: undefined;
+			if (current.codexId && !path) return "workspace-unavailable" as const;
+			let reason: TicketStopReason = "execution-unavailable";
+			try {
+				return await this.reconcile(actor, current, {
+					path,
+					unverifiedLegacy: this.client.executionState !== undefined && owner === undefined,
+					owner: owner ?? undefined,
+					onActiveOwner: (newOwner) => {
+						owner = newOwner;
+						current.executionOwner = newOwner;
+					},
+					report: captureFailureReason
+						? (failure) => {
+								reason = failure;
+							}
+						: undefined,
+				});
+			} catch {
+				return reason;
+			}
+		};
+		const result = await reconcile(record);
+		if (typeof result === "string") return result;
+		if (result.state !== "active") return "settled";
+		try {
+			await this.client.interrupt(record.codexId!, result.turnId, ...(owner ? [owner] : []));
+		} catch {
+			return "interrupt-unavailable";
+		}
+		// Keep the slot until reconciliation proves termination, even after acknowledgment.
+		const after = await reconcile(await this.require(record.id));
+		if (typeof after === "string") return after;
+		return after.state === "active" ? "turn-active" : "settled";
 	}
 	async reply(actor: Actor, id: string, input: AgentReply): Promise<AgentView> {
 		this.authorize(actor);
@@ -1118,7 +1084,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	/** A new Codex turn starts the client-observed prefill clock; the same turn keeps its original start. */
 	private turnStart(previous: AgentThreadRecord, updated: AgentThreadRecord): AgentThreadRecord {
 		return updated.turnId && updated.turnId !== previous.turnId
-			? { ...updated, turnStartedAt: Date.now() }
+			? { ...updated, turnStartedAt: this.now().getTime() }
 			: updated;
 	}
 	private publicThread(record: AgentThreadRecord): AgentThread {

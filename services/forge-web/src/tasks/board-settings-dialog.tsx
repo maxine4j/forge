@@ -9,6 +9,7 @@ import {
 import { useEffect, useId, useRef, useState } from "react";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { useDialogDismissal, useModalDialog, useModalNavigation } from "../navigation/controller.tsx";
 import { InterfaceIcon } from "../navigation/interface-icon.tsx";
 import { useErrorState } from "../toasts/toasts.tsx";
@@ -139,9 +140,6 @@ export const BoardSettingsDialog = ({
 		<dialog ref={dialog} className='ticket-dialog board-settings' aria-labelledby={titleId} {...dismissal}>
 			<div className='ticket-dialog-heading'>
 				<h2 id={titleId}>Board settings</h2>
-				<button type='button' aria-label='Close board settings' disabled={busy} onClick={close}>
-					✕
-				</button>
 			</div>
 			{settings ? (
 				<>
@@ -188,11 +186,16 @@ export const BoardSettingsDialog = ({
 					Retry
 				</button>
 			) : (
-				<p role='status'>Loading board settings…</p>
+				<PanelSkeleton label='Loading board settings' />
 			)}
 			{projectId && <RequiredMergeCheck key={projectId} api={api} projectId={projectId} />}
 			<DockerSettings api={api} />
 			{notice && <p role='status'>{notice}</p>}
+			<div className='ticket-dialog-actions'>
+				<button type='button' disabled={busy} onClick={close}>
+					Cancel
+				</button>
+			</div>
 		</dialog>
 	);
 };

@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { watch as watchFiles } from "node:fs";
 import fs from "node:fs/promises";
+import { format, parse, sep } from "node:path";
 
 export type { Stats as FileStats, StatsFs as FilesystemStats } from "node:fs";
 
@@ -48,21 +48,35 @@ export const mkdir = async (path: string, options?: { recursive?: boolean; mode?
 };
 export const { stat, lstat, statfs, realpath, rename, rm, mkdtemp, readdir, chmod, symlink } = fs;
 
-/** Replaces a file atomically using an exclusively created, restricted sibling. Parent must exist. */
-export const atomicWriteFile: FileWriter = async (path, data, options) => {
-	const temporary = `${path}.${randomUUID()}.tmp`;
-	const handle = await fs.open(temporary, "wx", options?.mode ?? 0o600);
-	try {
+export interface AtomicFileWriteOptions {
+	mode?: number;
+	/** Apply the requested mode before publishing, independently of the process umask. */
+	exactMode?: boolean;
+}
+export type AtomicFileWriter = (
+	path: string,
+	data: string | Uint8Array,
+	options?: AtomicFileWriteOptions,
+) => Promise<void>;
+
+export const createAtomicFileWriter =
+	(files: Pick<typeof fs, "mkdtemp" | "writeFile" | "chmod" | "rename" | "rm">): AtomicFileWriter =>
+	async (path, data, options) => {
+		const directory = await files.mkdtemp(format({ ...parse(path), base: ".forge-write-" }));
+		const temporary = `${directory}${sep}file`;
+		const mode = options?.mode ?? 0o600;
 		try {
-			await handle.writeFile(data);
+			await files.writeFile(temporary, data, { flag: "wx", mode: options?.exactMode ? 0o600 : mode });
+			if (options?.exactMode) await files.chmod(temporary, mode);
+			await files.rename(temporary, path);
 		} finally {
-			await handle.close();
+			// Preserve the result of the rename or the original publication error.
+			await files.rm(directory, { recursive: true, force: true }).catch(() => {});
 		}
-		await fs.rename(temporary, path);
-	} finally {
-		await fs.rm(temporary, { force: true });
-	}
-};
+	};
+
+/** Replaces a file atomically using a private staging directory. The parent must exist. */
+export const atomicWriteFile = createAtomicFileWriter(fs);
 
 /** Existing files are never overwritten; false means another creator already owns the path. */
 export const createFileIfMissing = async (

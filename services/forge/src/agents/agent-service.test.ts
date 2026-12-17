@@ -16,6 +16,7 @@ import type { AgentThreadRecord } from "./types.ts";
 
 const owner = { username: "owner" };
 const projectId = "123e4567-e89b-42d3-a456-426614174000";
+const createdAt = "2026-11-03T00:00:00.000Z";
 const setup = (
 	defaults: () => Pick<AgentOptions, "defaultModel" | "defaultReasoningEffort"> = () => ({}),
 	provider?: () => InferenceProvider,
@@ -23,6 +24,7 @@ const setup = (
 	admission?: (records: Map<string, AgentThreadRecord>) => IStandaloneAdmission,
 	ticketOnly = false,
 	previews?: WebPreviewState,
+	now: () => Date = () => new Date(createdAt),
 ) => {
 	let sequence = 0;
 	const records = new Map<string, AgentThreadRecord>();
@@ -30,7 +32,6 @@ const setup = (
 	let changed: (id: string, schedulingUpdate?: boolean) => void = () => {};
 	const wakeScheduler = vi.fn();
 	const id = () => `123e4567-e89b-42d3-a456-${String(++sequence).padStart(12, "0")}`;
-	const createdAt = "2026-11-03T00:00:00.000Z";
 	const projects: IProjectService = {
 		get: vi.fn<IProjectService["get"]>(async () => ({
 			id: projectId,
@@ -186,7 +187,7 @@ const setup = (
 		projects,
 		new AccessService({ owner: "owner", origin: "https://forge.example" }),
 		id,
-		() => new Date(createdAt),
+		now,
 		pool,
 		provider,
 		history,
@@ -553,24 +554,23 @@ test("performance is independent of billing/provider and available without a wor
 });
 
 test("a new turn stamps the prefill start time and keeps it while that turn is current", async () => {
-	const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
-	try {
-		const f = setup();
-		const created = await f.service.create(owner, projectId, "Chat");
-		expect(created.thread.turnStartedAt).toBeUndefined();
-		const started = await f.service.send(owner, created.thread.id, "Hello");
-		expect(started.thread.turnId).toBe("turn");
-		expect(started.thread.turnStartedAt).toBe(1_800_000_000_000);
-		expect((await f.service.get(owner, created.thread.id)).thread.turnStartedAt).toBe(1_800_000_000_000);
-		clock.mockReturnValue(1_800_000_005_000);
-		f.views.get(f.records.get(created.thread.id)!.codexId!)!.turnId = "turn-two";
-		const resumed = await f.service.resume(owner, created.thread.id);
-		expect(resumed.thread.turnId).toBe("turn-two");
-		expect(resumed.thread.turnStartedAt).toBe(1_800_000_005_000);
-		expect(f.records.get(created.thread.id)?.turnStartedAt).toBe(1_800_000_005_000);
-	} finally {
-		clock.mockRestore();
-	}
+	const firstTurnStartedAt = 1_800_000_000_000;
+	const secondTurnStartedAt = firstTurnStartedAt + 5_000;
+	let currentTime = firstTurnStartedAt;
+	const f = setup(undefined, undefined, undefined, undefined, false, undefined, () => new Date(currentTime));
+	const { thread } = await f.service.create(owner, projectId, "Chat");
+	expect(thread.turnStartedAt).toBeUndefined();
+	const started = await f.service.send(owner, thread.id, "Hello");
+	expect(started.thread.turnId).toBe("turn");
+	expect(started.thread.turnStartedAt).toBe(firstTurnStartedAt);
+	expect(f.records.get(thread.id)?.turnStartedAt).toBe(firstTurnStartedAt);
+	currentTime = secondTurnStartedAt;
+	expect((await f.service.resume(owner, thread.id)).thread.turnStartedAt).toBe(firstTurnStartedAt);
+	f.views.get(f.records.get(thread.id)!.codexId!)!.turnId = "turn-two";
+	const resumed = await f.service.resume(owner, thread.id);
+	expect(resumed.thread.turnId).toBe("turn-two");
+	expect(resumed.thread.turnStartedAt).toBe(secondTurnStartedAt);
+	expect(f.records.get(thread.id)?.turnStartedAt).toBe(secondTurnStartedAt);
 });
 
 test("managed runtime notifications persist normalized history without a selected conversation", async () => {
@@ -881,8 +881,10 @@ test("ticket cancellation retains capacity until settlement and leaves other exe
 	await f.service.send(owner, chat.thread.id, "Work");
 	f.records.get(ticket.thread.id)!.executionOwner = "container/current";
 	f.client.executionState = () => "current";
+	const report = vi.fn();
 	await expect(f.service.stopTicket({ username: "outsider" }, [ticket.thread.id])).rejects.toThrow("Access denied");
-	expect(await f.service.stopTicket(owner, [ticket.thread.id])).toBe(false);
+	expect(await f.service.stopTicket(owner, [ticket.thread.id], report)).toBe(false);
+	expect(report.mock.calls).toEqual([[ticket.thread.id, "turn-active"]]);
 	expect(f.pool.activeIds()).toContain(ticket.thread.id);
 	expect(f.client.interrupt.mock.calls).toEqual([["codex-1", "turn", "container/current"]]);
 	expect(f.records.get(ticket.thread.id)?.abandoned).toBe(true);
@@ -909,7 +911,11 @@ test.each(["old-container/old-process", undefined])(
 		await f.service.seed(owner);
 		await f.service.recover(owner, new Set([record.id]));
 		expect(f.client.reconcile).not.toHaveBeenCalled();
-		expect(await f.service.stopTicket(owner, [record.id])).toBe(false);
+		const report = vi.fn();
+		expect(await f.service.stopTicket(owner, [record.id], report)).toBe(false);
+		expect(report.mock.calls).toEqual([
+			[record.id, executionOwner ? "ownership-unverified" : "execution-unavailable"],
+		]);
 		expect(f.pool.activeIds()).toContain(record.id);
 		f.client.reconcile.mockClear();
 		vi.mocked(f.workspaces.resolve).mockClear();
@@ -1433,23 +1439,28 @@ test("preemption interrupts the victim turn, keeps the record usable, and blocks
 	);
 	await f.service.shutdown();
 });
-test("preemption stays unsettled while ownership is unverified or the interrupt fails", async () => {
+test("preemption stays unsettled while ownership is unverified or the turn remains active", async () => {
 	const f = setup();
 	const { thread } = await f.service.createTicketThread(owner, projectId, "Victim");
 	await f.service.dispatch(owner, thread.id, "Implement", { ticketId: "TASK-1", phase: "implementation" });
 	f.records.get(thread.id)!.executionOwner = "exec-1";
 	f.client.executionState = () => "unknown";
 	expect(await f.service.preemptTicket(owner, thread.id)).toBe(false);
+	expect(f.client.reconcile).not.toHaveBeenCalled();
 	expect(f.client.interrupt).not.toHaveBeenCalled();
 	f.client.executionState = () => "current";
 	f.client.interrupt.mockRejectedValueOnce(new Error("runtime down"));
 	expect(await f.service.preemptTicket(owner, thread.id)).toBe(false);
 	expect(f.client.interrupt).toHaveBeenCalledOnce();
+	expect(await f.service.preemptTicket(owner, thread.id)).toBe(false);
+	expect(f.client.interrupt).toHaveBeenLastCalledWith("codex-1", "turn", "exec-1");
+	expect(f.pool.activeIds()).toContain(thread.id);
 	f.client.interrupt.mockImplementation(async (id: string) => {
 		f.views.get(id)!.status = "interrupted";
 	});
 	expect(await f.service.preemptTicket(owner, thread.id)).toBe(true);
-	expect(f.client.interrupt).toHaveBeenCalledTimes(2);
+	expect(f.client.interrupt).toHaveBeenCalledTimes(3);
+	expect(f.pool.activeIds()).not.toContain(thread.id);
 	expect(f.records.get(thread.id)!.abandoned).toBeUndefined();
 	await f.service.shutdown();
 });

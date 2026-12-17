@@ -10,6 +10,7 @@ import {
 } from "@forge/contracts";
 
 import { parseUnifiedHunks } from "../repositories/commit-reader.ts";
+import { DiffSectionBudget } from "../repositories/diff-section-budget.ts";
 import type { IGitDiffClient } from "../repositories/git-diff-client.ts";
 import { GitOutputOverflowError, type IGitBinaryTransport } from "../repositories/git-transport.ts";
 import { WorkspaceError } from "./errors.ts";
@@ -149,14 +150,13 @@ export class WorkspaceDiffClient implements IWorkspaceDiffClient, ITicketWorkspa
 		} catch (error) {
 			return error instanceof GitOutputOverflowError ? { ...result, truncated: true } : { status: "unavailable" };
 		}
-		let lines = 0;
-		let bytes = 0;
+		const budget = new DiffSectionBudget();
 		for (const name of names) {
 			if (!filePathSchema.safeParse(name).success) {
 				result.truncated = true;
 				continue;
 			}
-			if (result.files.length === 100) {
+			if (!budget.takeFile()) {
 				result.truncated = true;
 				break;
 			}
@@ -185,16 +185,10 @@ export class WorkspaceDiffClient implements IWorkspaceDiffClient, ITicketWorkspa
 					...parts.map((line) => `+${line}`),
 					...(!terminated ? ["\\ No newline at end of file"] : []),
 				];
-				const selected: string[] = [];
-				for (const line of patch) {
-					const size = Buffer.byteLength(line) + 1;
-					if (lines >= 1000 || bytes + size > 262144) break;
-					lines++;
-					bytes += size;
-					selected.push(line);
-				}
-				const hunks = parseUnifiedHunks(selected.join("\n")).hunks;
-				if (selected.length < patch.length) {
+				const fragment = budget.takePatch(`${patch.join("\n")}\n`);
+				// The hunk parser counts the final split segment as a line.
+				const { hunks } = parseUnifiedHunks(fragment.text.slice(0, -1));
+				if (fragment.truncated) {
 					result.truncated = true;
 					entry.preview = { kind: "truncated", hunks };
 				} else entry.preview = { kind: "text", hunks };
@@ -212,24 +206,31 @@ export class WorkspaceDiffClient implements IWorkspaceDiffClient, ITicketWorkspa
 		} catch {
 			return { ...section, truncated: true };
 		}
+		const budget = new DiffSectionBudget();
 		for (const name of names) {
-			if (!filePathSchema.safeParse(name).success) continue;
-			if (section.files.length === 100) {
+			if (!filePathSchema.safeParse(name).success) {
+				section.truncated = true;
+				continue;
+			}
+			if (!budget.takeFile()) {
 				section.truncated = true;
 				break;
 			}
 			const file = await this.untrackedFile(path, name);
 			section.truncated ||= file.truncated;
 			section.files.push({ path: name, binary: file.content === undefined });
-			if (file.content !== undefined)
-				this.append(
-					section,
+			if (file.content !== undefined) {
+				const fragment = budget.takePatch(
 					`diff --git a/${name} b/${name}\n--- /dev/null\n+++ b/${name}\n${file.content
 						.split("\n")
 						.map((line) => `+${line}`)
 						.join("\n")}\n`,
 				);
+				section.patch += fragment.text;
+				section.truncated ||= fragment.truncated;
+			}
 		}
+		section.patch = budget.formatRawPatch(section.patch);
 		return section;
 	}
 	private async untrackedFile(path: string, name: string): Promise<{ content?: string; truncated: boolean }> {
@@ -251,15 +252,5 @@ export class WorkspaceDiffClient implements IWorkspaceDiffClient, ITicketWorkspa
 			}
 		}
 		return { truncated: false };
-	}
-	private append(section: DiffSection, patch: string): void {
-		const remaining = 262144 - Buffer.byteLength(section.patch);
-		const lines = Math.max(0, 1000 - section.patch.split("\n").length);
-		const selected = patch.split("\n").slice(0, lines).join("\n");
-		let bounded = selected;
-		if (Buffer.byteLength(bounded) > remaining)
-			bounded = new TextDecoder().decode(Buffer.from(bounded).subarray(0, Math.max(0, remaining - 3)));
-		if (bounded !== patch) section.truncated = true;
-		section.patch += bounded;
 	}
 }

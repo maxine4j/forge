@@ -142,7 +142,7 @@ test("request retries count once each and toasts survive application route chang
 		.getByRole("button", { name: "Create project", exact: true })
 		.click();
 	await expect(page.getByRole("alert")).toHaveText(`2x ${message}`);
-	await page.getByRole("button", { name: "Close project form" }).click();
+	await page.getByRole("button", { name: "Cancel" }).click();
 	await page
 		.getByRole("dialog", { name: "Unsaved changes" })
 		.getByRole("button", { name: "Discard changes" })

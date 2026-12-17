@@ -6,8 +6,10 @@ import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import ollamaIcon from "../assets/ollama.svg";
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
+import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { nextModal } from "../navigation/controller.tsx";
 import { InterfaceIcon } from "../navigation/interface-icon.tsx";
+import { SectionHeader } from "../section-header.tsx";
 import { useToast, useToastAnchor } from "../toasts/toasts.tsx";
 import {
 	InputTokens,
@@ -507,39 +509,43 @@ export default function CostDashboard({ api, settings }: { api: IWorkspaceApi; s
 	const pending = result?.range !== range || result.attempt !== attempt;
 	return (
 		<div className='cost-dashboard' aria-busy={pending}>
-			<header className='cost-heading cost-title'>
-				<div>
-					<h2>Costs</h2>
-					{cost && (
+			<SectionHeader
+				title='Costs'
+				banded
+				className='cost-page-heading'
+				description={
+					cost && (
 						<p className='cost-muted'>
 							Recorded since <CostTime now={now} value={cost.since} />
 						</p>
-					)}
-				</div>
-				<div className='cost-controls'>
-					<Dropdown aria-label='Cost time range' value={range} onChange={selectRange}>
-						{presets.map((preset) => (
-							<DropdownOption key={preset} value={preset}>
-								{preset}
-							</DropdownOption>
-						))}
-						{!presets.includes(range) && <DropdownOption value={range}>{range}</DropdownOption>}
-						<DropdownOption value='custom'>Custom range…</DropdownOption>
-					</Dropdown>
-					<button disabled={pending || !cost} onClick={() => setAttempt((value) => value + 1)}>
-						Refresh
-					</button>
-					<button
-						type='button'
-						className='notification-settings-button'
-						aria-label='Cost settings'
-						aria-haspopup='dialog'
-						onClick={() => settingsDialog.current?.showModal()}
-					>
-						<InterfaceIcon name='settings' />
-					</button>
-				</div>
-			</header>
+					)
+				}
+				actions={
+					<>
+						<Dropdown aria-label='Cost time range' value={range} onChange={selectRange}>
+							{presets.map((preset) => (
+								<DropdownOption key={preset} value={preset}>
+									{preset}
+								</DropdownOption>
+							))}
+							{!presets.includes(range) && <DropdownOption value={range}>{range}</DropdownOption>}
+							<DropdownOption value='custom'>Custom range…</DropdownOption>
+						</Dropdown>
+						<button disabled={pending || !cost} onClick={() => setAttempt((value) => value + 1)}>
+							Refresh
+						</button>
+						<button
+							type='button'
+							className='notification-settings-button'
+							aria-label='Cost settings'
+							aria-haspopup='dialog'
+							onClick={() => settingsDialog.current?.showModal()}
+						>
+							<InterfaceIcon name='settings' />
+						</button>
+					</>
+				}
+			/>
 			<dialog
 				ref={settingsDialog}
 				className='ticket-dialog cost-settings-dialog'
@@ -548,7 +554,7 @@ export default function CostDashboard({ api, settings }: { api: IWorkspaceApi; s
 				<h2 id='cost-settings-title'>Cost settings</h2>
 				{settings}
 				<form method='dialog' className='ticket-dialog-actions'>
-					<button>Close</button>
+					<button>Cancel</button>
 				</form>
 			</dialog>
 			{custom !== undefined && (
@@ -580,7 +586,7 @@ export default function CostDashboard({ api, settings }: { api: IWorkspaceApi; s
 					{rangeError && <span role='alert'>Enter a range such as -14d or -12hr.</span>}
 				</form>
 			)}
-			{pending && !cost && <p role='status'>Loading cost data…</p>}
+			{pending && !cost && <PanelSkeleton label='Loading cost data' count={2} layout='grid' />}
 			{!pending && !cost && (
 				<div className='cost-card'>
 					<button onClick={() => setAttempt((value) => value + 1)}>Retry</button>

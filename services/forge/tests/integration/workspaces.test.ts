@@ -618,6 +618,15 @@ test("HTTP validates owner, origin, file byte bounds and versions, with safe fix
 	expect(file.status).toBe(201);
 	const value = await file.json();
 	expect(value.content).toBe(content);
+	const completeDiff = await request(`/api/workspaces/${workspace.id}/diff`);
+	expect(completeDiff.status).toBe(200);
+	const completeUntracked = (await completeDiff.json()).untracked;
+	expect(completeUntracked.truncated).toBe(false);
+	const { path } = await service.resolve(owner, workspace.id);
+	await files.writeFile(join(path, ".forge-private"), "restricted\n");
+	const diff = await request(`/api/workspaces/${workspace.id}/diff`);
+	expect(diff.status).toBe(200);
+	expect((await diff.json()).untracked).toEqual({ ...completeUntracked, truncated: true });
 	expect(
 		(
 			await request(`/api/workspaces/${workspace.id}/file`, {
@@ -699,6 +708,17 @@ test("bounded diff sections retain paths and identify non-UTF8 staged content as
 	expect(staged.truncated).toBe(true);
 	expect(staged.patch.split("\n").length).toBeLessThanOrEqual(1000);
 	expect(Buffer.byteLength(staged.patch)).toBeLessThanOrEqual(262144);
+	const rawHeader = "diff --git a/utf8 b/utf8\n--- /dev/null\n+++ b/utf8\n";
+	const content = "é".repeat(Math.floor((262144 - Buffer.byteLength(rawHeader) - 2) / 2));
+	const padding = "x".repeat(262144 - Buffer.byteLength(rawHeader + content) - 2);
+	await files.writeFile(join(path, "utf8"), content + padding);
+	const exact = (await service.diff(owner, workspace.id)).untracked;
+	expect(exact.truncated).toBe(false);
+	expect(exact.patch).toBe(`${rawHeader}+${content}${padding}\n`);
+	await files.writeFile(join(path, "utf8"), `${content}${padding}é`);
+	const over = (await service.diff(owner, workspace.id)).untracked;
+	expect(over).toEqual({ files: exact.files, patch: rawHeader, truncated: true });
+	await files.rm(join(path, "utf8"));
 	for (let index = 0; index < 105; index++) await files.writeFile(join(path, `untracked-${index}`), "new\n");
 	const untracked = (await service.diff(owner, workspace.id)).untracked;
 	expect(untracked.files).toHaveLength(100);

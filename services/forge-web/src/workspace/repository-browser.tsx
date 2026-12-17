@@ -20,13 +20,14 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { ResourcePoller } from "../api/resource-poller.ts";
 import { UpstreamConflictError, type IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown, DropdownOption, DropdownSurface } from "../dropdown.tsx";
+import { LoadingStatus } from "../loading-skeleton.tsx";
 import { resolveRoute } from "../navigation/routes.ts";
 import { useErrorState, useToast, useFailureToast } from "../toasts/toasts.tsx";
 import { ToolbarButton } from "../toolbar-button.tsx";
 import { CommitView } from "./commit-view.tsx";
 import { Editor } from "./editor.tsx";
 import { FileIcon } from "./file-icon.tsx";
-import { CodeSkeleton, FileSkeletonRows, LoadingStatus, ReadmePanel, ReadmeSkeleton } from "./project-skeleton.tsx";
+import { CodeSkeleton, FileSkeletonRows, ReadmePanel, ReadmeSkeleton } from "./project-skeleton.tsx";
 import { RepositoryFileTree } from "./repository-file-tree.tsx";
 import { recoveryActive, recoveryOutcome, UpstreamRecoveryDialog } from "./upstream-recovery-dialog.tsx";
 

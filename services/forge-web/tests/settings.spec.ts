@@ -360,7 +360,7 @@ test("a replacement OpenAI provider reuses a verified account without starting a
 		await dialog.getByLabel("Name", { exact: true }).fill(name);
 		await dialog.getByRole("button", { name: "Continue", exact: true }).click();
 		await expect(dialog.getByText("Account verified.")).toBeVisible();
-		await dialog.getByRole("button", { name: "Close", exact: true }).click();
+		await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 		expect(f.loginRequests()).toBe(0);
 		if (name === "Original") {
 			await page.getByRole("button", { name: "Edit Original", exact: true }).click();
@@ -404,10 +404,13 @@ test("Settings tabs save their own fields and preserve drafts across tab changes
 	await page.getByRole("button", { name: "Save settings" }).click();
 	await expect(page.getByText("Settings saved.", { exact: true })).toBeVisible();
 	await tabs.getByRole("tab", { name: "Costs", exact: true }).click();
-	await chooseDropdown(page.getByRole("combobox", { name: "Local currency" }), "EUR");
-	await page.getByLabel("Monthly plan price").fill("45.5");
-	await page.getByRole("button", { name: "Save settings" }).click();
-	await expect(page.getByText("Settings saved.", { exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Cost settings", exact: true }).click();
+	const costSettings = page.getByRole("dialog", { name: "Cost settings", exact: true });
+	await chooseDropdown(costSettings.getByRole("combobox", { name: "Local currency" }), "EUR");
+	await costSettings.getByLabel("Monthly plan price").fill("45.5");
+	await costSettings.getByRole("button", { name: "Save settings" }).click();
+	await expect(costSettings.getByText("Settings saved.", { exact: true })).toBeVisible();
+	await costSettings.getByRole("button", { name: "Cancel", exact: true }).click();
 	expect(f.settings()).toMatchObject({
 		localCurrency: "EUR",
 		monthlyPlanLocal: 45.5,
@@ -545,7 +548,7 @@ test("provider slider sets max handoffs through numeric stops and Unlimited", as
 	expect(f.writes.at(-1)).toMatchObject({ maxHandoffs: null });
 	await page.getByRole("button", { name: "Edit Unlimited local" }).click();
 	await expect(dialog.getByRole("slider", { name: "Max handoffs" })).toHaveAttribute("aria-valuetext", "Unlimited");
-	await dialog.getByRole("button", { name: "Close", exact: true }).click();
+	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
 });
 
@@ -586,11 +589,11 @@ test("per-provider max handoffs edits stay on the edited provider of the same ki
 	expect(f.providers[0]!.maxHandoffs).toBeNull();
 	await page.getByRole("button", { name: "Edit Alpha local", exact: true }).click();
 	await expect(handoffs).toHaveAttribute("aria-valuetext", "Unlimited");
-	await dialog.getByRole("button", { name: "Close", exact: true }).click();
+	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
 	await page.getByRole("button", { name: "Edit Beta local", exact: true }).click();
 	await expect(handoffs).toHaveAttribute("aria-valuetext", "5");
-	await dialog.getByRole("button", { name: "Close", exact: true }).click();
+	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
 	expect(f.patches).toHaveLength(1);
 	expect(f.providers[1]!.maxHandoffs).toBe(5);
@@ -615,7 +618,7 @@ for (const width of [1280, 390]) {
 		await expect(dialog.getByText("ABCD-1234")).toBeVisible();
 		await expect(dialog.getByRole("link")).toHaveAttribute("href", "https://auth.openai.com/codex/device");
 		await dialog.getByRole("button", { name: "Cancel sign-in", exact: true }).click();
-		await dialog.getByRole("button", { name: "Close", exact: true }).click();
+		await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 		await expect(dialog).toHaveCount(0);
 		await expect(page.getByRole("heading", { name: "Account", exact: true })).toBeVisible();
 		await page.getByRole("button", { name: "Add provider", exact: true }).click();
@@ -662,7 +665,7 @@ for (const width of [1280, 390]) {
 		await expect(handoffs).toHaveAttribute("aria-valuetext", "1");
 		await handoffs.fill("6");
 		await expect(handoffs).toHaveAttribute("aria-valuetext", "Unlimited");
-		await dialog.getByRole("button", { name: "Close", exact: true }).click();
+		await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 		await page.getByRole("button", { name: "Keep editing", exact: true }).click();
 		await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Renamed");
 		await dialog.getByRole("button", { name: "Save provider", exact: true }).click();
@@ -672,8 +675,12 @@ for (const width of [1280, 390]) {
 		await expect(page.getByRole("dialog", { name: "Model provider", exact: true })).toBeVisible();
 		await expect(page.getByRole("slider", { name: "Max handoffs" })).toHaveAttribute("aria-valuetext", "Unlimited");
 		const archive = dialog.getByRole("button", { name: "Archive provider", exact: true });
-		const close = dialog.getByRole("button", { name: "Close", exact: true });
-		expect((await archive.boundingBox())!.x).toBeLessThan((await close.boundingBox())!.x);
+		const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+		const save = dialog.getByRole("button", { name: "Save provider", exact: true });
+		const footer = dialog.locator(".ticket-dialog-actions");
+		await expect(footer.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
+		expect((await archive.boundingBox())!.y).toBeLessThan((await cancel.boundingBox())!.y);
+		expect((await cancel.boundingBox())!.x).toBeLessThan((await save.boundingBox())!.x);
 		await archive.click();
 		await page
 			.getByRole("dialog", { name: "Remove provider", exact: true })

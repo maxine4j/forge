@@ -10,6 +10,7 @@ import { subscribeLiveUpdates } from "./api/live-updates.ts";
 import { ResourcePoller } from "./api/resource-poller.ts";
 import type { IWorkspaceApi } from "./api/workspace-api.ts";
 import { DropdownSurface } from "./dropdown.tsx";
+import { PanelSkeleton } from "./loading-skeleton.tsx";
 import {
 	NavigationProvider,
 	useDialogDismissal,
@@ -28,6 +29,7 @@ import {
 	settingsPath,
 } from "./navigation/routes.ts";
 import type { ProjectRouteIndex, ProjectSection } from "./navigation/types.ts";
+import { SectionHeader } from "./section-header.tsx";
 import { SectionTab, SectionTabs } from "./section-tabs.tsx";
 import { DiskUsageSettings } from "./settings/disk-usage.tsx";
 import { ModelProviders } from "./settings/model-providers.tsx";
@@ -584,7 +586,14 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 								/>
 							)}
 							{settingsTab === "costs" && (
-								<Suspense fallback={<p role='status'>Loading Costs…</p>}>
+								<Suspense
+									fallback={
+										<div className='cost-dashboard'>
+											<SectionHeader title='Costs' banded />
+											<PanelSkeleton label='Loading cost data' count={2} layout='grid' />
+										</div>
+									}
+								>
 									<CostDashboard
 										api={workspaceApi}
 										settings={
@@ -599,16 +608,18 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 							)}
 							{settingsTab === "git" && (
 								<div className='forge-settings'>
-									<div className='section-heading'>
-										<h2>Git</h2>
-										<button
-											className='quiet'
-											disabled={accountBusy}
-											onClick={() => accountPoller.current?.refresh()}
-										>
-											Refresh accounts
-										</button>
-									</div>
+									<SectionHeader
+										title='Git'
+										actions={
+											<button
+												className='quiet'
+												disabled={accountBusy}
+												onClick={() => accountPoller.current?.refresh()}
+											>
+												Refresh accounts
+											</button>
+										}
+									/>
 									<AccountCard
 										provider='github'
 										status={accounts?.github}
@@ -668,14 +679,19 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 				)}
 				{route.page === "projects" && (
 					<section aria-labelledby='projects-heading' className='projects-section'>
-						<div className='section-heading'>
-							<h2 id='projects-heading'>
-								Projects <span className='count'>{projects?.length ?? "—"}</span>
-							</h2>
-							<button className='primary' type='button' onClick={openCreateDialog}>
-								Create project
-							</button>
-						</div>
+						<SectionHeader
+							id='projects-heading'
+							title={
+								<>
+									Projects <span className='count'>{projects?.length ?? "—"}</span>
+								</>
+							}
+							actions={
+								<button className='primary' type='button' onClick={openCreateDialog}>
+									Create project
+								</button>
+							}
+						/>
 
 						{!projects ? (
 							projectError ? (
@@ -749,14 +765,6 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 						>
 							<div className='ticket-dialog-heading'>
 								<h2 id='create-heading'>New project</h2>
-								<button
-									type='button'
-									aria-label='Close project form'
-									disabled={projectBusy}
-									onClick={navigation.dismiss}
-								>
-									✕
-								</button>
 							</div>
 							<form onSubmit={(event) => void create(event)}>
 								<label>
@@ -791,6 +799,9 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 								</small>
 
 								<div className='ticket-dialog-actions'>
+									<button type='button' disabled={projectBusy} onClick={navigation.dismiss}>
+										Cancel
+									</button>
 									<button className='primary' disabled={projectBusy} type='submit'>
 										{projectBusy ? "Creating project…" : "Create project"}
 									</button>

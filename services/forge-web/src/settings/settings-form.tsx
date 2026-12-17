@@ -4,6 +4,7 @@ import { Link } from "react-router";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
+import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { settingsPath } from "../navigation/routes.ts";
 import { useErrorState } from "../toasts/toasts.tsx";
 
@@ -304,7 +305,7 @@ export const ForgeSettingsForm = ({
 							Retry loading settings
 						</button>
 					) : (
-						<p role='status'>Loading settings…</p>
+						<PanelSkeleton label='Loading settings' />
 					)}
 				</>
 			)}

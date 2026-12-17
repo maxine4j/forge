@@ -25,7 +25,10 @@ React Router owns navigation and modal history. Deliberate opens and section
 changes add entries; selecting the displayed section does not. Back and Forward
 traverse one entry. X/Cancel and Escape dismiss the top modal to its parent,
 skipping its section history without pushing a closing entry. After Forge entries
-are exhausted, Back follows normal browser history. Native dialog cancellation
+are exhausted, Back follows normal browser history. Project, ticket and epic
+creation forms and provider, pipeline and settings dialogs use a footer
+**Cancel** button. On settings that apply immediately, Cancel dismisses the
+dialog and previously applied settings stay saved. Native dialog cancellation
 is prevented and routed through this same controller; native pickers and popovers
 retain their dismissal priority. Hidden retained views have no active dialogs.
 
@@ -510,6 +513,10 @@ tail rather than accumulating without limit. Recreate deployment remains mandato
 to prevent multiple application instances sharing account homes.
 
 Slice 1 serves a responsive React interface from the same application as its API.
+Projects, Pipelines, Notifications and Settings sections use the shared section
+header for titles and actions. Costs and Notifications use the banded variant.
+Initial section loads keep their headers visible and use skeletons for the
+pending content, with a status announcement for assistive technology.
 Owners can list/create/import/retry repositories and connect ChatGPT/GitHub using
 verification links, one-time codes, cancellation, verification and explicit retry.
 The Projects list updates automatically. Create project opens the creation and import

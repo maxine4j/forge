@@ -261,7 +261,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	await settingsStore.initialize();
 	const settings: SettingsService = new SettingsService(
 		settingsStore,
-		options.containerGitConfig ? new GitSystemConfig(options.containerGitConfig, files) : undefined,
+		options.containerGitConfig ? new GitSystemConfig(options.containerGitConfig, files.atomicWriteFile) : undefined,
 		access,
 		() => agentClient.options(),
 		(operation) => workflow.serialize(operation),

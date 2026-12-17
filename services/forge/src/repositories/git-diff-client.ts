@@ -1,6 +1,7 @@
 import { filePathSchema, type DiffSection, type TicketDiff } from "@forge/contracts";
 
 import { parseUnifiedHunks } from "./commit-reader.ts";
+import { DiffSectionBudget } from "./diff-section-budget.ts";
 import { GitOutputOverflowError, type IGitBinaryTransport } from "./git-transport.ts";
 
 type DetailedSection = Extract<TicketDiff, { status: "ready" }>["committed"];
@@ -46,8 +47,7 @@ export class GitDiffClient implements IGitDiffClient {
 				patch: "",
 			};
 		}
-		let lines = 0;
-		let bytesUsed = 0;
+		const budget = new DiffSectionBudget();
 		for (let i = 0; i < tokens.length - 1; i += 2) {
 			const status = tokens[i];
 			const name = tokens[i + 1];
@@ -55,7 +55,7 @@ export class GitDiffClient implements IGitDiffClient {
 				result.truncated = true;
 				continue;
 			}
-			if (result.files.length >= 100) {
+			if (!budget.takeFile()) {
 				result.truncated = true;
 				break;
 			}
@@ -79,25 +79,14 @@ export class GitDiffClient implements IGitDiffClient {
 					file.preview = { kind: "binary" };
 					continue;
 				}
-				const selected: string[] = [];
-				let truncated = false;
-				for (const line of patch.split("\n")) {
-					const size = Buffer.byteLength(line) + 1;
-					if (lines >= 1000 || bytesUsed + size > 262144) {
-						truncated = true;
-						break;
-					}
-					lines++;
-					bytesUsed += size;
-					selected.push(line);
-				}
-				const parsed = parseUnifiedHunks(selected.join("\n"));
-				const fragment = selected.join("\n");
-				combined += fragment && !fragment.endsWith("\n") ? `${fragment}\n` : fragment;
-				if (truncated || parsed.truncated) {
+				const fragment = budget.takePatch(patch && !patch.endsWith("\n") ? `${patch}\n` : patch);
+				// The hunk parser counts the final split segment as a line.
+				const { hunks } = parseUnifiedHunks(fragment.text.slice(0, -1));
+				combined += fragment.text;
+				if (fragment.truncated) {
 					result.truncated = true;
-					file.preview = { kind: "truncated", hunks: parsed.hunks };
-				} else file.preview = parsed.hunks.length ? { kind: "text", hunks: parsed.hunks } : { kind: "empty" };
+					file.preview = { kind: "truncated", hunks };
+				} else file.preview = hunks.length ? { kind: "text", hunks } : { kind: "empty" };
 			} catch (error) {
 				if (error instanceof GitOutputOverflowError) {
 					result.truncated = true;
@@ -105,14 +94,14 @@ export class GitDiffClient implements IGitDiffClient {
 				}
 			}
 		}
-		return { detailed: result, patch: combined };
+		return { detailed: result, patch: budget.formatRawPatch(combined) };
 	}
 	async section(path: string, revisions: string[]): Promise<DiffSection> {
 		const { detailed, patch } = await this.collect(path, revisions);
 		if (detailed.status === "unavailable") return { files: [], patch: "", truncated: true };
 		return {
 			files: detailed.files.map((file) => ({ path: file.path, binary: file.preview.kind === "binary" })),
-			patch: patch.split("\n").length > 1000 && patch.endsWith("\n") ? patch.slice(0, -1) : patch,
+			patch,
 			truncated: detailed.truncated || detailed.files.some((file) => file.preview.kind === "failed"),
 		};
 	}

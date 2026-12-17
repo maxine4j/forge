@@ -13,9 +13,11 @@ import { PlanReviewControls } from "../agents/plan-review-controls.tsx";
 import { RequestCard } from "../agents/request-card.tsx";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import sleepingNotifications from "../assets/notifications-sleeping.svg";
+import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { InterfaceIcon } from "../navigation/interface-icon.tsx";
 import { projectPath } from "../navigation/routes.ts";
 import { PushControls } from "../push/push-controls.tsx";
+import { SectionHeader } from "../section-header.tsx";
 import { EpicIcon } from "./epic-icon.tsx";
 import { TicketIndicator } from "./ticket-indicator.tsx";
 import { ticketLabels } from "./ticket-labels.ts";
@@ -305,21 +307,26 @@ export const TaskNotifications = ({
 					};
 			}}
 		>
-			<header className='task-notifications-heading'>
-				<h1>Notifications</h1>
-				<button
-					type='button'
-					className='notification-settings-button'
-					aria-label='Notification settings'
-					aria-haspopup='dialog'
-					onClick={() => {
-						focused.current = undefined;
-						settings.current?.showModal();
-					}}
-				>
-					<InterfaceIcon name='settings' />
-				</button>
-			</header>
+			<SectionHeader
+				className='task-notifications-heading'
+				title='Notifications'
+				heading='h1'
+				banded
+				actions={
+					<button
+						type='button'
+						className='notification-settings-button'
+						aria-label='Notification settings'
+						aria-haspopup='dialog'
+						onClick={() => {
+							focused.current = undefined;
+							settings.current?.showModal();
+						}}
+					>
+						<InterfaceIcon name='settings' />
+					</button>
+				}
+			/>
 			<dialog
 				ref={settings}
 				className='ticket-dialog notification-settings'
@@ -328,10 +335,14 @@ export const TaskNotifications = ({
 				<h2 id='notification-settings-title'>Notification settings</h2>
 				<PushControls api={props.api} />
 				<form method='dialog' className='ticket-dialog-actions'>
-					<button>Close</button>
+					<button>Cancel</button>
 				</form>
 			</dialog>
-			{loading && <p role='status'>Loading notifications…</p>}
+			{loading && (
+				<div className='task-notifications-loading'>
+					<PanelSkeleton label='Loading notifications' count={2} />
+				</div>
+			)}
 			{error && (
 				<p role='alert'>
 					{error} <button onClick={refresh}>Retry</button>

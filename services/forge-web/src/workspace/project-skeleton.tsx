@@ -1,23 +1,9 @@
 import { ticketStatuses } from "@forge/contracts/tickets";
 import type { ReactNode } from "react";
 
+import { LoadingSkeleton as Skeleton, SkeletonBar as Bar } from "../loading-skeleton.tsx";
 import type { ProjectSection } from "../navigation/types.ts";
 import { FileIcon } from "./file-icon.tsx";
-
-const Bar = ({ width }: { width: string }) => <span className='skeleton-bar' style={{ width }} />;
-
-export const LoadingStatus = ({ label }: { label: string }) => (
-	<span className='visually-hidden' role='status' aria-label={label}>
-		{label}…
-	</span>
-);
-
-const Skeleton = ({ label, children }: { label: string; children: ReactNode }) => (
-	<>
-		<LoadingStatus label={label} />
-		<div aria-hidden='true'>{children}</div>
-	</>
-);
 
 export const ProjectsSkeleton = () => (
 	<Skeleton label='Loading projects'>
@@ -184,7 +170,7 @@ export const ProjectTabSkeleton = ({
 			)}
 			{section === "pipelines" && (
 				<div className='pipelines'>
-					<div className='pipeline-page-heading skeleton-controls'>
+					<div className='section-heading pipeline-page-heading skeleton-controls'>
 						<Bar width='10rem' />
 						<Bar width='7rem' />
 					</div>

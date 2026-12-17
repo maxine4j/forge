@@ -136,6 +136,29 @@ const cost = {
 	},
 };
 
+test("Costs keeps its mobile header visible while a skeleton fills the dashboard", async ({ page }) => {
+	const { promise: pending, resolve: release } = Promise.withResolvers<void>();
+	await page.route("**/api/costs?*", async (route) => {
+		await pending;
+		await route.fulfill({ json: cost });
+	});
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto("/settings?view=costs");
+	const title = page.getByRole("heading", { name: "Costs", exact: true });
+	const loading = page.getByRole("status", { name: "Loading cost data" });
+	try {
+		await expect(title).toBeVisible();
+		await expect(loading).toBeAttached();
+		await expect(page.locator(".skeleton-panel").first()).toBeVisible();
+	} finally {
+		release();
+	}
+	await expect(page.getByRole("region", { name: "OpenAI", exact: true })).toBeVisible();
+	await expect(loading).toHaveCount(0);
+	await expect(title).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
 test("Cost deep links render charts, ticket estimates and account windows on mobile", async ({ page }) => {
 	let unavailable = true;
 	let costReads = 0;
@@ -195,7 +218,7 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await settingsButton.click();
 	await expect(settings.getByRole("combobox", { name: "Local currency" })).toBeVisible();
 	await expect(settings.getByRole("spinbutton", { name: "Monthly plan price" })).toBeVisible();
-	await settings.getByRole("button", { name: "Close", exact: true }).click();
+	await settings.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(settingsButton).toBeFocused();
 	unavailable = false;
 	await page.getByRole("button", { name: "Retry" }).click();

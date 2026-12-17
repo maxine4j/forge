@@ -209,9 +209,11 @@ export const EpicDetails = ({
 				) : (
 					<h2 id='epic-dialog-title'>Create epic</h2>
 				)}
-				<button disabled={busy} onClick={close} aria-label='Close epic'>
-					✕
-				</button>
+				{epic && (
+					<button disabled={busy} onClick={close} aria-label='Close epic'>
+						✕
+					</button>
+				)}
 			</div>
 			{(error || failure) && (
 				<p>
@@ -271,7 +273,7 @@ export const EpicDetails = ({
 					/>
 					<div className='ticket-dialog-actions'>
 						<button type='button' disabled={busy} onClick={close}>
-							Close
+							Cancel
 						</button>
 						<button className='primary' disabled={busy}>
 							Create

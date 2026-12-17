@@ -11,7 +11,9 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { useDialogDismissal, useModalDialog, useModalDraft, useModalNavigation } from "../navigation/controller.tsx";
+import { SectionHeader } from "../section-header.tsx";
 import { ToolbarButton } from "../toolbar-button.tsx";
 import { AgentAvatar } from "./agent-avatar.tsx";
 import { useSchedulerMetrics } from "./provider-metrics.tsx";
@@ -78,30 +80,40 @@ export function TaskAgents({
 			setBusy(false);
 		}
 	};
+	const heading = (
+		<SectionHeader
+			title='Agents'
+			actions={
+				<ToolbarButton className='primary' disabled={!catalog || creating} onClick={openCreate}>
+					Create agent
+				</ToolbarButton>
+			}
+		/>
+	);
 	if (!catalog)
-		return error ? (
-			<div>
-				<p role='alert'>{error}</p>
-				<button
-					onClick={() => {
-						setError("");
-						retry(attempt + 1);
-					}}
-				>
-					Retry
-				</button>
-			</div>
-		) : (
-			<p role='status'>Loading agents…</p>
+		return (
+			<section className='forge-settings task-agent-catalog' aria-label='Agents'>
+				{heading}
+				{error ? (
+					<div>
+						<p role='alert'>{error}</p>
+						<button
+							onClick={() => {
+								setError("");
+								retry(attempt + 1);
+							}}
+						>
+							Retry
+						</button>
+					</div>
+				) : (
+					<PanelSkeleton label='Loading agents' count={2} />
+				)}
+			</section>
 		);
 	return (
 		<section className='forge-settings task-agent-catalog' aria-label='Agents'>
-			<div className='task-agent-section-heading'>
-				<h2 className='task-agent-section-title'>Agents</h2>
-				<ToolbarButton className='primary' disabled={creating} onClick={openCreate}>
-					Create agent
-				</ToolbarButton>
-			</div>
+			{heading}
 			{!catalog.agents.length && <p>No agents configured.</p>}
 			{creating && (
 				<AgentEditor

@@ -211,8 +211,9 @@ the recorded immutable creation base. Each of the four sections contains at most
 100 paths, 1000 patch lines and 256 KiB patch bytes, with explicit `truncated`
 metadata. Binary/non-UTF8 content has path metadata without text patches. Git
 commands retain their 120-second/1 MiB process bounds; a diff command exceeding
-its output bound yields explicit truncation. Restricted metadata is omitted from
-diff previews and cannot be committed through Forge. Diff results are observations
+its output bound yields explicit truncation. Patch limits count complete lines and
+UTF-8 bytes. Restricted metadata is omitted from diff previews, marks its section
+as truncated, and cannot be committed through Forge. Diff results are observations
 of shared mutable Git/files, not transactional snapshots against terminal commands.
 
 Safe errors are `invalid-request`, `workspace-not-found`, `workspace-unavailable`,

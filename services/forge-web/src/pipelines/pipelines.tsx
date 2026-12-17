@@ -9,7 +9,9 @@ import { Link } from "react-router";
 
 import { ResourcePoller } from "../api/resource-poller.ts";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { pipelineRunPath, projectPath } from "../navigation/routes.ts";
+import { SectionHeader } from "../section-header.tsx";
 import { useErrorState, useFailureToast } from "../toasts/toasts.tsx";
 import { PipelineBuilds } from "./pipeline-builds.tsx";
 import { PipelineRunDialog } from "./pipeline-run-dialog.tsx";
@@ -90,10 +92,10 @@ function RunHistory({ api, base, projectSlug }: { api: IWorkspaceApi; base: stri
 	const runs = result?.runs ?? [];
 	return (
 		<section className='pipelines' aria-label='Pipelines'>
-			<div className='pipeline-page-heading'>
-				<h2>Pipeline runs</h2>
-				<PipelineRunDialog api={api} base={base} projectSlug={projectSlug} />
-			</div>
+			<SectionHeader
+				title='Pipeline runs'
+				actions={<PipelineRunDialog api={api} base={base} projectSlug={projectSlug} />}
+			/>
 			<div className='pipeline-history'>
 				<div className='pipeline-history-heading'>
 					<h3>Recent runs</h3>
@@ -131,10 +133,12 @@ function RunHistory({ api, base, projectSlug }: { api: IWorkspaceApi; base: stri
 							);
 						})}
 					</ul>
-				) : (
+				) : result || error ? (
 					<p className='pipeline-history-empty' role='status'>
-						{error ? "Pipeline runs are unavailable." : result ? "No pipeline runs yet." : "Loading runs…"}
+						{error ? "Pipeline runs are unavailable." : "No pipeline runs yet."}
 					</p>
+				) : (
+					<PanelSkeleton label='Loading runs' count={3} layout='rows' />
 				)}
 				{(offset > 0 || result?.hasMore) && (
 					<nav className='pipeline-history-pagination' aria-label='Run history pages'>
@@ -191,11 +195,13 @@ function RunPage({
 			</Link>
 			{run ? (
 				<section aria-label='Selected pipeline run'>
-					<div className='pipeline-page-heading'>
-						<h2>
-							<RunStatus state={run.state} /> {run.workflowName}
-						</h2>
-					</div>
+					<SectionHeader
+						title={
+							<>
+								<RunStatus state={run.state} /> {run.workflowName}
+							</>
+						}
+					/>
 					<p className='pipeline-run-summary'>
 						<code className='pipeline-branch'>{run.branch}</code>
 						<span>
@@ -207,8 +213,10 @@ function RunPage({
 					</p>
 					<PipelineBuilds run={run} />
 				</section>
+			) : error ? (
+				<p role='status'>Pipeline run is unavailable.</p>
 			) : (
-				<p role='status'>{error ? "Pipeline run is unavailable." : "Loading pipeline run…"}</p>
+				<PanelSkeleton label='Loading pipeline run' />
 			)}
 		</section>
 	);

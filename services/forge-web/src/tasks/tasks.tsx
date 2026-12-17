@@ -103,9 +103,6 @@ const TicketEditor = ({
 		<dialog ref={dialog} className='ticket-dialog' aria-labelledby='ticket-dialog-title' {...dismissal}>
 			<div className='ticket-dialog-heading'>
 				<h2 id='ticket-dialog-title'>Create ticket</h2>
-				<button type='button' aria-label='Close ticket' disabled={busy} onClick={close}>
-					✕
-				</button>
 			</div>
 			<form onSubmit={(event) => void submit(event)}>
 				<label>

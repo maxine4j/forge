@@ -11,6 +11,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
+import { PanelSkeleton } from "../loading-skeleton.tsx";
 import {
 	directModalParent,
 	nextModal,
@@ -20,6 +21,7 @@ import {
 	useModalNavigation,
 } from "../navigation/controller.tsx";
 import { settingsPath } from "../navigation/routes.ts";
+import { SectionHeader } from "../section-header.tsx";
 import { ProviderMetrics, useProviderMetrics } from "../tasks/provider-metrics.tsx";
 import { useToast } from "../toasts/toasts.tsx";
 
@@ -83,21 +85,22 @@ export function ModelProviders({
 	const current = providers.find((p) => p.id === selected);
 	return (
 		<section className='forge-settings task-agent-catalog' aria-labelledby='model-providers-heading'>
-			<div className='task-agent-section-heading'>
-				<h2 className='task-agent-section-title' id='model-providers-heading'>
-					Model providers
-				</h2>
-				<button
-					type='button'
-					className='primary'
-					disabled={!loaded}
-					onClick={() => navigation.open("model-provider", `${settingsPath}?provider=new`)}
-				>
-					Add provider
-				</button>
-			</div>
+			<SectionHeader
+				id='model-providers-heading'
+				title='Model providers'
+				actions={
+					<button
+						type='button'
+						className='primary'
+						disabled={!loaded}
+						onClick={() => navigation.open("model-provider", `${settingsPath}?provider=new`)}
+					>
+						Add provider
+					</button>
+				}
+			/>
 			{loaded && !providers.length && <p>No model providers. Add one to configure agents.</p>}
-			{!loaded && !loadError && <p role='status'>Loading model providers…</p>}
+			{!loaded && !loadError && <PanelSkeleton label='Loading model providers' count={3} layout='grid' />}
 			{loadError && (
 				<button type='button' onClick={() => setRevision((v) => v + 1)}>
 					Retry loading providers
@@ -284,9 +287,6 @@ function ProviderEditor({
 								</svg>
 							</button>
 						)}
-						<button type='button' aria-label='Close' disabled={busy} onClick={() => navigation.dismiss()}>
-							✕
-						</button>
 					</div>
 				)}
 			</div>
@@ -456,14 +456,12 @@ function ProviderEditor({
 				</form>
 			)}
 			<div className='ticket-dialog-actions model-provider-actions'>
+				<button type='button' disabled={busy} onClick={() => navigation.dismiss()}>
+					Cancel
+				</button>
 				{remove && (
 					<button type='button' disabled={busy} onClick={() => void save()}>
 						Remove provider
-					</button>
-				)}
-				{remove && (
-					<button type='button' disabled={busy} onClick={() => navigation.dismiss()}>
-						Close
 					</button>
 				)}
 				{!remove && (
