@@ -179,3 +179,12 @@ test("follow-ups allow attachment-only text but reject unknown keys and oversize
 	expect(agentMessageSchema.safeParse({ text: "Hello", previewFeedback: feedback() }).success).toBe(false);
 	expect(agentMessageSchema.safeParse({ text: "" }).success).toBe(false);
 });
+
+test("follow-up batches share the region count and image byte limits", () => {
+	const parse = (previewFeedback: unknown) => agentFollowUpSchema.safeParse({ previewFeedback });
+	expect(parse(Array.from({ length: 10 }, () => feedback())).success).toBe(true);
+	expect(parse([feedback({ regions: Array.from({ length: 10 }, () => region()) }), feedback()]).success).toBe(false);
+	const largeCapture = feedback({ image: jpegBase64(64, 32, 600 * 1024) });
+	expect(parse([largeCapture, largeCapture]).success).toBe(false);
+	expect(parse([]).success).toBe(false);
+});

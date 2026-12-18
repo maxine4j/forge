@@ -1,4 +1,9 @@
-import { agentViewSchema, type AgentItem, type AgentPreviewFeedback, type AgentView } from "@forge/contracts/agents";
+import {
+	agentViewSchema,
+	type AgentItem,
+	type AgentPreviewFeedbackInput,
+	type AgentView,
+} from "@forge/contracts/agents";
 import { ticketWorkflowSchema, type TicketWorkflow } from "@forge/contracts/tickets";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
@@ -8,7 +13,7 @@ import { LoadingSkeleton, SkeletonBar } from "../loading-skeleton.tsx";
 import { useErrorState, useFailureToast } from "../toasts/toasts.tsx";
 import {
 	buildPreviewFeedbackPayload,
-	previewFeedbackValid,
+	PreviewFeedbackCarousel,
 	type PreviewFeedbackDraft,
 } from "../workspace/preview-feedback.tsx";
 import { AgentActivity } from "./agent-activity.tsx";
@@ -104,7 +109,7 @@ export const Conversation = ({
 		name: string;
 		selections: Map<string, ChatExecutionSelection>;
 		capacityNotice: (error: ProjectChatCapacityError) => ReactNode;
-		layout: (conversation: ReactNode, preview?: AgentView["preview"]) => ReactNode;
+		layout: (conversation: ReactNode, heading: ReactNode, preview?: AgentView["preview"]) => ReactNode;
 		feedback?: {
 			draft?: PreviewFeedbackDraft;
 			clear: (sent: PreviewFeedbackDraft) => void;
@@ -311,7 +316,7 @@ export const Conversation = ({
 		recoveryBlocked.current = false;
 		poller.current?.refresh();
 	}, [selected]);
-	const act = (suffix: string, body: unknown, sent = false, onSent?: () => void) => {
+	const act = (suffix: string, body: object | (() => Promise<object>), sent = false, onSent?: () => void) => {
 		if (acting.current || !poller.current || readOnly) return;
 		acting.current = true;
 		if (sent && messagePath) feedbackPending?.(true);
@@ -319,14 +324,16 @@ export const Conversation = ({
 		setError("");
 		if (sent) setCapacity(undefined);
 		void poller.current
-			.mutate(async () => {
+			.mutate(async (signal) => {
 				try {
+					const payload = typeof body === "function" ? await body() : body;
+					if (signal.aborted) return;
 					let value: AgentView;
 					if (suffix === "messages" && messagePath) {
-						const job = await api.read(messagePath, ticketWorkflowSchema, "POST", body);
+						const job = await api.read(messagePath, ticketWorkflowSchema, "POST", payload);
 						workflowChanged?.(job);
 						value = await api.read(`agents/${id}`, agentViewSchema);
-					} else value = await api.read(`agents/${id}/${suffix}`, agentViewSchema, "POST", body);
+					} else value = await api.read(`agents/${id}/${suffix}`, agentViewSchema, "POST", payload);
 					if (sent) {
 						setDraft("");
 						drafts?.delete(draftKey);
@@ -353,9 +360,8 @@ export const Conversation = ({
 	const status = view?.thread.status;
 	const ticketChat = Boolean(messagePath);
 	const active = status === "running" || status === "waiting";
-	// A reviewed screenshot draft makes composer text optional without loosening any other gate.
 	const feedbackDraft = projectChat?.feedback?.draft;
-	const attachmentReady = Boolean(feedbackDraft && previewFeedbackValid(feedbackDraft));
+	const attachmentReady = Boolean(feedbackDraft?.length);
 	const sendable =
 		(ticketChat || projectChat)
 		&& status
@@ -375,26 +381,25 @@ export const Conversation = ({
 				? "This turn exceeded the model's context window. Try a shorter prompt or start a new chat."
 				: "Codex could not complete this turn.";
 	useFailureToast(selected && status === "failed" ? failureNotice : undefined, view?.thread.turnId);
+	const heading = !ticketChat && (
+		<div className='agent-chat-heading'>
+			{navigation}
+			<div>
+				<span className={`agent-status agent-status-${displayStatus}`}>{displayStatus ?? "loading"}</span>
+			</div>
+			<div className='agent-actions'>
+				{headingAction}
+				{active && !readOnly && !projectChat && (
+					<button disabled={busy || !view?.thread.turnId} onClick={() => act("interrupt", {})}>
+						Interrupt
+					</button>
+				)}
+			</div>
+		</div>
+	);
 	const conversation = (
 		<section className='agent-conversation' aria-label='Chat conversation'>
-			{!ticketChat && (
-				<div className='agent-chat-heading'>
-					{navigation}
-					<div>
-						<span className={`agent-status agent-status-${displayStatus}`}>
-							{displayStatus ?? "loading"}
-						</span>
-					</div>
-					<div className='agent-actions'>
-						{headingAction}
-						{active && !readOnly && !projectChat && (
-							<button disabled={busy || !view?.thread.turnId} onClick={() => act("interrupt", {})}>
-								Interrupt
-							</button>
-						)}
-					</div>
-				</div>
-			)}
+			{(!projectChat || !view?.preview) && heading}
 			<div className='agent-history'>
 				<div className='agent-chat-notices'>
 					{reconnecting && <p role='status'>Reconnecting to live updates…</p>}
@@ -550,6 +555,9 @@ export const Conversation = ({
 					</div>
 				)}
 			</div>
+			{view && !transcriptOnly && feedbackDraft && (
+				<PreviewFeedbackCarousel chatId={id} draft={feedbackDraft} disabled={busy || readOnly} />
+			)}
 			{view && !transcriptOnly && (
 				<AgentComposer
 					id={id}
@@ -586,34 +594,28 @@ export const Conversation = ({
 						drafts?.set(draftKey, value);
 					}}
 					send={(settings) => {
-						const attach = feedbackDraft && previewFeedbackValid(feedbackDraft) ? feedbackDraft : undefined;
-						const body = (previewFeedback?: AgentPreviewFeedback) => ({
+						const body = (previewFeedback?: AgentPreviewFeedbackInput) => ({
 							text: draft,
 							...(projectChat ? settings : {}),
 							...(previewFeedback ? { previewFeedback } : {}),
 							...(steer && status === "running" ? { expectedTurnId: view.thread.turnId } : {}),
 						});
-						if (!attach) {
+						if (!feedbackDraft) {
 							act("messages", body(), true);
 							return;
 						}
-						void (async () => {
-							let previewFeedback: AgentPreviewFeedback;
-							try {
-								previewFeedback = await buildPreviewFeedbackPayload(attach);
-							} catch (failure) {
-								setError(
-									failure instanceof Error ? failure.message : "Could not prepare the feedback.",
-								);
-								return;
-							}
-							// Clear the feedback draft only when the store still holds this exact draft.
-							act("messages", body(previewFeedback), true, () => projectChat?.feedback?.clear(attach));
-						})();
+						act(
+							"messages",
+							async () => body(await buildPreviewFeedbackPayload(feedbackDraft)),
+							true,
+							() => projectChat?.feedback?.clear(feedbackDraft),
+						);
 					}}
 				/>
 			)}
 		</section>
 	);
-	return projectChat ? projectChat.layout(conversation, view?.preview) : conversation;
+	return projectChat
+		? projectChat.layout(conversation, view?.preview ? heading : undefined, view?.preview)
+		: conversation;
 };

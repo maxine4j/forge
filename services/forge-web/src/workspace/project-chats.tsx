@@ -329,8 +329,8 @@ export const ProjectChats = ({
 									draft: feedbackDraft,
 									clear: (sent) => clearPreviewFeedbackDraft(selected.id, sent),
 								},
-								layout: (conversation, preview) => (
-									<ChatPreview chatId={selected.id} preview={preview}>
+								layout: (conversation, heading, preview) => (
+									<ChatPreview chatId={selected.id} preview={preview} heading={heading}>
 										{conversation}
 									</ChatPreview>
 								),

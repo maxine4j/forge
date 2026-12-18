@@ -149,16 +149,18 @@ so their boxes and DOM are excluded. Geometry is sampled around the screenshot;
 when collection fails or changes between samples the box list is empty. The
 capture shares the chat's live render session and serializes with frame capture,
 and fails cleanly when the session is unavailable, replaced or closed.
-A standalone follow-up can carry a capture back as optional `previewFeedback`
-on `POST /api/agents/:id/messages`: a marked viewport JPEG as base64 (at most
-1 MiB decoded, with validated JPEG dimensions), the captured width, height and
-revision for provenance, and 1–10 positive, in-bounds integer rectangles with
-trimmed notes of 1–500 characters. That path parses up to 2 MiB of JSON, keeps
-the first-message and ticket schemas text-only, rejects feedback on managed
-ticket threads before runtime dispatch, and requires nonblank composer text when
-feedback is absent. Forge appends a numbered notes and coordinates text input
-and the image input to the same `turn/start`; `$` skills still resolve only from
-composer text.
+A standalone follow-up can carry optional `previewFeedback` on
+`POST /api/agents/:id/messages` as a single capture object or an array of
+captures. Each contains a marked JPEG as base64, validated image dimensions,
+the capture revision, and positive, in-bounds integer rectangles with trimmed
+notes of 1–500 characters. The request allows at most ten regions total and
+shares a 1 MiB JPEG budget across the captures. That path parses up to 2 MiB of
+JSON, keeps first-message and ticket schemas text-only, rejects feedback on
+managed ticket threads before runtime dispatch, and requires nonblank composer
+text when feedback is absent. Forge pairs each image with a text input linking
+the comments to its red outline or numbered markers in the same `turn/start`.
+Forge resolves `$` skills only from composer text. See the
+[annotation workflow](agents.md#interactive-agents).
 
 The packaged, pinned headless Chromium launches lazily without its own OS sandbox
 and uses the container network, including container loopback. Installing a new

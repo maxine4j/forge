@@ -62,13 +62,11 @@ until Forge restarts. The optional `AgentView.preview` exposes only
 The owner-authorized `GET /api/agents/:id/preview/:revision/capture` route
 returns a one-shot viewport JPEG with bounded top-level element boxes for the
 current revision.
-The follow-up route accepts an optional `previewFeedback` that carries a capture
-back: a marked viewport JPEG as base64 (at most 1 MiB decoded), its captured
-width, height and revision, and 1–10 positive, in-bounds integer rectangles with
-trimmed notes of 1–500 characters. Composer text is optional only when feedback
-is present, and feedback aimed at a managed ticket thread is rejected before
-runtime dispatch. Forge delivers the marked JPEG and the numbered region notes
-in the same Codex turn, resolving `$` skills only from composer text.
+The follow-up route accepts optional `previewFeedback` for up to ten annotated
+regions across one or more screenshots. Composer text is optional when feedback
+is present. Forge rejects feedback aimed at managed ticket threads and delivers
+each marked screenshot and its accompanying comments in the same Codex turn.
+Forge resolves `$` skills only from composer text.
 See [preview transport and rendering](architecture.md#standalone-web-preview)
 and [verification](development.md#standalone-web-preview-verification).
 
@@ -277,11 +275,14 @@ a reference, not the required transport lifecycle for Forge's continuous agent U
 
 The Chats tab displays a live, pixel-only preview when a standalone chat has
 a [web preview request](#standalone-web-preview-tool). This includes archived
-chats with an existing preview. The conversation and preview start side by side
-at equal widths. Drag the divider or use Left and Right Arrow while it is
-focused to adjust the chat width from 25% to 75%. Updates within the selected
-chat preserve the split, draft and scroll position. Draft chats and threads
-without a preview use the full detail area.
+chats with an existing preview. At viewport widths up to 1100 CSS pixels,
+Chat log and Web preview tabs below the chat title switch the detail area
+between the transcript and the preview. The composer is part of Chat log.
+On wider screens the conversation and preview start side by side at equal
+widths. Drag the divider or use Left and Right Arrow while it is focused to
+adjust the chat width from 25% to 75%. Updates within the selected chat
+preserve the split, draft and scroll position. Draft chats and threads without
+a preview use the full detail area.
 
 The preview is a native image whose source is the chat's owner-authorized
 multipart JPEG frame stream,
@@ -296,19 +297,18 @@ controls. The user's browser connects only to Forge. See
 [preview transport and rendering](architecture.md#standalone-web-preview) and
 [verification](development.md#standalone-web-preview-verification).
 
-While the preview is streaming, a capture control freezes the current viewport
-for annotation. On the frozen image the user picks supported top-level element
-bounds or drags rectangle regions; dragging works over embedded frame content
-and on captures without an element map. Each of up to ten numbered regions
-carries a trimmed note of 1–500 characters, and the review numbers match the
-marked JPEG delivered with the feedback. The draft lives in memory keyed by
-chat ID: a newer live revision leaves a captured draft usable, failed
-submissions and chat switches preserve the draft, and a successful send,
-explicit discard or page reload clears it. Unsent feedback is never persisted
-and no gallery exists. With at least one noted region and every region valid,
-the composer sends with empty text; the marked JPEG plus numbered region
-coordinates and notes travel as one standalone follow-up. Managed ticket chats
-and new-chat drafts expose no capture or feedback controls.
+While the preview is streaming, its bottom toolbar offers Drag to select and
+Select element. Choosing a tool freezes the current viewport for the next
+selection. Users can drag a rectangle over embedded content or when the
+capture has no element map. Selecting a region opens a comment editor and
+adding the annotation saves its screenshot and a trimmed comment of 1–500
+characters to the chat draft. The preview controls only prepare the draft.
+Users review or remove up to ten annotations in a carousel above the chat
+composer and send them from the composer with optional message text. Saved
+annotations live in memory per chat and survive newer preview revisions,
+failed sends and chat switches. A successful send clears its submitted
+annotations, and page reload clears all drafts. Managed ticket chats and
+new-chat drafts expose no annotation controls.
 
 Assistant messages render as Markdown with HTML and images disabled. Completed,
 untruncated final-answer messages whose reply ends with a JSON object display an
@@ -462,7 +462,7 @@ Browser-safe schemas are exported from `@forge/contracts/agents`:
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/projects/:projectId/chats`  | Project-scoped standalone summaries ordered by interaction. Summaries use stored metadata and include `working` and `attention` flags.                                                                     |
 | `POST /api/projects/:projectId/chats` | First message with `providerId`, `text`, and optional `model`, `reasoningEffort`, and `permissions`. Returns the agent view with status 201.                                                               |
-| `POST /api/agents/:id/messages`       | Sends a standalone follow-up with `text` and optional execution settings, plus an optional `previewFeedback` annotated screenshot. Managed ticket threads keep their ticket message endpoints.             |
+| `POST /api/agents/:id/messages`       | Sends a standalone follow-up with `text` and optional execution settings and `previewFeedback` screenshots. Managed ticket threads keep their ticket message endpoints.                                    |
 | `GET /api/agents/:id`                 | `{thread,items,requests,truncated}`; no Codex thread IDs or internal workspace paths in metadata.                                                                                                          |
 | `GET /api/agents/:id/options`         | Runtime models `{id,name,isDefault}` and enabled worktree skills `{name,description}`; no internal skill paths.                                                                                            |
 | `GET /api/agents/:id/files?query=…`   | At most 100 relative file paths from the chat's verified worktree. Empty query lists root files through the workspace tree API; nonempty query uses runtime fuzzy search. Query bounded to 500 characters. |

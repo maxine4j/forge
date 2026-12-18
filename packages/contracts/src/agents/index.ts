@@ -175,7 +175,8 @@ export const agentPreviewCaptureSchema = z.strictObject({
 });
 export type AgentPreviewElement = z.infer<typeof agentPreviewElementSchema>;
 export type AgentPreviewCapture = z.infer<typeof agentPreviewCaptureSchema>;
-const previewFeedbackImageLimit = 1024 * 1024;
+export const previewFeedbackImageLimit = 1024 * 1024;
+export const previewFeedbackMaxRegions = 10;
 const base64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const base64Digits = new Int16Array(128).fill(-1);
 for (let index = 0; index < base64Alphabet.length; index++) base64Digits[base64Alphabet.charCodeAt(index)] = index;
@@ -245,7 +246,7 @@ export const agentPreviewFeedbackSchema = z
 		width: z.int().positive(),
 		height: z.int().positive(),
 		revision: z.int().positive(),
-		regions: z.array(agentPreviewFeedbackRegionSchema).min(1).max(10),
+		regions: z.array(agentPreviewFeedbackRegionSchema).min(1).max(previewFeedbackMaxRegions),
 	})
 	.superRefine((feedback, ctx) => {
 		const image = decodeBase64(feedback.image);
@@ -264,14 +265,31 @@ export const agentPreviewFeedbackSchema = z
 				return;
 			}
 	});
+const base64ByteLength = (image: string) =>
+	(image.length * 3) / 4 - (image.endsWith("==") ? 2 : image.endsWith("=") ? 1 : 0);
+export const agentPreviewFeedbackInputSchema = z.union([
+	agentPreviewFeedbackSchema,
+	z
+		.array(agentPreviewFeedbackSchema)
+		.min(1)
+		.max(previewFeedbackMaxRegions)
+		.refine(
+			(captures) =>
+				captures.reduce((count, capture) => count + capture.regions.length, 0) <= previewFeedbackMaxRegions
+				&& captures.reduce((bytes, capture) => bytes + base64ByteLength(capture.image), 0)
+					<= previewFeedbackImageLimit,
+			"preview-feedback-batch-limit",
+		),
+]);
 export const agentFollowUpSchema = agentMessageSchema
 	.extend({
 		text: z.string().trim().max(8000).default(""),
-		previewFeedback: agentPreviewFeedbackSchema.optional(),
+		previewFeedback: agentPreviewFeedbackInputSchema.optional(),
 	})
 	.refine((input) => input.previewFeedback !== undefined || input.text.length > 0);
 export type AgentPreviewFeedbackRegion = z.infer<typeof agentPreviewFeedbackRegionSchema>;
 export type AgentPreviewFeedback = z.infer<typeof agentPreviewFeedbackSchema>;
+export type AgentPreviewFeedbackInput = z.infer<typeof agentPreviewFeedbackInputSchema>;
 export const agentViewSchema = z
 	.strictObject({
 		thread: agentThreadSchema,

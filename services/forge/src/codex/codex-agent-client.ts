@@ -1,7 +1,7 @@
 import { createLogger } from "@forge/backend-infrastructure/logger";
 import {
 	agentReplySchema,
-	agentPreviewFeedbackSchema,
+	agentPreviewFeedbackInputSchema,
 	type AgentReply,
 	type AgentRequest,
 	type AgentItem,
@@ -9,6 +9,7 @@ import {
 	type AgentOptions,
 	type AgentTurnFailure,
 	type AgentPreviewFeedback,
+	type AgentPreviewFeedbackInput,
 } from "@forge/contracts/agents";
 import type { InferenceProvider } from "@forge/contracts/settings";
 import { z } from "zod";
@@ -28,10 +29,9 @@ type AgentRuntimeView = RuntimeView & { displayTitle?: string };
 /** Describes numbered screenshot regions as bounded text sent with the marked JPEG. */
 const previewFeedbackText = (feedback: AgentPreviewFeedback): string =>
 	[
-		`Annotated screenshot of the web preview (${feedback.width}x${feedback.height} pixels, capture revision ${feedback.revision}):`,
-		...feedback.regions.map(
-			(region, index) =>
-				`Region ${index + 1}: x=${region.x}, y=${region.y}, width=${region.width}, height=${region.height}; note: ${region.note}`,
+		"Web preview screenshot:",
+		...feedback.regions.map((region, index) =>
+			feedback.regions.length === 1 ? `Red outline: ${region.note}` : `Red marker ${index + 1}: ${region.note}`,
 		),
 	].join("\n");
 export type ReconciliationFailure =
@@ -92,7 +92,7 @@ export interface ICodexAgentClient {
 		settings?: AgentSettings,
 		usage?: UsageScope,
 		recordOwner?: CodexRequestExecution["recordOwner"],
-		feedback?: AgentPreviewFeedback,
+		feedback?: AgentPreviewFeedbackInput,
 	): Promise<void>;
 	options(path?: string, provider?: InferenceProvider): Promise<AgentOptions>;
 	files(path: string, query: string): Promise<string[]>;
@@ -507,17 +507,17 @@ export class CodexAgentClient implements ICodexAgentClient {
 		settings?: AgentSettings,
 		usage?: UsageScope,
 		recordOwner?: CodexRequestExecution["recordOwner"],
-		feedbackInput?: AgentPreviewFeedback,
+		feedbackInput?: AgentPreviewFeedbackInput,
 	): Promise<void> {
 		await this.guard(async () => {
 			const view = this.views.get(id);
 			if (!view || ["running", "waiting", "uncertain"].includes(view.status))
 				throw new AgentError("agent-conflict");
-			let feedback: AgentPreviewFeedback | undefined;
+			let feedback: AgentPreviewFeedback[] = [];
 			if (feedbackInput !== undefined) {
-				const parsed = agentPreviewFeedbackSchema.safeParse(feedbackInput);
+				const parsed = agentPreviewFeedbackInputSchema.safeParse(feedbackInput);
 				if (!parsed.success) throw new AgentError("invalid-request");
-				feedback = parsed.data;
+				feedback = Array.isArray(parsed.data) ? parsed.data : [parsed.data];
 			}
 			const ollama = this.ollamaThreads.has(id);
 			if (
@@ -584,12 +584,10 @@ export class CodexAgentClient implements ICodexAgentClient {
 							input: [
 								{ type: "text", text, text_elements: [] },
 								...selectedSkills.map(({ name, path }) => ({ type: "skill", name, path })),
-								...(feedback
-									? [
-											{ type: "text", text: previewFeedbackText(feedback), text_elements: [] },
-											{ type: "image", url: `data:image/jpeg;base64,${feedback.image}` },
-										]
-									: []),
+								...feedback.flatMap((capture) => [
+									{ type: "text", text: previewFeedbackText(capture), text_elements: [] },
+									{ type: "image", url: `data:image/jpeg;base64,${capture.image}` },
+								]),
 							],
 						},
 						recordOwner && { recordOwner },

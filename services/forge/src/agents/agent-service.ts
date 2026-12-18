@@ -16,7 +16,7 @@ import {
 	type AgentTurnFailure,
 	type CreateProjectChat,
 	type ProjectChatSummary,
-	type AgentPreviewFeedback,
+	type AgentPreviewFeedbackInput,
 } from "@forge/contracts/agents";
 import type { InferenceProvider } from "@forge/contracts/settings";
 import { z } from "zod";
@@ -62,7 +62,7 @@ export interface IAgentService {
 		id: string,
 		text: string,
 		settings?: AgentSettings,
-		feedback?: AgentPreviewFeedback,
+		feedback?: AgentPreviewFeedbackInput,
 	): Promise<AgentView>;
 	options(actor: Actor, id: string): Promise<AgentOptions>;
 	files(actor: Actor, id: string, query: string): Promise<string[]>;
@@ -395,7 +395,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		id: string,
 		text: string,
 		settings?: AgentSettings,
-		feedback?: AgentPreviewFeedback,
+		feedback?: AgentPreviewFeedbackInput,
 	): Promise<AgentView> {
 		this.authorize(actor);
 		if (
@@ -501,7 +501,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		pinned = false,
 		recovery?: (turnId: string | undefined) => void,
 		firstChatCatalog?: AgentOptions,
-		feedback?: AgentPreviewFeedback,
+		feedback?: AgentPreviewFeedbackInput,
 	): Promise<AgentView> {
 		this.authorize(actor);
 		const input = z.object({ text: z.string().trim().max(64000) }).safeParse({ text });

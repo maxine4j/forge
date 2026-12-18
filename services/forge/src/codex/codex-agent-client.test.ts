@@ -1079,7 +1079,8 @@ test("preview feedback delivers the marked JPEG and numbered notes as one turn i
 			{ x: 2, y: 2, width: 2, height: 2, note: "  trim the note  " },
 		],
 	};
-	await client.send(id, "/data/worktrees/one", "Implement", undefined, undefined, undefined, feedback);
+	const second = { ...feedback, regions: [{ ...feedback.regions[0]!, note: "Align the title" }] };
+	await client.send(id, "/data/worktrees/one", "Implement", undefined, undefined, undefined, [feedback, second]);
 	const starts = rpc.mock.calls.filter(([method]) => method === "turn/start");
 	expect(starts).toHaveLength(1);
 	expect(starts[0]![1]).toMatchObject({
@@ -1087,14 +1088,14 @@ test("preview feedback delivers the marked JPEG and numbered notes as one turn i
 			{ type: "text", text: "Implement", text_elements: [] },
 			{
 				type: "text",
-				text: [
-					"Annotated screenshot of the web preview (8x8 pixels, capture revision 3):",
-					"Region 1: x=0, y=0, width=4, height=4; note: Change this",
-					"Region 2: x=2, y=2, width=2, height=2; note: trim the note",
-				].join("\n"),
+				text: ["Web preview screenshot:", "Red marker 1: Change this", "Red marker 2: trim the note"].join(
+					"\n",
+				),
 				text_elements: [],
 			},
 			{ type: "image", url: `data:image/jpeg;base64,${feedback.image}` },
+			{ type: "text", text: "Web preview screenshot:\nRed outline: Align the title", text_elements: [] },
+			{ type: "image", url: `data:image/jpeg;base64,${second.image}` },
 		],
 	});
 });

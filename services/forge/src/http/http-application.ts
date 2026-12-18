@@ -150,7 +150,7 @@ export class HttpApplication implements IHttpApplication {
 		const fileBody = bodyParser({ enableTypes: ["json"], jsonLimit: "2mb" });
 		const commitBody = bodyParser({ enableTypes: ["json"], jsonLimit: "7mb" });
 		const settingsBody = bodyParser({ enableTypes: ["json"], jsonLimit: "64kb" });
-		// Preview feedback carries a 1 MiB JPEG encoded as base64 JSON.
+		// Preview feedback shares a 1 MiB image budget across screenshots encoded as base64 JSON.
 		const feedbackBody = bodyParser({ enableTypes: ["json"], jsonLimit: "2mb" });
 		app.use((ctx, next) => {
 			if (ctx.path === "/api/settings" && ctx.method === "PUT") return settingsBody(ctx, next);

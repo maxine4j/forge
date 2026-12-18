@@ -436,7 +436,7 @@ test("Chats renders successive frames directly under the production CSP", async 
 		};
 		await expect.poll(centerPixel).toBe("red");
 		// Under the production CSP, a frozen capture can be annotated and sent as one message.
-		const captureButton = page.getByRole("button", { name: "Capture screenshot", exact: true });
+		const captureButton = page.getByRole("button", { name: "Drag to select", exact: true });
 		await expect(captureButton).toBeVisible();
 		await captureButton.click();
 		const overlay = page.locator(".preview-feedback");
@@ -454,7 +454,6 @@ test("Chats renders successive frames directly under the production CSP", async 
 		expect(await frozenFrame.locator("img").evaluate((element: HTMLImageElement) => element.naturalHeight)).toBe(
 			720,
 		);
-		await page.getByRole("button", { name: "Draw rectangle" }).click();
 		const box = (await frozenFrame.boundingBox())!;
 		const scale = Math.min(box.width / 1280, box.height / 720);
 		const imagePoint = (x: number, y: number) => ({
@@ -467,18 +466,12 @@ test("Chats renders successive frames directly under the production CSP", async 
 		const to = imagePoint(600, 450);
 		await page.mouse.move(to.x, to.y, { steps: 5 });
 		await page.mouse.up();
-		const marks = page.locator(".preview-feedback-mark[data-region]");
-		await expect(marks).toHaveCount(1);
-		const region = {
-			x: Number(await marks.first().getAttribute("data-x")),
-			y: Number(await marks.first().getAttribute("data-y")),
-			width: Number(await marks.first().getAttribute("data-width")),
-			height: Number(await marks.first().getAttribute("data-height")),
-		};
-		await page.locator(".preview-feedback-region textarea").fill("Align this region");
-		await expect(page.locator(".preview-feedback-toolbar [role='status']")).toHaveText(
-			"Screenshot feedback is ready to send.",
-		);
+		await expect(overlay.locator(".preview-feedback-mark")).toHaveCount(1);
+		await page.getByRole("textbox", { name: "Annotation comment" }).fill("Align this region");
+		await page.getByRole("button", { name: "Add annotation" }).click();
+		const annotations = page.getByRole("list", { name: "Preview annotations" });
+		await expect(annotations).toContainText("Align this region");
+		await page.locator(".agent-draft textarea").fill("Polish the layout");
 		const sendButton = page.getByRole("button", { name: "Send message", exact: true });
 		await expect(sendButton).toBeEnabled();
 		failSend = true;
@@ -486,14 +479,13 @@ test("Chats renders successive frames directly under the production CSP", async 
 		await expect(page.locator(".forge-toast-viewport [role='alert']")).toHaveText(
 			/Chat changed\. Refresh its status before trying again\. Your draft is preserved\./,
 		);
-		await expect(overlay).toBeVisible();
-		await expect(marks).toHaveCount(1);
+		await expect(annotations).toContainText("Align this region");
 		expect(sends).toHaveLength(0);
 		failSend = false;
 		await sendButton.click();
-		await expect(overlay).toHaveCount(0);
+		await expect(annotations).toHaveCount(0);
 		expect(sends).toHaveLength(1);
-		expect(sends[0]!.text).toBe("");
+		expect(sends[0]!.text).toBe("Polish the layout");
 		const feedback = sends[0]!.feedback as {
 			width: number;
 			height: number;
@@ -504,7 +496,13 @@ test("Chats renders successive frames directly under the production CSP", async 
 		expect(feedback.height).toBe(720);
 		expect(feedback.revision).toBe(revision);
 		expect(feedback.regions).toHaveLength(1);
-		expect(feedback.regions[0]).toMatchObject({ ...region, note: "Align this region" });
+		expect(feedback.regions[0]).toMatchObject({
+			x: 200,
+			y: 150,
+			width: 400,
+			height: 300,
+			note: "Align this region",
+		});
 		await expect(sendButton).toBeDisabled();
 		update.resolve();
 		await expect.poll(centerPixel).toBe("blue");

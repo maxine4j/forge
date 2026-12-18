@@ -267,9 +267,18 @@ test("Chromium launched without its OS sandbox streams changing JPEG pixels and 
 			revision: geometryRevision,
 			regions: [{ x: 64, y: 64, width: 200, height: 100, note: "Change this" }],
 		};
-		expect((await postMessage({ text: "", previewFeedback: feedback })).status).toBe(200);
+		const feedbackBatch = [
+			feedback,
+			{
+				...feedback,
+				image: mutating.image,
+				revision: mutatingRevision,
+				regions: [{ x: 12, y: 12, width: 100, height: 40, note: "Align the title" }],
+			},
+		];
+		expect((await postMessage({ text: "", previewFeedback: feedbackBatch })).status).toBe(200);
 		expect(send).toHaveBeenCalledTimes(1);
-		expect(send.mock.calls[0]![4]).toEqual(feedback);
+		expect(send.mock.calls[0]![4]).toEqual(feedbackBatch);
 		expect((await postMessage({ text: "Fix it", previewFeedback: { ...feedback, regions: [] } })).status).toBe(400);
 		expect(
 			(
