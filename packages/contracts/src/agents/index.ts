@@ -161,6 +161,11 @@ export const agentPreviewSchema = z.strictObject({
 	revision: z.int().positive(),
 	status: z.enum(["requested", "streaming", "unavailable", "failed"]),
 });
+export const agentPreviewClickSchema = z.strictObject({
+	x: z.number().min(0).lt(1),
+	y: z.number().min(0).lt(1),
+});
+export type AgentPreviewClick = z.infer<typeof agentPreviewClickSchema>;
 export const agentPreviewElementSchema = z.strictObject({
 	x: z.int().nonnegative(),
 	y: z.int().nonnegative(),

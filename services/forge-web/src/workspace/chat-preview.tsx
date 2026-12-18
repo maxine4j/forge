@@ -4,7 +4,7 @@ import {
 	type AgentPreview,
 	type AgentPreviewCapture,
 } from "@forge/contracts/agents";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import {
 	PreviewFeedback,
@@ -25,26 +25,75 @@ const statusText = {
 };
 const streamErrorText = "Could not load the web preview stream.";
 
-const PreviewFrame = ({ src, status }: { src: string; status: AgentPreview["status"] }) => {
+const PreviewFrame = ({
+	path,
+	status,
+	selecting,
+}: {
+	path: string;
+	status: AgentPreview["status"];
+	selecting: boolean;
+}) => {
 	const [failed, setFailed] = useState(false);
+	const [clickFailed, setClickFailed] = useState(false);
+	const clicking = useRef(false);
 	const message =
 		status === "failed" || status === "unavailable"
 			? statusText[status]
 			: failed
 				? streamErrorText
 				: statusText[status];
+	const interactive = status === "streaming" && !failed && !selecting;
+	const forwardClick = async (event: MouseEvent<HTMLImageElement>) => {
+		if (!interactive || clicking.current) return;
+		const image = event.currentTarget;
+		if (!image.naturalWidth || !image.naturalHeight) return;
+		// Fit the coordinates to the displayed image inside its letterboxed element.
+		const bounds = image.getBoundingClientRect();
+		const scale = Math.min(bounds.width / image.naturalWidth, bounds.height / image.naturalHeight);
+		const width = image.naturalWidth * scale;
+		const height = image.naturalHeight * scale;
+		const x = (event.clientX - bounds.left - (bounds.width - width) / 2) / width;
+		const y = (event.clientY - bounds.top - (bounds.height - height) / 2) / height;
+		if (!(x >= 0 && x < 1 && y >= 0 && y < 1)) return;
+		clicking.current = true;
+		setClickFailed(false);
+		try {
+			const response = await fetch(`${path}/click`, {
+				method: "POST",
+				credentials: "same-origin",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ x, y }),
+			});
+			setClickFailed(!response.ok);
+		} catch {
+			setClickFailed(true);
+		} finally {
+			clicking.current = false;
+		}
+	};
 	return (
 		<>
-			<img src={src} alt='Live web preview' draggable={false} onError={() => setFailed(true)} />
+			<img
+				src={`${path}/frames`}
+				alt='Live web preview'
+				draggable={false}
+				data-interactive={interactive}
+				onError={() => setFailed(true)}
+				onClick={(event) => void forwardClick(event)}
+			/>
 			{message && <p role='status'>{message}</p>}
+			{clickFailed && interactive && (
+				<p className='chat-preview-click-error' role='alert'>
+					Could not interact with the web preview. Try again.
+				</p>
+			)}
 		</>
 	);
 };
 
-const framePath = (chatId: string, revision: number) =>
-	`/api/agents/${encodeURIComponent(chatId)}/preview/${revision}/frames`;
-const capturePath = (chatId: string, revision: number) =>
-	`/api/agents/${encodeURIComponent(chatId)}/preview/${revision}/capture`;
+const previewPath = (chatId: string, revision: number) =>
+	`/api/agents/${encodeURIComponent(chatId)}/preview/${revision}`;
 const captureErrorText = "Could not capture the web preview screenshot. Try again.";
 
 export const ChatPreview = ({
@@ -71,15 +120,16 @@ export const ChatPreview = ({
 	const [capturing, setCapturing] = useState<FeedbackMode>();
 	const captureRequest = useRef<AbortController | undefined>(undefined);
 	const count = usePreviewFeedbackDraft(chatId)?.length ?? 0;
+	const path = preview ? previewPath(chatId, preview.revision) : undefined;
 	useEffect(() => () => captureRequest.current?.abort(), [chatId]);
 	const captureScreenshot = async (mode: FeedbackMode) => {
-		if (!preview || captureRequest.current) return;
+		if (!preview || !path || captureRequest.current) return;
 		const controller = new AbortController();
 		captureRequest.current = controller;
 		setCapturing(mode);
 		setCaptureError("");
 		try {
-			const response = await fetch(capturePath(chatId, preview.revision), {
+			const response = await fetch(`${path}/capture`, {
 				credentials: "same-origin",
 				headers: { accept: "application/json" },
 				signal: controller.signal,
@@ -153,7 +203,7 @@ export const ChatPreview = ({
 				>
 					{children}
 				</div>
-				{preview && (
+				{preview && path && (
 					<>
 						<div
 							className='chat-preview-divider'
@@ -197,9 +247,10 @@ export const ChatPreview = ({
 								}}
 							>
 								<PreviewFrame
-									key={framePath(chatId, preview.revision)}
-									src={framePath(chatId, preview.revision)}
+									key={path}
+									path={path}
 									status={preview.status}
+									selecting={Boolean(selection || capturing || dragging)}
 								/>
 								{captureError && (
 									<p className='chat-preview-capture-error' role='alert'>

@@ -17,7 +17,11 @@ function setup() {
 		elements: [] as { x: number; y: number; width: number; height: number }[],
 	}));
 	const close = vi.fn(async () => {});
-	const renderer = { open: vi.fn(async () => ({ capture, captureSnapshot, close })), close: vi.fn(async () => {}) };
+	const click = vi.fn(async () => {});
+	const renderer = {
+		open: vi.fn(async () => ({ capture, captureSnapshot, click, close })),
+		close: vi.fn(async () => {}),
+	};
 	const notify = vi.fn();
 	const ticks: (() => void)[] = [];
 	const wait = vi.fn((_: number, signal?: AbortSignal) => {
@@ -34,8 +38,48 @@ function setup() {
 		if (!stream) throw new Error("Missing stream");
 		return stream;
 	};
-	return { state, renderer, streams, capture, captureSnapshot, close, request, subscribe, notify, ticks, wait };
+	return {
+		state,
+		renderer,
+		streams,
+		capture,
+		captureSnapshot,
+		click,
+		close,
+		request,
+		subscribe,
+		notify,
+		ticks,
+		wait,
+	};
 }
+
+test("only dispatches one click at a time to the current viewed revision", async () => {
+	const { streams, state, subscribe, request, click } = setup();
+	const point = { x: 0.25, y: 0.5 };
+	const pending = Promise.withResolvers<void>();
+	try {
+		const revision = request("one");
+		streams.replace("one");
+		await vi.waitFor(() => expect(state.view("one")?.status).toBe("streaming"));
+		expect(await streams.click("one", revision, point)).toBe(false);
+		await once(subscribe("one", revision), "data");
+		click.mockReturnValueOnce(pending.promise);
+		const first = streams.click("one", revision, point);
+		expect(await streams.click("one", revision, point)).toBe(false);
+		expect(click).toHaveBeenCalledExactlyOnceWith(point);
+		const replacement = request("one");
+		streams.replace("one");
+		pending.resolve();
+		expect(await first).toBe(false);
+		expect(await streams.click("one", revision, point)).toBe(false);
+		await once(subscribe("one", replacement), "data");
+		expect(await streams.click("one", replacement, point)).toBe(true);
+	} finally {
+		pending.resolve();
+		await streams.close();
+	}
+});
 
 test("shares a multipart capture loop and skips frames for a backpressured subscriber", async () => {
 	const { streams, subscribe, renderer, capture, close, ticks, wait } = setup();

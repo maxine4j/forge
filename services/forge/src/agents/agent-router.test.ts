@@ -66,6 +66,7 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 	const archive = vi.fn<IAgentService["archive"]>(async () => {});
 	const send = vi.fn<IAgentService["send"]>(async () => view);
 	const previews = new WebPreviewState();
+	const click = vi.fn(async () => {});
 	const frames = new PreviewFrameStreams(
 		previews,
 		{
@@ -77,6 +78,7 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 					height: 720,
 					elements: [],
 				}),
+				click,
 				close: async () => {},
 			}),
 			close: async () => {},
@@ -255,6 +257,20 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 		expect(stream.headers.get("x-accel-buffering")).toBe("no");
 		const pixels = stream.body!.getReader();
 		expect(new TextDecoder().decode((await pixels.read()).value)).toContain("fixture pixels");
+		const point = { x: 0.25, y: 0.5 };
+		const clickPath = `${preview}/1/click`;
+		expect((await request(clickPath, "POST", point, "other")).status).toBe(403);
+		expect((await request(clickPath, "POST", point, "owner", "https://evil.example")).status).toBe(403);
+		for (const invalid of [
+			{ x: 1, y: 0 },
+			{ x: -0.1, y: 0 },
+			{ x: 0, y: "0" },
+			{ ...point, url: "http://localhost" },
+		]) {
+			expect((await request(clickPath, "POST", invalid)).status).toBe(400);
+		}
+		expect((await request(clickPath, "POST", point)).status).toBe(204);
+		expect(click).toHaveBeenCalledExactlyOnceWith(point);
 		expect(new TextDecoder().decode((await reader.read()).value)).toContain("data: changed");
 		const captured = await request(`${preview}/1/capture`);
 		expect(captured.status).toBe(200);
@@ -268,6 +284,7 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 		});
 		previews.request(id, "http://localhost/replacement");
 		frames.replace(id);
+		expect((await request(clickPath, "POST", point)).status).toBe(404);
 		expect((await pixels.read()).done).toBe(true);
 		for (const route of ["view", "frames", "capture"]) {
 			const stale = await request(`${preview}/1/${route}`);

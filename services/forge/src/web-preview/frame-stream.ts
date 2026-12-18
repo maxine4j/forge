@@ -1,7 +1,12 @@
 import { Readable } from "node:stream";
 
 import { sleep, type ISleep } from "@forge/backend-infrastructure/sleep";
-import { agentPreviewCaptureSchema, type AgentPreview, type AgentPreviewCapture } from "@forge/contracts/agents";
+import {
+	agentPreviewCaptureSchema,
+	type AgentPreview,
+	type AgentPreviewCapture,
+	type AgentPreviewClick,
+} from "@forge/contracts/agents";
 
 import {
 	PreviewRendererUnavailable,
@@ -44,6 +49,7 @@ interface RenderSession {
 	firstViewer: PromiseWithResolvers<void>;
 	done: Promise<void>;
 	render?: PreviewRender;
+	clicking?: boolean;
 }
 
 export class PreviewFrameStreams {
@@ -70,6 +76,23 @@ export class PreviewFrameStreams {
 			if (!session.subscribers.size) session.controller.abort();
 		});
 		return subscriber;
+	}
+
+	async click(chatId: string, revision: number, point: AgentPreviewClick): Promise<boolean> {
+		const session = this.sessions.get(chatId);
+		if (this.shutdown || this.state.get(chatId)?.revision !== revision || session?.revision !== revision)
+			return false;
+		const { signal } = session.controller;
+		if (signal.aborted || !session.render || !session.subscribers.size || session.clicking) return false;
+		session.clicking = true;
+		try {
+			await session.render.click(point);
+			return !signal.aborted && this.state.get(chatId)?.revision === revision;
+		} catch {
+			return false;
+		} finally {
+			session.clicking = false;
+		}
 	}
 
 	// On-demand capture shares the revision's live render session and serializes

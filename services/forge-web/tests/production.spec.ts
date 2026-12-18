@@ -323,8 +323,18 @@ test("Chats renders successive frames directly under the production CSP", async 
 			void update.promise.then(() => response.writeHead(204).end());
 			return;
 		}
+		if (request.url === "/next") {
+			response.writeHead(200, { "content-type": "text/html" }).end(
+				`<!doctype html><body style="background:red">
+				<button style="position:absolute;left:900px;top:200px;width:300px;height:100px"
+					onclick="document.body.style.background='blue'">Change color</button>`,
+			);
+			return;
+		}
 		response.writeHead(200, { "content-type": "text/html" }).end(
-			`<!doctype html><body style="background: red"><script>
+			`<!doctype html><body style="background: red">
+			<a href="/next" style="position:absolute;left:64px;top:64px;width:300px;height:100px">Next page</a>
+			<script>
 			fetch("/update").then(() => { document.body.style.background = "blue"; });
 			</script>`,
 		);
@@ -382,6 +392,7 @@ test("Chats renders successive frames directly under the production CSP", async 
 				const url = new URL(route.request().url());
 				if (url.pathname === `${viewerPath}/frames`) return route.continue();
 				if (url.pathname.endsWith("/capture")) return route.continue();
+				if (url.pathname === `${viewerPath}/click`) return route.continue();
 				if (url.pathname === `/api/agents/${chatId}/messages`) return route.continue();
 				if (url.pathname.startsWith(`/api/agents/${chatId}/preview/`)) {
 					// Hold the replacement stream before its first frame arrives.
@@ -467,6 +478,7 @@ test("Chats renders successive frames directly under the production CSP", async 
 		await page.mouse.move(to.x, to.y, { steps: 5 });
 		await page.mouse.up();
 		await expect(overlay.locator(".preview-feedback-mark")).toHaveCount(1);
+		expect(requests).not.toContain(`${forge}${viewerPath}/click`);
 		await page.getByRole("textbox", { name: "Annotation comment" }).fill("Align this region");
 		await page.getByRole("button", { name: "Add annotation" }).click();
 		const annotations = page.getByRole("list", { name: "Preview annotations" });
@@ -506,6 +518,37 @@ test("Chats renders successive frames directly under the production CSP", async 
 		await expect(sendButton).toBeDisabled();
 		update.resolve();
 		await expect.poll(centerPixel).toBe("blue");
+		const clickUrl = `${forge}${viewerPath}/click`;
+		const renderedPoint = async (x: number, y: number) => {
+			const box = (await image.boundingBox())!;
+			const scale = Math.min(box.width / 1280, box.height / 720);
+			return {
+				x: box.x + (box.width - 1280 * scale) / 2 + x * scale,
+				y: box.y + (box.height - 720 * scale) / 2 + y * scale,
+			};
+		};
+		const imageBounds = (await image.boundingBox())!;
+		const link = await renderedPoint(180, 100);
+		expect(link.y).toBeGreaterThan(imageBounds.y + 3);
+		await page.mouse.click(link.x, imageBounds.y + 2);
+		const clicked = page.waitForResponse(clickUrl);
+		await page.mouse.click(link.x, link.y);
+		expect((await clicked).status()).toBe(204);
+		await expect.poll(centerPixel).toBe("red");
+		expect(requests.filter((url) => url === clickUrl)).toHaveLength(1);
+
+		await page.setViewportSize({ width: 390, height: 844 });
+		await page.getByRole("tab", { name: "Web preview" }).click();
+		await expect(image).toBeVisible();
+		const touch = await page.context().newCDPSession(page);
+		const button = await renderedPoint(1050, 250);
+		const tapped = page.waitForResponse(clickUrl);
+		await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [button] });
+		await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+		expect((await tapped).status()).toBe(204);
+		await expect.poll(centerPixel).toBe("blue");
+		await touch.detach();
+		await page.setViewportSize({ width: 1280, height: 900 });
 		expect(requests).toContain(`${forge}${viewerPath}/frames`);
 		const replacement = state.request(chatId, replacementTarget);
 		expect(replacement).toBe(revision + 1);

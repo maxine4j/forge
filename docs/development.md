@@ -128,6 +128,10 @@ with composer text, and checks that invalid feedback stops before dispatch.
 Production browser tests cover the native Chats frame
 image, successive frames under the production CSP, held replacement streams,
 request destinations, pane resizing, chat switching and ticket exclusions.
+The production bundle test uses loopback fixtures to verify scaled mouse clicks
+that follow links, touch taps that activate controls, and that letterboxed space
+and annotation gestures do not send clicks. Route tests cover owner and origin
+checks, coordinate validation and stale revisions.
 Browser tests also cover phone and tablet preview tabs, viewport capture,
 element and rectangle selection, multi-capture review, attachment-only send
 with empty composer text, failed-send preservation and retry, per-chat draft

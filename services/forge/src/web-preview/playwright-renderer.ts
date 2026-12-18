@@ -1,3 +1,4 @@
+import type { AgentPreviewClick } from "@forge/contracts/agents";
 import { chromium } from "playwright";
 import type { Browser, Page } from "playwright";
 
@@ -22,6 +23,7 @@ export interface PreviewSnapshot {
 export interface PreviewRender {
 	capture(): Promise<Buffer>;
 	captureSnapshot(): Promise<PreviewSnapshot>;
+	click(point: AgentPreviewClick): Promise<void>;
 	close(): Promise<void>;
 }
 
@@ -131,8 +133,7 @@ export class PlaywrightPreviewRenderer implements PreviewRenderer {
 		};
 		const interrupt = () => void close();
 		signal.addEventListener("abort", interrupt, { once: true });
-		// Frame captures and on-demand snapshots share one page; serialize their
-		// protocol operations so a snapshot never interleaves with the frame loop.
+		// Serialize input and screenshot operations on the shared page.
 		let tail: Promise<unknown> = Promise.resolve();
 		const serialize = <Result>(operation: () => Promise<Result>): Promise<Result> => {
 			const pending = tail.then(operation);
@@ -160,6 +161,12 @@ export class PlaywrightPreviewRenderer implements PreviewRenderer {
 			const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout });
 			if (!response || response.status() >= 400 || closing) throw new Error("Preview navigation failed");
 			return {
+				click: ({ x, y }) =>
+					serialize(async () => {
+						signal.throwIfAborted();
+						if (closing || !isWebUrl(page.url())) throw new Error("Preview page closed");
+						await page.mouse.click(Math.floor(x * viewport.width), Math.floor(y * viewport.height));
+					}),
 				capture: () =>
 					serialize(async () => {
 						if (closing || !isWebUrl(page.url())) throw new Error("Preview page closed");

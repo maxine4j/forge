@@ -292,8 +292,10 @@ frame path, so switching chats or revisions replaces the stream and clears the
 error state, and leaving Chats unmounts the image. Capacity and render failures
 appear beside the conversation, a failed image request reports that the stream
 could not load, and reopening the chat or making a new tool call retries.
-The preview displays rendered pixels without browser input, audio or automation
-controls. The user's browser connects only to Forge. See
+Click or tap a link or control in the live image to act on the page in the
+preview browser. Navigation appears in the same pane. Letterboxed space
+and the annotation overlay do not forward input. The user's browser connects
+only to Forge. See
 [preview transport and rendering](architecture.md#standalone-web-preview) and
 [verification](development.md#standalone-web-preview-verification).
 

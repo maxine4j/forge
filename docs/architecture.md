@@ -141,6 +141,15 @@ revision. Target URLs and response bodies stay out of the API and viewer. The
 viewer policy permits images from Forge and framing by Forge. The application
 retains its production CSP.
 
+Owner-authorized `POST /api/agents/:id/preview/:revision/click` requires
+the configured origin and a JSON object with `x` and `y` fractions in
+`[0, 1)`, measured from the top-left of the displayed frame image. It maps
+the point to a primary mouse click in the current standalone chat's live
+Chromium viewport. Clicks share the renderer's screenshot operation queue.
+Only one click per viewed session can be pending. Success returns 204, and
+requests for a session that cannot accept the click return 409. Navigation
+through the page appears on the same frame stream and revision.
+
 Owner-authorized `GET /api/agents/:id/preview/:revision/capture` returns a
 one-shot viewport capture as a `no-store` JSON response: a base64 JPEG, its
 viewport width and height, and at most 1,000 bounding boxes in image pixels for

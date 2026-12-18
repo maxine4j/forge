@@ -12,6 +12,7 @@ import {
 	projectChatCapacitySchema,
 	projectChatRecoverySchema,
 	agentPreviewCaptureSchema,
+	agentPreviewClickSchema,
 } from "@forge/contracts/agents";
 import Router from "@koa/router";
 import { z } from "zod";
@@ -38,7 +39,7 @@ export class AgentRouter {
 	constructor(
 		private readonly service: IAgentService,
 		private readonly sleep: ISleep,
-		private readonly previews?: Pick<PreviewFrameStreams, "subscribe" | "capture">,
+		private readonly previews?: Pick<PreviewFrameStreams, "subscribe" | "capture" | "click">,
 	) {}
 	create(): Router<{ actor: Actor }> {
 		const router = new Router<{ actor: Actor }>();
@@ -149,6 +150,16 @@ export class AgentRouter {
 			if (!capture) throw new AgentError("agent-not-found");
 			ctx.set("Cache-Control", "no-store");
 			ctx.body = agentPreviewCaptureSchema.parse(capture);
+		});
+		router.post(`${previewPath}/click`, async (ctx) => {
+			const id = ctx.params["id"]!;
+			const revision = Number(ctx.params["revision"]);
+			await this.service.assertPreview(ctx.state.actor, id, revision);
+			if (this.closed) throw new AgentError("agent-unavailable");
+			const input = agentPreviewClickSchema.safeParse(ctx.request.body);
+			if (!input.success) throw new AgentError("invalid-request");
+			if (!(await this.previews?.click(id, revision, input.data))) throw new AgentError("agent-conflict");
+			ctx.status = 204;
 		});
 		router.get("/api/agents/:id/options", async (ctx) => {
 			ctx.body = agentOptionsSchema.parse(await this.service.options(ctx.state.actor, ctx.params["id"]!));
