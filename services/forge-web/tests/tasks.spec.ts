@@ -268,7 +268,8 @@ test("project Board shows and refreshes the remaining OpenAI weekly allowance", 
 	const bar = page.getByRole("progressbar", { name: "OpenAI weekly limit remaining" });
 	const settings = page.getByRole("button", { name: "Board settings", exact: true });
 	try {
-		await expect(page.locator(".board-weekly-limit")).toContainText("% remaining");
+		await expect(page.locator(".board-weekly-limit")).toContainText("remaining");
+		await expect(page.locator(".board-weekly-limit span[aria-hidden='true']")).toHaveText("remaining");
 		await expect(bar).toBeVisible();
 		await expect(bar).not.toHaveAttribute("value");
 	} finally {

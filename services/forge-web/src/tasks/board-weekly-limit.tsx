@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { currentWeeklyWindow, weeklyRemaining } from "../cost/weekly-limit.ts";
-import { CalculatingBar, SkeletonBar } from "../loading-skeleton.tsx";
+import { CalculatingBar } from "../loading-skeleton.tsx";
 
 const quotaSchema = costsSchema.pick({ limits: true });
 const number = new Intl.NumberFormat("en-AU");
@@ -15,9 +15,7 @@ export const BoardWeeklyLimitSkeleton = () => (
 	<div className='board-weekly-limit'>
 		<div>
 			<span>{label}</span>
-			<span aria-hidden='true'>
-				<SkeletonBar width='2ch' />% remaining
-			</span>
+			<span aria-hidden='true'>remaining</span>
 		</div>
 		<CalculatingBar label={progressLabel} />
 	</div>
