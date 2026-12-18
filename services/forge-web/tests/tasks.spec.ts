@@ -6396,6 +6396,20 @@ test("home queue updates live and a failed background read keeps the last succes
 	).toBeVisible();
 });
 
+test("home weekly limit stays in place between tabs on a phone", async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 800 });
+	await setup(page);
+	await page.goto("/");
+	const bar = page.locator(".board-weekly-limit");
+	await expect(bar).toBeVisible();
+	const overview = await bar.boundingBox();
+	await page.getByRole("tab", { name: "Board", exact: true }).click();
+	await expect(bar).toBeVisible();
+	const board = await bar.boundingBox();
+	expect(board?.x).toBe(overview?.x);
+	expect(board?.width).toBe(overview?.width);
+});
+
 test("home exposes global board controls and weekly usage without project-only actions", async ({ page }) => {
 	await setup(page);
 	await page.goto("/");
