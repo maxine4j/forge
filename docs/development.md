@@ -216,6 +216,11 @@ of GitHub's anonymous API quota. The flag check runs the packaged gh binary.
 Real credential persistence and successful live ChatGPT/GitHub login remain
 manual checks.
 
+Forge's `CI` workflow runs on pushes to branches other than `main` and on pull
+requests. `Publish` runs on pushes to `main` and calls the reusable `CI` workflow
+with image publishing enabled. Tag pushes trigger neither workflow. See
+[Git hosting and CI](git-and-ci.md).
+
 The GitHub-hosted image job removes the preinstalled Android and .NET SDKs
 to make room for the Buildx export, Docker image import and nested smoke workloads.
 
