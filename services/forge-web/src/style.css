@@ -4503,6 +4503,34 @@ summary {
 	background: #262d37;
 	vertical-align: middle;
 }
+.loading-spinner {
+	flex: 0 0 auto;
+	inline-size: 12px;
+	block-size: 12px;
+	border: 2px solid #555d69;
+	border-block-start-color: #b1bac4;
+	border-radius: 50%;
+}
+.loading-spinner-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+@media (prefers-reduced-motion: no-preference) {
+	.loading-spinner {
+		animation: loading-spin 0.9s linear infinite;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.loading-spinner {
+		animation: none;
+	}
+}
+@keyframes loading-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
 progress.calculating-bar {
 	--stripe-period: 16px;
 	appearance: none;

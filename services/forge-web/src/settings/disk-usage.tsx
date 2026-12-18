@@ -9,7 +9,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
-import { PanelSkeleton } from "../loading-skeleton.tsx";
+import { LoadingSpinner } from "../loading-skeleton.tsx";
 import { useModalDialog } from "../navigation/controller.tsx";
 import { SectionHeader } from "../section-header.tsx";
 
@@ -208,7 +208,12 @@ export const DiskUsageSettings = ({ api }: { api: IWorkspaceApi }) => {
 	return (
 		<section className='disk-usage' aria-labelledby='disk-usage-heading'>
 			<SectionHeader id='disk-usage-heading' title='Disk usage' />
-			{!usage && !scanError && <PanelSkeleton label='Measuring disk usage' count={2} />}
+			{!usage && !scanError && (
+				<p className='loading-spinner-row' role='status'>
+					<LoadingSpinner />
+					<span>Measuring disk usage…</span>
+				</p>
+			)}
 			{scanError && <p role='alert'>{scanError}</p>}
 			{feedback && <p role='status'>{feedback}</p>}
 			{usage && (

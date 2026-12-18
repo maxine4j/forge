@@ -12,6 +12,8 @@ export const LoadingStatus = ({ label }: { label: string }) => (
 	</span>
 );
 
+export const LoadingSpinner = () => <span className='loading-spinner' aria-hidden='true' />;
+
 export const LoadingSkeleton = ({ label, children }: { label: string; children: ReactNode }) => (
 	<>
 		<LoadingStatus label={label} />

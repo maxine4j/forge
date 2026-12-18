@@ -95,6 +95,45 @@ async function setup(page: Page, verified = false) {
 	return { providers, writes, patches, settings: () => settings, loginRequests: () => loginRequests };
 }
 
+test("Disk usage shows a compact loading spinner while the usage request is pending", async ({ page }) => {
+	await setup(page);
+	let releaseScan: () => void = () => {};
+	const scan = new Promise<void>((resolve) => {
+		releaseScan = resolve;
+	});
+	await page.route("**/api/settings/disk-usage", async (route) => {
+		await scan;
+		await route.fulfill({
+			json: {
+				filesystem: { total: 8192, available: 4096 },
+				entries: [
+					{
+						kind: "worktree",
+						id: "ready",
+						label: "Active checkout",
+						bytes: 1024,
+						status: "in-use",
+						canDelete: false,
+					},
+				],
+				docker: null,
+				pipelineBusy: false,
+				mountCheckAvailable: true,
+			},
+		});
+	});
+	await page.goto("/settings?view=disk");
+	const disk = page.getByRole("region", { name: "Disk usage" });
+	const spinner = disk.locator(".loading-spinner");
+	await expect(spinner).toBeVisible();
+	await expect(spinner).toHaveCSS("animation-name", "loading-spin");
+	await expect(page.locator(".skeleton-panel")).toHaveCount(0);
+	await expect(disk.getByText("Measuring disk usage…")).toBeVisible();
+	releaseScan();
+	await expect(spinner).toHaveCount(0);
+	await expect(disk.getByText("Active checkout")).toBeVisible();
+});
+
 test("Disk usage protects active storage and confirms orphan deletion and Docker prune", async ({ page }) => {
 	await setup(page);
 	let removed = false;
