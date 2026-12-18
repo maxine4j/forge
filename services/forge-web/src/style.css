@@ -378,8 +378,13 @@
 	resize: vertical;
 }
 .project-chat-title {
+	flex: 1 1 auto;
+	min-width: 0;
 	margin: 0;
+	overflow: hidden;
 	font-size: 16px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .chat-empty {
 	margin: auto;
@@ -549,10 +554,11 @@
 	justify-content: flex-start;
 }
 .project-chat-detail .agent-chat-heading {
+	flex-wrap: nowrap;
 	padding-bottom: 8px;
 }
-.project-chat-detail .agent-chat-heading > div:first-of-type {
-	margin-inline-start: auto;
+.project-chat-detail .agent-chat-heading > div {
+	flex-shrink: 0;
 }
 .agent-history {
 	position: relative;
@@ -1030,6 +1036,17 @@
 	min-width: 0;
 	padding: 5px 6px;
 	font-size: 12px;
+}
+.agent-composer .agent-composer-settings > .dropdown-trigger {
+	border-color: transparent;
+	background: transparent;
+	color: #b1bac4;
+}
+.agent-composer
+	.agent-composer-settings
+	> .dropdown-trigger:is(:hover:not(:disabled), :focus-visible, [aria-expanded="true"]) {
+	background: #30363d;
+	color: #e6edf3;
 }
 .agent-composer button.agent-send {
 	display: grid;
@@ -2329,14 +2346,16 @@
 .ticket-execution-flag {
 	margin-block: 12px 10px;
 }
-.ticket-agent-settings .ticket-execution-flag label {
+.ticket-dialog .ticket-agent-settings .ticket-execution-flag > label {
 	display: flex;
 	align-items: center;
 	gap: 6px;
 	margin: 0;
+	white-space: nowrap;
 }
 .ticket-agent-settings .ticket-execution-flag input[type="checkbox"] {
 	width: auto;
+	flex: none;
 	margin: 0;
 	padding: 0;
 }
@@ -3153,7 +3172,7 @@ small {
 	max-width: 960px;
 	margin-block: 16px;
 }
-.forge-settings.task-agent-catalog {
+.forge-settings:is(.task-agent-catalog, .forge-settings-wide) {
 	max-width: none;
 	width: 100%;
 }
@@ -3555,6 +3574,9 @@ small {
 	flex-wrap: wrap;
 	gap: 12px;
 }
+.forge-settings-wide fieldset > .forge-settings-actions {
+	margin-block-start: 16px;
+}
 @media (min-width: 600px) {
 	.forge-settings-actions .primary {
 		width: auto;
@@ -3781,6 +3803,56 @@ small {
 .cost-budget-chart {
 	height: clamp(210px, 32vw, 340px);
 }
+.cost-skeleton {
+	display: grid;
+	gap: 16px;
+}
+.cost-skeleton-chart {
+	box-sizing: border-box;
+	border-inline-start: 1px solid var(--cost-border);
+	border-block-end: 1px solid var(--cost-border);
+	background: repeating-linear-gradient(
+		to top,
+		transparent 0 calc(25% - 1px),
+		var(--cost-border) calc(25% - 1px) 25%
+	);
+}
+.cost-skeleton-burndown::before {
+	display: block;
+	height: 100%;
+	content: "";
+	background: #343e4b;
+	clip-path: polygon(
+		0 18%,
+		16% 19%,
+		33% 40%,
+		51% 49%,
+		66% 69%,
+		82% 74%,
+		100% 84%,
+		100% 86%,
+		82% 76%,
+		66% 71%,
+		51% 51%,
+		33% 42%,
+		16% 21%,
+		0 20%
+	);
+}
+.cost-skeleton-columns {
+	display: flex;
+	align-items: end;
+	gap: clamp(4px, 2vw, 16px);
+	padding-inline: 4%;
+}
+.cost-skeleton-columns > span {
+	flex: 1;
+	border-radius: 3px 3px 0 0;
+	background: #343e4b;
+}
+.cost-skeleton .cost-bar > span {
+	background: #465364;
+}
 .cost-chart .recharts-cartesian-axis-tick-value {
 	fill: var(--cost-muted);
 	font-size: 11px;
@@ -3890,6 +3962,13 @@ small {
 	min-width: 160px;
 	padding-left: 0;
 	text-align: left;
+}
+.cost-phase-table :is(th, td) {
+	padding-inline: clamp(4px, 0.7vw, 10px);
+	overflow-wrap: anywhere;
+}
+.cost-phase-table th:first-child {
+	min-width: 0;
 }
 .cost-ticket-main > th,
 .cost-ticket-main > td {
@@ -4424,6 +4503,28 @@ summary {
 	background: #262d37;
 	vertical-align: middle;
 }
+progress.calculating-bar {
+	--stripe-period: 16px;
+	appearance: none;
+	border: 0;
+	border-radius: 4px;
+	background: linear-gradient(135deg, #343e4b 25%, #465364 25% 50%, #343e4b 50% 75%, #465364 75%);
+	background-size: var(--stripe-period) var(--stripe-period);
+	animation: calculating-bar 800ms linear infinite;
+}
+progress.calculating-bar::-webkit-progress-bar {
+	background: transparent;
+}
+@keyframes calculating-bar {
+	to {
+		background-position-x: var(--stripe-period);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	progress.calculating-bar {
+		animation: none;
+	}
+}
 .skeleton-lines {
 	display: flex;
 	flex-direction: column;
@@ -4887,11 +4988,21 @@ summary {
 }
 .pipeline-branch {
 	justify-self: start;
+	min-inline-size: 0;
+	max-inline-size: 100%;
 	padding: 2px 8px;
+	overflow: hidden;
+	border: 1px solid transparent;
 	border-radius: 5px;
 	color: #a5d6ff;
 	background: #1a2a40;
 	font-size: 0.8rem;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.pipeline-branch:hover:not(:disabled) {
+	border-color: #58a6ff;
+	background: #20354f;
 }
 .pipeline-run-timing {
 	display: grid;
@@ -4965,7 +5076,7 @@ summary {
 		gap: 6px 9px;
 		padding-inline: 12px;
 	}
-	.pipeline-branch {
+	.pipeline-history-row .pipeline-branch {
 		grid-column: 1 / -1;
 		justify-self: start;
 	}

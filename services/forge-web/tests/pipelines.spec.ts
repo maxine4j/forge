@@ -375,8 +375,10 @@ test("failed and repaired required workflows remain in pipeline history with job
 		await page.getByRole("link", { name: "All runs" }).click();
 	}
 });
-test("history rows stack the branch onto its own line on a phone viewport", async ({ page }) => {
+test("long pipeline branches truncate on mobile and copy their full name", async ({ page, context }) => {
+	await context.grantPermissions(["clipboard-read", "clipboard-write"]);
 	await page.setViewportSize({ width: 390, height: 844 });
+	const branchName = "forge-ci/2d0bf67c-00f8-480a-b309-44d74c038583-TASK-142-fix-pipelines-list-ui-on-mobile";
 	await setup(page, undefined, [
 		{
 			id: "123e4567-e89b-42d3-a456-426614174001",
@@ -387,7 +389,7 @@ test("history rows stack the branch onto its own line on a phone viewport", asyn
 			commit: "a".repeat(40),
 			workflowName: "CI",
 			workflowPath: ".github/workflows/ci.yml",
-			branch: "forge-ci/2d0bf67c-00f8-480a-b309-44d74c038583-TASK-142-fix-pipelines-list-ui-on-mobile",
+			branch: branchName,
 			createdAt,
 			startedAt: createdAt,
 			finishedAt: createdAt,
@@ -399,7 +401,10 @@ test("history rows stack the branch onto its own line on a phone viewport", asyn
 	const row = page.locator(".pipeline-history-row");
 	await expect(row).toHaveCount(1);
 	const link = await row.getByRole("link").boundingBox();
-	const branch = await row.locator("code.pipeline-branch").boundingBox();
+	const copy = row.getByRole("button", { name: `Copy branch ${branchName}` });
+	await expect(copy).toHaveCSS("text-overflow", "ellipsis");
+	expect(await copy.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+	const branch = await copy.boundingBox();
 	expect(branch).not.toBeNull();
 	expect(branch!.y).toBeGreaterThanOrEqual(link!.y + link!.height);
 	const timing = await row.locator(".pipeline-run-timing").boundingBox();
@@ -407,6 +412,12 @@ test("history rows stack the branch onto its own line on a phone viewport", asyn
 	const box = await row.boundingBox();
 	expect(box!.height).toBeLessThan(200);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+	await copy.press("Enter");
+	await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(branchName);
+	await row.getByRole("link", { name: "CI" }).click();
+	await page.evaluate(() => navigator.clipboard.writeText(""));
+	await page.getByRole("button", { name: `Copy branch ${branchName}` }).click();
+	await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(branchName);
 });
 test("empty, invalid and unavailable Docker states", async ({ page }) => {
 	const state = await setup(page);

@@ -149,7 +149,11 @@ test("Costs keeps its mobile header visible while a skeleton fills the dashboard
 	try {
 		await expect(title).toBeVisible();
 		await expect(loading).toBeAttached();
-		await expect(page.locator(".skeleton-panel").first()).toBeVisible();
+		const skeleton = page.locator(".cost-dashboard[aria-busy='true']");
+		await expect(skeleton.locator(".cost-provider-summary .cost-card")).toHaveCount(2);
+		await expect(skeleton.locator(".cost-quota-grid progress:not([value])")).toHaveCount(2);
+		await expect(skeleton.locator(".cost-budget-chart")).toBeVisible();
+		await expect(skeleton.locator(".cost-token-chart")).toBeVisible();
 	} finally {
 		release();
 	}
@@ -339,7 +343,20 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 		.filter({ has: ticket })
 		.locator("details");
 	await phaseDetails.locator("summary").click();
-	await expect(phaseDetails.getByRole("table", { name: "Cost by phase" })).toBeVisible();
+	const phases = phaseDetails.getByRole("table", { name: "Cost by phase" });
+	await expect(phases.getByRole("columnheader")).toHaveText([
+		"Phase",
+		"Estimated API cost",
+		"Weekly limit spent (estimate)",
+		"Effective cost (estimate)",
+		"Tokens / turns",
+	]);
+	await expect(
+		phases
+			.getByRole("row", { name: /^implementation/ })
+			.getByRole("cell")
+			.first(),
+	).toHaveText("AUD $0.25");
 	await expect(phaseDetails.locator("xpath=..")).toHaveAttribute("colspan", "6");
 	await expect(ticket).not.toContainText("gpt-6.1-terra");
 	await expect(phaseDetails).not.toContainText(/All input uncached|USD|Incomplete token usage/);

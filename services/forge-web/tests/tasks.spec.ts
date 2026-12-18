@@ -247,8 +247,10 @@ test("project Board shows and refreshes the remaining OpenAI weekly allowance", 
 	await setup(page);
 	let usedPercent = 25;
 	let unavailable = false;
-	await page.route("**/api/costs", (route) =>
-		unavailable
+	const initial = Promise.withResolvers<void>();
+	await page.route("**/api/costs", async (route) => {
+		await initial.promise;
+		return unavailable
 			? route.fulfill({ status: 503 })
 			: route.fulfill({
 					json: {
@@ -260,11 +262,18 @@ test("project Board shows and refreshes the remaining OpenAI weekly allowance", 
 							],
 						},
 					},
-				}),
-	);
+				});
+	});
 	await page.goto(boardPath);
 	const bar = page.getByRole("progressbar", { name: "OpenAI weekly limit remaining" });
 	const settings = page.getByRole("button", { name: "Board settings", exact: true });
+	try {
+		await expect(page.locator(".board-weekly-limit")).toContainText("% remaining");
+		await expect(bar).toBeVisible();
+		await expect(bar).not.toHaveAttribute("value");
+	} finally {
+		initial.resolve();
+	}
 	await expect(bar).toHaveAttribute("value", "75");
 	await expect(page.getByText("75% remaining", { exact: true })).toBeVisible();
 	const bounds = (await bar.boundingBox())!;
@@ -4516,6 +4525,8 @@ test("ticket Cost shows this ticket's estimates and token counts", async ({ page
 	releaseCost();
 	await expect(cost.getByRole("definition").filter({ hasText: "1.2m" })).toHaveText("1.2m (25% cached)");
 	await expect(cost.getByText("Cached input tokens", { exact: true })).toHaveCount(0);
+	await expect(cost.getByText("Turns", { exact: true })).toHaveCount(0);
+	await expect(cost.getByText(/^Range .*Recorded since/)).toHaveCount(0);
 	await expect(cost.getByText(/Quota attribution and effective costs are estimates/)).toHaveCount(0);
 	const openaiCosts = cost.getByRole("region", { name: "OpenAI", exact: true });
 	const ollamaCosts = cost.getByRole("region", { name: "Ollama", exact: true });
@@ -4530,7 +4541,6 @@ test("ticket Cost shows this ticket's estimates and token counts", async ({ page
 	for (const value of [
 		"1.22m",
 		"24.7k",
-		"2",
 		"AUD $0.02",
 		"AUD $0.09",
 		"Partial token counts: 1 turns missing usage.",

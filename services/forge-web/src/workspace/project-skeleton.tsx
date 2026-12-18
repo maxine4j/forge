@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 
 import { LoadingSkeleton as Skeleton, SkeletonBar as Bar } from "../loading-skeleton.tsx";
 import type { ProjectSection } from "../navigation/types.ts";
+import { BoardWeeklyLimitSkeleton } from "../tasks/board-weekly-limit.tsx";
+import { ToolbarButton } from "../toolbar-button.tsx";
 import { FileIcon } from "./file-icon.tsx";
 
 export const ProjectsSkeleton = () => (
@@ -58,10 +60,33 @@ export const ReadmeSkeleton = () => (
 	</div>
 );
 
-export const CodeSkeleton = ({ label, showReadme }: { label: string; showReadme: boolean }) => (
+export const CodeSkeleton = ({
+	label,
+	showReadme,
+	showSync,
+}: {
+	label: string;
+	showReadme: boolean;
+	showSync: boolean;
+}) => (
 	<Skeleton label={label}>
 		<div className='repository-toolbar skeleton-controls'>
 			<Bar width='6.5rem' />
+			{showSync && (
+				<div className='repository-sync-actions'>
+					<ToolbarButton
+						className='dropdown-trigger'
+						type='button'
+						aria-label='Upstream sync options'
+						disabled
+					>
+						⋯
+					</ToolbarButton>
+					<ToolbarButton className='repository-sync-button' type='button' disabled>
+						Sync
+					</ToolbarButton>
+				</div>
+			)}
 		</div>
 		<div className='repository-main'>
 			<table className='repository-files'>
@@ -95,7 +120,7 @@ export const CodeSkeleton = ({ label, showReadme }: { label: string; showReadme:
 
 const TicketToolbarSkeleton = ({ section }: { section: "board" | "backlog" }) => (
 	<div className={`tasks-toolbar tasks-toolbar-${section} skeleton-controls`}>
-		<Bar width={section === "board" ? "12rem" : "5rem"} />
+		{section === "board" ? <BoardWeeklyLimitSkeleton /> : <Bar width='5rem' />}
 		<div className='task-board-actions'>
 			<Bar width='6rem' />
 			<Bar width='7rem' />
@@ -113,7 +138,13 @@ export const ProjectTabSkeleton = ({
 	search: URLSearchParams;
 }) => {
 	if (section === "code")
-		return <CodeSkeleton label={label} showReadme={!search.has("file") && !search.has("view")} />;
+		return (
+			<CodeSkeleton
+				label={label}
+				showReadme={!search.has("file") && !search.has("view")}
+				showSync={!search.has("branch") && search.get("view") !== "commit"}
+			/>
+		);
 	return (
 		<Skeleton label={label}>
 			{section === "chats" && (

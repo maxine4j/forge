@@ -1186,13 +1186,13 @@ in Costs and does not constrain scheduling.
 The [Costs page](agents.md#cost-and-usage) attributes each turn to the
 ticket and phase at dispatch, including rebase turns on an implementation thread
 and historical review turns. The ticket's Cost tab shows its recorded input with
-the cached percentage, output tokens, turn count and three metrics: estimated API cost
+the cached percentage, output and total tokens, and three metrics: estimated API cost
 in USD, estimated weekly limit spent, and estimated effective USD cost. Token counts
 include OpenAI and Ollama. The ticket and Settings Costs views share the provider
 cards for input, cached percentage, output and estimated cost. The phase table
-shows aggregate tokens and turns.
-The OpenAI-equivalent Ollama estimate appears on the ticket
-and each phase in USD and AUD, with recorded-cache and uncached estimates. Weekly
+shows aggregate tokens and turns. Its Estimated API cost column shows the OpenAI
+cost or Ollama's OpenAI-equivalent estimate based on recorded usage. If recorded
+turns include both providers in a phase, the cell labels both estimates. Weekly
 limit spent and effective plan cost are based on OpenAI account quota. Planning,
 implementation, review and rebase use the same summary contract as the ticket and
 board totals. Standalone chats remain outside ticket totals.

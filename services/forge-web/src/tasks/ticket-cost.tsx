@@ -12,7 +12,6 @@ import { CostMetrics, InputTokens, PhaseCosts, formatTokens } from "../cost/cost
 import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { useToast } from "../toasts/toasts.tsx";
 
-const number = new Intl.NumberFormat("en-AU");
 export const TicketCost = ({ api, ticketId }: { api: IWorkspaceApi; ticketId: string }) => {
 	const { notify } = useToast();
 	const [query] = useSearchParams();
@@ -68,7 +67,6 @@ export const TicketCost = ({ api, ticketId }: { api: IWorkspaceApi; ticketId: st
 					"Total tokens": formatTokens(ticket.input + ticket.output),
 					"Input tokens": <InputTokens input={ticket.input} cached={ticket.cached} />,
 					"Output tokens": formatTokens(ticket.output),
-					Turns: number.format(ticket.turns),
 				}).map(([label, value]) => (
 					<div className='cost-card' key={label}>
 						<dt>{label}</dt>
@@ -76,9 +74,6 @@ export const TicketCost = ({ api, ticketId }: { api: IWorkspaceApi; ticketId: st
 					</div>
 				))}
 			</dl>
-			<p className='cost-muted'>
-				Range {range} · Recorded since {cost.since.slice(0, 10)} (UTC)
-			</p>
 		</div>
 	);
 };

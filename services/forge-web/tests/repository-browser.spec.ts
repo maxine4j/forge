@@ -285,6 +285,25 @@ test("an eligible empty repository shows unavailable sync without fabricating a 
 	await expect(page.getByRole("combobox", { name: "Branch" })).toHaveCount(0);
 });
 
+test("Code shows neutral sync controls while loading branches", async ({ page }) => {
+	const branches = Promise.withResolvers<void>();
+	await page.route("**/repository/branches", async (route) => {
+		await branches.promise;
+		await route.fallback();
+	});
+	await page.reload();
+	try {
+		await expect(page.getByRole("status", { name: "Loading branches" })).toBeAttached();
+		const placeholder = page.locator(".repository-toolbar.skeleton-controls");
+		await expect(placeholder.getByText("Sync", { exact: true })).toBeVisible();
+		await expect(placeholder.locator("[aria-label='Upstream sync options']")).toBeVisible();
+		await expect(placeholder.locator(".primary")).toHaveCount(0);
+	} finally {
+		branches.resolve();
+	}
+	await expect(page.getByRole("button", { name: /^Sync/ })).toHaveText("Sync main");
+});
+
 test("Force sync requires confirmation and refreshes the reset branch", async ({ page }) => {
 	let posts = 0;
 	await page.route("**/repository/upstream-sync", async (route) => {

@@ -9,8 +9,8 @@ import type { IApiClient } from "./api/api-client.ts";
 import { subscribeLiveUpdates } from "./api/live-updates.ts";
 import { ResourcePoller } from "./api/resource-poller.ts";
 import type { IWorkspaceApi } from "./api/workspace-api.ts";
+import { CostSkeleton } from "./cost/cost-skeleton.tsx";
 import { DropdownSurface } from "./dropdown.tsx";
-import { PanelSkeleton } from "./loading-skeleton.tsx";
 import {
 	NavigationProvider,
 	useDialogDismissal,
@@ -582,9 +582,9 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 							{settingsTab === "costs" && (
 								<Suspense
 									fallback={
-										<div className='cost-dashboard'>
+										<div className='cost-dashboard' aria-busy='true'>
 											<SectionHeader title='Costs' banded />
-											<PanelSkeleton label='Loading cost data' count={2} layout='grid' />
+											<CostSkeleton />
 										</div>
 									}
 								>
@@ -601,7 +601,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 								</Suspense>
 							)}
 							{settingsTab === "git" && (
-								<div className='forge-settings'>
+								<div className='forge-settings forge-settings-wide'>
 									<SectionHeader
 										title='Git'
 										actions={

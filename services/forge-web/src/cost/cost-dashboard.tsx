@@ -5,7 +5,6 @@ import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
-import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { nextModal } from "../navigation/controller.tsx";
 import { InterfaceIcon } from "../navigation/interface-icon.tsx";
 import { SectionHeader } from "../section-header.tsx";
@@ -22,6 +21,7 @@ import {
 	formatTokens,
 	providerLabels,
 } from "./cost-metrics.tsx";
+import { CostSkeleton } from "./cost-skeleton.tsx";
 import { CostTime } from "./cost-time.tsx";
 import { WeeklyBudgetChart } from "./weekly-budget.tsx";
 import { currentWeeklyWindow, weeklyRemaining } from "./weekly-limit.ts";
@@ -551,7 +551,7 @@ export default function CostDashboard({ api, settings }: { api: IWorkspaceApi; s
 					{rangeError && <span role='alert'>Enter a range such as -14d or -12hr.</span>}
 				</form>
 			)}
-			{pending && !cost && <PanelSkeleton label='Loading cost data' count={2} layout='grid' />}
+			{pending && !cost && <CostSkeleton />}
 			{!pending && !cost && (
 				<div className='cost-card'>
 					<button onClick={() => setAttempt((value) => value + 1)}>Retry</button>

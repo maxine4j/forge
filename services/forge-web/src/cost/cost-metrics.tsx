@@ -167,13 +167,12 @@ export const PhaseCosts = ({
 	showProviderDetails?: boolean;
 }) => (
 	<div className='cost-table-scroll'>
-		<table className='cost-table'>
+		<table className='cost-table cost-phase-table'>
 			<caption>Cost by phase</caption>
 			<thead>
 				<tr>
 					<th>Phase</th>
-					<th>Estimated OpenAI API cost</th>
-					<th>Ollama · OpenAI equivalent</th>
+					<th>Estimated API cost</th>
 					<th>Weekly limit spent (estimate)</th>
 					<th>Effective cost (estimate)</th>
 					<th>Tokens / turns</th>
@@ -184,10 +183,7 @@ export const PhaseCosts = ({
 					<tr key={phase.phase}>
 						<th>{phase.phase}</th>
 						<td>
-							<Money summary={phase} metric='api' />
-						</td>
-						<td>
-							<OllamaEstimate usage={phase.providerTotals?.ollama} />
+							<PhaseApiCost phase={phase} />
 						</td>
 						<td>
 							<WeeklyUsage summary={phase} />
@@ -219,3 +215,21 @@ export const PhaseCosts = ({
 		</table>
 	</div>
 );
+
+const PhaseApiCost = ({ phase }: { phase: TicketCost["phases"][number] }) => {
+	const ollama = phase.providerTotals?.ollama;
+	if (!ollama?.turns) return <Money summary={phase} metric='api' />;
+	if (!phase.providerTotals?.openai.turns) return <OllamaEstimate usage={ollama} />;
+	return (
+		<>
+			<div>
+				<small>OpenAI</small>
+				<Money summary={phase} metric='api' />
+			</div>
+			<div>
+				<small>Ollama equivalent</small>
+				<OllamaEstimate usage={ollama} />
+			</div>
+		</>
+	);
+};

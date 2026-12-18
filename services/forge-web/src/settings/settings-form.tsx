@@ -132,8 +132,17 @@ export const ForgeSettingsForm = ({
 		}
 	};
 
+	const actions = (
+		<div className='forge-settings-actions'>
+			<button className='primary' type='submit' disabled={saving}>
+				{saving ? "Saving…" : "Save settings"}
+			</button>
+			{saved === section && <p role='status'>Settings saved.</p>}
+		</div>
+	);
+	const fullWidth = section === "agents" || section === "git";
 	return (
-		<div className='forge-settings'>
+		<div className={fullWidth ? "forge-settings forge-settings-wide" : "forge-settings"}>
 			{draft ? (
 				<form onSubmit={(event) => void save(event)}>
 					{section === "costs" && (
@@ -198,6 +207,7 @@ export const ForgeSettingsForm = ({
 									onChange={(event) => change("implementationInstructions", event.target.value)}
 								/>
 							</label>
+							{actions}
 						</fieldset>
 					)}
 					{section === "git" && (
@@ -223,6 +233,7 @@ export const ForgeSettingsForm = ({
 									/>
 								</label>
 							</div>
+							{actions}
 						</fieldset>
 					)}
 					{section === "ci" && (
@@ -285,12 +296,7 @@ export const ForgeSettingsForm = ({
 							)}
 						</fieldset>
 					)}
-					<div className='forge-settings-actions'>
-						<button className='primary' type='submit' disabled={saving}>
-							{saving ? "Saving…" : "Save settings"}
-						</button>
-						{saved === section && <p role='status'>Settings saved.</p>}
-					</div>
+					{!fullWidth && actions}
 				</form>
 			) : (
 				<>

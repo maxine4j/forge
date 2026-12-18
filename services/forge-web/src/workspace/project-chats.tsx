@@ -304,7 +304,11 @@ export const ProjectChats = ({
 							id={selected.id}
 							api={api}
 							selected
-							navigation={<h2 className='project-chat-title'>{selected.title}</h2>}
+							navigation={
+								<h2 className='project-chat-title' title={selected.title}>
+									{selected.title}
+								</h2>
+							}
 							headingAction={
 								archivedChats.some(({ id }) => id === selected.id) ? undefined : actions(selected.id)
 							}

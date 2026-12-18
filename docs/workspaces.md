@@ -589,8 +589,9 @@ The owner can use the [manual merge action](git-and-ci.md#manual-ticket-squash-m
 to recover work whose automatic merge is blocked.
 
 Recent history shows the provider, source branch, event, commit, status and
-timings. Remote runs also show the generated branch and link to the matched
-GitHub run once identified. Selecting or starting a run opens
+timings. Long source branches truncate in the list and on the run page. Click a
+source branch to copy its full name. Remote runs also show the generated branch
+and link to the matched GitHub run once identified. Selecting or starting a run opens
 `/projects/:projectId/pipelines/runs/:runId`, and clicking the Pipelines tab
 returns to the run list. The run page shows the immutable commit and a graph
 with dependencies and statuses for each build, including matrix variants. Open a

@@ -3,11 +3,25 @@ import { useEffect, useState } from "react";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { currentWeeklyWindow, weeklyRemaining } from "../cost/weekly-limit.ts";
+import { CalculatingBar, SkeletonBar } from "../loading-skeleton.tsx";
 
 const quotaSchema = costsSchema.pick({ limits: true });
 const number = new Intl.NumberFormat("en-AU");
 const resetTime = new Intl.DateTimeFormat("en-AU", { dateStyle: "medium", timeStyle: "short" });
 const label = "OpenAI weekly limit";
+const progressLabel = `${label} remaining`;
+
+export const BoardWeeklyLimitSkeleton = () => (
+	<div className='board-weekly-limit'>
+		<div>
+			<span>{label}</span>
+			<span aria-hidden='true'>
+				<SkeletonBar width='2ch' />% remaining
+			</span>
+		</div>
+		<CalculatingBar label={progressLabel} />
+	</div>
+);
 
 export function BoardWeeklyLimit({ api }: { api: IWorkspaceApi }) {
 	const [current, setCurrent] = useState<ReturnType<typeof currentWeeklyWindow> | null>(null);
@@ -36,6 +50,7 @@ export function BoardWeeklyLimit({ api }: { api: IWorkspaceApi }) {
 		};
 	}, [api]);
 
+	if (current === null) return <BoardWeeklyLimitSkeleton />;
 	const remaining = current ? weeklyRemaining(current.usedPercent) : undefined;
 	return (
 		<div
@@ -44,15 +59,9 @@ export function BoardWeeklyLimit({ api }: { api: IWorkspaceApi }) {
 		>
 			<div>
 				<span>{label}</span>
-				<span>
-					{remaining === undefined
-						? current === null
-							? "Loading…"
-							: "Unavailable"
-						: `${number.format(remaining)}% remaining`}
-				</span>
+				<span>{remaining === undefined ? "Unavailable" : `${number.format(remaining)}% remaining`}</span>
 			</div>
-			{remaining !== undefined && <progress max={100} value={remaining} aria-label={`${label} remaining`} />}
+			{remaining !== undefined && <progress max={100} value={remaining} aria-label={progressLabel} />}
 		</div>
 	);
 }

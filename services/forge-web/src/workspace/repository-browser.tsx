@@ -1024,7 +1024,11 @@ export const RepositoryBrowser = ({
 		<div className='repository-browser'>
 			{showingCommit && <CommitView root={root} api={api} />}
 			{!showingCommit && loadingBranches && (
-				<CodeSkeleton label='Loading branches' showReadme={!selection.has("file") && !selection.has("view")} />
+				<CodeSkeleton
+					label='Loading branches'
+					showReadme={!selection.has("file") && !selection.has("view")}
+					showSync={upstreamSyncAvailable && inCode && !selection.has("branch")}
+				/>
 			)}
 			{!showingCommit && branches.length > 0 && !branchExists && (
 				<p>

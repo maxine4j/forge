@@ -2,6 +2,10 @@ import type { ReactNode } from "react";
 
 export const SkeletonBar = ({ width }: { width: string }) => <span className='skeleton-bar' style={{ width }} />;
 
+export const CalculatingBar = ({ label }: { label: string }) => (
+	<progress className='calculating-bar' max={100} aria-label={label} />
+);
+
 export const LoadingStatus = ({ label }: { label: string }) => (
 	<span className='visually-hidden' role='status' aria-label={label}>
 		{label}…

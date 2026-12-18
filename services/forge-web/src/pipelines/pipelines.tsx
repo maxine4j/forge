@@ -12,7 +12,7 @@ import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { pipelineRunPath, projectPath } from "../navigation/routes.ts";
 import { SectionHeader } from "../section-header.tsx";
-import { useErrorState, useFailureToast } from "../toasts/toasts.tsx";
+import { useErrorState, useFailureToast, useToast } from "../toasts/toasts.tsx";
 import { PipelineBuilds } from "./pipeline-builds.tsx";
 import { PipelineRunDialog } from "./pipeline-run-dialog.tsx";
 
@@ -44,6 +44,29 @@ function RunStatus({ state }: { state: PipelineRunSummary["state"] }) {
 		<span className={`pipeline-run-status state-${state}`} role='img' aria-label={state} title={state}>
 			{stateGlyph[state]}
 		</span>
+	);
+}
+
+function RunBranch({ branch }: { branch: string }) {
+	const { notify } = useToast();
+	const copy = async () => {
+		try {
+			await navigator.clipboard.writeText(branch);
+			notify("Branch copied.", "success");
+		} catch {
+			notify("Could not copy branch.");
+		}
+	};
+	return (
+		<button
+			className='pipeline-branch'
+			type='button'
+			aria-label={`Copy branch ${branch}`}
+			title={branch}
+			onClick={() => void copy()}
+		>
+			<code>{branch}</code>
+		</button>
 	);
 }
 
@@ -124,7 +147,7 @@ function RunHistory({ api, base, projectSlug }: { api: IWorkspaceApi; base: stri
 											{run.requiredCheck && <> · Required merge check · {run.ticketId}</>}
 										</div>
 									</div>
-									<code className='pipeline-branch'>{run.branch}</code>
+									<RunBranch branch={run.branch} />
 									<div className='pipeline-run-timing'>
 										<time dateTime={run.createdAt}>{runDate.format(new Date(run.createdAt))}</time>
 										{elapsed && <span>{elapsed}</span>}
@@ -202,15 +225,15 @@ function RunPage({
 							</>
 						}
 					/>
-					<p className='pipeline-run-summary'>
-						<code className='pipeline-branch'>{run.branch}</code>
+					<div className='pipeline-run-summary'>
+						<RunBranch branch={run.branch} />
 						<span>
 							Commit <code>{run.commit}</code>
 						</span>
 						<span className={`pipeline-state state-${run.state}`}>{run.state}</span>
 						<RunProvider run={run} />
 						{run.requiredCheck && <span>Required merge check · {run.ticketId}</span>}
-					</p>
+					</div>
 					<PipelineBuilds run={run} />
 				</section>
 			) : error ? (
