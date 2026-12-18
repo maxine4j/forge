@@ -4,7 +4,9 @@ import { expect, test, vi } from "vitest";
 import type { ICodexAgentConnection } from "../accounts/codex-connection.ts";
 import { CodexRpcError } from "../accounts/codex-connection.ts";
 import type { BacklogMcpOptions } from "../backlog-mcp/types.ts";
+import { SqliteDatabase } from "../database/sqlite-database.ts";
 import type { PrivateMcpOptions } from "../mcp/private-http-listener.ts";
+import { AgentRuntimeMetrics, AgentRuntimeMetricsStore } from "./agent-runtime-metrics.ts";
 import { CodexAgentClient } from "./codex-agent-client.ts";
 
 const setup = (
@@ -13,6 +15,7 @@ const setup = (
 	backlogMcp?: (projectId: string) => BacklogMcpOptions,
 	previewMcp?: (chatId: string) => PrivateMcpOptions,
 	ollamaModels?: (endpoint: string) => Promise<AgentOptions["models"]>,
+	runtimeMetrics?: AgentRuntimeMetrics,
 ) => {
 	let notify: (method: string, params: unknown) => void = () => {};
 	let request: (id: string | number, method: string, params: unknown) => boolean = () => false;
@@ -92,6 +95,7 @@ const setup = (
 			backlogMcp,
 			previewMcp,
 			ollamaModels,
+			runtimeMetrics,
 		),
 		initialize,
 		rpc,
@@ -103,6 +107,85 @@ const setup = (
 		request: (id: string | number, method: string, params: unknown) => request(id, method, params),
 	};
 };
+
+test("records exclusive tool and wait time, and retains retries on a successful turn", async () => {
+	const database = new SqliteDatabase(":memory:");
+	await database.initialize();
+	try {
+		let now = 1000;
+		const store = new AgentRuntimeMetricsStore(database);
+		await store.initialize();
+		const failed = vi.fn();
+		const metrics = new AgentRuntimeMetrics(
+			store,
+			() => now,
+			() => now,
+			failed,
+		);
+		const { client, notify, request } = setup(undefined, undefined, undefined, undefined, undefined, metrics);
+		const path = "/data/worktrees/one";
+		const threadId = await client.start(path);
+		await client.send(threadId, path, "Work", undefined, { projectId: "repo", phase: "chat" });
+		const turn = { threadId, turnId: "turn-1" };
+		notify("item/started", { ...turn, item: { id: "one", type: "commandExecution" } });
+		now += 100;
+		notify("item/started", { ...turn, item: { id: "two", type: "mcpToolCall" } });
+		now += 100;
+		expect(request(1, "item/commandExecution/requestApproval", turn)).toBe(true);
+		now += 150;
+		expect(
+			request(2, "item/tool/requestUserInput", {
+				...turn,
+				questions: [{ id: "question", question: "Proceed?", isSecret: false }],
+			}),
+		).toBe(true);
+		now += 150;
+		client.reply(threadId, { requestId: "request-1", decision: "accept" });
+		now += 50;
+		notify("serverRequest/resolved", { threadId, requestId: 2 });
+		now += 150;
+		const failure = { ...turn, item: { id: "one", type: "commandExecution", exitCode: 1 } };
+		notify("item/completed", failure);
+		notify("item/completed", failure);
+		notify("error", {
+			...turn,
+			willRetry: true,
+			error: { codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } } },
+		});
+		now += 100;
+		notify("item/completed", { ...turn, item: { id: "two", type: "mcpToolCall" } });
+		notify("turn/completed", { threadId, turn: { id: turn.turnId, status: "completed", items: [] } });
+		await metrics.close();
+		expect(failed).not.toHaveBeenCalled();
+		expect(await store.read(0, now)).toEqual({
+			activity: [
+				{ providerId: null, providerKind: "openai", phase: "chat", activity: "approval", seconds: 0.3 },
+				{ providerId: null, providerKind: "openai", phase: "chat", activity: "clarification", seconds: 0.05 },
+				{ providerId: null, providerKind: "openai", phase: "chat", activity: "tool", seconds: 0.45 },
+			],
+			issues: [
+				{
+					providerId: null,
+					providerKind: "openai",
+					phase: "chat",
+					event: "provider-retry",
+					cause: "rate-limit",
+					count: 1,
+				},
+				{
+					providerId: null,
+					providerKind: "openai",
+					phase: "chat",
+					event: "tool-failure",
+					cause: "tool",
+					count: 1,
+				},
+			],
+		});
+	} finally {
+		await database.close();
+	}
+});
 
 /** Minimal JPEG whose first start-of-frame marker declares the given dimensions. */
 const jpegBase64 = (width: number, height: number): string =>

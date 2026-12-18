@@ -166,6 +166,14 @@ turns have no estimates. See [the private boundary](architecture.md#private-requ
 See [Forge agent performance in Grafana](development.md#forge-metrics-and-dashboards)
 for the rolling provider-level aggregates.
 
+**Forge agent time** uses monotonic elapsed time between live Codex tool and
+owner-request events. Requests end on a sent owner reply, Codex resolution or
+terminal turn event. Forge drops open intervals when the runtime becomes
+unavailable. **Forge agent reliability** counts reported retry events immediately,
+using structured Codex error kinds and upstream status codes where supplied.
+The exporter stores only measurement timestamps, durations, and normalized
+phase, provider and event categories.
+
 ## Notification request lifecycle
 
 Archiving a notification only hides its current occurrence; it does not answer or

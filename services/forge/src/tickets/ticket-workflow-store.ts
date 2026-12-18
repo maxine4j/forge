@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import type { IDatabase } from "../database/sqlite-database.ts";
 import type { SqlStatement } from "../database/types.ts";
+import { agentQueueStatements, agentQueueTables } from "./agent-queue-store.ts";
 import { TicketError } from "./errors.ts";
 import type { INotificationStore } from "./notification-store.ts";
 import {
@@ -97,6 +98,7 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 			ticketCompletionsTable,
 			dockerResetQueueTable,
 			ticketPreemptionsTable,
+			...agentQueueTables,
 			{
 				sql: "CREATE TABLE IF NOT EXISTS ticket_workflows (ticketId TEXT PRIMARY KEY REFERENCES tickets(id), record TEXT NOT NULL)",
 			},
@@ -335,6 +337,7 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 					sql: "INSERT INTO ticket_workflows(ticketId,record) VALUES(?,?) ON CONFLICT(ticketId) DO UPDATE SET record=excluded.record",
 					parameters: [value.ticketId, JSON.stringify(value)],
 				},
+				...agentQueueStatements(previous, value, Date.parse(at)),
 				// Queue the nested daemon reset with the Done move so a rollback discards both.
 				...(move?.status === "done"
 					? [

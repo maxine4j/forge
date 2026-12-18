@@ -13,6 +13,12 @@ export class CodexConnectionError extends Error {
 		this.name = "CodexConnectionError";
 	}
 }
+export class CodexRequestTimeout extends Error {
+	constructor() {
+		super("Codex request deadline exceeded");
+		this.name = "CodexRequestTimeout";
+	}
+}
 /** Private protocol failure; callers must not expose runtime diagnostics. */
 export class CodexRpcError extends Error {
 	constructor(
@@ -320,7 +326,7 @@ export class CodexConnection implements ICodexAgentConnection {
 			void this.sleep(this.deadlineMs, timer.signal).then(
 				() => {
 					if (!this.pending.has(id)) return;
-					const cause = new Error("Codex request deadline exceeded");
+					const cause = new CodexRequestTimeout();
 					if (quotaRead) {
 						this.pending.delete(id);
 						this.expiredQuotaRequests.add(id);

@@ -6,9 +6,64 @@ import { expect, test } from "vitest";
 
 import { SqliteDatabase } from "../database/sqlite-database.ts";
 import { ProjectStore } from "../projects/project-store.ts";
+import { AgentQueueStore } from "./agent-queue-store.ts";
 import { TicketStore } from "./ticket-store.ts";
 import { TicketWorkflowStore } from "./ticket-workflow-store.ts";
 import { ticketWorkflowSummary } from "./types.ts";
+
+test("queue duration survives dispatch deferral and preserves the final provider and retry cause", async () => {
+	const database = new SqliteDatabase(":memory:");
+	await database.initialize();
+	try {
+		let now = Date.parse("2026-12-18T00:00:00Z");
+		const started = now;
+		const tickets = new TicketStore(database);
+		const projects = new ProjectStore(database);
+		await projects.initialize();
+		await tickets.initialize();
+		const workflows = new TicketWorkflowStore(database, () => new Date(now));
+		await workflows.initialize();
+		const queue = new AgentQueueStore(database);
+		const projectId = "123e4567-e89b-42d3-a456-426614174000";
+		const providerId = "123e4567-e89b-42d3-a456-426614174001";
+		const createdAt = new Date(now).toISOString();
+		await projects.insert({ id: projectId, name: "Project", status: "ready", createdAt });
+		const ticket = await tickets.insert({ projectId, title: "Work", description: "" }, createdAt);
+		const job = { ticketId: ticket.id, phase: "implementation" as const, mergeAttempts: 0 };
+		await workflows.save({ ...job, state: "queued" }, { status: "todo" });
+		now += 3000;
+		expect((await queue.read(started, now)).queued).toEqual([
+			{ providerId: null, providerKind: null, phase: "implementation", oldestMs: 3000, count: 1 },
+		]);
+		const pinned = {
+			...job,
+			reservation: providerId,
+			implementationProviderSnapshot: {
+				providerId,
+				configuration: { kind: "openai" as const },
+			},
+		};
+		await workflows.save({ ...pinned, state: "dispatching" }, { status: "in-progress" });
+		now += 1000;
+		await workflows.save({ ...pinned, state: "queued" });
+		now += 2000;
+		await workflows.save({ ...pinned, state: "running" });
+		await workflows.save({ ...pinned, state: "failed" });
+		await workflows.save({ ...pinned, state: "queued" });
+		now += 2000;
+		await workflows.save({ ...pinned, state: "running" });
+		const scope = { providerId, providerKind: "openai", phase: "implementation" };
+		expect(await queue.read(started, now)).toEqual({
+			queued: [],
+			samples: [
+				{ ...scope, waitMs: 6000, retryCause: null },
+				{ ...scope, waitMs: 2000, retryCause: "manual-retry" },
+			],
+		});
+	} finally {
+		await database.close();
+	}
+});
 
 test("workflow intent and board movement are atomic, durable, and scheduled in board order", async () => {
 	const root = await mkdtemp(join(tmpdir(), "forge-workflow-store-"));

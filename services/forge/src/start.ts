@@ -21,6 +21,7 @@ import { AgentService } from "./agents/agent-service.ts";
 import { AgentThreadStore, legacyStandaloneProviderId } from "./agents/agent-thread-store.ts";
 import { AccessService } from "./auth/access-service.ts";
 import { BacklogMcpListener } from "./backlog-mcp/listener.ts";
+import { AgentRuntimeMetrics, AgentRuntimeMetricsStore } from "./codex/agent-runtime-metrics.ts";
 import { CodexAgentClient } from "./codex/codex-agent-client.ts";
 import { CodexUsageClient } from "./codex/codex-usage-client.ts";
 import { PerformanceStore } from "./codex/performance-store.ts";
@@ -105,6 +106,7 @@ import { TerminalRouter } from "./terminal/terminal-router.ts";
 import { TerminalService } from "./terminal/terminal-service.ts";
 import { TerminalSocket } from "./terminal/terminal-socket.ts";
 import { TerminalStore } from "./terminal/terminal-store.ts";
+import { AgentQueueStore } from "./tickets/agent-queue-store.ts";
 import { BoardConcurrencyService } from "./tickets/board-concurrency-service.ts";
 import { BoardSettingsRouter } from "./tickets/board-settings-router.ts";
 import { BoardSettingsService, ProjectBoardSettingsService } from "./tickets/board-settings-service.ts";
@@ -243,6 +245,19 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		costStore,
 	);
 	lifecycle.register(() => usage.close());
+	const runtimeMetricsStore = new AgentRuntimeMetricsStore(database);
+	let runtimeMetrics: AgentRuntimeMetrics | undefined;
+	if (config.metricsPort !== undefined) {
+		await runtimeMetricsStore.initialize();
+		const observer = new AgentRuntimeMetrics(
+			runtimeMetricsStore,
+			Date.now,
+			() => globalThis.performance.now(),
+			(err) => log.warn({ err }, "Agent runtime metrics write failed"),
+		);
+		runtimeMetrics = observer;
+		lifecycle.register(() => observer.close());
+	}
 	let backlogMcp: BacklogMcpListener | undefined;
 	let previewMcp: WebPreviewMcpListener | undefined;
 	const agentClient = new CodexAgentClient(
@@ -257,6 +272,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		(projectId) => backlogMcp?.options(projectId),
 		(chatId) => previewMcp?.options(chatId),
 		ollamaModelReader(fetch, sleep),
+		runtimeMetrics,
 	);
 	const settingsStore = new SettingsStore(database);
 	await settingsStore.initialize();
@@ -844,7 +860,10 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	await listening;
 	if (!lifecycle.isOpen()) return;
 	if (config.metricsPort !== undefined) {
-		const metrics = new ForgeMetrics(costStore, quotas, performanceStore, providerStore, () => new Date());
+		const metrics = new ForgeMetrics(costStore, quotas, performanceStore, providerStore, () => new Date(), {
+			queue: new AgentQueueStore(database),
+			runtime: runtimeMetricsStore,
+		});
 		const metricsServer = createServer((request, response) => {
 			void metrics.handle(request, response, (err) => log.warn({ err }, "Forge metrics scrape failed"));
 		});

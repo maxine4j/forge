@@ -207,6 +207,13 @@ worktree cleanup and restart; no timer runs across an unavailable interval.
 See [agent measurement semantics](agents.md#latest-turn-inference-performance) and
 [development verification](development.md#request-telemetry-verification).
 
+The [private Prometheus exporter](development.md#forge-metrics-and-dashboards)
+reads queue timestamps committed with ticket workflow transitions and separate
+normalized Codex activity observations. Runtime observation rows store time,
+provider, phase, activity and classified issue counts without tool or request
+content. Pending queue rows track the ticket internally and expose only provider
+and phase aggregates.
+
 ### Notification metadata
 
 Notification metadata includes an archival timestamp per occurrence. The owner-only

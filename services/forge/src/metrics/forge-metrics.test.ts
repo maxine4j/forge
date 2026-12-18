@@ -7,6 +7,43 @@ import type { UsageTurn } from "../cost/types.ts";
 import { SqliteDatabase } from "../database/sqlite-database.ts";
 import { ForgeMetrics } from "./forge-metrics.ts";
 
+test("exports provider and phase queue percentiles, activity durations, and issue counts", async () => {
+	const scope = { providerId: null, providerKind: "openai", phase: "implementation" } as const;
+	const metrics = new ForgeMetrics(
+		{ read: async () => ({ since: "2026-12-17T00:00:00.000Z", turns: [] }) },
+		{ latestObservations: async () => [], intervals: async () => [] },
+		{ readProviderPerformance: async () => [] },
+		{ list: async () => [] },
+		() => new Date("2026-12-18T00:00:00Z"),
+		{
+			queue: {
+				read: async () => ({
+					samples: [
+						{ ...scope, waitMs: 8000, retryCause: "manual-retry" },
+						{ ...scope, waitMs: 2000, retryCause: null },
+					],
+					queued: [{ ...scope, count: 3, oldestMs: 12000 }],
+				}),
+			},
+			runtime: {
+				read: async () => ({
+					activity: [{ ...scope, activity: "approval", seconds: 4 }],
+					issues: [{ ...scope, event: "provider-retry", cause: "quota", count: 2 }],
+				}),
+			},
+		},
+	);
+	const body = await metrics.scrape();
+	const labels = 'provider_kind="openai",provider_id="",provider="openai",phase="implementation"';
+	expect(body).toContain(`forge_agent_queue_wait_24h_seconds{${labels},quantile="0.5"} 5\n`);
+	expect(body).toContain(`forge_agent_queue_wait_24h_seconds{${labels},quantile="0.95"} 7.7\n`);
+	expect(body).toContain(`forge_agent_queue_oldest_seconds{${labels}} 12\n`);
+	expect(body).toContain(`forge_agent_queue_pending{${labels}} 3\n`);
+	expect(body).toContain(`forge_agent_activity_24h_seconds{${labels},activity="approval"} 4\n`);
+	expect(body).toContain(`forge_agent_issues_24h{${labels},event="scheduler-retry",cause="manual-retry"} 1\n`);
+	expect(body).toContain(`forge_agent_issues_24h{${labels},event="provider-retry",cause="quota"} 2\n`);
+});
+
 test("scrapes persisted provider usage, quota and request timings without double counting replay", async () => {
 	const database = new SqliteDatabase(":memory:");
 	await database.initialize();

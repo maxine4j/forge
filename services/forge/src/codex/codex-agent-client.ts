@@ -14,12 +14,13 @@ import type { InferenceProvider } from "@forge/contracts/settings";
 import { z } from "zod";
 
 import type { CodexRequestExecution, ICodexAgentConnection } from "../accounts/codex-connection.ts";
-import { CodexConnectionError, CodexRpcError } from "../accounts/codex-connection.ts";
+import { CodexConnectionError, CodexRequestTimeout, CodexRpcError } from "../accounts/codex-connection.ts";
 import { AgentError } from "../agents/errors.ts";
 import type { BacklogMcpOptions } from "../backlog-mcp/types.ts";
 import { modelRates } from "../cost/api-pricing.ts";
 import type { UsageScope } from "../cost/types.ts";
 import type { PrivateMcpOptions } from "../mcp/private-http-listener.ts";
+import { codexFailureCause, type IAgentRuntimeMetrics } from "./agent-runtime-metrics.ts";
 import type { ICodexUsageTracker } from "./codex-usage-client.ts";
 import type { AgentRuntimeView as RuntimeView, ExecutionReconciliation, TurnContextSample } from "./types.ts";
 
@@ -101,6 +102,16 @@ export interface ICodexAgentClient {
 	subscribe(listener: (id: string, schedulingUpdate?: boolean) => void): () => void;
 }
 const ollamaProviderId = "forge_ollama";
+const observedTools = new Set([
+	"commandExecution",
+	"fileChange",
+	"mcpToolCall",
+	"dynamicToolCall",
+	"collabAgentToolCall",
+	"webSearch",
+	"imageView",
+	"imageGeneration",
+]);
 
 export class CodexAgentClient implements ICodexAgentClient {
 	private readonly contextSamples = new Map<string, Map<string, TurnContextSample>>();
@@ -127,6 +138,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		private readonly backlogMcp?: (projectId: string) => BacklogMcpOptions | undefined,
 		private readonly webPreviewMcp?: (chatId: string) => PrivateMcpOptions | undefined,
 		private readonly ollamaModels?: (endpoint: string) => Promise<AgentOptions["models"]>,
+		private readonly runtimeMetrics?: IAgentRuntimeMetrics,
 	) {
 		this.initialEpoch = connection.executionEpoch();
 		connection.subscribe((method, params) => this.notification(method, params));
@@ -528,6 +540,14 @@ export class CodexAgentClient implements ICodexAgentClient {
 			delete view.finalAnswer;
 			delete view.terminalItem;
 			delete view.turnFailure;
+			const metricsScope =
+				usage
+				&& ({
+					providerId: usage.providerId,
+					phase: usage.phase,
+					providerKind: ollama ? "ollama" : "openai",
+				} as const);
+			if (metricsScope) this.runtimeMetrics?.begin(id, metricsScope);
 			try {
 				if (usage)
 					await this.usageTracker?.track(id, { ...usage, providerKind: ollama ? "ollama" : "openai" }, model);
@@ -582,8 +602,24 @@ export class CodexAgentClient implements ICodexAgentClient {
 					view.status = this.status(result.turn.status);
 					if (view.status === "failed") view.turnFailure = this.turnFailure(result.turn.error);
 				}
+				this.recordTerminalMetrics(id, result.turn);
 				if (this.chatThreads.has(id) && !view.displayTitle) void this.refreshChatTitle(id, view);
 			} catch (cause) {
+				if (metricsScope && this.runtimeMetrics && !view.turnId) {
+					const reason =
+						cause instanceof CodexConnectionError
+							? cause.cause instanceof CodexRequestTimeout
+								? "timeout"
+								: "connection"
+							: cause instanceof CodexRpcError
+								? codexFailureCause(
+										z.object({ codexErrorInfo: z.unknown() }).safeParse(cause.data).data
+											?.codexErrorInfo,
+									)
+								: "unknown";
+					this.runtimeMetrics.dispatchFailure(metricsScope, reason);
+					this.runtimeMetrics.detach(id);
+				}
 				view.status = "uncertain";
 				this.emit(id);
 				throw cause;
@@ -649,6 +685,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 			throw new AgentError("agent-unavailable", { cause });
 		}
 		this.pending.delete(input.requestId);
+		this.runtimeMetrics?.resolved(id, input.requestId);
 		view.requests = view.requests.filter((value) => value.id !== input.requestId);
 		view.status = view.requests.length ? "waiting" : "running";
 		this.emit(id, true);
@@ -901,7 +938,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		capturePlan = false,
 		completed = capturePlan,
 		terminalTurnId?: string,
-	): void {
+	) {
 		const item = z
 			.object({
 				id: z.string().min(1).max(256),
@@ -915,6 +952,8 @@ export class CodexAgentClient implements ICodexAgentClient {
 				tool: z.string().optional(),
 				error: z.object({ message: z.string() }).nullish(),
 				result: z.unknown().optional(),
+				exitCode: z.unknown().optional(),
+				success: z.unknown().optional(),
 				content: z.array(z.object({ type: z.string(), text: z.string().optional() })).optional(),
 			})
 			.parse(raw);
@@ -994,6 +1033,17 @@ export class CodexAgentClient implements ICodexAgentClient {
 			const text = item.type === "agentMessage" && completed ? item.text : undefined;
 			view.terminalItem = { turnId: terminalTurnId, ...(text && text.length <= 32000 ? { text } : {}) };
 		}
+		const result = z.object({ isError: z.literal(true) }).safeParse(item.result);
+		return {
+			id: item.id,
+			type: item.type,
+			failed:
+				item.status === "failed"
+				|| (typeof item.exitCode === "number" && item.exitCode !== 0)
+				|| item.success === false
+				|| result.success,
+			timeout: tooling?.success && tooling.data.structuredContent.status === "timeout",
+		};
 	}
 	private put(view: AgentRuntimeView, item: AgentItem): void {
 		if (item.text.length > 32000) {
@@ -1011,6 +1061,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 	}
 	private notification(method: string, params: unknown): void {
 		if (method === "connection/lost") {
+			this.runtimeMetrics?.detach();
 			this.pending.clear();
 			for (const [id, view] of this.views) {
 				if (this.settled.has(id)) continue;
@@ -1060,6 +1111,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 			} else if (method === "thread/status/changed") {
 				const { status } = z.object({ status: threadStatusSchema }).parse(params);
 				if (!["systemError", "notLoaded"].includes(status.type)) return;
+				this.runtimeMetrics?.detach(id);
 				view.status = "uncertain";
 				view.requests = [];
 				for (const [key, request] of this.pending) if (request.threadId === id) this.pending.delete(key);
@@ -1068,6 +1120,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 				for (const [key, request] of this.pending) {
 					if (request.threadId !== id || request.rpcId !== resolved.requestId) continue;
 					this.pending.delete(key);
+					this.runtimeMetrics?.resolved(id, key);
 					view.requests = view.requests.filter((value) => value.id !== key);
 				}
 				if (view.status === "waiting" && !view.requests.length) view.status = "running";
@@ -1076,7 +1129,10 @@ export class CodexAgentClient implements ICodexAgentClient {
 					.object({ turnId: z.string(), willRetry: z.boolean(), error: turnErrorSchema })
 					.parse(params);
 				if (view.turnId && error.turnId !== view.turnId) return;
-				if (!error.willRetry) {
+				const cause = codexFailureCause(error.error?.codexErrorInfo);
+				if (error.willRetry) this.runtimeMetrics?.retry(id, error.turnId, cause);
+				else {
+					this.runtimeMetrics?.finish(id, error.turnId, "failed", cause);
 					this.settled.add(id);
 					view.turnId = error.turnId;
 					view.status = "failed";
@@ -1099,6 +1155,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 				for (const item of turn.items)
 					this.item(view, item, turn.status === "completed", turn.status === "completed", turn.id);
 				if (method === "turn/completed") {
+					this.recordTerminalMetrics(id, turn);
 					if (this.chatThreads.has(id) && !view.displayTitle) void this.refreshChatTitle(id, view);
 					this.settled.add(id);
 					this.finishTools(view, view.status);
@@ -1109,7 +1166,17 @@ export class CodexAgentClient implements ICodexAgentClient {
 				const { item, turnId } = z.object({ item: z.unknown(), turnId: z.string().optional() }).parse(params);
 				const currentTurn = turnId === view.turnId ? turnId : undefined;
 				const completed = method === "item/completed" && currentTurn !== undefined;
-				this.item(view, item, completed, completed, currentTurn);
+				const observed = this.item(view, item, completed, completed, currentTurn);
+				if (currentTurn && this.runtimeMetrics && observedTools.has(observed.type)) {
+					const state = !completed
+						? "start"
+						: observed.timeout
+							? "timeout"
+							: observed.failed
+								? "failed"
+								: "complete";
+					this.runtimeMetrics.tool(id, currentTurn, observed.id, state);
+				}
 			} else if (
 				["item/agentMessage/delta", "item/plan/delta", "item/commandExecution/outputDelta"].includes(method)
 			) {
@@ -1127,9 +1194,14 @@ export class CodexAgentClient implements ICodexAgentClient {
 			this.emit(id, method === "thread/tokenUsage/updated" || method === "serverRequest/resolved");
 		} catch (err) {
 			this.log.warn({ err }, "Invalid Codex activity");
+			this.runtimeMetrics?.detach(id);
 			view.status = "uncertain";
 			this.emit(id);
 		}
+	}
+	private recordTerminalMetrics(id: string, turn: z.infer<typeof turnSchema>): void {
+		if (turn.status === "completed" || turn.status === "failed" || turn.status === "interrupted")
+			this.runtimeMetrics?.finish(id, turn.id, turn.status, codexFailureCause(turn.error?.codexErrorInfo));
 	}
 	private turnFailure(error: z.infer<typeof turnErrorSchema>): AgentTurnFailure {
 		const info = error?.codexErrorInfo;
@@ -1208,6 +1280,12 @@ export class CodexAgentClient implements ICodexAgentClient {
 			};
 			if (request.kind === "input" && !request.questions.length) return false;
 			this.pending.set(id, { threadId: raw.threadId, turnId: raw.turnId, rpcId });
+			this.runtimeMetrics?.request(
+				raw.threadId,
+				raw.turnId,
+				id,
+				request.kind === "input" ? "clarification" : "approval",
+			);
 			view.turnId = raw.turnId;
 			view.requests.push(request);
 			view.status = "waiting";

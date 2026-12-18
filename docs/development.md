@@ -608,8 +608,7 @@ defaults to disabled. The listener is reachable over the private workload networ
 The [official Prometheus Node.js client](https://github.com/prometheus/client_js)
 serves the scrape from an isolated registry.
 
-The PaaS provisions **Forge usage and costs** and **Forge agent performance**
-from the JSON files in [dashboards](../dashboards), using the `victoriametrics`
+The PaaS provisions the Forge dashboards from the JSON files in [dashboards](../dashboards), using the `victoriametrics`
 datasource. Deploy a PaaS version with
 [metrics discovery and dashboard resources](https://github.com/maxine4j/homelab-paas/blob/main/docs/configuration.md#metrics-endpoints-and-scraper-workers).
 The dashboard time picker controls the history shown. Each point in a `24h`
@@ -626,6 +625,23 @@ The performance dashboard shows measured [time to first token and generation thr
 total model request time, elapsed agent turn time including tools and waits, and
 terminal outcomes. Request metrics use requests completed within the window.
 Usage, cost and turn metrics use turns started within the window.
+
+- **Forge agent queue** shows median and 95th-percentile waits for ticket phases
+  that started running in the preceding 24 hours. Pending charts show the
+  current count and oldest age. The provider is unassigned until the scheduler
+  picks one. Queue time includes dependencies, pauses, capacity waits and setup.
+  See [scheduler metrics](tickets.md#agent-scheduler-metrics).
+- **Forge agent time** shows model request time, tool execution, approval waits
+  and clarification waits. Approvals take priority over clarification when both
+  are open. Either wait takes priority over tool time, and parallel tools count
+  once. Activity time covers intervals that end in the preceding 24 hours.
+  Model request duration comes from independent telemetry. See
+  [agent measurement semantics](agents.md#latest-turn-inference-performance).
+- **Forge agent reliability** shows Codex retry notifications, scheduler
+  retries that reached running, failed dispatches and turns, tool failures and
+  interrupted turns. Failed tools and provider retries can occur on a successful
+  turn. Known causes use structured signals, including quota, rate limit,
+  provider error, timeout and tool failure. Unknown causes remain visible.
 
 ### Ollama relay
 
