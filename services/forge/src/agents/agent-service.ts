@@ -623,8 +623,8 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 						: record.managed
 							? undefined
 							: { projectId: record.projectId, providerId: record.providerId, phase: "chat" },
-					...(recordOwner ? [recordOwner] : []),
-					...(feedback ? [feedback] : []),
+					recordOwner,
+					feedback,
 				);
 				if (recovery) recovery(this.client.read(record.codexId).turnId);
 				if (!admission) return await this.sync(record);

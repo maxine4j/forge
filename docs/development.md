@@ -121,7 +121,11 @@ the pinned Playwright Chromium before running the integration suite, as CI does.
 Unit tests cover URL validation, chat-scoped credentials, preview state, route
 authorization and bounded streaming. Integration tests exercise the pinned
 Codex runtime with controlled local inference and use the packaged Chromium
-against local fixtures. Production browser tests cover the native Chats frame
+against local fixtures. The annotation integration sends Chromium captures
+through the messages route, chat service and validated Codex connection to a
+controlled stdio peer. It covers both attachment-only batches and attachments
+with composer text, and checks that invalid feedback stops before dispatch.
+Production browser tests cover the native Chats frame
 image, successive frames under the production CSP, held replacement streams,
 request destinations, pane resizing, chat switching and ticket exclusions.
 Browser tests also cover phone and tablet preview tabs, viewport capture,

@@ -157,8 +157,9 @@ notes of 1–500 characters. The request allows at most ten regions total and
 shares a 1 MiB JPEG budget across the captures. That path parses up to 2 MiB of
 JSON, keeps first-message and ticket schemas text-only, rejects feedback on
 managed ticket threads before runtime dispatch, and requires nonblank composer
-text when feedback is absent. Forge pairs each image with a text input linking
-the comments to its red outline or numbered markers in the same `turn/start`.
+text when feedback is absent. Forge sends each JPEG as a bounded data URL with
+a text input linking the comments to its red outline or numbered markers in the
+same `turn/start`. Attachment-only turns omit the empty composer text item.
 Forge resolves `$` skills only from composer text. See the
 [annotation workflow](agents.md#interactive-agents).
 

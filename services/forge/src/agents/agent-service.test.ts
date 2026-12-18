@@ -386,16 +386,15 @@ test("preview feedback rides the standalone follow-up while managed threads reje
 	expect(f.client.send).not.toHaveBeenCalled();
 	await f.service.send(owner, thread.id, "Fix this", undefined, feedback);
 	const withFeedback = f.client.send.mock.calls.at(-1)!;
-	expect(withFeedback.at(-1)).toEqual(feedback);
-	expect(withFeedback).toHaveLength(6);
+	expect(withFeedback.slice(5)).toEqual([undefined, feedback]);
 	const attachmentChat = await f.service.create(owner, projectId, "Attachment");
 	await f.service.send(owner, attachmentChat.thread.id, "", undefined, feedback);
 	const attachmentOnly = f.client.send.mock.calls.at(-1)!;
-	expect(attachmentOnly.at(-1)).toEqual(feedback);
+	expect(attachmentOnly.slice(5)).toEqual([undefined, feedback]);
 	expect(attachmentOnly[2]).toBe("");
 	const textOnlyChat = await f.service.create(owner, projectId, "Text only");
 	await f.service.send(owner, textOnlyChat.thread.id, "Follow-up");
-	expect(f.client.send.mock.calls.at(-1)).toHaveLength(5);
+	expect(f.client.send.mock.calls.at(-1)?.slice(5)).toEqual([undefined, undefined]);
 	const outOfBounds = { ...feedback, regions: [{ x: 6, y: 0, width: 4, height: 4, note: "n" }] };
 	await expect(f.service.send(owner, thread.id, "Fix", undefined, outOfBounds)).rejects.toThrow("invalid-request");
 	const ticket = await f.service.createTicketThread(owner, projectId, "Ticket", undefined, undefined, {
@@ -641,6 +640,8 @@ test("pins providers before lazy creation, through active work and when recoveri
 		"Hello",
 		{ model: local.model, reasoningEffort: undefined, permissions: undefined },
 		{ projectId, phase: "chat" },
+		undefined,
+		undefined,
 	);
 	current = { kind: "openai" };
 	expect((await service.get(owner, chat.thread.id)).thread.status).toBe("running");
@@ -804,6 +805,8 @@ test("settings persist per chat and discovery always resolves the owned worktree
 			permissions: "approve-for-me",
 		},
 		{ projectId, phase: "chat" },
+		undefined,
+		undefined,
 	);
 	expect(workspaces.resolve).toHaveBeenCalledWith(owner, thread.workspaceId);
 	await expect(service.options({ username: "outsider" }, thread.id)).rejects.toThrow();
@@ -831,6 +834,8 @@ test("upstream recovery threads dispatch one pinned turn and restore a private t
 		`/data/worktrees/${workspaceId}`,
 		"Rebase",
 		{ model: "test-model", reasoningEffort: "high", permissions: undefined },
+		undefined,
+		undefined,
 		undefined,
 	);
 	const active = await f.service.get(owner, id);
@@ -1041,6 +1046,8 @@ test("thinking validates against the runtime catalog before dispatch and persist
 		"Draft",
 		expect.objectContaining({ reasoningEffort: "high" }),
 		expect.anything(),
+		undefined,
+		undefined,
 	);
 	await service.shutdown();
 });
@@ -1058,6 +1065,8 @@ test("existing chats and tickets inherit updated defaults without saving them as
 			text,
 			{ model, reasoningEffort, permissions: undefined },
 			expect.anything(),
+			undefined,
+			undefined,
 		);
 	};
 	await service.send(owner, chat.id, "First message", {});
@@ -1115,6 +1124,8 @@ test("Ollama turns accept only the model tags the provider reports", async () =>
 		"Use the listed tag",
 		{ model: "qwen3:4b", reasoningEffort: undefined, permissions: undefined },
 		{ projectId, phase: "chat" },
+		undefined,
+		undefined,
 	);
 	await f.service.shutdown();
 });

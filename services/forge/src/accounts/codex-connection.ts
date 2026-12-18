@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { createLogger } from "@forge/backend-infrastructure/logger";
 import type { ISleep } from "@forge/backend-infrastructure/sleep";
+import { previewFeedbackImageLimit, previewFeedbackMaxRegions } from "@forge/contracts/agents";
 import { z } from "zod";
 
 import type { IAccountProcess } from "./account-process.ts";
@@ -67,6 +68,12 @@ const initializeSchema = z.object({
 	platformOs: z.string(),
 });
 const maximumFrameBytes = 16 * 1024 * 1024;
+const jpegDataUrlPrefix = "data:image/jpeg;base64,";
+const jpegDataUrl = z
+	.string()
+	.min(jpegDataUrlPrefix.length + 4)
+	.max(jpegDataUrlPrefix.length + 4 * Math.ceil(previewFeedbackImageLimit / 3))
+	.pipe(z.templateLiteral([jpegDataUrlPrefix, z.base64()]));
 const threadOptions = z.strictObject({
 	cwd: z.string().min(1),
 	sandbox: z.literal("danger-full-access"),
@@ -157,10 +164,15 @@ const methods = new Map<string, z.ZodType>([
 							text_elements: z.array(z.never()),
 						}),
 						z.strictObject({ type: z.literal("skill"), name: z.string().min(1), path: z.string().min(1) }),
+						z.strictObject({ type: z.literal("image"), url: jpegDataUrl }),
 					]),
 				)
 				.min(1)
-				.max(101),
+				.max(101 + 2 * previewFeedbackMaxRegions)
+				.refine((input) => {
+					const images = input.filter((item) => item.type === "image").length;
+					return images <= previewFeedbackMaxRegions && input.length <= 101 + 2 * images;
+				}),
 		}),
 	],
 	["turn/interrupt", z.strictObject({ threadId: z.string().min(1), turnId: z.string().min(1) })],

@@ -1,22 +1,35 @@
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
+import * as files from "@forge/backend-infrastructure/file";
 import { sleep } from "@forge/backend-infrastructure/sleep";
+import { agentViewSchema } from "@forge/contracts/agents";
 import Router from "@koa/router";
 import { chromium, type Browser } from "playwright";
 import { expect, test, vi } from "vitest";
 
+import { AccountProcess } from "../../src/accounts/account-process.ts";
+import { CodexConnection } from "../../src/accounts/codex-connection.ts";
+import { AgentExecutionTracker } from "../../src/agents/agent-execution-tracker.ts";
 import { AgentRouter } from "../../src/agents/agent-router.ts";
-import type { IAgentService } from "../../src/agents/agent-service.ts";
-import { AgentError } from "../../src/agents/errors.ts";
+import { AgentService } from "../../src/agents/agent-service.ts";
+import { AgentThreadStore } from "../../src/agents/agent-thread-store.ts";
 import { AccessService } from "../../src/auth/access-service.ts";
+import { CodexAgentClient } from "../../src/codex/codex-agent-client.ts";
+import { SqliteDatabase } from "../../src/database/sqlite-database.ts";
 import { HttpApplication } from "../../src/http/http-application.ts";
+import { ProjectStore } from "../../src/projects/project-store.ts";
 import { PreviewFrameStreams } from "../../src/web-preview/frame-stream.ts";
 import { PlaywrightPreviewRenderer } from "../../src/web-preview/playwright-renderer.ts";
 import { WebPreviewState } from "../../src/web-preview/preview-state.ts";
+import { WorkspaceStore } from "../../src/workspaces/workspace-store.ts";
 
-test("Chromium launched without its OS sandbox streams changing JPEG pixels and releases the last viewer's context", async () => {
+test("Chromium streams changing preview frames and captured annotations reach the chat runtime", async () => {
 	const update = Promise.withResolvers<void>();
 	const server = createServer((request, response) => {
 		if (request.url === "/missing") {
@@ -63,38 +76,95 @@ test("Chromium launched without its OS sandbox streams changing JPEG pixels and 
 		browser = await chromium.launch(options);
 		return browser;
 	});
-	const chatId = "123e4567-e89b-42d3-a456-426614174000";
+	const chatId = randomUUID();
 	const state = new WebPreviewState();
 	const renderer = new PlaywrightPreviewRenderer(launch);
 	const frames = new PreviewFrameStreams(state, renderer, () => {});
-	const send = vi.fn(async (..._args: unknown[]) => ({
-		thread: {
-			id: chatId,
-			projectId: "00000000-0000-4000-8000-000000000001",
-			workspaceId: "00000000-0000-4000-8000-000000000002",
-			title: "Standalone chat",
-			createdAt: "2026-12-12T00:00:00.000Z",
-			status: "idle" as const,
-		},
-		items: [],
-		requests: [],
-		truncated: false,
-	}));
-	const service = {
-		assertPreview: async (_actor, id, revision) => {
-			if (id !== chatId || state.view(id)?.revision !== revision) throw new AgentError("agent-not-found");
-		},
-		send,
-	} satisfies Pick<IAgentService, "assertPreview" | "send">;
-	const router = new AgentRouter(service as unknown as IAgentService, sleep, frames);
-	const http = createServer(
-		new HttpApplication({ create: () => new Router() }, new AccessService({ owner: "owner", origin: url }))
-			.create([router])
-			.callback(),
+	const root = await files.mkdtemp(join(tmpdir(), "forge-preview-integration-"));
+	const path = join(root, "worktrees", "preview");
+	await files.mkdir(path, { recursive: true });
+	const executable = join(root, "agent-peer");
+	await files.writeFile(
+		executable,
+		`#!${process.execPath}\n${await files.readFile(fileURLToPath(new URL("../fixtures/agent-peer.mjs", import.meta.url)))}`,
+		{ mode: 0o700 },
 	);
-	http.listen(0, "127.0.0.1");
-	await once(http, "listening");
+	const connection = new CodexConnection(
+		new AccountProcess(
+			{
+				dataDirectory: root,
+				path: process.env["PATH"] ?? "",
+				codexExecutable: executable,
+				githubExecutable: "gh",
+			},
+			sleep,
+		),
+		sleep,
+	);
+	const request = vi.spyOn(connection, "request");
+	const db = new SqliteDatabase(join(root, "forge.sqlite"));
+	const store = new AgentThreadStore(db);
+	const workspaceId = randomUUID();
+	const workspace = {
+		id: workspaceId,
+		projectId: randomUUID(),
+		name: "Preview",
+		branch: `forge/workspace/${workspaceId}`,
+		baseSha: "a".repeat(40),
+		head: "a".repeat(40),
+		status: "ready" as const,
+		createdAt: "2026-12-12T00:00:00.000Z",
+	};
+	const access = new AccessService({ owner: "owner", origin: url });
+	const owner = { username: "owner" };
+	const service = new AgentService(
+		store,
+		new CodexAgentClient(connection, files.realpath, randomUUID),
+		{ resolve: async () => ({ path, workspace }), create: vi.fn(), get: vi.fn(), retry: vi.fn(), tree: vi.fn() },
+		{ list: vi.fn(), get: vi.fn(), create: vi.fn(), retry: vi.fn(), recover: vi.fn() },
+		access,
+		randomUUID,
+		() => new Date(),
+		new AgentExecutionTracker(),
+		undefined,
+		undefined,
+		undefined,
+		false,
+		undefined,
+		undefined,
+		undefined,
+		state,
+	);
+	const router = new AgentRouter(service, sleep, frames);
+	const http = createServer(new HttpApplication({ create: () => new Router() }, access).create([router]).callback());
 	try {
+		await db.initialize();
+		const projects = new ProjectStore(db);
+		await projects.initialize();
+		await projects.insert({
+			id: workspace.projectId,
+			name: "Preview",
+			status: "ready",
+			createdAt: workspace.createdAt,
+		});
+		const workspaces = new WorkspaceStore(db);
+		await workspaces.initialize();
+		await workspaces.insert(workspace);
+		await store.initialize();
+		await store.insert({
+			id: chatId,
+			projectId: workspace.projectId,
+			workspaceId: workspace.id,
+			providerId: randomUUID(),
+			title: "Standalone chat",
+			createdAt: workspace.createdAt,
+			status: "idle",
+			requests: [],
+		});
+		await service.send(owner, chatId, "Open the preview");
+		await service.interrupt(owner, chatId);
+		http.listen(0, "127.0.0.1");
+		await once(http, "listening");
 		const firstRevision = state.request(chatId, url);
 		expect(launch).not.toHaveBeenCalled();
 		const response = await fetch(
@@ -252,8 +322,7 @@ test("Chromium launched without its OS sandbox streams changing JPEG pixels and 
 		expect(mutating.elements).toHaveLength(0);
 		expect(mutating.image.length).toBeGreaterThan(0);
 
-		// Standalone follow-ups carry the marked JPEG and numbered notes to the
-		// chat service in one validated request; invalid feedback fails early.
+		// Follow-ups deliver the captured JPEGs and notes through Codex RPC.
 		const postMessage = (body: unknown) =>
 			fetch(`http://127.0.0.1:${(http.address() as AddressInfo).port}/api/agents/${chatId}/messages`, {
 				method: "POST",
@@ -265,7 +334,10 @@ test("Chromium launched without its OS sandbox streams changing JPEG pixels and 
 			width: geometry.width,
 			height: geometry.height,
 			revision: geometryRevision,
-			regions: [{ x: 64, y: 64, width: 200, height: 100, note: "Change this" }],
+			regions: [
+				{ x: 64, y: 64, width: 200, height: 100, note: "Change this" },
+				{ x: 400, y: 200, width: 300, height: 200, note: "Check the embedded panel" },
+			],
 		};
 		const feedbackBatch = [
 			feedback,
@@ -276,9 +348,31 @@ test("Chromium launched without its OS sandbox streams changing JPEG pixels and 
 				regions: [{ x: 12, y: 12, width: 100, height: 40, note: "Align the title" }],
 			},
 		];
-		expect((await postMessage({ text: "", previewFeedback: feedbackBatch })).status).toBe(200);
-		expect(send).toHaveBeenCalledTimes(1);
-		expect(send.mock.calls[0]![4]).toEqual(feedbackBatch);
+		const textInput = (text: string) => ({ type: "text", text, text_elements: [] });
+		const imageInput = (image: string) => ({ type: "image", url: `data:image/jpeg;base64,${image}` });
+		const turnStarts = () => request.mock.calls.filter(([method]) => method === "turn/start");
+		const sendAndInterrupt = async (body: unknown, input: unknown[]) => {
+			const previous = turnStarts().length;
+			const response = await postMessage(body);
+			const result: unknown = await response.json();
+			expect(response.status, JSON.stringify(result)).toBe(200);
+			expect(agentViewSchema.parse(result).thread.status).toBe("running");
+			expect(turnStarts()).toHaveLength(previous + 1);
+			expect(turnStarts().at(-1)?.[1]).toMatchObject({ input });
+			await service.interrupt(owner, chatId);
+		};
+		await sendAndInterrupt({ text: "", previewFeedback: feedbackBatch }, [
+			textInput("Web preview screenshot:\nRed marker 1: Change this\nRed marker 2: Check the embedded panel"),
+			imageInput(geometry.image),
+			textInput("Web preview screenshot:\nRed outline: Align the title"),
+			imageInput(mutating.image),
+		]);
+		await sendAndInterrupt({ text: "Fix it", previewFeedback: feedback }, [
+			textInput("Fix it"),
+			textInput("Web preview screenshot:\nRed marker 1: Change this\nRed marker 2: Check the embedded panel"),
+			imageInput(geometry.image),
+		]);
+		const previous = turnStarts().length;
 		expect((await postMessage({ text: "Fix it", previewFeedback: { ...feedback, regions: [] } })).status).toBe(400);
 		expect(
 			(
@@ -289,14 +383,17 @@ test("Chromium launched without its OS sandbox streams changing JPEG pixels and 
 			).status,
 		).toBe(400);
 		expect((await postMessage({ text: "Fix it", previewFeedback: { ...feedback, height: 719 } })).status).toBe(400);
-		expect((await postMessage({ text: "Fix it" })).status).toBe(200);
-		expect(send).toHaveBeenCalledTimes(2);
-		expect(send.mock.calls[1]![4]).toBeUndefined();
+		expect(turnStarts()).toHaveLength(previous);
+		await sendAndInterrupt({ text: "Fix it" }, [textInput("Fix it")]);
 	} finally {
 		update.resolve();
 		await frames.close();
+		await service.shutdown();
+		await connection.close();
+		await db.close();
+		await files.rm(root, { recursive: true, force: true });
 		http.closeAllConnections();
 		await new Promise<void>((resolve) => http.close(() => resolve()));
 		await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
 	}
-}, 25_000);
+}, 40_000);

@@ -582,7 +582,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 									}
 								: {}),
 							input: [
-								{ type: "text", text, text_elements: [] },
+								...(text ? [{ type: "text", text, text_elements: [] }] : []),
 								...selectedSkills.map(({ name, path }) => ({ type: "skill", name, path })),
 								...feedback.flatMap((capture) => [
 									{ type: "text", text: previewFeedbackText(capture), text_elements: [] },
