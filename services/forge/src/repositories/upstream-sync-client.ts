@@ -10,8 +10,12 @@ import type { UpstreamRecoveryTarget, UpstreamSyncDrift, UpstreamSyncResult } fr
 export interface IUpstreamSyncClient {
 	/** Compares upstream's default branch. Throws if either ref or the remote is unavailable. */
 	status(id: string): Promise<UpstreamSyncDrift>;
-	/** Updates the captured branch by expected head. Force mode resets Forge's default branch and never pushes. */
-	sync(id: string, force?: boolean, candidate?: string): Promise<UpstreamSyncResult>;
+	/**
+	 * Updates the captured branch by expected head. Force mode resets Forge's default branch and never pushes.
+	 * A non-force call with `landedSha`, the commit Forge recorded as the ticket's merge, pushes only when that
+	 * commit is already on local `main`; a merge that never landed stays unpublished.
+	 */
+	sync(id: string, force?: boolean, landedSha?: string): Promise<UpstreamSyncResult>;
 }
 
 export class UpstreamSyncClient implements IUpstreamSyncClient {
@@ -26,9 +30,9 @@ export class UpstreamSyncClient implements IUpstreamSyncClient {
 		const { directory, branch, localHead, remoteHead } = await this.capture(id, false);
 		return { branch, ...(await this.countDrift(directory, localHead, remoteHead)) };
 	}
-	async sync(id: string, force = false, candidate?: string): Promise<UpstreamSyncResult> {
+	async sync(id: string, force = false, landedSha?: string): Promise<UpstreamSyncResult> {
 		const { directory, url, branch, ref, localHead, remoteHead } = await this.capture(id, force);
-		if (candidate !== undefined) {
+		if (landedSha !== undefined) {
 			if (force || branch !== "main") return { outcome: "changed" };
 			try {
 				await this.git.run([
@@ -36,7 +40,7 @@ export class UpstreamSyncClient implements IUpstreamSyncClient {
 					directory,
 					"merge-base",
 					"--is-ancestor",
-					gitShaSchema.parse(candidate),
+					gitShaSchema.parse(landedSha),
 					localHead,
 				]);
 			} catch {

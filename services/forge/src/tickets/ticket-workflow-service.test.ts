@@ -4361,6 +4361,66 @@ test("cleans up after Done and retries interrupted cleanup without replaying the
 	expect(await f.service.get(actor, ticket.id)).toMatchObject({ state: "idle", workspaceId, resultSha });
 });
 
+test("the automatic merge hands off the squash commit that advanced main", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	const id = await implement(f, ticket);
+	f.merges.merge.mockResolvedValueOnce({ status: "merged", sha: "c".repeat(40) });
+	f.complete(id);
+	await f.service.tick(actor);
+	await f.service.tick(actor);
+	expect(ticket.status).toBe("done");
+	expect(f.jobs.get(ticket.id)).toMatchObject({ resultSha: "b".repeat(40), mergedSha: "c".repeat(40) });
+	expect(f.postMerge).toHaveBeenCalledExactlyOnceWith(
+		actor,
+		ticket.id,
+		f.jobs.get(ticket.id)!.workspaceId,
+		"c".repeat(40),
+		projectId,
+	);
+	expect(f.merges.merge).toHaveBeenCalledOnce();
+});
+
+test("a manual merge hands off the squash commit that advanced main", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	ticket.status = "in-progress";
+	f.jobs.set(ticket.id, {
+		ticketId: ticket.id,
+		phase: "implementation",
+		state: "failed",
+		mergeAttempts: 0,
+		workspaceId: "work",
+	});
+	f.merges.merge.mockResolvedValue({ status: "merged", sha: "c".repeat(40) });
+	await expect(f.service.mergeIntoMain(actor, ticket.id)).resolves.toMatchObject({
+		sha: "b".repeat(40),
+		workflow: { resultSha: "b".repeat(40), mergedSha: "c".repeat(40) },
+	});
+	expect(f.postMerge).toHaveBeenCalledExactlyOnceWith(actor, ticket.id, "work", "c".repeat(40), projectId);
+});
+
+test("an already-landed merge hands off the recorded squash commit", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	ticket.status = "in-progress";
+	f.jobs.set(ticket.id, {
+		ticketId: ticket.id,
+		phase: "implementation",
+		state: "merge-queued",
+		mergeAttempts: 0,
+		workspaceId: "work",
+		resultSha: "b".repeat(40),
+		mergedSha: "e".repeat(40),
+		automaticMergeSha: "b".repeat(40),
+	});
+	f.merges.isMerged.mockResolvedValue(true);
+	await f.service.tick(actor);
+	expect(ticket.status).toBe("done");
+	expect(f.merges.merge).not.toHaveBeenCalled();
+	expect(f.postMerge).toHaveBeenCalledExactlyOnceWith(actor, ticket.id, "work", "e".repeat(40), projectId);
+});
+
 test("cleans up without waiting for the post-merge handoff", async () => {
 	const f = fixture();
 	const ticket = f.create();

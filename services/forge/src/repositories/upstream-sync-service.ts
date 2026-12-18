@@ -73,8 +73,11 @@ export class UpstreamSyncService implements IUpstreamSyncService {
 			this.release();
 		}
 	}
-	/** Serialize post-merge requests and wait for an interactive sync to finish. */
-	afterMerge(actor: Actor, id: string, candidate: string): ReturnType<IUpstreamSyncService["sync"]> {
+	/**
+	 * Serialize post-merge requests and wait for an interactive sync to finish. `landedSha` is the merge commit
+	 * Forge recorded on local `main`; the client publishes it only while that commit stays on local `main`.
+	 */
+	afterMerge(actor: Actor, id: string, landedSha: string): ReturnType<IUpstreamSyncService["sync"]> {
 		const operation = this.automaticTail.then(async () => {
 			try {
 				if (!(await this.eligible(actor, id))) return { outcome: "unconfigured" as const };
@@ -82,7 +85,7 @@ export class UpstreamSyncService implements IUpstreamSyncService {
 				this.acquire(id);
 				try {
 					if (this.recovery && !(await this.recovery.beforeSync(id))) return { outcome: "busy" as const };
-					const result = await this.client.sync(id, false, candidate);
+					const result = await this.client.sync(id, false, landedSha);
 					if (result.outcome === "conflict") {
 						const recoveryId =
 							result.target && this.recovery && (await this.recovery.offer(id, result.target));

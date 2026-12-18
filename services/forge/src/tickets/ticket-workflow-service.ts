@@ -1024,7 +1024,9 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				: [],
 		};
 		await this.store.save(done, { status: "done" });
-		if (job.workspaceId) this.notifyPostMerge(actor, job.ticketId, job.workspaceId, sha, projectId);
+		// A squash merge replaces the branch tip, so hand off the commit that advanced local main.
+		if (job.workspaceId)
+			this.notifyPostMerge(actor, job.ticketId, job.workspaceId, done.mergedSha ?? sha, projectId);
 		this.wake();
 		return done;
 	}
@@ -1821,7 +1823,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				mergedSha: merged?.sha ?? job.mergedSha,
 			};
 			await this.store.save(done, { status: "done" });
-			this.notifyPostMerge(actor, job.ticketId, workspaceId, resultSha, projectId);
+			this.notifyPostMerge(actor, job.ticketId, workspaceId, done.mergedSha ?? resultSha, projectId);
 			await this.cleanup(actor, done);
 			this.wake();
 		} else {

@@ -118,6 +118,16 @@ test("post-merge sync waits for the shared slot and serializes candidates", asyn
 	expect(client.sync).toHaveBeenNthCalledWith(2, project.id, false, "a".repeat(40));
 	expect(client.sync).toHaveBeenNthCalledWith(3, project.id, false, "b".repeat(40));
 });
+
+test("an automatic sync publishes the landed SHA and keeps the queue moving after a no-op result", async () => {
+	const { service, client } = setup();
+	client.sync.mockResolvedValueOnce({ outcome: "changed" });
+	expect(await service.afterMerge(owner, project.id, "a".repeat(40))).toEqual({ outcome: "changed" });
+	expect(client.sync).toHaveBeenLastCalledWith(project.id, false, "a".repeat(40));
+	expect(await service.afterMerge(owner, project.id, "b".repeat(40))).toMatchObject({ outcome: "synced" });
+	expect(client.sync).toHaveBeenLastCalledWith(project.id, false, "b".repeat(40));
+	expect(await service.sync(owner, project.id)).toMatchObject({ outcome: "synced" });
+});
 const agentId = "123e4567-e89b-42d3-a456-426614174002";
 const workspaceId = "123e4567-e89b-42d3-a456-426614174003";
 const threadId = "123e4567-e89b-42d3-a456-426614174004";

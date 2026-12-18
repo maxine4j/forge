@@ -7,6 +7,7 @@ import * as files from "@forge/backend-infrastructure/file";
 import Router from "@koa/router";
 import { expect, test, vi } from "vitest";
 
+import type { IAgentWorkspaces } from "../../src/agents/agent-service.ts";
 import { AccessService } from "../../src/auth/access-service.ts";
 import type { Actor } from "../../src/auth/types.ts";
 import { HttpApplication } from "../../src/http/http-application.ts";
@@ -16,8 +17,9 @@ import type { UpstreamSyncResult } from "../../src/repositories/types.ts";
 import { UpstreamSyncClient } from "../../src/repositories/upstream-sync-client.ts";
 import { UpstreamSyncRouter } from "../../src/repositories/upstream-sync-router.ts";
 import { UpstreamSyncService } from "../../src/repositories/upstream-sync-service.ts";
+import { WorkspaceMergeClient } from "../../src/workspaces/workspace-merge-client.ts";
 
-test("post-merge sync publishes the candidate to a local upstream", async () => {
+test("post-merge sync publishes the squash commit a ticket merge landed on main", async () => {
 	const id = "123e4567-e89b-42d3-a456-426614174000";
 	const root = await files.mkdtemp(join(tmpdir(), "forge-auto-sync-"));
 	const git = new GitTransport();
@@ -28,30 +30,53 @@ test("post-merge sync publishes the candidate to a local upstream", async () => 
 		await repositories.configureUpstream(id, url);
 		const local = join(root, "repositories", `${id}.git`);
 		const remote = join(root, "remote.git");
-		const checkout = join(root, "checkout");
+		const seed = join(root, "seed");
+		const identity = [
+			"-c",
+			"user.name=Owner",
+			"-c",
+			"user.email=owner@example.com",
+			"-c",
+			"protocol.file.allow=always",
+		];
 		await git.run(["init", "--bare", "--initial-branch=main", remote]);
-		await git.run(["init", "--initial-branch=main", checkout]);
-		const run = (args: string[]) =>
-			git.run([
-				"-C",
-				checkout,
-				"-c",
-				"user.name=Owner",
-				"-c",
-				"user.email=owner@example.com",
-				"-c",
-				"protocol.file.allow=always",
-				...args,
-			]);
-		await files.writeFile(join(checkout, "file"), "base");
-		await run(["add", "file"]);
-		await run(["commit", "-m", "base"]);
-		await run(["push", local, "HEAD:refs/heads/main"]);
-		await run(["push", remote, "HEAD:refs/heads/main"]);
-		await files.writeFile(join(checkout, "file"), "ticket");
-		await run(["commit", "-am", "ticket"]);
-		const candidate = (await run(["rev-parse", "HEAD"])).trim();
-		await run(["push", local, "HEAD:refs/heads/main"]);
+		await git.run(["init", "--initial-branch=main", seed]);
+		await files.writeFile(join(seed, "file"), "base");
+		await git.run(["-C", seed, ...identity, "add", "file"]);
+		await git.run(["-C", seed, ...identity, "commit", "-m", "base"]);
+		const base = (await git.run(["-C", seed, "rev-parse", "HEAD"])).trim();
+		await git.run(["-C", seed, ...identity, "push", local, "HEAD:refs/heads/main"]);
+		await git.run(["-C", seed, ...identity, "push", remote, "HEAD:refs/heads/main"]);
+		// Ticket worktrees are linked worktrees of the hosted repository, so a merge advances its main ref.
+		const worktree = join(root, "worktree");
+		await git.run(["-C", local, "worktree", "add", "-b", "forge/workspace/task", worktree, base]);
+		await files.writeFile(join(worktree, "file"), "ticket");
+		await git.run(["-C", worktree, ...identity, "commit", "-am", "ticket"]);
+		const candidate = (await git.run(["-C", worktree, "rev-parse", "HEAD"])).trim();
+		const workspaces = {
+			resolve: async () => ({
+				path: worktree,
+				workspace: {
+					id: "workspace",
+					projectId: id,
+					name: "Task",
+					branch: "forge/workspace/task",
+					status: "ready" as const,
+					createdAt: "2026-11-03T00:00:00.000Z",
+					baseSha: base,
+				},
+			}),
+		} as unknown as IAgentWorkspaces;
+		const merged = await new WorkspaceMergeClient(workspaces, git).merge(
+			{ username: "owner" },
+			"workspace",
+			candidate,
+		);
+		// The squash commit is the only one reachable from main; the verified candidate is not.
+		expect(merged).toEqual({ status: "merged", sha: expect.any(String) });
+		const landed = merged.sha!;
+		expect(landed).not.toBe(candidate);
+		expect((await git.run(["-C", local, "rev-parse", "refs/heads/main"])).trim()).toBe(landed);
 		const remoteGit = {
 			run: (args: string[]) =>
 				git.run(["-c", "protocol.file.allow=always", ...args.map((arg) => (arg === url ? remote : arg))]),
@@ -72,12 +97,18 @@ test("post-merge sync publishes the candidate to a local upstream", async () => 
 			access,
 			repositories,
 		);
-		expect(await service.afterMerge({ username: "owner" }, id, candidate)).toEqual({
+		expect(await service.afterMerge({ username: "owner" }, id, landed)).toEqual({
 			outcome: "synced",
 			branch: "main",
-			head: candidate,
+			head: landed,
 		});
-		expect((await git.run(["-C", remote, "rev-parse", "refs/heads/main"])).trim()).toBe(candidate);
+		expect((await git.run(["-C", remote, "rev-parse", "refs/heads/main"])).trim()).toBe(landed);
+		expect(await service.status({ username: "owner" }, id)).toEqual({
+			state: "ready",
+			branch: "main",
+			ahead: 0,
+			behind: 0,
+		});
 	} finally {
 		await git.close();
 		await files.rm(root, { recursive: true, force: true });
