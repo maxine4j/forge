@@ -105,6 +105,7 @@ export class CostStore implements ICostStore {
 				sql: "CREATE TABLE IF NOT EXISTS codex_usage (projectId TEXT NOT NULL, threadId TEXT NOT NULL, turnId TEXT NOT NULL, ticketId TEXT, record TEXT NOT NULL, PRIMARY KEY(threadId, turnId))",
 			},
 			{ sql: "CREATE INDEX IF NOT EXISTS codex_usage_ticket ON codex_usage(ticketId)" },
+			{ sql: "CREATE INDEX IF NOT EXISTS codex_usage_started ON codex_usage(julianday(record->>'$.startedAt'))" },
 			{
 				sql: "CREATE TABLE IF NOT EXISTS cost_dispatches (threadId TEXT PRIMARY KEY, startedAt TEXT NOT NULL, record TEXT NOT NULL)",
 			},
@@ -164,7 +165,7 @@ export class CostStore implements ICostStore {
 		const turns: UsageTurn[] = [];
 		const conditions = [
 			...(ticketId ? ["ticketId=?"] : []),
-			...(window ? ["julianday(json_extract(record, '$.startedAt')) BETWEEN julianday(?) AND julianday(?)"] : []),
+			...(window ? ["julianday(record->>'$.startedAt') BETWEEN julianday(?) AND julianday(?)"] : []),
 		];
 		const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
 		const parameters = [...(ticketId ? [ticketId] : []), ...(window ? [window.from, window.to] : [])];

@@ -600,6 +600,33 @@ descriptor selects the image by its full commit SHA.
 Configure the platform to read the descriptor from this repository and retain
 the [Forge ingress trust boundary](foundation.md#slice-1-foundation-contract).
 
+### Forge metrics and dashboards
+
+The Forge web resource opts into VictoriaMetrics discovery on port 9091 at
+`/internal/metrics`. `FORGE_METRICS_PORT` enables the separate listener and
+defaults to disabled. The listener is reachable over the private workload network.
+The [official Prometheus Node.js client](https://github.com/prometheus/client_js)
+serves the scrape from an isolated registry.
+
+The PaaS provisions **Forge usage and costs** and **Forge agent performance**
+from the JSON files in [dashboards](../dashboards), using the `victoriametrics`
+datasource. Deploy a PaaS version with
+[metrics discovery and dashboard resources](https://github.com/maxine4j/homelab-paas/blob/main/docs/configuration.md#metrics-endpoints-and-scraper-workers).
+The dashboard time picker controls the history shown. Each point in a `24h`
+series summarizes the prior 24 hours of saved measurements.
+
+The usage dashboard shows OpenAI weekly allowance buckets and reset times from
+fresh quota samples, input and output tokens by provider, cached input, estimated
+API-equivalent USD costs, and estimated OpenAI subscription cost. Estimated
+costs use the saved billing and quota attribution described in
+[cost and usage](agents.md#cost-and-usage). Token totals include known turn counts
+and use recorded request counts for missing input or output.
+
+The performance dashboard shows measured [time to first token and generation throughput](agents.md#latest-turn-inference-performance),
+total model request time, elapsed agent turn time including tools and waits, and
+terminal outcomes. Request metrics use requests completed within the window.
+Usage, cost and turn metrics use turns started within the window.
+
 ### Ollama relay
 
 The descriptor adds a separate `ollama-relay` resource. Its public HTTPS host is

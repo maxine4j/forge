@@ -13,6 +13,9 @@ resources:
             public: false
             port: 8080
         healthcheckUrl: /health
+        metrics:
+            port: 9091
+            path: /internal/metrics
         env:
             - name: FORGE_OWNER
               value: maxine4j
@@ -22,6 +25,8 @@ resources:
               value: github.com
             - name: FORGE_OLLAMA_RELAY_ORIGIN
               value: http://ollama-relay:8081
+            - name: FORGE_METRICS_PORT
+              value: "9091"
         volumes:
             - mountPath: /data
             - mountPath: /var/lib/forge-dind
@@ -41,3 +46,11 @@ resources:
         limits:
             cpus: 0.5
             memoryMiB: 192
+    usage:
+        type: dashboard
+        title: Forge usage and costs
+        path: dashboards/usage.json
+    agents:
+        type: dashboard
+        title: Forge agent performance
+        path: dashboards/agents.json

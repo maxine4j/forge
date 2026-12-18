@@ -1,0 +1,268 @@
+{
+	"title": "Forge agent performance",
+	"description": "Client-observed model timings and elapsed turn activity over a rolling 24-hour window.",
+	"tags": ["forge"],
+	"schemaVersion": 40,
+	"version": 1,
+	"editable": false,
+	"timezone": "browser",
+	"refresh": "30s",
+	"time": {
+		"from": "now-7d",
+		"to": "now"
+	},
+	"panels": [
+		{
+			"id": 1,
+			"title": "Mean time to first token",
+			"description": "Client-observed time from model request start to first token, including transport and setup. Uses completed requests with valid timing.",
+			"type": "timeseries",
+			"datasource": {
+				"type": "prometheus",
+				"uid": "victoriametrics"
+			},
+			"gridPos": {
+				"x": 0,
+				"y": 0,
+				"w": 12,
+				"h": 8
+			},
+			"fieldConfig": {
+				"defaults": {
+					"unit": "s",
+					"min": 0
+				},
+				"overrides": []
+			},
+			"options": {
+				"legend": {
+					"displayMode": "list",
+					"placement": "bottom"
+				},
+				"tooltip": {
+					"mode": "multi",
+					"sort": "desc"
+				}
+			},
+			"targets": [
+				{
+					"refId": "A",
+					"expr": "max by (cluster, provider_kind, provider_id, provider) (forge_agent_model_first_token_seconds_24h{serviceId=\"forge\",resourceId=\"app\"})",
+					"legendFormat": "{{provider}} ({{provider_kind}}) · {{cluster}}",
+					"instant": false,
+					"range": true
+				}
+			]
+		},
+		{
+			"id": 2,
+			"title": "Generation throughput",
+			"description": "Output tokens per second after first token. Includes only requests with valid first-token timing.",
+			"type": "timeseries",
+			"datasource": {
+				"type": "prometheus",
+				"uid": "victoriametrics"
+			},
+			"gridPos": {
+				"x": 12,
+				"y": 0,
+				"w": 12,
+				"h": 8
+			},
+			"fieldConfig": {
+				"defaults": {
+					"unit": "suffix: tokens/s",
+					"min": 0
+				},
+				"overrides": []
+			},
+			"options": {
+				"legend": {
+					"displayMode": "list",
+					"placement": "bottom"
+				},
+				"tooltip": {
+					"mode": "multi",
+					"sort": "desc"
+				}
+			},
+			"targets": [
+				{
+					"refId": "A",
+					"expr": "max by (cluster, provider_kind, provider_id, provider) (forge_agent_model_generation_tokens_per_second_24h{serviceId=\"forge\",resourceId=\"app\"})",
+					"legendFormat": "{{provider}} ({{provider_kind}}) · {{cluster}}",
+					"instant": false,
+					"range": true
+				}
+			]
+		},
+		{
+			"id": 3,
+			"title": "Mean elapsed turn time",
+			"description": "Average duration for timed turns started in the preceding 24 hours. Includes tools and waits.",
+			"type": "timeseries",
+			"datasource": {
+				"type": "prometheus",
+				"uid": "victoriametrics"
+			},
+			"gridPos": {
+				"x": 0,
+				"y": 8,
+				"w": 12,
+				"h": 8
+			},
+			"fieldConfig": {
+				"defaults": {
+					"unit": "s",
+					"min": 0
+				},
+				"overrides": []
+			},
+			"options": {
+				"legend": {
+					"displayMode": "list",
+					"placement": "bottom"
+				},
+				"tooltip": {
+					"mode": "multi",
+					"sort": "desc"
+				}
+			},
+			"targets": [
+				{
+					"refId": "A",
+					"expr": "max by (cluster, provider_kind, provider_id, provider) (forge_agent_turn_duration_seconds_24h{serviceId=\"forge\",resourceId=\"app\"}) / max by (cluster, provider_kind, provider_id, provider) (forge_agent_timed_turns_24h{serviceId=\"forge\",resourceId=\"app\"})",
+					"legendFormat": "{{provider}} ({{provider_kind}}) · {{cluster}}",
+					"instant": false,
+					"range": true
+				}
+			]
+		},
+		{
+			"id": 4,
+			"title": "Measured inference time",
+			"description": "Total observed model-request time for requests completed in the preceding 24 hours. Includes transport and prefill.",
+			"type": "timeseries",
+			"datasource": {
+				"type": "prometheus",
+				"uid": "victoriametrics"
+			},
+			"gridPos": {
+				"x": 12,
+				"y": 8,
+				"w": 12,
+				"h": 8
+			},
+			"fieldConfig": {
+				"defaults": {
+					"unit": "s",
+					"min": 0
+				},
+				"overrides": []
+			},
+			"options": {
+				"legend": {
+					"displayMode": "list",
+					"placement": "bottom"
+				},
+				"tooltip": {
+					"mode": "multi",
+					"sort": "desc"
+				}
+			},
+			"targets": [
+				{
+					"refId": "A",
+					"expr": "max by (cluster, provider_kind, provider_id, provider) (forge_agent_model_request_duration_seconds_24h{serviceId=\"forge\",resourceId=\"app\"})",
+					"legendFormat": "{{provider}} ({{provider_kind}}) · {{cluster}}",
+					"instant": false,
+					"range": true
+				}
+			]
+		},
+		{
+			"id": 5,
+			"title": "Turn outcomes",
+			"description": "Completed, failed and interrupted turns started in the preceding 24 hours.",
+			"type": "timeseries",
+			"datasource": {
+				"type": "prometheus",
+				"uid": "victoriametrics"
+			},
+			"gridPos": {
+				"x": 0,
+				"y": 16,
+				"w": 12,
+				"h": 8
+			},
+			"fieldConfig": {
+				"defaults": {
+					"unit": "short",
+					"min": 0
+				},
+				"overrides": []
+			},
+			"options": {
+				"legend": {
+					"displayMode": "list",
+					"placement": "bottom"
+				},
+				"tooltip": {
+					"mode": "multi",
+					"sort": "desc"
+				}
+			},
+			"targets": [
+				{
+					"refId": "A",
+					"expr": "max by (cluster, provider_kind, provider_id, provider, outcome) (forge_agent_turns_24h{serviceId=\"forge\",resourceId=\"app\"})",
+					"legendFormat": "{{provider}} ({{provider_kind}}) · {{cluster}} {{outcome}}",
+					"instant": false,
+					"range": true
+				}
+			]
+		},
+		{
+			"id": 6,
+			"title": "Total elapsed turn time",
+			"description": "Total duration for timed turns started in the preceding 24 hours. Includes tools and waits.",
+			"type": "timeseries",
+			"datasource": {
+				"type": "prometheus",
+				"uid": "victoriametrics"
+			},
+			"gridPos": {
+				"x": 12,
+				"y": 16,
+				"w": 12,
+				"h": 8
+			},
+			"fieldConfig": {
+				"defaults": {
+					"unit": "s",
+					"min": 0
+				},
+				"overrides": []
+			},
+			"options": {
+				"legend": {
+					"displayMode": "list",
+					"placement": "bottom"
+				},
+				"tooltip": {
+					"mode": "multi",
+					"sort": "desc"
+				}
+			},
+			"targets": [
+				{
+					"refId": "A",
+					"expr": "max by (cluster, provider_kind, provider_id, provider) (forge_agent_turn_duration_seconds_24h{serviceId=\"forge\",resourceId=\"app\"})",
+					"legendFormat": "{{provider}} ({{provider_kind}}) · {{cluster}}",
+					"instant": false,
+					"range": true
+				}
+			]
+		}
+	]
+}

@@ -21,6 +21,8 @@ test("configuration requires explicit owner and HTTPS origin, and validates impo
 		{ FORGE_ORIGIN: "http://forge.example.com" },
 		{ FORGE_ORIGIN: "https://forge.example.com/path" },
 		{ FORGE_PORT: "0" },
+		{ FORGE_METRICS_PORT: "0" },
+		{ FORGE_METRICS_PORT: "8080" },
 		{ FORGE_IMPORT_HOSTS: "127.0.0.1" },
 		{ FORGE_IMPORT_HOSTS: "*.github.com" },
 		{ FORGE_DATA_DIRECTORY: "relative" },
@@ -36,6 +38,7 @@ test("configuration requires explicit owner and HTTPS origin, and validates impo
 		expect(() => new Configuration({ ...env, ...change }).load()).toThrow("Invalid Forge configuration");
 	}
 	expect(new Configuration({ ...env, FORGE_IMPORT_HOSTS: undefined }).load().importHosts).toEqual([]);
+	expect(new Configuration({ ...env, FORGE_METRICS_PORT: "9091" }).load().metricsPort).toBe(9091);
 	expect(new Configuration({ ...env, FORGE_OLLAMA_RELAY_ORIGIN: "http://relay:8081" }).load().ollamaRelayOrigin).toBe(
 		"http://relay:8081",
 	);

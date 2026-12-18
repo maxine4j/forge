@@ -163,6 +163,8 @@ a deleted worktree. Older unmeasured
 turns have no estimates. See [the private boundary](architecture.md#private-request-telemetry),
 [chat presentation](tickets.md#chat-inference-speed) and
 [protocol checks](development.md#request-telemetry-verification).
+See [Forge agent performance in Grafana](development.md#forge-metrics-and-dashboards)
+for the rolling provider-level aggregates.
 
 ## Notification request lifecycle
 
@@ -685,6 +687,9 @@ can be backfilled at the current catalog rates. The dashboard displays normalize
 request counters from Codex telemetry when the turn has no aggregate counts.
 Interrupted inference can leave usage unknown. The API omits conversation content,
 Codex identifiers and account credentials.
+
+The [Forge usage and costs dashboard](development.md#forge-metrics-and-dashboards)
+charts recorded token usage, cost estimates and weekly quota over time.
 
 Ticket Chat uses the latest context sample and model context window from the
 same notification. The gauge requires a sample, caps its ring at 100%, and shows actual usage in its tooltip, even above 100%. Context can shrink after compaction. Completed ticket chats

@@ -47,6 +47,7 @@ import { HttpApplication } from "./http/http-application.ts";
 import type { ILifecycle } from "./http/lifecycle.ts";
 import { LiveUpdatesSocket } from "./http/live-updates-socket.ts";
 import { StaticAssets } from "./http/static-assets.ts";
+import { ForgeMetrics } from "./metrics/forge-metrics.ts";
 import { modelProviderHealth } from "./model-providers/model-provider-health.ts";
 import { migrateModelProviders } from "./model-providers/model-provider-migration.ts";
 import { ModelProviderRouter } from "./model-providers/model-provider-router.ts";
@@ -842,6 +843,31 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	});
 	await listening;
 	if (!lifecycle.isOpen()) return;
+	if (config.metricsPort !== undefined) {
+		const metrics = new ForgeMetrics(costStore, quotas, performanceStore, providerStore, () => new Date());
+		const metricsServer = createServer((request, response) => {
+			void metrics.handle(request, response, (err) => log.warn({ err }, "Forge metrics scrape failed"));
+		});
+		const metricsListening = new Promise<void>((resolve, reject) => {
+			metricsServer.once("error", reject);
+			metricsServer.listen(config.metricsPort, "0.0.0.0", () => {
+				metricsServer.off("error", reject);
+				resolve();
+			});
+		});
+		lifecycle.register(async () => {
+			await metricsListening.catch(() => {});
+			if (metricsServer.listening)
+				await new Promise<void>((resolve, reject) =>
+					metricsServer.close((error) => (error ? reject(error) : resolve())),
+				);
+		});
+		await metricsListening;
+		if (!lifecycle.isOpen()) return;
+		metricsServer.on("error", (error) => {
+			throw error;
+		});
+	}
 	server.on("error", (error) => {
 		throw error;
 	});

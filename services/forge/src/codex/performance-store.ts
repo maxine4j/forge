@@ -36,6 +36,15 @@ const measurement = z.object({
 		.transform((value) => value ?? undefined),
 });
 
+const providerPerformance = z.object({
+	providerId: z.string().nullable(),
+	providerKind: z.enum(["openai", "ollama", "unknown"]),
+	requestMs: z.number().positive(),
+	prefillMs: z.number().nonnegative().nullable(),
+	generationMs: z.number().positive().nullable(),
+	generatedTokens: z.int().nonnegative().nullable(),
+});
+
 export interface IPerformanceStore {
 	save(sample: RequestMeasurement): Promise<void>;
 	read(threadId: string, turnId: string): Promise<AgentPerformance | undefined>;
@@ -48,6 +57,9 @@ export class PerformanceStore implements IPerformanceStore {
 			thread_id TEXT NOT NULL, turn_id TEXT NOT NULL, sample_id TEXT NOT NULL,
 			started_at REAL NOT NULL, completed_at REAL, first_token_at REAL, output_tokens INTEGER,
 			PRIMARY KEY(thread_id, turn_id, sample_id))`);
+		await this.database.run(
+			"CREATE INDEX IF NOT EXISTS agent_request_performance_completed ON agent_request_performance(completed_at)",
+		);
 		for (const column of ["input_tokens", "cached_input_tokens"]) {
 			if (
 				!(
@@ -119,5 +131,28 @@ export class PerformanceStore implements IPerformanceStore {
 			}
 		}
 		return samples.length ? aggregatePerformance(turnId, samples) : undefined;
+	}
+	async readProviderPerformance(fromMs: number, toMs: number): Promise<z.infer<typeof providerPerformance>[]> {
+		const rows = await this.database.all(
+			`WITH requests AS (
+				SELECT u.record->>'$.providerId' AS providerId,
+					CASE WHEN u.record IS NULL THEN 'unknown' ELSE COALESCE(u.record->>'$.providerKind', 'openai') END AS providerKind,
+					p.completed_at - p.started_at AS requestMs,
+					CASE WHEN p.first_token_at >= p.started_at AND p.first_token_at < p.completed_at
+						THEN p.first_token_at - p.started_at END AS prefillMs,
+					p.completed_at - p.first_token_at AS generationMs, p.output_tokens AS outputTokens
+				FROM agent_request_performance p
+				LEFT JOIN codex_usage u ON u.threadId = p.thread_id AND u.turnId = p.turn_id
+				WHERE p.completed_at > ? AND p.completed_at <= ? AND p.completed_at > p.started_at
+					AND p.output_tokens IS NOT NULL
+			)
+			SELECT providerId, providerKind, SUM(requestMs) AS requestMs,
+				AVG(prefillMs) AS prefillMs,
+				SUM(generationMs) FILTER (WHERE prefillMs IS NOT NULL) AS generationMs,
+				SUM(outputTokens) FILTER (WHERE prefillMs IS NOT NULL) AS generatedTokens
+			FROM requests GROUP BY providerId, providerKind`,
+			[fromMs, toMs],
+		);
+		return rows.map((row) => providerPerformance.parse(row));
 	}
 }

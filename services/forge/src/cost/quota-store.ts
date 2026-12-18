@@ -214,6 +214,13 @@ export class QuotaStore implements IQuotaStore {
 		this.pending = work.catch(() => {});
 		return work;
 	}
+	async latestObservations(): Promise<WeeklyObservation[]> {
+		const [row] = await this.database.all("SELECT record FROM quota_samples ORDER BY observedAt DESC LIMIT 1");
+		if (!row) return [];
+		const { record } = z.object({ record: z.string() }).parse(row);
+		const { observations, weekly } = storedSample.parse(JSON.parse(record));
+		return observations ?? (weekly ? [weekly] : []);
+	}
 	async intervals(window?: CostWindow): Promise<QuotaInterval[]> {
 		const result: QuotaInterval[] = [];
 		for (let offset = 0; ; offset += 500) {
