@@ -218,7 +218,7 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await settingsButton.click();
 	await expect(settings.getByRole("combobox", { name: "Local currency" })).toBeVisible();
 	await expect(settings.getByRole("spinbutton", { name: "Monthly plan price" })).toBeVisible();
-	await settings.getByRole("button", { name: "Cancel", exact: true }).click();
+	await settings.getByRole("button", { name: "Close cost settings", exact: true }).click();
 	await expect(settingsButton).toBeFocused();
 	unavailable = false;
 	await page.getByRole("button", { name: "Retry" }).click();

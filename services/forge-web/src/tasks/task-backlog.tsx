@@ -1,6 +1,6 @@
 import type { EpicSummary } from "@forge/contracts/tickets";
 
-import { DropdownSurface } from "../dropdown.tsx";
+import { MultiSelect } from "../dropdown.tsx";
 import { InterfaceIcon } from "../navigation/interface-icon.tsx";
 import type { BacklogFilters } from "./backlog-filters.ts";
 import { EpicIcon } from "./epic-icon.tsx";
@@ -13,7 +13,7 @@ export const BacklogFilterControl = ({
 	filters: BacklogFilters;
 	changeFilter: (key: keyof BacklogFilters, checked: boolean) => void;
 }) => (
-	<DropdownSurface
+	<MultiSelect
 		label='Filters'
 		size='toolbar'
 		className='backlog-filters'
@@ -23,28 +23,13 @@ export const BacklogFilterControl = ({
 				Filters
 			</>
 		}
-	>
-		{() => (
-			<>
-				<label className='dropdown-option'>
-					<input
-						type='checkbox'
-						checked={filters.showDone}
-						onChange={(event) => changeFilter("showDone", event.target.checked)}
-					/>
-					Show done
-				</label>
-				<label className='dropdown-option'>
-					<input
-						type='checkbox'
-						checked={filters.showArchived}
-						onChange={(event) => changeFilter("showArchived", event.target.checked)}
-					/>
-					Show archived
-				</label>
-			</>
-		)}
-	</DropdownSurface>
+		options={[
+			{ value: "showDone", label: "Show done" },
+			{ value: "showArchived", label: "Show archived" },
+		]}
+		value={Object.keys(filters).filter((key) => filters[key as keyof BacklogFilters])}
+		onChange={(key, checked) => changeFilter(key as keyof BacklogFilters, checked)}
+	/>
 );
 
 export const TaskBacklog = ({

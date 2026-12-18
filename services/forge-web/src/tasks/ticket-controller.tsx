@@ -15,6 +15,7 @@ import { useLocation, useNavigate } from "react-router";
 import { liveFallbackInterval, subscribeLiveUpdates } from "../api/live-updates.ts";
 import { ResourcePoller } from "../api/resource-poller.ts";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { directModalParent, nextModal, useModalNavigation, useDialogDismissal } from "../navigation/controller.tsx";
 import { isTicketWorkspace, projectPath, resolveRoute } from "../navigation/routes.ts";
 import type { ProjectRouteIndex } from "../navigation/types.ts";
@@ -316,18 +317,18 @@ export const TicketHost = ({ projectRoutes }: { projectRoutes: ProjectRouteIndex
 	) : (
 		<TicketPending
 			presentation={presentation}
-			message={linked?.id === linkedId && linked.error ? linked.error : "Loading ticket…"}
+			error={linked?.id === linkedId ? linked.error : undefined}
 			close={close}
 		/>
 	);
 };
 const TicketPending = ({
 	presentation,
-	message,
+	error,
 	close,
 }: {
 	presentation: ReturnType<typeof useTicketPresentation>;
-	message: string;
+	error?: string;
 	close: () => void;
 }) => {
 	const dialog = useRef<HTMLDialogElement>(null);
@@ -344,7 +345,7 @@ const TicketPending = ({
 			<button type='button' onClick={close}>
 				Close ticket
 			</button>
-			<p role='status'>{message}</p>
+			{error ? <p role='status'>{error}</p> : <PanelSkeleton label='Loading ticket' count={3} />}
 		</dialog>
 	);
 };

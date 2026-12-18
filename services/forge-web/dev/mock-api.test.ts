@@ -37,6 +37,7 @@ import {
 	ticketSchema,
 	ticketWorkflowSchema,
 	ticketHistorySchema,
+	ticketDiffSchema,
 	type TicketHistoryEvent,
 	ticketNotificationsSchema,
 	ticketAgentMetricsSchema,
@@ -77,6 +78,20 @@ test("mock notifications reference existing tickets and workflows", async () => 
 		expect(await read(`/api/tickets/${notification.ticket.id}`)).toEqual(notification.ticket);
 		expect(await read(`/api/tickets/${notification.ticket.id}/workflow`)).toEqual(notification.workflow);
 	}
+});
+
+test("Forge chat list includes an open web preview with a frame", async () => {
+	const project = projectsSchema.parse(await read("/api/projects")).find(({ name }) => name === "Forge")!;
+	const chats = (await read(`/api/projects/${project.id}/chats`)) as { id: string; title: string }[];
+	const chat = chats.find(({ title }) => title === "Review the web preview");
+	expect(chat).toBeDefined();
+	const view = agentViewSchema.parse(await read(`/api/agents/${chat!.id}`));
+	expect(view.thread.status).toBe("idle");
+	expect(view.preview?.status).toBe("streaming");
+	const frame = await fetch(new URL(`/api/agents/${chat!.id}/preview/${view.preview!.revision}/frames`, origin));
+	expect(frame.status).toBe(200);
+	expect(frame.headers.get("content-type")).toContain("image/");
+	expect((await frame.arrayBuffer()).byteLength).toBeGreaterThan(0);
 });
 
 test("working ticket exposes an active conversation", async () => {
@@ -154,6 +169,24 @@ test("mock providers expose named cards and provider-specific catalogs", async (
 	expect(costs.providerTotals.openai.turns + costs.providerTotals.ollama.turns).toBe(costs.totals.turns);
 	const catalog = agentOptionsSchema.parse(await read(`/api/model-providers/${providers[0]!.id}/model-options`));
 	expect(catalog.models).toHaveLength(1);
+});
+
+test("mock TASK-1 diff provides multiple files for reviewing and scrolling", async () => {
+	const diff = ticketDiffSchema.parse(await read("/api/tickets/TASK-1/diff"));
+	expect(diff).toMatchObject({ status: "ready", branch: expect.any(String), committed: { status: "available" } });
+	if (diff.status === "ready" && diff.committed.status === "available") {
+		expect(diff.committed.files.length).toBeGreaterThan(10);
+		expect(diff.committed.files.some((file) => file.preview.kind === "text")).toBe(true);
+	}
+});
+
+test("working mock tickets show spinners for the current history phase and milestone", async () => {
+	for (const id of ["TASK-12", "TASK-14"]) {
+		const history = ticketHistorySchema.parse(await read(`/api/tickets/${id}/history`));
+		const current = history.events.at(-1)!;
+		expect(current).toMatchObject({ status: "in-progress", outcome: "working" });
+		expect(history.phaseOutcomes?.[String(current.phaseId)]).toBe("working");
+	}
 });
 
 test("mock history exposes safe ordered events and cursor reads", async () => {

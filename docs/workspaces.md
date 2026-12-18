@@ -250,6 +250,9 @@ can be unavailable independently of the committed comparison. Renames appear as
 deletion and addition. The shared diff bounds above apply per section; incomplete
 file lists and patches are marked, including patches that cannot fit. Binary and
 non-UTF-8 files retain their path and change type without a text patch.
+The Diff tab shows the file tree first, then all file patches in comparison order.
+Both sections share one vertical scroll area, and tree entries jump to the
+corresponding patch.
 
 ## Ticket recovery workspaces
 

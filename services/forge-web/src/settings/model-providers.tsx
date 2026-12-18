@@ -451,7 +451,7 @@ function ProviderEditor({
 								)}
 							</>
 						)}
-						{kind === "openai" && persisted && account}
+						{kind === "openai" && persisted && <div className='model-provider-account'>{account}</div>}
 					</fieldset>
 				</form>
 			)}

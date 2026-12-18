@@ -9,7 +9,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
-import { Dropdown, DropdownOption } from "../dropdown.tsx";
+import { Dropdown, DropdownOption, DropdownSurface } from "../dropdown.tsx";
 import { useDialogDismissal, useModalDialog, useModalDraft, useModalNavigation } from "../navigation/controller.tsx";
 import { useErrorState } from "../toasts/toasts.tsx";
 import { EpicIcon } from "./epic-icon.tsx";
@@ -192,27 +192,39 @@ export const EpicDetails = ({
 						>
 							{archived ? "Archived" : ticketLabels[status]}
 						</span>
-						{epic && !archived && archive && (
-							<button
-								type='button'
-								className='epic-archive-button'
-								disabled={busy}
-								onClick={() => {
-									setArchiveFailure("");
-									navigation.open("archive");
-								}}
-							>
-								Archive epic
-							</button>
-						)}
 					</div>
 				) : (
 					<h2 id='epic-dialog-title'>Create epic</h2>
 				)}
 				{epic && (
-					<button disabled={busy} onClick={close} aria-label='Close epic'>
-						✕
-					</button>
+					<div className='ticket-details-actions'>
+						{!archived && archive && (
+							<DropdownSurface
+								label='Epic actions'
+								disabled={busy}
+								trigger='⋯'
+								showChevron={false}
+								className='ticket-actions-trigger'
+							>
+								{(closeActions) => (
+									<button
+										type='button'
+										className='dropdown-option'
+										onClick={() => {
+											closeActions(true);
+											setArchiveFailure("");
+											navigation.open("archive");
+										}}
+									>
+										Archive epic
+									</button>
+								)}
+							</DropdownSurface>
+						)}
+						<button type='button' disabled={busy} onClick={close} aria-label='Close epic'>
+							✕
+						</button>
+					</div>
 				)}
 			</div>
 			{(error || failure) && (
@@ -284,7 +296,7 @@ export const EpicDetails = ({
 			{epic && (
 				<section className='backlog-section epic-children'>
 					<div className='backlog-section-header'>
-						<h3 id='epic-children-title'>Child work items</h3>
+						<h3 id='epic-children-title'>Child tickets</h3>
 						<EpicProgress done={epic.done} total={epic.total} />
 						{!archived && create && (
 							<button className='backlog-epic-create' disabled={busy} onClick={create}>

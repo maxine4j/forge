@@ -1,4 +1,8 @@
 import type { Costs, CostSummary, TicketCost } from "@forge/contracts";
+import type { ReactNode } from "react";
+
+import ollamaIcon from "../assets/ollama.svg";
+import { InterfaceIcon } from "../navigation/interface-icon.tsx";
 
 const compactTokens = new Intl.NumberFormat("en-AU", { notation: "compact", maximumSignificantDigits: 3 });
 const cachedPercent = new Intl.NumberFormat("en-AU", { style: "percent" });
@@ -27,6 +31,51 @@ export const formatPercent = (value?: number) =>
 		? "—"
 		: `${new Intl.NumberFormat("en-AU", { minimumSignificantDigits: 3, maximumSignificantDigits: 3 }).format(value)}%`;
 type ProviderUsage = Costs["providerTotals"]["openai"];
+export const providerLabels = { openai: "OpenAI", ollama: "Ollama" } as const;
+
+export const ProviderEstimate = ({ value, currency = false }: { value?: number; currency?: boolean }) => (
+	<span>{value === undefined ? "Unavailable" : currency ? `AUD ${money(value, "AUD")}` : formatPercent(value)}</span>
+);
+
+export const ProviderCostCard = ({
+	kind,
+	usage,
+	estimate = <ProviderEstimate value={usage.apiAud} currency />,
+	children,
+}: {
+	kind: keyof typeof providerLabels;
+	usage: ProviderUsage;
+	estimate?: ReactNode;
+	children?: ReactNode;
+}) => (
+	<section className='cost-card cost-provider' aria-label={providerLabels[kind]}>
+		<h3 className='provider-metrics-name'>
+			{kind === "ollama" ? (
+				<img src={ollamaIcon} alt='' width='16' height='16' />
+			) : (
+				<InterfaceIcon name='cloud' />
+			)}
+			{providerLabels[kind]}
+		</h3>
+		<dl className='cost-metrics'>
+			<div>
+				<dt>Input tokens</dt>
+				<dd>
+					<InputTokens input={usage.input} cached={usage.cached} />
+				</dd>
+			</div>
+			<div>
+				<dt>Output tokens</dt>
+				<dd>{formatTokens(usage.output)}</dd>
+			</div>
+			<div>
+				<dt>{kind === "ollama" ? "OpenAI API equivalent (estimate)" : "Estimated API cost"}</dt>
+				<dd>{estimate}</dd>
+			</div>
+			{children}
+		</dl>
+	</section>
+);
 
 export const OllamaEstimate = ({ usage }: { usage?: ProviderUsage }) =>
 	usage?.turns && usage.apiAud !== undefined ? `AUD ${money(usage.apiAud, "AUD")}` : "—";
@@ -72,18 +121,26 @@ export const WeeklyUsage = ({ summary }: { summary: CostSummary }) =>
 
 export const CostMetrics = ({ summary }: { summary: CostSummary }) => (
 	<>
-		<dl className='cost-metrics'>
-			<div className='cost-card'>
-				<dt>Estimated OpenAI API cost</dt>
-				<dd>
-					<Money summary={summary} metric='api' />
-				</dd>
+		{summary.providerTotals && (
+			<div className='cost-provider-summary'>
+				{summary.providerTotals.openai.turns > 0 && (
+					<ProviderCostCard
+						kind='openai'
+						usage={summary.providerTotals.openai}
+						estimate={<Money summary={summary} metric='api' />}
+					/>
+				)}
+				{summary.providerTotals.ollama.turns > 0 && (
+					<ProviderCostCard kind='ollama' usage={summary.providerTotals.ollama} />
+				)}
 			</div>
-			{Boolean(summary.providerTotals?.ollama.turns) && (
+		)}
+		<dl className='cost-metrics'>
+			{!summary.providerTotals?.openai.turns && (
 				<div className='cost-card'>
-					<dt>Ollama · OpenAI equivalent</dt>
+					<dt>Estimated API cost</dt>
 					<dd>
-						<OllamaEstimate usage={summary.providerTotals?.ollama} />
+						<Money summary={summary} metric='api' />
 					</dd>
 				</div>
 			)}
@@ -100,32 +157,15 @@ export const CostMetrics = ({ summary }: { summary: CostSummary }) => (
 				</dd>
 			</div>
 		</dl>
-		{summary.providerTotals && (
-			<dl className='cost-metrics'>
-				{(["openai", "ollama"] as const).map((kind) => {
-					const usage = summary.providerTotals?.[kind];
-					if (!usage?.turns) return null;
-					return (
-						<div key={kind} className='cost-card'>
-							<dt>{kind === "openai" ? "OpenAI usage" : "Ollama usage"}</dt>
-							<dd>
-								<InputTokens input={usage.input} cached={usage.cached} /> in ·{" "}
-								{formatTokens(usage.output)} out
-								<ProviderTurnStats usage={usage} />
-							</dd>
-						</div>
-					);
-				})}
-			</dl>
-		)}
-		<p className='cost-muted'>
-			Quota attribution and effective costs are estimates. Account counters include external activity and delayed
-			updates. Historical local amounts use each turn’s saved exchange rate. Effective cost uses the saved monthly
-			plan price divided by 4.33.
-		</p>
 	</>
 );
-export const PhaseCosts = ({ phases }: { phases: TicketCost["phases"] }) => (
+export const PhaseCosts = ({
+	phases,
+	showProviderDetails = true,
+}: {
+	phases: TicketCost["phases"];
+	showProviderDetails?: boolean;
+}) => (
 	<div className='cost-table-scroll'>
 		<table className='cost-table'>
 			<caption>Cost by phase</caption>
@@ -157,20 +197,21 @@ export const PhaseCosts = ({ phases }: { phases: TicketCost["phases"] }) => (
 						</td>
 						<td>
 							{formatTokens(phase.input + phase.output)} / {phase.turns}
-							{(["openai", "ollama"] as const).map((kind) => {
-								const usage = phase.providerTotals?.[kind];
-								if (!usage?.turns) return null;
-								return (
-									<div key={kind}>
-										<small>
-											{kind === "openai" ? "OpenAI" : "Ollama"} ·{" "}
-											<InputTokens input={usage.input} cached={usage.cached} /> in ·{" "}
-											{formatTokens(usage.output)} out
-										</small>
-										<ProviderTurnStats usage={usage} />
-									</div>
-								);
-							})}
+							{showProviderDetails
+								&& (["openai", "ollama"] as const).map((kind) => {
+									const usage = phase.providerTotals?.[kind];
+									if (!usage?.turns) return null;
+									return (
+										<div key={kind}>
+											<small>
+												{kind === "openai" ? "OpenAI" : "Ollama"} ·{" "}
+												<InputTokens input={usage.input} cached={usage.cached} /> in ·{" "}
+												{formatTokens(usage.output)} out
+											</small>
+											<ProviderTurnStats usage={usage} />
+										</div>
+									);
+								})}
 						</td>
 					</tr>
 				))}

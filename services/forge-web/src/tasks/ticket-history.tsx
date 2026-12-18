@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { subscribeLiveUpdates } from "../api/live-updates.ts";
 import { ResourcePoller } from "../api/resource-poller.ts";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { useToast } from "../toasts/toasts.tsx";
 
 const labels: Record<TicketHistoryEvent["type"], string> = {
@@ -98,14 +99,12 @@ interface PhaseGroup {
 }
 
 /** Merges cursor polling into the merged log, applying outcome updates in place before append-only rows. */
-const mergeEvents = (old: TicketHistoryEvent[], result: TicketHistory): TicketHistoryEvent[] => {
-	const rows = new Map(old.map((event) => [event.id, event]));
+const mergeEvents = (rows: Map<number, TicketHistoryEvent>, result: TicketHistory) => {
 	for (const { id, outcome } of result.outcomeUpdates) {
 		const event = rows.get(id);
 		if (event && event.outcome !== outcome) rows.set(id, { ...event, outcome });
 	}
 	for (const event of result.events) rows.set(event.id, event);
-	return [...rows.values()];
 };
 
 /** Groups the merged log into top-level phases keyed by the projected phaseId, falling back to contiguous visit runs for older responses. */
@@ -167,39 +166,45 @@ export const TicketHistoryTimeline = ({
 	const [error, setError] = useState(false);
 	const { notify } = useToast();
 	const [retry, setRetry] = useState(0);
-	const [loadingMore, setLoadingMore] = useState(false);
 	const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 	const cursor = useRef(0);
-	const [page, setPage] = useState(0);
 	const groups = projectGroups(events, data?.phaseOutcomes);
 	const merged = useRef<TicketHistoryEvent[]>([]);
 	const seen = useRef(new Map<string, Outcome>());
 	useEffect(() => {
 		if (!selected) return;
 		const resource = new ResourcePoller(
-			(signal) =>
-				api.read(
-					`tickets/${ticketId}/history?after=${cursor.current}`,
-					ticketHistorySchema,
-					"GET",
-					undefined,
-					signal,
-				),
-			(result) => {
+			async (signal) => {
+				const rows = new Map(merged.current.map((event) => [event.id, event]));
+				let after = cursor.current;
+				let result: TicketHistory;
+				for (;;) {
+					result = await api.read(
+						`tickets/${ticketId}/history?after=${after}`,
+						ticketHistorySchema,
+						"GET",
+						undefined,
+						signal,
+					);
+					mergeEvents(rows, result);
+					if (result.nextCursor === undefined) break;
+					if (result.nextCursor <= after) throw new Error("History did not advance.");
+					after = result.nextCursor;
+				}
+				return { result, rows: [...rows.values()], after: result.events.at(-1)?.id ?? after };
+			},
+			({ result, rows, after }) => {
 				setData(result);
 				setError(false);
-				merged.current = mergeEvents(merged.current, result);
-				setEvents(merged.current);
+				merged.current = rows;
+				cursor.current = after;
+				setEvents(rows);
 				// Reopen newly working or failed phases and preserve other reader choices.
-				const reopened = reopenActive(projectGroups(merged.current, result.phaseOutcomes), seen.current);
+				const reopened = reopenActive(projectGroups(rows, result.phaseOutcomes), seen.current);
 				if (reopened) setExpanded((old) => ({ ...old, ...reopened }));
-				// Stop at page boundaries until the reader explicitly loads more.
-				if (!result.nextCursor) cursor.current = result.events.at(-1)?.id ?? cursor.current;
-				setLoadingMore(false);
 			},
 			() => {
 				setError(true);
-				setLoadingMore(false);
 				notify("History is unavailable.");
 			},
 			{ interval: false },
@@ -210,13 +215,21 @@ export const TicketHistoryTimeline = ({
 			unsubscribe();
 			resource.stop();
 		};
-	}, [api, ticketId, selected, retry, page, notify]);
+	}, [api, ticketId, selected, retry, notify]);
 	return (
 		<div className='ticket-history'>
-			{!data && !error && <p role='status'>Loading history…</p>}
+			{!data && !error && <PanelSkeleton label='Loading history' count={4} layout='rows' />}
 			{error && (
 				<div>
-					<button onClick={() => setRetry((value) => value + 1)}>Retry</button>
+					<button
+						type='button'
+						onClick={() => {
+							setError(false);
+							setRetry((value) => value + 1);
+						}}
+					>
+						Retry
+					</button>
 				</div>
 			)}
 			{data && (
@@ -257,18 +270,6 @@ export const TicketHistoryTimeline = ({
 							);
 						})}
 					</ol>
-					{data.nextCursor && (
-						<button
-							disabled={loadingMore}
-							onClick={() => {
-								cursor.current = data.nextCursor!;
-								setLoadingMore(true);
-								setPage((value) => value + 1);
-							}}
-						>
-							Load more history
-						</button>
-					)}
 				</>
 			)}
 		</div>

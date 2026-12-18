@@ -32,6 +32,7 @@ import type { ProjectRouteIndex, ProjectSection } from "./navigation/types.ts";
 import { SectionHeader } from "./section-header.tsx";
 import { SectionTab, SectionTabs } from "./section-tabs.tsx";
 import { DiskUsageSettings } from "./settings/disk-usage.tsx";
+import { DockerSettings } from "./settings/docker-settings.tsx";
 import { ModelProviders } from "./settings/model-providers.tsx";
 import { ForgeSettingsForm } from "./settings/settings-form.tsx";
 import { TaskAgents } from "./tasks/task-agents.tsx";
@@ -51,6 +52,7 @@ const settingsTabs = [
 	["git", "Git"],
 	["ci", "CI providers"],
 	["disk", "Disk usage"],
+	["docker", "Docker containers"],
 ] as const;
 
 const failureMessages = {
@@ -285,7 +287,6 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 	const [accountBusy, setAccountBusy] = useState(false);
 	const [agentOptionsRevision, setAgentOptionsRevision] = useState(0);
 	const defaultsSaved = () => setAgentOptionsRevision((revision) => revision + 1);
-	const [creatingAgent, setCreatingAgent] = useState(false);
 	const settingsView = new URLSearchParams(location.search).get("view");
 	const settingsTab = settingsTabs.find(([id]) => id === settingsView)?.[0] ?? "providers";
 	const projectPoller = useRef<ResourcePoller<Project[]> | undefined>(undefined);
@@ -577,14 +578,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 									}
 								/>
 							)}
-							{settingsTab === "agents" && (
-								<TaskAgents
-									api={workspaceApi}
-									creating={creatingAgent}
-									openCreate={() => setCreatingAgent(true)}
-									closeCreate={() => setCreatingAgent(false)}
-								/>
-							)}
+							{settingsTab === "agents" && <TaskAgents api={workspaceApi} />}
 							{settingsTab === "costs" && (
 								<Suspense
 									fallback={
@@ -633,14 +627,15 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 									<DiskUsageSettings api={workspaceApi} />
 								</div>
 							)}
+							{settingsTab === "docker" && <DockerSettings api={workspaceApi} />}
 							<ForgeSettingsForm
 								api={workspaceApi}
 								defaultsSaved={defaultsSaved}
 								githubAccount={accounts?.github.account?.name}
 								section={
-									settingsTab === "providers" || settingsTab === "disk" || settingsTab === "costs"
-										? undefined
-										: settingsTab
+									settingsTab === "git" || settingsTab === "ci" || settingsTab === "agents"
+										? settingsTab
+										: undefined
 								}
 							/>
 						</div>

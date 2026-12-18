@@ -6,6 +6,7 @@ import {
 	type EpicSummary,
 	type CreateTicket,
 	type TicketPriority,
+	type TicketExecutionSettings,
 	type Ticket,
 } from "@forge/contracts/tickets";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -30,10 +31,12 @@ import { EpicDetails, EpicSelection } from "./epic-details.tsx";
 import { BacklogFilterControl, TaskBacklog } from "./task-backlog.tsx";
 import { TaskBoard } from "./task-board.tsx";
 import { TaskNotifications } from "./task-notifications.tsx";
+import { TicketAgentSettings } from "./ticket-agent-settings.tsx";
 import { useTickets } from "./ticket-controller.tsx";
 import { TicketDependenciesField } from "./ticket-dependencies.tsx";
 import { TicketPrioritySelection } from "./ticket-priority.tsx";
 const TicketEditor = ({
+	api,
 	visible,
 	busy,
 	close,
@@ -43,6 +46,7 @@ const TicketEditor = ({
 	projectId,
 	tickets,
 }: {
+	api: IWorkspaceApi;
 	visible: boolean;
 	busy: boolean;
 	close: () => void;
@@ -62,13 +66,22 @@ const TicketEditor = ({
 	const initialSelection = epicAvailable(initialEpic) ? initialEpic : null;
 	const [epicId, setEpicId] = useState<string | null>(initialSelection);
 	const [dependencyIds, setDependencyIds] = useState<string[]>([]);
+	const [settings, setSettings] = useState<TicketExecutionSettings>({});
+	const hasSettings = Object.values(settings).some((value) => value !== undefined);
 	useEffect(() => {
 		setEpicId((current) => (epicAvailable(current) ? current : null));
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [epics, projectId, initialEpic]);
 	const [, setError] = useErrorState();
 	const release = useModalDraft(
-		!!(title || description || epicId !== initialSelection || dependencyIds.length),
+		!!(
+			title
+			|| description
+			|| epicId !== initialSelection
+			|| dependencyIds.length
+			|| priority !== "P3"
+			|| hasSettings
+		),
 		busy,
 	);
 	const dismissal = useDialogDismissal(busy);
@@ -85,6 +98,7 @@ const TicketEditor = ({
 			epicId,
 			...(dependencyIds.length ? { dependencyIds } : {}),
 			priority,
+			...(hasSettings ? { executionSettings: settings } : {}),
 		});
 		if (!input.success) {
 			setError("Enter a title up to 120 characters and a description up to 4000 characters.");
@@ -104,7 +118,7 @@ const TicketEditor = ({
 			<div className='ticket-dialog-heading'>
 				<h2 id='ticket-dialog-title'>Create ticket</h2>
 			</div>
-			<form onSubmit={(event) => void submit(event)}>
+			<form className='ticket-create-fields' onSubmit={(event) => void submit(event)}>
 				<label>
 					Title
 					<input
@@ -127,20 +141,29 @@ const TicketEditor = ({
 						onChange={(event) => setDescription(event.target.value)}
 					/>
 				</label>
-				<EpicSelection
-					epics={epics.filter((epic) => epic.projectId === projectId && !epic.archivedAt)}
-					value={epicId}
-					change={setEpicId}
-					disabled={busy || !projectId}
-				/>
-				<TicketDependenciesField
-					tickets={tickets}
-					projectId={projectId}
-					value={dependencyIds}
-					change={setDependencyIds}
+				<fieldset className='ticket-detail-section ticket-metadata-fields'>
+					<legend>Fields</legend>
+					<TicketPrioritySelection value={priority} disabled={busy} change={setPriority} />
+					<TicketDependenciesField
+						tickets={tickets}
+						projectId={projectId}
+						value={dependencyIds}
+						change={setDependencyIds}
+						disabled={busy}
+					/>
+					<EpicSelection
+						epics={epics.filter((epic) => epic.projectId === projectId && !epic.archivedAt)}
+						value={epicId}
+						change={setEpicId}
+						disabled={busy || !projectId}
+					/>
+				</fieldset>
+				<TicketAgentSettings
+					api={api}
+					settings={{ permissions: "full-access", ...settings }}
+					change={(value) => setSettings((current) => ({ ...current, ...value }))}
 					disabled={busy}
 				/>
-				<TicketPrioritySelection value={priority} disabled={busy} change={setPriority} />
 
 				<div className='ticket-dialog-actions'>
 					<button type='button' disabled={busy} onClick={close}>
@@ -417,6 +440,7 @@ export const Tasks = ({
 			)}
 			{creating && (
 				<TicketEditor
+					api={api}
 					epics={epics}
 					initialEpic={initialEpic}
 					projectId={projectId ?? epics.find((epic) => epic.id === initialEpic)?.projectId ?? null}

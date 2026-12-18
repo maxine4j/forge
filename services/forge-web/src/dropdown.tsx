@@ -5,6 +5,7 @@ import {
 	useId,
 	useRef,
 	useState,
+	type ComponentProps,
 	type CSSProperties,
 	type ReactNode,
 } from "react";
@@ -223,6 +224,50 @@ export const DropdownSurface = ({
 		</>
 	);
 };
+
+export const MultiSelect = ({
+	options,
+	value,
+	onChange,
+	optionsLabel,
+	optionClassName = "",
+	beforeOptions,
+	afterOptions,
+	...surface
+}: Pick<
+	ComponentProps<typeof DropdownSurface>,
+	"label" | "trigger" | "size" | "className" | "popupLabel" | "disabled" | "onOpen" | "dismissWhenDisabled"
+> & {
+	options: readonly Pick<DropdownChoice, "value" | "label" | "disabled">[];
+	value: readonly string[];
+	onChange: (value: string, checked: boolean) => void;
+	optionsLabel?: string;
+	optionClassName?: string;
+	beforeOptions?: ReactNode;
+	afterOptions?: ReactNode;
+}) => (
+	<DropdownSurface {...surface}>
+		{() => (
+			<>
+				{beforeOptions}
+				<div role={optionsLabel ? "group" : undefined} aria-label={optionsLabel}>
+					{options.map((option) => (
+						<label key={option.value} className={`dropdown-option ${optionClassName}`}>
+							<input
+								type='checkbox'
+								checked={value.includes(option.value)}
+								disabled={surface.disabled || option.disabled}
+								onChange={(event) => onChange(option.value, event.currentTarget.checked)}
+							/>
+							<span className='dropdown-label'>{option.label}</span>
+						</label>
+					))}
+				</div>
+				{afterOptions}
+			</>
+		)}
+	</DropdownSurface>
+);
 
 export const Dropdown = ({
 	value,

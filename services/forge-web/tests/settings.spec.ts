@@ -387,6 +387,7 @@ test("Settings tabs save their own fields and preserve drafts across tab changes
 		"Git",
 		"CI providers",
 		"Disk usage",
+		"Docker containers",
 	]);
 	await expect(page.getByRole("link", { name: "Agents", exact: true })).toHaveCount(0);
 	await tabs.getByRole("tab", { name: "Agents", exact: true }).click();
@@ -410,7 +411,8 @@ test("Settings tabs save their own fields and preserve drafts across tab changes
 	await costSettings.getByLabel("Monthly plan price").fill("45.5");
 	await costSettings.getByRole("button", { name: "Save settings" }).click();
 	await expect(costSettings.getByText("Settings saved.", { exact: true })).toBeVisible();
-	await costSettings.getByRole("button", { name: "Cancel", exact: true }).click();
+	await costSettings.getByRole("button", { name: "Close cost settings", exact: true }).click();
+	await expect(costSettings).toBeHidden();
 	expect(f.settings()).toMatchObject({
 		localCurrency: "EUR",
 		monthlyPlanLocal: 45.5,

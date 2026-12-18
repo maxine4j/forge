@@ -10,7 +10,7 @@ import { modelProvidersSchema } from "@forge/contracts/model-providers";
 import { defaultForgeSettings } from "@forge/contracts/settings";
 import type { TaskAgent, TaskAgentInput } from "@forge/contracts/task-agents";
 import { defaultBoardSettings } from "@forge/contracts/tickets";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 
 import { MockApi } from "../dev/mock-api.ts";
 import { chooseDropdown, expectDropdownValue } from "./dropdown-helpers.ts";
@@ -37,6 +37,25 @@ const mockProjectReads = (page: Page, mock: MockApi) =>
 			return value === undefined ? route.fulfill({ status: 404, json: {} }) : route.fulfill({ json: value });
 		},
 	);
+
+test("agent creation and archive are available through agent dialogs", async ({ page }) => {
+	await mockProjectReads(page, new MockApi());
+	await page.goto("/settings?view=agents");
+	const create = page.getByRole("button", { name: "Create agent", exact: true });
+	await create.click();
+	const dialog = page.getByRole("dialog", { name: "Create agent", exact: true });
+	await expect(dialog.getByRole("group", { name: "Avatar colour" })).toBeVisible();
+	await expect(dialog.getByRole("group", { name: "Avatar symbol" })).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(dialog).toBeHidden();
+	await expect(page.getByRole("button", { name: "Archive Planner", exact: true })).toBeHidden();
+	await page.getByRole("button", { name: "Edit Planner", exact: true }).click();
+	const edit = page.getByRole("dialog", { name: "Edit Planner", exact: true });
+	await edit.getByRole("button", { name: "Archive Planner", exact: true }).click();
+	await expect(edit.getByRole("button", { name: "Archive agent", exact: true })).toBeVisible();
+	await edit.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(edit.getByRole("button", { name: "Save agent", exact: true })).toBeVisible();
+});
 
 test("input request submit stays right aligned after choices on desktop and mobile", async ({ page }) => {
 	await mockProjectReads(page, new MockApi());
@@ -78,7 +97,10 @@ test("archive is available from the list and the mobile conversation heading", a
 		return route.fulfill({ json: { archived: true } });
 	});
 	await page.goto(`/projects/forge/chats?chat=${chatId}`);
-	const row = page.getByRole("navigation", { name: "Chat sessions" }).locator(".project-chat-row");
+	const row = page
+		.getByRole("navigation", { name: "Chat sessions" })
+		.locator(".project-chat-row")
+		.filter({ hasText: "Review repository navigation" });
 	const indicator = row.getByRole("img", { name: "Needs attention" });
 	const beforeHover = (await indicator.boundingBox())!;
 	await row.hover();
@@ -352,6 +374,10 @@ test("agent ticket references open details without interrupting the project chat
 test("project chats share the composer, preserve drafts and follow background status", async ({ page }) => {
 	const mock = new MockApi();
 	await mockProjectReads(page, mock);
+	let live: WebSocketRoute | undefined;
+	await page.routeWebSocket("**/api/live", (socket) => {
+		live = socket;
+	});
 	const base = "/projects/forge/chats";
 	const resource = `/api/projects/${openai}/chats`;
 	const [background] = projectChatSummariesSchema.parse(mock.read(new URL(resource, "http://forge.test")));
@@ -468,6 +494,8 @@ test("project chats share the composer, preserve drafts and follow background st
 	await expect(page.getByRole("option", { name: "Approve for me" })).toBeVisible();
 	await page.getByRole("option", { name: "Approve for me" }).click();
 	backgroundWaiting = true;
+	await expect.poll(() => !!live).toBe(true);
+	live!.send(JSON.stringify(["chats"]));
 	await expect(backgroundRow.getByRole("img", { name: "Needs attention" })).toBeVisible();
 	await expect(backgroundRow.getByRole("img", { name: "Working" })).toHaveCount(0);
 	await send.click();
@@ -537,8 +565,30 @@ test("mobile project chats navigate back to the list and retain the draft", asyn
 	await expect(message).toHaveValue("Retain this draft");
 });
 
+test("agent model rows use the shared selects and align their controls", async ({ page }) => {
+	await mockProjectReads(page, new MockApi());
+	await page.goto("/settings?view=agents");
+	await page.getByRole("button", { name: "Edit Planner", exact: true }).click();
+	const row = page.getByRole("group", { name: "Model 1", exact: true });
+	const provider = row.getByRole("combobox", { name: "Model provider", exact: true });
+	await expect(provider).toHaveAttribute("aria-haspopup", "listbox");
+	await chooseDropdown(provider, { label: "MacBook Pro M4" });
+	const model = row.getByRole("combobox", { name: "Model", exact: true });
+	await chooseDropdown(model, { label: "local:latest" });
+	await expect(model).toHaveText("local:latest");
+	const boxes = await row
+		.locator(":scope > button, :scope > label > button")
+		.evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().top));
+	expect(boxes).toHaveLength(4);
+	expect(Math.max(...boxes) - Math.min(...boxes)).toBeLessThan(1);
+});
+
 test("Agents manages models and avatar colours and shows the assignee on tickets", async ({ page }) => {
 	let agent: TaskAgent | undefined;
+	let live: WebSocketRoute | undefined;
+	await page.routeWebSocket("**/api/live", (socket) => {
+		live = socket;
+	});
 	const writes: TaskAgentInput[] = [];
 	const modelReads: string[] = [];
 	let healthReads = 0;
@@ -553,7 +603,7 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	const costs = costsSchema.parse(new MockApi().read(new URL("http://localhost/api/costs?range=-7d")));
 	Object.assign(costs.providers.at(0)!, { id: openai, input: 1_250_000, cached: 1_000_000, output: 47_232 });
 	Object.assign(costs.providers.at(1)!, { id: ollama, input: 0, cached: 0, incompleteTokens: 1 });
-	costs.providers.at(2)!.id = unused;
+	Object.assign(costs.providers.at(2)!, { id: unused, turns: 0 });
 	await page.route(
 		(url) => url.pathname.startsWith("/api/"),
 		async (route) => {
@@ -709,12 +759,20 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await page.clock.install({ time: new Date("2026-11-03T02:00:00.000Z") });
 	await page.goto("/settings");
 	const tabs = page.getByRole("tablist", { name: "Settings sections" }).getByRole("tab");
-	await expect(tabs).toHaveText(["Model providers", "Agents", "Costs", "Git", "CI providers", "Disk usage"]);
+	await expect(tabs).toHaveText([
+		"Model providers",
+		"Agents",
+		"Costs",
+		"Git",
+		"CI providers",
+		"Disk usage",
+		"Docker containers",
+	]);
 	const providerCard = page.locator(".provider-metrics-card").filter({ hasText: "Local" });
 	await providerCard.getByRole("button", { name: "Edit Local", exact: true }).click();
 	const editor = page.getByRole("dialog", { name: "Model provider" });
 	await expect(editor.getByLabel("Name", { exact: true })).toHaveValue("Local");
-	await editor.getByRole("button", { name: "Close", exact: true }).click();
+	await editor.getByRole("button", { name: "Cancel", exact: true }).click();
 	await tabs.getByText("Agents", { exact: true }).click();
 	await expect(page.getByRole("region", { name: "Model providers" })).toHaveCount(0);
 	await expect(page).toHaveURL("/settings?view=agents");
@@ -843,10 +901,13 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await expect(page.getByRole("tab", { name: "Agents", exact: true })).toHaveAttribute("aria-selected", "true");
 	await createAgent.click();
 	await page.getByLabel("Name", { exact: true }).fill("Reviewer");
-	await page.getByRole("combobox", { name: "Model provider", exact: true }).selectOption(openai);
-	await page.getByRole("combobox", { name: "Model", exact: true }).selectOption("codex");
-	await expect(page.getByRole("option", { name: "Model default (medium)" })).toHaveCount(1);
-	await page.getByRole("combobox", { name: "Thinking level", exact: true }).selectOption("high");
+	await chooseDropdown(page.getByRole("combobox", { name: "Model provider", exact: true }), openai);
+	await chooseDropdown(page.getByRole("combobox", { name: "Model", exact: true }), "codex");
+	const thinking = page.getByRole("combobox", { name: "Thinking level", exact: true });
+	await thinking.click();
+	await expect(page.getByRole("option", { name: "Model default (medium)" })).toBeVisible();
+	await thinking.press("Escape");
+	await chooseDropdown(thinking, "high");
 	await page.getByRole("button", { name: "Save agent" }).click();
 	await expect(page.getByRole("heading", { name: "Reviewer", exact: true })).toBeVisible();
 	await expect(page.getByText("4 in queue")).toBeVisible();
@@ -907,15 +968,19 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await expect(page.getByText("Model 1", { exact: true })).toHaveCount(0);
 	const modelSelect = (name: string) =>
 		page.getByRole("group", { name, exact: true }).getByRole("combobox", { name: "Model", exact: true });
-	await page.getByRole("group", { name: "Model 2", exact: true }).getByLabel("Model provider").selectOption(ollama);
+	await chooseDropdown(
+		page.getByRole("group", { name: "Model 2", exact: true }).getByRole("combobox", { name: "Model provider" }),
+		ollama,
+	);
 	await expect(modelSelect("Model 2")).toBeEnabled();
-	await expect(modelSelect("Model 2").locator("option")).toHaveText([
+	await modelSelect("Model 2").click();
+	await expect(page.getByRole("listbox", { name: "Model" }).getByRole("option")).toHaveText([
 		"Select a model",
 		"llama3.1:8b",
 		"local:latest",
 		"qwen3-coder:30b",
 	]);
-	await modelSelect("Model 2").selectOption("local:latest");
+	await page.getByRole("option", { name: "local:latest", exact: true }).click();
 	for (const index of [1, 2]) {
 		const row = page.getByRole("group", { name: `Model ${index}`, exact: true });
 		const bounds = await row.locator("button, select, input").evaluateAll((elements) =>
@@ -934,21 +999,21 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
 	await page.mouse.down();
 	await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
-	await expect(modelSelect("Model 1")).toHaveValue("local:latest");
+	await expect(modelSelect("Model 1")).toHaveText("local:latest");
 	await page.keyboard.press("Escape");
 	await page.mouse.up();
-	await expect(modelSelect("Model 2")).toHaveValue("local:latest");
+	await expect(modelSelect("Model 2")).toHaveText("local:latest");
 	await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
 	await page.mouse.down();
 	await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
-	await expect(modelSelect("Model 1")).toHaveValue("local:latest");
+	await expect(modelSelect("Model 1")).toHaveText("local:latest");
 	await page.mouse.up();
 	const firstHandle = (await page.getByRole("button", { name: "Drag model 1" }).boundingBox())!;
 	const secondRow = (await page.getByRole("group", { name: "Model 2", exact: true }).boundingBox())!;
 	await page.mouse.move(firstHandle.x + firstHandle.width / 2, firstHandle.y + firstHandle.height / 2);
 	await page.mouse.down();
 	await page.mouse.move(secondRow.x + secondRow.width / 2, secondRow.y + secondRow.height / 2, { steps: 10 });
-	await expect(modelSelect("Model 2")).toHaveValue("local:latest");
+	await expect(modelSelect("Model 2")).toHaveText("local:latest");
 	await page.mouse.up();
 	await page.getByRole("button", { name: "Drag model 2" }).press("ArrowUp");
 	await page.getByRole("button", { name: "Save agent" }).click();
@@ -965,8 +1030,7 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	ollamaOptionsFail = true;
 	await page.getByRole("button", { name: "Edit Reviewer updated" }).click();
 	await expect(modelSelect("Model 1")).toBeDisabled();
-	await expect(modelSelect("Model 1")).toHaveValue("local:latest");
-	await expect(modelSelect("Model 1").locator("option")).toHaveText(["Models unavailable", "local:latest"]);
+	await expect(modelSelect("Model 1")).toHaveText("local:latest");
 	const retry = page
 		.getByRole("group", { name: "Model 1", exact: true })
 		.getByRole("button", { name: "Retry loading models" });
@@ -974,12 +1038,14 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	ollamaOptionsFail = false;
 	await retry.click();
 	await expect(modelSelect("Model 1")).toBeEnabled();
-	await expect(modelSelect("Model 1").locator("option")).toHaveText([
+	await modelSelect("Model 1").click();
+	await expect(page.getByRole("listbox", { name: "Model" }).getByRole("option")).toHaveText([
 		"Select a model",
 		"llama3.1:8b",
 		"local:latest",
 		"qwen3-coder:30b",
 	]);
+	await modelSelect("Model 1").press("Escape");
 	await expect(page.getByLabel("Max concurrent tickets")).toHaveAttribute("aria-valuetext", "2");
 	await colours.getByTitle("Amber").click();
 	await page.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -992,7 +1058,8 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await page.getByRole("slider", { name: "Max concurrent tickets" }).press("End");
 	await page.getByRole("button", { name: "Remove model 2" }).click();
 	await page.getByRole("button", { name: "Save agent" }).click();
-	await expect(page.getByRole("button", { name: "Archive Reviewer updated" })).toBeEnabled();
+	await expect(page.getByRole("dialog", { name: "Edit Reviewer updated" })).toBeHidden();
+	await expect(page.getByRole("button", { name: "Edit Reviewer updated" })).toBeEnabled();
 	expect(writes.at(-1)).toEqual({
 		name: "Reviewer updated",
 		models: [local],
@@ -1013,6 +1080,8 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	const schedulerAfterLeave = schedulerReads;
 	await page.clock.fastForward(10_000);
 	expect(schedulerReads).toBe(schedulerAfterLeave);
+	await expect.poll(() => !!live).toBe(true);
+	live!.send(JSON.stringify(["board"]));
 	const assigned = page.getByRole("button", { name: "TASK-1 Assigned" });
 	await expect(assigned.getByRole("img", { name: "Reviewer updated" })).toHaveAttribute("data-colour", "Mint");
 	await expect(assigned.getByRole("img", { name: "Reviewer updated" })).toHaveAttribute("data-symbol", "Apple");
@@ -1035,6 +1104,7 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await page.getByRole("link", { name: "Settings", exact: true }).click();
 	await page.getByRole("tab", { name: "Agents", exact: true }).click();
 
+	await page.getByRole("button", { name: "Edit Reviewer updated", exact: true }).click();
 	await page.getByRole("button", { name: "Archive Reviewer updated" }).click();
 	await page.getByRole("button", { name: "Archive agent", exact: true }).click();
 	await expect(page.getByText("No agents configured.")).toBeVisible();

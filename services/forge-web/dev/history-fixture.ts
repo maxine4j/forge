@@ -21,7 +21,11 @@ export function projectPhases(events: TicketHistoryEvent[]): Record<string, Tick
 }
 
 /** Controlled history for mock development and browser state coverage. */
-export function historyFixture(ticketId: string, currentStatus?: TicketHistoryEvent["status"]): TicketHistory {
+export function historyFixture(
+	ticketId: string,
+	currentStatus?: TicketHistoryEvent["status"],
+	activeOutcome: "queued" | "working" = "queued",
+): TicketHistory {
 	const events: TicketHistoryEvent[] = [];
 	let visitId = 1;
 	let status: TicketHistoryEvent["status"] = "backlog";
@@ -64,7 +68,7 @@ export function historyFixture(ticketId: string, currentStatus?: TicketHistoryEv
 	status = "todo";
 	add("status", "completed");
 	status = "in-progress";
-	add("status", currentStatus === undefined || currentStatus === "in-progress" ? "queued" : "completed");
+	add("status", currentStatus === undefined || currentStatus === "in-progress" ? activeOutcome : "completed");
 	add("plan-approved", "completed", { revision: 2 });
 	if (currentStatus === "done") {
 		add("implementing-subtask", "completed", { subtaskNumber: 1 });
@@ -80,7 +84,7 @@ export function historyFixture(ticketId: string, currentStatus?: TicketHistoryEv
 		status = currentStatus;
 		add("status", status === "todo" ? "queued" : "completed");
 	} else {
-		add("implementing", "queued");
+		add("implementing", activeOutcome);
 	}
 	return {
 		recordedFrom: events[0]!.at,

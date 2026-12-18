@@ -332,11 +332,13 @@ export const TaskNotifications = ({
 				className='ticket-dialog notification-settings'
 				aria-labelledby='notification-settings-title'
 			>
-				<h2 id='notification-settings-title'>Notification settings</h2>
-				<PushControls api={props.api} />
-				<form method='dialog' className='ticket-dialog-actions'>
-					<button>Cancel</button>
+				<form method='dialog' className='ticket-dialog-heading'>
+					<h2 id='notification-settings-title'>Notification settings</h2>
+					<button type='submit' className='dialog-close-icon' aria-label='Close notification settings'>
+						<span aria-hidden='true'>✕</span>
+					</button>
 				</form>
+				<PushControls api={props.api} />
 			</dialog>
 			{loading && (
 				<div className='task-notifications-loading'>

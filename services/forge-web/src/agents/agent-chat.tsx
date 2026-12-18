@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 
 import { ResourcePoller } from "../api/resource-poller.ts";
 import { ProjectChatCapacityError, type IWorkspaceApi } from "../api/workspace-api.ts";
+import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { useErrorState, useFailureToast } from "../toasts/toasts.tsx";
 import {
 	buildPreviewFeedbackPayload,
@@ -378,7 +379,12 @@ export const Conversation = ({
 			<div className='agent-history'>
 				<div className='agent-chat-notices'>
 					{reconnecting && <p role='status'>Reconnecting to live updates…</p>}
-					{loadingHistory && <p role='status'>Loading history…</p>}
+					{loadingHistory
+						&& (ticketChat && !view ? (
+							<PanelSkeleton label='Loading chat history' count={3} layout='rows' />
+						) : (
+							<p role='status'>Loading history…</p>
+						))}
 					{!ticketChat && view?.truncated && <p>Some history or output was omitted.</p>}
 					{notices}
 					{historyFailed && (

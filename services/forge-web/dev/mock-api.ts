@@ -254,6 +254,19 @@ const projects = [
 	},
 	{ id: "123e4567-e89b-42d3-a456-426614174010", name: "Homelab dashboard", status: "ready", createdAt: date },
 ];
+const previewChatId = "123e4567-e89b-42d3-a456-426614174120";
+const previewFramePath = `/api/agents/${previewChatId}/preview/1/frames`;
+const mockPreviewFrame = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 420" width="640" height="420">
+	<rect width="640" height="420" fill="#f0f4f8"/>
+	<rect width="640" height="64" fill="#17283a"/>
+	<text x="32" y="40" fill="white" font-family="system-ui" font-size="22" font-weight="bold">Forge</text>
+	<text x="32" y="121" fill="#17283a" font-family="system-ui" font-size="30" font-weight="bold">Project dashboard</text>
+	<rect x="32" y="150" width="576" height="186" rx="12" fill="white" stroke="#d5dde6"/>
+	<text x="56" y="194" fill="#17283a" font-family="system-ui" font-size="22" font-weight="bold">Repository navigation</text>
+	<text x="56" y="231" fill="#405870" font-family="system-ui" font-size="17">Browse branches, files and recent changes.</text>
+	<rect x="56" y="258" width="185" height="44" rx="6" fill="#205db3"/>
+	<text x="74" y="286" fill="white" font-family="system-ui" font-size="17">Browse repository</text>
+</svg>`;
 const epics = [
 	{
 		id: "EPIC-1",
@@ -660,6 +673,12 @@ export class MockApi implements IMockApi {
 				providerId: openaiProvider.id,
 				providerName: openaiProvider.name,
 			};
+			const previewChat = {
+				...agent,
+				id: previewChatId,
+				title: "Review the web preview",
+				status: "idle",
+			};
 			this.routes.set(`${projectRoot}/agents`, () => [agent]);
 			this.routes.set(`${projectRoot}/chats`, (url) =>
 				url.searchParams.get("archived") === "true"
@@ -676,6 +695,21 @@ export class MockApi implements IMockApi {
 								working: false,
 								attention: true,
 							},
+							...(project === projects[0]
+								? [
+										{
+											id: previewChat.id,
+											projectId: project.id,
+											title: previewChat.title,
+											status: previewChat.status,
+											createdAt: previewChat.createdAt,
+											providerId: previewChat.providerId,
+											providerName: previewChat.providerName,
+											working: false,
+											attention: false,
+										},
+									]
+								: []),
 						],
 			);
 			const agentOptions = () => ({
@@ -696,6 +730,20 @@ export class MockApi implements IMockApi {
 			this.routes.set(`/api/model-providers/${openaiProvider.id}/model-options`, agentOptions);
 			this.routes.set(`/api/agents/${agent.id}/options`, agentOptions);
 			this.routes.set(`/api/agents/${agent.id}/files`, () => ["src/main.ts"]);
+			if (project === projects[0]) {
+				this.routes.set(`/api/agents/${previewChat.id}/options`, agentOptions);
+				this.routes.set(`/api/agents/${previewChat.id}/files`, () => ["src/main.ts"]);
+				this.routes.set(`/api/agents/${previewChat.id}`, () => ({
+					thread: previewChat,
+					items: [
+						{ id: "user", role: "user", text: "Open the project dashboard in the web preview." },
+						{ id: "answer", role: "assistant", text: "The project dashboard is ready to review." },
+					],
+					requests: [],
+					truncated: false,
+					preview: { revision: 1, status: "streaming" },
+				}));
+			}
 			this.routes.set(`/api/agents/${agent.id}`, () => ({
 				thread: agent,
 				items: [
@@ -861,7 +909,11 @@ export class MockApi implements IMockApi {
 					};
 				});
 				this.routes.set(`/api/tickets/${ticket.id}/history`, (url) => {
-					const history = historyFixture(ticket.id, ticket.status);
+					const history = historyFixture(
+						ticket.id,
+						ticket.status,
+						ticket.agentStatus === "working" ? "working" : "queued",
+					);
 					return {
 						...history,
 						events: history.events.filter((event) => event.id > Number(url.searchParams.get("after") ?? 0)),
@@ -945,10 +997,10 @@ export class MockApi implements IMockApi {
 				};
 				this.routes.set(`/api/tickets/${ticket.id}`, () => ticket);
 				this.routes.set(`/api/tickets/${ticket.id}/diff`, () =>
-					ticket.status === "done"
+					ticket.status === "done" || ticket.id === "TASK-1"
 						? {
 								status: "ready",
-								branch: null,
+								branch: ticket.status === "done" ? null : "ticket/task-1",
 								baseSha,
 								head,
 								committed: {
@@ -979,6 +1031,27 @@ export class MockApi implements IMockApi {
 												],
 											},
 										},
+										...(ticket.id === "TASK-1"
+											? Array.from({ length: 24 }, (_, index) => ({
+													path: `src/navigation/section-${index + 1}.ts`,
+													status: "A",
+													preview: {
+														kind: "text",
+														hunks: [
+															{
+																header: "@@ -0,0 +1 @@",
+																lines: [
+																	{
+																		kind: "addition",
+																		text: `+export const section = ${index + 1};`,
+																		new: 1,
+																	},
+																],
+															},
+														],
+													},
+												}))
+											: []),
 									],
 								},
 							}
@@ -1297,6 +1370,11 @@ export const mockApi = (): Plugin => ({
 					else response.write(": connected\n\n");
 					return;
 				}
+			}
+			if (url.pathname === previewFramePath) {
+				response.setHeader("Content-Type", "image/svg+xml");
+				response.end(method === "HEAD" ? undefined : mockPreviewFrame);
+				return;
 			}
 			const value = api.read(url);
 			response.statusCode = value === undefined ? 404 : 200;

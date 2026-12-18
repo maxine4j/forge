@@ -11,7 +11,8 @@ global navigation contains Projects, Settings (`/settings`) and a
 The Projects navigation control displays the current ready project, or the first ready project when none is selected. Its name opens the global home; within a project it opens that project at Code. Its chevron opens a searchable switcher and a separate View all projects link, which is the only in-app entry to the Projects page (`/projects`). Switching to another ready project from the switcher keeps the selected project tab: the destination opens at the same section's base URL, without the source project's ticket, chat, branch, file, pipeline run or fragment. On global pages such as Projects, Settings and Notifications the switcher opens Code. The switcher renders even with no ready projects, and View all projects still opens the Projects list, which handles repository creation, import and retry. `/projects` stays directly addressable for legacy bookmarks. A project opens at Code and
 offers Code, Board, [Backlog](tickets.md#agentic-ticket-board), Pipelines, Terminals and
 [Chats](workspaces.md#project-chats) tabs. Settings offers
-Model providers, Agents, [Costs](agents.md#cost-and-usage), Git, CI providers and Disk usage tabs.
+Model providers, Agents, [Costs](agents.md#cost-and-usage), Git, CI providers, Disk usage
+and [Docker containers](tickets.md#docker-containers) tabs.
 See [project navigation details](workspaces.md#navigation-history).
 
 Project browser URLs use the local repository name, for example

@@ -11,6 +11,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import { Dropdown, DropdownOption } from "../dropdown.tsx";
 import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { useDialogDismissal, useModalDialog, useModalDraft, useModalNavigation } from "../navigation/controller.tsx";
 import { SectionHeader } from "../section-header.tsx";
@@ -18,24 +19,13 @@ import { ToolbarButton } from "../toolbar-button.tsx";
 import { AgentAvatar } from "./agent-avatar.tsx";
 import { useSchedulerMetrics } from "./provider-metrics.tsx";
 
-export function TaskAgents({
-	api,
-	creating,
-	openCreate,
-	closeCreate,
-}: {
-	api: IWorkspaceApi;
-	creating: boolean;
-	openCreate: () => void;
-	closeCreate: () => void;
-}) {
+export function TaskAgents({ api }: { api: IWorkspaceApi }) {
 	const [catalog, setCatalog] = useState<{ agents: TaskAgent[]; providers: ModelProvider[] }>();
-	const [retiring, setRetiring] = useState<TaskAgent>();
 	const navigation = useModalNavigation();
 	const editing = navigation.modal?.owner === "task-agent" ? navigation.modal.selection : undefined;
+	const creating = navigation.modal?.owner === "task-agent" && !editing;
 	const [attempt, retry] = useState(0);
 	const [error, setError] = useState("");
-	const [busy, setBusy] = useState(false);
 	const scheduler = useSchedulerMetrics(api);
 	useEffect(() => {
 		let active = true;
@@ -65,26 +55,15 @@ export function TaskAgents({
 				},
 		);
 	};
-	const retire = async (agent: TaskAgent) => {
-		setBusy(true);
-		setError("");
-		try {
-			await api.read(`task-agents/${agent.id}`, { parse: () => undefined }, "DELETE");
-			setCatalog(
-				(current) => current && { ...current, agents: current.agents.filter(({ id }) => id !== agent.id) },
-			);
-			setRetiring(undefined);
-		} catch (error) {
-			setError(error instanceof Error ? error.message : "Could not archive agent.");
-		} finally {
-			setBusy(false);
-		}
-	};
 	const heading = (
 		<SectionHeader
 			title='Agents'
 			actions={
-				<ToolbarButton className='primary' disabled={!catalog || creating} onClick={openCreate}>
+				<ToolbarButton
+					className='primary'
+					disabled={!catalog || creating}
+					onClick={() => navigation.open("task-agent")}
+				>
 					Create agent
 				</ToolbarButton>
 			}
@@ -116,15 +95,7 @@ export function TaskAgents({
 			{heading}
 			{!catalog.agents.length && <p>No agents configured.</p>}
 			{creating && (
-				<AgentEditor
-					api={api}
-					providers={catalog.providers}
-					cancel={closeCreate}
-					saved={(agent) => {
-						saved(agent);
-						closeCreate();
-					}}
-				/>
+				<AgentEditor api={api} providers={catalog.providers} close={navigation.dismiss} saved={saved} />
 			)}
 			{catalog.agents.map((agent) => (
 				<article className='account-card model-provider-card' key={agent.id}>
@@ -155,7 +126,6 @@ export function TaskAgents({
 							type='button'
 							className='task-agent-edit'
 							aria-label={`Edit ${agent.name}`}
-							disabled={!!retiring}
 							onClick={() => navigation.open("task-agent", undefined, { selection: agent.id })}
 						>
 							Edit
@@ -167,54 +137,17 @@ export function TaskAgents({
 							providers={catalog.providers}
 							agent={agent}
 							saved={saved}
-							cancel={navigation.dismiss}
-							complete={navigation.dismiss}
+							close={navigation.dismiss}
+							archived={() =>
+								setCatalog(
+									(current) =>
+										current && {
+											...current,
+											agents: current.agents.filter(({ id }) => id !== agent.id),
+										},
+								)
+							}
 						/>
-					)}
-					{retiring?.id !== agent.id && (
-						<>
-							<button
-								type='button'
-								className='ticket-archive-action task-agent-archive'
-								disabled={!!retiring || editing === agent.id}
-								aria-label={`Archive ${agent.name}`}
-								title='Archive agent'
-								onClick={() => setRetiring(agent)}
-							>
-								<svg
-									width='16'
-									height='16'
-									viewBox='0 0 24 24'
-									fill='none'
-									stroke='currentColor'
-									strokeWidth='2'
-									strokeLinecap='round'
-									strokeLinejoin='round'
-									aria-hidden='true'
-								>
-									<rect x='3' y='3' width='18' height='5' rx='1' />
-									<path d='M5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8m-9 4h4' />
-								</svg>
-							</button>
-						</>
-					)}
-					{retiring?.id === agent.id && (
-						<>
-							<p>Archive {agent.name}?</p>
-							{error && <p role='alert'>{error}</p>}
-							<button disabled={busy} onClick={() => void retire(agent)}>
-								Archive agent
-							</button>
-							<button
-								disabled={busy}
-								onClick={() => {
-									setRetiring(undefined);
-									setError("");
-								}}
-							>
-								Cancel
-							</button>
-						</>
 					)}
 				</article>
 			))}
@@ -227,15 +160,15 @@ function AgentEditor({
 	providers,
 	agent,
 	saved,
-	cancel,
-	complete,
+	close,
+	archived,
 }: {
 	api: IWorkspaceApi;
 	providers: ModelProvider[];
 	agent?: TaskAgent;
 	saved: (agent: TaskAgent) => void;
-	cancel: () => void;
-	complete?: () => void;
+	close: () => void;
+	archived?: () => void;
 }) {
 	const [name, setName] = useState(agent?.name ?? "");
 	const [nameDraft, setNameDraft] = useState<string>();
@@ -254,19 +187,35 @@ function AgentEditor({
 	const nextKey = useRef(rows.length);
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [confirmArchive, setConfirmArchive] = useState(false);
 	const dragged = useRef<{ key: number; original: typeof rows; dropped: boolean } | undefined>(undefined);
 	const [draggedKey, setDraggedKey] = useState<number>();
 	const dialog = useRef<HTMLDialogElement>(null);
 	const dismissal = useDialogDismissal(busy);
 	const dirty =
-		!!agent
-		&& ((nameDraft !== undefined && nameDraft !== agent.name)
-			|| avatarColour !== agent.avatarColour
-			|| avatarSymbol !== agent.avatarSymbol
-			|| maxConcurrentTickets !== agent.maxConcurrentTickets
-			|| JSON.stringify(rows.map(({ value }) => value)) !== JSON.stringify(agent.models));
+		name !== (agent?.name ?? "")
+		|| (nameDraft !== undefined && nameDraft !== name)
+		|| avatarColour !== agent?.avatarColour
+		|| avatarSymbol !== agent?.avatarSymbol
+		|| maxConcurrentTickets !== (agent ? agent.maxConcurrentTickets : 1)
+		|| JSON.stringify(rows.map(({ value }) => value)) !== JSON.stringify(agent?.models ?? [{ providerId: "" }]);
 	const release = useModalDraft(dirty, busy, undefined, "task-agent");
-	useModalDialog(dialog, !!agent);
+	useModalDialog(dialog);
+	const archive = async () => {
+		if (!agent) return;
+		setBusy(true);
+		setError("");
+		try {
+			await api.read(`task-agents/${agent.id}`, { parse: () => undefined }, "DELETE");
+			archived?.();
+			release();
+			close();
+		} catch (error) {
+			setError(error instanceof Error ? error.message : "Could not archive agent.");
+		} finally {
+			setBusy(false);
+		}
+	};
 	const saveName = async () => {
 		if (!agent || nameDraft === undefined || !nameDraft.trim()) return;
 		setBusy(true);
@@ -312,7 +261,7 @@ function AgentEditor({
 				),
 			);
 			release();
-			complete?.();
+			close();
 		} catch (error) {
 			setError(error instanceof Error ? error.message : "Could not save agent.");
 		} finally {
@@ -321,99 +270,127 @@ function AgentEditor({
 	};
 	const form = (
 		<form
-			className={agent ? "task-agent-editor task-agent-inline" : "account-card task-agent-editor"}
+			className='task-agent-editor task-agent-inline'
 			onSubmit={(event) => {
 				event.preventDefault();
 				void save();
 			}}
 		>
-			{agent ? (
-				nameDraft === undefined ? (
-					<h3 className='ticket-title'>
-						<button
-							type='button'
-							aria-label={`Edit title: ${name}`}
-							title='Edit title'
-							onClick={() => setNameDraft(name)}
-						>
-							{name}
-						</button>
-					</h3>
+			<div className='ticket-dialog-heading'>
+				{agent ? (
+					nameDraft === undefined ? (
+						<h3 className='ticket-title'>
+							<button
+								type='button'
+								aria-label={`Edit title: ${name}`}
+								title='Edit title'
+								onClick={() => setNameDraft(name)}
+							>
+								{name}
+							</button>
+						</h3>
+					) : (
+						<div className='ticket-title-editor'>
+							<input
+								autoFocus
+								aria-label='Title'
+								maxLength={120}
+								value={nameDraft}
+								onChange={(event) => setNameDraft(event.target.value)}
+								onKeyDown={(event) => {
+									if (event.key === "Escape") setNameDraft(undefined);
+									if (event.key === "Enter") {
+										event.preventDefault();
+										void saveName();
+									}
+								}}
+							/>
+							<button
+								type='button'
+								aria-label='Save title'
+								disabled={busy || !nameDraft.trim()}
+								onClick={() => void saveName()}
+							>
+								✓
+							</button>
+							<button
+								type='button'
+								aria-label='Discard title changes'
+								disabled={busy}
+								onClick={() => setNameDraft(undefined)}
+							>
+								✕
+							</button>
+						</div>
+					)
 				) : (
-					<div className='ticket-title-editor'>
-						<input
-							autoFocus
-							aria-label='Title'
-							maxLength={120}
-							value={nameDraft}
-							onChange={(event) => setNameDraft(event.target.value)}
-							onKeyDown={(event) => {
-								if (event.key === "Escape") setNameDraft(undefined);
-								if (event.key === "Enter") {
-									event.preventDefault();
-									void saveName();
-								}
+					<h2>Create agent</h2>
+				)}
+				{agent && (
+					<div className='ticket-details-actions'>
+						<button
+							type='button'
+							className='task-agent-archive'
+							disabled={busy || dirty}
+							aria-label={`Archive ${agent.name}`}
+							title='Archive agent'
+							onClick={() => {
+								setError("");
+								setConfirmArchive(true);
 							}}
-						/>
-						<button
-							type='button'
-							aria-label='Save title'
-							disabled={busy || !nameDraft.trim()}
-							onClick={() => void saveName()}
 						>
-							✓
-						</button>
-						<button
-							type='button'
-							aria-label='Discard title changes'
-							disabled={busy}
-							onClick={() => setNameDraft(undefined)}
-						>
-							✕
+							<svg
+								width='16'
+								height='16'
+								viewBox='0 0 24 24'
+								fill='none'
+								stroke='currentColor'
+								strokeWidth='2'
+								strokeLinecap='round'
+								strokeLinejoin='round'
+								aria-hidden='true'
+							>
+								<rect x='3' y='3' width='18' height='5' rx='1' />
+								<path d='M5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8m-9 4h4' />
+							</svg>
 						</button>
 					</div>
-				)
-			) : (
-				<h3>Create agent</h3>
-			)}
+				)}
+			</div>
 			<fieldset disabled={busy}>
 				<div className='task-agent-details'>
-					{agent && (
-						<fieldset className='agent-colour-picker'>
-							<legend>Avatar colour</legend>
-							{agentAvatarColours.map((colour) => (
-								<label key={colour} title={colour}>
-									<input
-										className='visually-hidden'
-										type='radio'
-										name='avatar-colour'
-										aria-label={colour}
-										checked={avatarColour === colour}
-										onChange={() => setAvatarColour(colour)}
-									/>
-									<AgentAvatar colour={colour} symbol={avatarSymbol} />
-								</label>
-							))}
-						</fieldset>
-					)}
-					{agent && (
-						<fieldset className='agent-symbol-picker'>
-							<legend>Avatar symbol</legend>
-							{agentAvatarSymbols.map((symbol) => (
-								<label key={symbol} title={symbol}>
-									<input
-										className='visually-hidden'
-										type='radio'
-										name='avatar-symbol'
-										aria-label={symbol}
-										checked={avatarSymbol === symbol}
-										onChange={() => setAvatarSymbol(symbol)}
-									/>
-									<AgentAvatar colour={avatarColour ?? agent.avatarColour} symbol={symbol} />
-								</label>
-							))}
-						</fieldset>
-					)}
+					<fieldset className='agent-colour-picker'>
+						<legend>Avatar colour</legend>
+						{agentAvatarColours.map((colour) => (
+							<label key={colour} title={colour}>
+								<input
+									className='visually-hidden'
+									type='radio'
+									name='avatar-colour'
+									aria-label={colour}
+									checked={avatarColour === colour}
+									onChange={() => setAvatarColour(colour)}
+								/>
+								<AgentAvatar colour={colour} symbol={avatarSymbol} />
+							</label>
+						))}
+					</fieldset>
+					<fieldset className='agent-symbol-picker'>
+						<legend>Avatar symbol</legend>
+						{agentAvatarSymbols.map((symbol) => (
+							<label key={symbol} title={symbol}>
+								<input
+									className='visually-hidden'
+									type='radio'
+									name='avatar-symbol'
+									aria-label={symbol}
+									checked={avatarSymbol === symbol}
+									onChange={() => setAvatarSymbol(symbol)}
+								/>
+								<AgentAvatar colour={avatarColour ?? agentAvatarColours[0]} symbol={symbol} />
+							</label>
+						))}
+					</fieldset>
 					{!agent && (
 						<label>
 							Name
@@ -512,26 +489,27 @@ function AgentEditor({
 						</button>
 						<label>
 							Model provider
-							<select
-								required
+							<Dropdown
+								aria-label='Model provider'
 								value={value.providerId}
-								onChange={(event) => {
-									const providerId = event.target.value;
+								trigger={!value.providerId ? "Select a provider" : undefined}
+								onChange={(providerId) => {
 									setRows((current) =>
 										current.map((row) => (row.key === key ? { key, value: { providerId } } : row)),
 									);
 								}}
 							>
-								<option value=''>Select a provider</option>
 								{value.providerId && !providers.some(({ id }) => id === value.providerId) && (
-									<option value={value.providerId}>Unavailable provider</option>
+									<DropdownOption value={value.providerId} disabled>
+										Unavailable provider
+									</DropdownOption>
 								)}
 								{providers.map((entry) => (
-									<option key={entry.id} value={entry.id}>
+									<DropdownOption key={entry.id} value={entry.id}>
 										{entry.name}
-									</option>
+									</DropdownOption>
 								))}
-							</select>
+							</Dropdown>
 						</label>
 						<ModelSelection
 							key={value.providerId}
@@ -547,6 +525,7 @@ function AgentEditor({
 						/>
 						<button
 							type='button'
+							className='task-agent-model-remove'
 							aria-label={`Remove model ${index + 1}`}
 							disabled={rows.length === 1}
 							onClick={() => setRows((current) => current.filter((row) => row.key !== key))}
@@ -566,22 +545,18 @@ function AgentEditor({
 					>
 						Add model
 					</button>
-					<button
-						type='button'
-						onClick={() => {
-							cancel();
-						}}
-					>
+					<button type='button' onClick={close}>
 						Cancel
 					</button>
 					<button
 						className='primary'
 						disabled={rows.some(
 							({ value }) =>
-								!value.model?.trim()
-								&& !agent?.models.some(
-									(saved) => saved.providerId === value.providerId && !saved.model,
-								),
+								!value.providerId
+								|| (!value.model?.trim()
+									&& !agent?.models.some(
+										(saved) => saved.providerId === value.providerId && !saved.model,
+									)),
 						)}
 					>
 						Save agent
@@ -590,17 +565,37 @@ function AgentEditor({
 			</fieldset>
 		</form>
 	);
-	return agent ? (
+	return (
 		<dialog
 			ref={dialog}
 			className='ticket-dialog task-agent-dialog'
-			aria-label={`Edit ${agent.name}`}
+			aria-label={agent ? `Edit ${agent.name}` : "Create agent"}
 			{...dismissal}
 		>
-			{form}
+			{confirmArchive ? (
+				<>
+					<h2>Archive {agent?.name}?</h2>
+					{error && <p role='alert'>{error}</p>}
+					<div className='ticket-dialog-actions'>
+						<button
+							type='button'
+							disabled={busy}
+							onClick={() => {
+								setError("");
+								setConfirmArchive(false);
+							}}
+						>
+							Cancel
+						</button>
+						<button type='button' className='primary' disabled={busy} onClick={() => void archive()}>
+							Archive agent
+						</button>
+					</div>
+				</>
+			) : (
+				form
+			)}
 		</dialog>
-	) : (
-		form
 	);
 }
 
@@ -640,19 +635,19 @@ function ModelSelection({
 	const efforts = selected?.supportedReasoningEfforts ?? [];
 	return (
 		<>
-			{!provider && value.providerId && <p>{model ?? "Codex default"}</p>}
+			{!provider && value.providerId && <p className='task-agent-model-message'>{model ?? "Codex default"}</p>}
 			{provider && (
 				<label>
 					Model
-					<select
-						required={!allowDefault}
+					<Dropdown
+						aria-label='Model'
 						value={model ?? ""}
 						disabled={!options}
-						onChange={(event) => {
-							change({ providerId: value.providerId, model: event.target.value || undefined });
+						onChange={(model) => {
+							change({ providerId: value.providerId, model: model || undefined });
 						}}
 					>
-						<option value=''>
+						<DropdownOption value='' disabled={!allowDefault}>
 							{optionsError
 								? "Models unavailable"
 								: !options
@@ -660,20 +655,21 @@ function ModelSelection({
 									: allowDefault
 										? "Codex default"
 										: "Select a model"}
-						</option>
-						{model && !selected && <option value={model}>{model}</option>}
+						</DropdownOption>
+						{model && !selected && <DropdownOption value={model}>{model}</DropdownOption>}
 						{options?.models.map((entry) => (
-							<option key={entry.id} value={entry.id}>
+							<DropdownOption key={entry.id} value={entry.id}>
 								{entry.name}
 								{entry.apiPricingUnavailable ? " (API pricing unavailable)" : ""}
-							</option>
+							</DropdownOption>
 						))}
-					</select>
+					</Dropdown>
 				</label>
 			)}
 			{optionsError && (
 				<button
 					type='button'
+					className='task-agent-model-message'
 					onClick={() => {
 						setOptionsError(false);
 						retry(attempt + 1);
@@ -685,25 +681,28 @@ function ModelSelection({
 			{efforts.length > 0 && (
 				<label>
 					Thinking level
-					<select
+					<Dropdown
+						aria-label='Thinking level'
 						value={effort ?? ""}
-						onChange={(event) => change({ ...value, reasoningEffort: event.target.value || undefined })}
+						onChange={(reasoningEffort) =>
+							change({ ...value, reasoningEffort: reasoningEffort || undefined })
+						}
 					>
-						<option value=''>
+						<DropdownOption value=''>
 							Model default
 							{selected?.defaultReasoningEffort && ` (${selected.defaultReasoningEffort})`}
-						</option>
+						</DropdownOption>
 						{effort && !efforts.some((entry) => entry.reasoningEffort === effort) && (
-							<option value={effort} disabled>
+							<DropdownOption value={effort} disabled>
 								{effort}
-							</option>
+							</DropdownOption>
 						)}
 						{efforts.map((entry) => (
-							<option key={entry.reasoningEffort} value={entry.reasoningEffort}>
+							<DropdownOption key={entry.reasoningEffort} value={entry.reasoningEffort}>
 								{entry.reasoningEffort}
-							</option>
+							</DropdownOption>
 						))}
-					</select>
+					</Dropdown>
 				</label>
 			)}
 		</>

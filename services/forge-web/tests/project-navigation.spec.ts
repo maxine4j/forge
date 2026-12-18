@@ -439,7 +439,7 @@ test("dark project tabs hide infrastructure and keep model account setup in Sett
 	await page.goForward();
 	await editProvider.click();
 	await expect(page.getByRole("region", { name: "ChatGPT" })).toBeVisible();
-	await page.getByRole("dialog", { name: "Model provider" }).getByRole("button", { name: "Close" }).click();
+	await page.getByRole("dialog", { name: "Model provider" }).getByRole("button", { name: "Cancel" }).click();
 	await expect(page).toHaveURL("/settings");
 	await page.goBack();
 	await page.getByRole("tab", { name: "Code", exact: true }).click();

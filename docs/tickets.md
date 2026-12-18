@@ -166,12 +166,13 @@ links are skipped during keyboard navigation. Click the description text or focu
 and press Enter or Space to edit its complete saved Markdown source as plain text.
 Archived descriptions remain read-only.
 
-The read-only Diff tab loads on entry and shows changed paths and inline patches
-under Committed, Staged, Unstaged, and Untracked when present. File selection is
-local to the panel and does not add a history entry. For an in-progress ticket the
-comparison identifies the ticket branch tip and its merge base with local `main`;
-for a Done ticket it compares the recorded squash commit with its parent, so the
-change set stays reviewable after branch cleanup. Loading, an empty result,
+The read-only Diff tab loads on entry and shows a file tree followed by all inline
+patches in one scrollable panel. The tree groups Committed, Staged, Unstaged, and
+Untracked changes when present. Selecting a file jumps to its patch without
+adding a browser history entry. The comparison uses the branch tip and its merge
+base with local `main` for an in-progress ticket and the recorded squash commit and
+its parent for a Done ticket. Ticket panes show skeletons while their content
+loads. An empty diff,
 a missing branch, and an unavailable comparison have distinct states. See the
 [ticket diff contract](workspaces.md#ticket-diff-review) for checkout and output bounds.
 When every section is present, the Details tab renders them in this order: Description,
@@ -457,10 +458,12 @@ titles and hover text, and status hover text exposes the full label. Indicators
 align to the right edge of the title column before the status pill, stay vertically
 centered and do not shrink. Arrow keys, Home and End
 select views; ticket-open buttons and dialog tabs support keyboard navigation.
-The creation form contains Title, Description, Epic, Dependencies and Priority,
-with the priority defaulting to P3 Standard.
-Creation starts in Backlog with unset execution settings; configure agents in ticket
-details before execution. Scope and repository selection remain editable only
+The creation form contains Title and Description. Fields groups Priority,
+Dependencies and Epic, with Priority defaulting to P3 Standard. Agent Settings
+uses the same workflow, Planner, Implementer, permissions and agent input controls
+as Ticket Details. Creation starts in Backlog and applies the default
+[execution settings](#ticket-execution-settings) for choices left unset.
+Scope and repository selection remain editable only
 in Backlog status, regardless of selected view; Ready and In progress retain
 their chat workflow. Inline editing, search, table reordering, bulk
 actions, sprints and assignees are deferred. Priorities follow the rules in
@@ -667,8 +670,8 @@ chats](agents.md#interactive-agents) never consume a slot. While the count reach
 the limit the scheduler leaves Ready tickets in Ready with their board position and
 workflow record intact and admits the next one as a slot frees when work completes,
 archives or is abandoned. The Board settings dialog exposes it as **In progress
-tickets** on a slider offering 1–5 and 10; **Save limit** PATCHes
-`{maxInProgressTickets}` and wakes the scheduler. Lowering the limit interrupts
+tickets** on a slider offering 1–5 and 10. Changing the slider automatically
+PATCHes `{maxInProgressTickets}` and wakes the scheduler. Lowering the limit interrupts
 nothing: running work continues and new admissions resume once the count falls
 below the limit.
 
@@ -902,11 +905,11 @@ collapse state and unsaved dialog edits. Backlog list errors clear after a
 successful refresh. Errors remain retryable in open dialogs.
 
 Create epic opens an editable dialog. Existing epics open in a centered dialog
-with inline title and description editing and a child work items table with
+with inline title and description editing and a Child tickets table with
 progress and links to all non-archived children, including Done, using the same
-sorting contract as Backlog regardless of its filters. Active epics offer an
-Archive epic action behind a nested confirmation with cancel and retry;
-confirmation archives the epic and its current children in one operation.
+sorting contract as Backlog regardless of its filters. The Epic actions menu
+offers Archive epic for active epics. A nested dialog confirms archiving the epic
+and its current children in one operation and supports cancellation and retry.
 Archived epics show the Archived status pill, disable title and description
 editing and child creation, and retain every current child in the table. The status
 shows Done when complete, In progress when any child is In progress or Done
@@ -980,13 +983,13 @@ Unresolved saved references appear by ID.
 
 ### Docker containers
 
-The global Board settings dialog has a separate Docker containers section for
-every running container in Forge's internal daemon, including unattributed
+The [Settings](foundation.md#navigation) Docker containers tab follows Disk usage
+and lists every running container in Forge's internal daemon, including unattributed
 workloads. It shows name, short ID, image, state, ports, CPU, memory usage/limit,
 network and block I/O, and process count. While open and visible, it polls 20
 seconds after each completed request when idle and five seconds during an active
 Docker operation. Starting a cleanup prompts an immediate read. Requests do not
-overlap, and manual refresh is also available. Closing cancels requests and
+overlap, and manual refresh is also available. Leaving the tab cancels requests and
 polling. Unavailable Docker, missing or stale statistics and no running
 containers are distinct states.
 
@@ -1131,9 +1134,10 @@ See the [health API](foundation.md#model-providers) and [relay upgrade](developm
 The Settings Agents tab at `/settings?view=agents` lists reusable configurations.
 Each Agent has a stable UUID, name, `maxConcurrentTickets` and a nonempty, ordered `models` list. Each
 entry selects a [provider](foundation.md#model-providers), model and optional
-thinking level. Each Agent card shows its ordered model priority list; Edit opens
-its controls in a dialog. Edit the name in place and use the editor to set
-avatar colour and symbol, **Max concurrent tickets**, and add, remove or reorder models.
+thinking level. Each Agent card shows its ordered model priority list. Create
+agent and Edit open dialogs with controls for the name, avatar colour and symbol,
+**Max concurrent tickets**, and ordered models. The Edit dialog offers an
+Archive control with confirmation.
 The symbol follows the agent onto tickets; existing agents default to Robot. Save applies
 the limit and model changes together. Drag handles and their arrow keys reorder
 the fallback list. The limit is a positive integer or unlimited and defaults to 1 for new
@@ -1184,8 +1188,10 @@ ticket and phase at dispatch, including rebase turns on an implementation thread
 and historical review turns. The ticket's Cost tab shows its recorded input with
 the cached percentage, output tokens, turn count and three metrics: estimated API cost
 in USD, estimated weekly limit spent, and estimated effective USD cost. Token counts
-include OpenAI and Ollama. The tab shows per-provider tokens, outcomes, duration
-and pricing coverage. The OpenAI-equivalent Ollama estimate appears on the ticket
+include OpenAI and Ollama. The ticket and Settings Costs views share the provider
+cards for input, cached percentage, output and estimated cost. The phase table
+shows aggregate tokens and turns.
+The OpenAI-equivalent Ollama estimate appears on the ticket
 and each phase in USD and AUD, with recorded-cache and uncached estimates. Weekly
 limit spent and effective plan cost are based on OpenAI account quota. Planning,
 implementation, review and rebase use the same summary contract as the ticket and
@@ -1317,9 +1323,9 @@ without exposing the UUID; removal keeps `Planner: removed` or
 reasons.
 `outcomeUpdates` carries the current outcomes of revisable rows at or before
 the cursor, keyed by ID. The tab applies these updates in place, preserving row
-order and reading position. It loads on selection and refreshes after history
-changes without overlapping requests. It offers Load more, loading, empty and
-retryable error states.
+order and reading position. On selection and after history changes, it follows
+all remaining cursors automatically in request order. It has loading, empty
+and retryable error states.
 
 ## Implementer completion and handover
 

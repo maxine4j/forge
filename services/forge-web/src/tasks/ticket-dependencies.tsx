@@ -1,7 +1,7 @@
 import type { Ticket } from "@forge/contracts/tickets";
 import { useId, useMemo, useState } from "react";
 
-import { DropdownSurface } from "../dropdown.tsx";
+import { MultiSelect } from "../dropdown.tsx";
 import { ticketLabels } from "./ticket-labels.ts";
 
 const MAX_CANDIDATES = 50;
@@ -58,7 +58,7 @@ export const TicketDependenciesField = ({
 	return (
 		<div className='ticket-dependencies-field'>
 			<span>Dependencies</span>
-			<DropdownSurface
+			<MultiSelect
 				label='Dependencies'
 				popupLabel='Select dependencies'
 				className='ticket-dependencies-trigger'
@@ -77,37 +77,34 @@ export const TicketDependenciesField = ({
 						)}
 					</span>
 				}
-			>
-				{() => (
+				options={visible.map((ticket) => ({ value: ticket.id, label: dependencyRowLabel(ticket, ticket.id) }))}
+				value={value}
+				onChange={toggle}
+				optionsLabel='Matching tickets'
+				optionClassName='ticket-dependency-option'
+				beforeOptions={
+					<input
+						className='ticket-dependency-search'
+						type='search'
+						aria-label='Search dependencies'
+						value={query}
+						placeholder='Search by ticket ID or title'
+						onChange={(event) => setQuery(event.target.value)}
+					/>
+				}
+				afterOptions={
 					<>
-						<input
-							className='ticket-dependency-search'
-							type='search'
-							aria-label='Search dependencies'
-							value={query}
-							placeholder='Search by ticket ID or title'
-							onChange={(event) => setQuery(event.target.value)}
-						/>
-						<div className='ticket-dependency-candidates' role='group' aria-label='Matching tickets'>
-							{visible.map((ticket) => (
-								<label key={ticket.id} className='dropdown-option ticket-dependency-option'>
-									<input
-										type='checkbox'
-										checked={value.includes(ticket.id)}
-										disabled={disabled}
-										onChange={(event) => toggle(ticket.id, event.target.checked)}
-									/>
-									<span className='dropdown-label'>{dependencyRowLabel(ticket, ticket.id)}</span>
-								</label>
-							))}
-							{visible.length === 0 && <p role='status'>No matching tickets.</p>}
-							{matches.length > visible.length && (
-								<p role='status'>
-									Showing {visible.length} of {matches.length} matching tickets. Refine the search to
-									find more.
-								</p>
-							)}
-						</div>
+						{visible.length === 0 && (
+							<p className='ticket-dependency-results' role='status'>
+								No matching tickets.
+							</p>
+						)}
+						{matches.length > visible.length && (
+							<p className='ticket-dependency-results' role='status'>
+								Showing {visible.length} of {matches.length} matching tickets. Refine the search to find
+								more.
+							</p>
+						)}
 						{unavailable.length > 0 && (
 							<div role='group' aria-label='Existing dependencies unavailable for selection'>
 								{unavailable.map((id) => (
@@ -124,8 +121,8 @@ export const TicketDependenciesField = ({
 							</div>
 						)}
 					</>
-				)}
-			</DropdownSurface>
+				}
+			/>
 		</div>
 	);
 };

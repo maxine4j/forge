@@ -231,13 +231,16 @@ and starts Vite in explicit `mock` mode; no backend, database, credentials, or
 container is required.
 Vite serves deterministic HTTP fixtures for projects, accounts, repository
 branches/files/history, project workspaces, changes, pull-request reviews and
-project chat history with clarification requests. Pipelines includes a completed
+project chat history with clarification requests. Open **Review the web preview**
+under Forge Chats to see a streaming preview pane with a static mock frame.
+Pipelines includes a completed
 run with matrix build dependencies, mixed statuses and step logs. Tasks includes pending plan notifications,
 a running ticket conversation and sample epics
 and ticket planning conversations. Open TASK-14 in Chat to exercise the composer,
 inference overlay and a seven-file [change summary](agents.md#following-chat-activity).
-Board settings includes two
-sample running containers with resource statistics.
+Settings → Docker containers includes two sample running containers with resource statistics.
+TASK-1 includes a multi-file Diff fixture for scrolling and file navigation.
+Open History on TASK-12 or TASK-14 to preview the working phase and milestone spinners.
 Settings → Model providers shows quota-limited OpenAI and three sample MacBooks behind the
 Ollama relay. The workers are busy, idle, and offline, with varied capabilities,
 reservations, and recent usage. See [scheduler metrics](tickets.md#agent-scheduler-metrics).
@@ -486,7 +489,7 @@ The image includes Chromium runtime libraries for Playwright browser tests; proj
 without adding application dependencies or removing development tools. Tini stays
 PID 1; `main.ts` composes a privileged supervisor which starts dockerd as root and
 Forge as UID/GID 1000 with supplementary groups cleared. Docker startup or runtime
-failure leaves HTTP and [Board controls](tickets.md#docker-containers) available.
+failure leaves HTTP and [Board controls](tickets.md#agentic-ticket-board) available.
 Shutdown allows Forge 18 seconds before Docker's 7 seconds, within the deployment's
 30-second timeout. Docker is not automatically restarted after failure.
 The pinned Docker image's `dind` helper prepares nested cgroups and mount

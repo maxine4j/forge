@@ -9,6 +9,7 @@ import { useSearchParams } from "react-router";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { CostMetrics, InputTokens, PhaseCosts, formatTokens } from "../cost/cost-metrics.tsx";
+import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { useToast } from "../toasts/toasts.tsx";
 
 const number = new Intl.NumberFormat("en-AU");
@@ -37,7 +38,7 @@ export const TicketCost = ({ api, ticketId }: { api: IWorkspaceApi; ticketId: st
 			current = false;
 		};
 	}, [api, ticketId, attempt, notify, range]);
-	if (!cost) return <p role='status'>Loading cost data…</p>;
+	if (!cost) return <PanelSkeleton label='Loading cost data' count={3} layout='grid' />;
 	if (cost === "unavailable")
 		return (
 			<div className='cost-card'>
@@ -58,7 +59,7 @@ export const TicketCost = ({ api, ticketId }: { api: IWorkspaceApi; ticketId: st
 		<div className='cost-dashboard'>
 			{!ticket.turns && <p>No usage recorded for this ticket in this period.</p>}
 			<CostMetrics summary={ticket} />
-			<PhaseCosts phases={cost.phases} />
+			<PhaseCosts phases={cost.phases} showProviderDetails={false} />
 			{ticket.incomplete.tokens > 0 && (
 				<p>Partial token counts: {ticket.incomplete.tokens} turns missing usage.</p>
 			)}

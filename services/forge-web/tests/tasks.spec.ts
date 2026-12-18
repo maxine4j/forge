@@ -97,6 +97,7 @@ test("backs off disconnected board reads and catches up on return to the foregro
 });
 
 test("ticket diff direct link and section selection preserve navigation", async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
 	await setup(page);
 	const preview = {
 		kind: "text",
@@ -112,7 +113,14 @@ test("ticket diff direct link and section selection preserve navigation", async 
 				committed: {
 					status: "available",
 					truncated: false,
-					files: [{ path: "file.txt", status: "M", preview }],
+					files: [
+						{ path: "file.txt", status: "M", preview },
+						...Array.from({ length: 35 }, (_, index) => ({
+							path: `src/file-${index}.txt`,
+							status: "A",
+							preview: { kind: "empty" },
+						})),
+					],
 				},
 				staged: {
 					status: "available",
@@ -126,12 +134,16 @@ test("ticket diff direct link and section selection preserve navigation", async 
 	const dialog = page.getByRole("dialog").filter({ has: page.getByRole("tab", { name: "Diff" }) });
 	await expect(dialog.getByRole("tab", { name: "Diff" })).toHaveAttribute("aria-selected", "true");
 	await expect(dialog.getByText("committed line")).toBeVisible();
+	await expect(dialog.getByText(/merge base|ticket\/one/)).toHaveCount(0);
+	await expect(dialog.getByText(/Binary content/)).toBeVisible();
 	await dialog
-		.locator("section")
+		.locator("section > section")
 		.filter({ has: page.getByRole("heading", { name: "Staged" }) })
 		.getByRole("button", { name: /file.txt/ })
 		.click();
-	await expect(dialog.getByText(/Binary content/)).toBeVisible();
+	await expect(dialog.getByText(/Binary content/)).toBeInViewport();
+	await expect(dialog.getByRole("tab", { name: "Diff" })).toBeInViewport();
+	await expect(dialog.getByRole("button", { name: "Close ticket" })).toBeInViewport();
 	await dialog.getByRole("tab", { name: "Details" }).click();
 	await page.goBack();
 	await expect(dialog.getByRole("tab", { name: "Diff" })).toHaveAttribute("aria-selected", "true");
@@ -155,7 +167,8 @@ test("ticket diff ignores a delayed response after switching tickets", async ({ 
 		route.fulfill({ json: { status: "unavailable", reason: "no-branch" } }),
 	);
 	await page.goto(`${boardPath}?ticket=TASK-1&tab=diff`);
-	await expect(page.getByText("Loading diff…")).toBeVisible();
+	await expect(page.getByRole("status", { name: "Loading diff" })).toHaveText("Loading diff…");
+	await expect(page.getByRole("tabpanel", { name: "Diff" }).locator(".skeleton-panel").first()).toBeVisible();
 	await page.keyboard.press("Escape");
 	await page.getByRole("button", { name: "TASK-2 Second task", exact: true }).click();
 	await page.getByRole("tab", { name: "Diff" }).click();
@@ -188,7 +201,7 @@ test("done ticket diff tab renders the squashed merge commit against its parent"
 	await page.goto(`${boardPath}?ticket=TASK-2&tab=diff`);
 	const dialog = page.getByRole("dialog").filter({ has: page.getByRole("tab", { name: "Diff" }) });
 	await expect(dialog.getByRole("tab", { name: "Diff" })).toHaveAttribute("aria-selected", "true");
-	await expect(dialog.getByText("Squash-merged commit vs its parent")).toBeVisible();
+	await expect(dialog.getByText("Squash-merged commit vs its parent")).toHaveCount(0);
 	await expect(dialog.getByText("squashed change")).toBeVisible();
 });
 
@@ -859,6 +872,9 @@ test("browser push controls enable and disable the current installation in order
 	await settings.click();
 	await expect(page.locator(".push-guidance")).toHaveCount(0);
 	await expect(page.getByRole("status").filter({ hasText: "Browser push is off" })).toBeVisible();
+	await dialog.getByRole("button", { name: "Close notification settings" }).click();
+	await expect(dialog).toBeHidden();
+	await settings.click();
 	await page.keyboard.press("Escape");
 	await expect(dialog).toBeHidden();
 	await expect(settings).toBeFocused();
@@ -1009,7 +1025,7 @@ for (const width of [1280, 390]) {
 		await expect(settings).toHaveCount(0);
 		await page.goForward();
 		await expect(settings).toBeVisible();
-		await settings.getByRole("button", { name: "Cancel" }).click();
+		await settings.getByRole("button", { name: "Close board settings" }).click();
 		await expect(settings).toHaveCount(0);
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
@@ -1080,7 +1096,7 @@ for (const width of [1280, 390]) {
 	});
 }
 
-test("ticket creation omits agent settings and changing assignees retains ticket flags", async ({ page }) => {
+test("ticket creation saves agent settings and changing assignees retains ticket flags", async ({ page }) => {
 	const publish = await mockLiveUpdates(page);
 	const f = await setup(page);
 	const other = "123e4567-e89b-42d3-a456-426614174099";
@@ -1123,16 +1139,31 @@ test("ticket creation omits agent settings and changing assignees retains ticket
 	await expect(fields[0]!).toBeFocused();
 	const positions = await Promise.all(fields.map(async (field) => (await field.boundingBox())!.y));
 	expect(positions).toEqual([...positions].sort((a, b) => a - b));
-	await expect(editor.getByRole("group", { name: /agent settings/ })).toHaveCount(0);
+	await expect(editor.getByRole("group", { name: "Fields", exact: true })).toBeVisible();
+	const settings = editor.getByRole("group", { name: "Agent Settings", exact: true });
+	const chooser = (name: string) => settings.getByRole("combobox", { name, exact: true });
+	await expectDropdownValue(chooser("Permissions"), "full-access");
+	await chooseDropdown(chooser("Workflow"), "planner-implementer");
+	await settings.getByRole("checkbox", { name: "Auto-approve plan" }).check();
+	await chooseDropdown(chooser("Planner"), projectId);
+	await chooseDropdown(chooser("Implementer"), other);
+	await chooseDropdown(chooser("Permissions"), "ask");
+	await chooseDropdown(chooser("Agent input"), "recommendations");
 	await editor.getByLabel("Title", { exact: true }).fill("Named ticket");
 	const request = page.waitForRequest(
 		(request) => new URL(request.url()).pathname === "/api/tickets" && request.method() === "POST",
 	);
 	await editor.getByRole("button", { name: "Create", exact: true }).click();
-	expect((await request).postDataJSON()).not.toHaveProperty("executionSettings");
+	expect((await request).postDataJSON().executionSettings).toEqual({
+		workflowPreset: "planner-implementer",
+		autoApprovePlan: true,
+		plannerAgentId: projectId,
+		implementerAgentId: other,
+		permissions: "ask",
+		acceptRecommendations: true,
+	});
 	await expect(editor).toHaveCount(0);
 	expect(f.tickets().at(-1)).toMatchObject({ title: "Named ticket", status: "backlog" });
-	expect(f.tickets().at(-1)?.executionSettings).toBeUndefined();
 	f.tickets()[0]!.executionSettings = {
 		plannerAgentId: projectId,
 		implementerAgentId: projectId,
@@ -1143,10 +1174,10 @@ test("ticket creation omits agent settings and changing assignees retains ticket
 	await publish("board");
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
-	await expect(dialog.getByRole("combobox", { name: "Workflow", exact: true })).toHaveValue("one-shot");
-	await dialog.getByRole("combobox", { name: "Workflow", exact: true }).selectOption("planner-implementer");
+	await expectDropdownValue(dialog.getByRole("combobox", { name: "Workflow", exact: true }), "one-shot");
+	await chooseDropdown(dialog.getByRole("combobox", { name: "Workflow", exact: true }), "planner-implementer");
 	await expect(dialog.getByRole("combobox", { name: "Planner", exact: true })).toBeEnabled();
-	await dialog.getByRole("combobox", { name: "Planner", exact: true }).selectOption(other);
+	await chooseDropdown(dialog.getByRole("combobox", { name: "Planner", exact: true }), other);
 	await expect.poll(() => f.tickets()[0]!.executionSettings?.plannerAgentId).toBe(other);
 	expect(f.tickets()[0]!.executionSettings).toMatchObject({
 		permissions: "ask",
@@ -1175,17 +1206,23 @@ test("both ticket phases can save the same named agent independently", async ({ 
 	const implementerBounds = (await implementer.boundingBox())!;
 	expect(plannerBounds.x).toBeLessThan(implementerBounds.x);
 	expect(plannerBounds.y).toBeCloseTo(implementerBounds.y);
-	await planner.selectOption(projectId);
-	await implementer.selectOption(projectId);
+	await chooseDropdown(planner, projectId);
+	await chooseDropdown(implementer, projectId);
 	await expect
 		.poll(() => f.tickets()[0]!.executionSettings)
 		.toMatchObject({ plannerAgentId: projectId, implementerAgentId: projectId });
 	await dialog.getByRole("button", { name: "Close ticket" }).click();
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
-	await expect(planner).toHaveValue(projectId);
-	await expect(implementer).toHaveValue(projectId);
-	await planner.selectOption("");
-	await expect(implementer).toHaveValue(projectId);
+	await expectDropdownValue(planner, projectId);
+	await expectDropdownValue(implementer, projectId);
+	for (const trigger of [planner, implementer]) {
+		await trigger.click();
+		const options = page.locator(`[id="${await trigger.getAttribute("aria-controls")}"]`);
+		await expect(options.getByRole("option", { name: "Select an agent" })).toHaveCount(0);
+		await trigger.press("Escape");
+	}
+	await chooseDropdown(planner, { label: "Clear assignment" });
+	await expectDropdownValue(implementer, projectId);
 });
 
 const choosePriority = async (dialog: Locator, label: string) => {
@@ -1338,10 +1375,10 @@ test("an in-progress ticket hands its Implementer to another agent", async ({ pa
 	const request = page.waitForRequest(
 		(request) => new URL(request.url()).pathname === "/api/tickets/TASK-1/settings" && request.method() === "PATCH",
 	);
-	await implementer.selectOption(localAgentId);
+	await chooseDropdown(implementer, localAgentId);
 	expect((await request).postDataJSON()).toMatchObject({ implementerAgentId: localAgentId });
 	await expect.poll(() => f.tickets()[0]!.executionSettings?.implementerAgentId).toBe(localAgentId);
-	await expect(implementer).toHaveValue(localAgentId);
+	await expectDropdownValue(implementer, localAgentId);
 });
 
 test("busy creation blocks Back and rapid Back unwinds ticket entries", async ({ page }) => {
@@ -2656,7 +2693,7 @@ test("epic details edit with retry, restore history, link Done children and pres
 	await publish("board");
 	await expect(dialog.getByRole("progressbar", { name: "1 / 1 done", exact: true })).toBeVisible();
 	await expect(dialog.locator(".epic-status")).toHaveText("Done");
-	const children = dialog.getByRole("table", { name: "Child work items", exact: true });
+	const children = dialog.getByRole("table", { name: "Child tickets", exact: true });
 	await expect(children.getByText("Done", { exact: true })).toBeVisible();
 	await children.getByRole("button", { name: "TASK-3 Epic child", exact: true }).click();
 	await expect(page.getByRole("dialog", { name: "TASK-3", exact: true })).toBeVisible();
@@ -2698,7 +2735,11 @@ test("epic breadcrumb assigns, changes and removes a draft parent and links to t
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await dragToReady(page);
-	await expect(dialog.getByRole("combobox", { name: "Change epic", exact: true })).toBeEnabled();
+	const changeEpic = dialog.getByRole("combobox", { name: "Change epic", exact: true });
+	await expect(changeEpic).toBeEnabled();
+	const trigger = (await changeEpic.boundingBox())!;
+	const chevron = (await changeEpic.locator(".ticket-chevron").boundingBox())!;
+	expect(Math.abs(trigger.x + trigger.width / 2 - chevron.x - chevron.width / 2)).toBeLessThan(2);
 	await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 390);
 	await dialog.getByRole("button", { name: "EPIC-1", exact: true }).click();
 	await expect(page.getByRole("dialog", { name: "EPIC-1", exact: true })).toBeVisible();
@@ -2720,6 +2761,8 @@ test("epic archive cascade confirms, keeps cancellation intact and retries a fai
 	await page.getByRole("heading", { name: "EPIC-1 · Milestone", exact: true }).getByRole("button").click();
 	const epic = page.getByRole("dialog", { name: "EPIC-1", exact: true });
 	await expect(epic).toBeVisible();
+	await expect(epic.getByRole("button", { name: "Archive epic", exact: true })).toBeHidden();
+	await epic.getByRole("button", { name: "Epic actions", exact: true }).click();
 	await epic.getByRole("button", { name: "Archive epic", exact: true }).click();
 	const confirmation = page.getByRole("dialog", { name: "Archive EPIC-1?", exact: true });
 	await expect(confirmation).toBeVisible();
@@ -2728,6 +2771,7 @@ test("epic archive cascade confirms, keeps cancellation intact and retries a fai
 	expect(f.operations).not.toContain("archive-epic");
 	expect(f.epics[0]!.archivedAt).toBeUndefined();
 	f.failEpicArchives(true);
+	await epic.getByRole("button", { name: "Epic actions", exact: true }).click();
 	await epic.getByRole("button", { name: "Archive epic", exact: true }).click();
 	await confirmation.getByRole("button", { name: "Archive epic", exact: true }).click();
 	await expect(confirmation.getByRole("alert").first()).toContainText("This transition is not available");
@@ -3023,11 +3067,14 @@ test("retired assignees remain visible and can be cleared", async ({ page }) => 
 	);
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const planner = page.getByRole("combobox", { name: "Planner", exact: true });
-	await expect(planner).toHaveValue(projectId);
-	await expect(planner.getByRole("option", { name: "Prior agent (retired)" })).toHaveAttribute("disabled", "");
-	await planner.selectOption("");
+	await expect(planner).toHaveText("Prior agent (retired)");
+	await planner.click();
+	const list = page.getByRole("listbox", { name: "Planner" });
+	await expect(list.getByRole("option", { name: "Prior agent (retired)" })).toHaveAttribute("aria-disabled", "true");
+	await list.getByRole("option", { name: "Clear assignment" }).click();
 	await expect.poll(() => f.tickets()[0]!.executionSettings?.plannerAgentId).toBeUndefined();
-	await expect(planner.getByRole("option", { name: "Prior agent (retired)" })).toHaveCount(0);
+	await planner.click();
+	await expect(list.getByRole("option", { name: "Prior agent (retired)" })).toHaveCount(0);
 });
 
 test("inline ticket title saves independently and supports keyboard save and button discard", async ({ page }) => {
@@ -3423,21 +3470,25 @@ test("Backlog execution settings save before moving to Ready and survive reopeni
 	const panel = page.getByRole("dialog");
 	const skip = panel.getByRole("combobox", { name: "Workflow", exact: true });
 	const recommendations = panel.getByRole("combobox", { name: "Agent input", exact: true });
-	await expect(skip).toHaveValue("planner-subtasks");
-	await expect(recommendations).toHaveValue("ask");
-	await skip.selectOption("one-shot");
+	const project = panel.getByRole("combobox", { name: "Project", exact: true });
+	await project.click();
+	await expect(panel.getByRole("option", { name: "Select a project" })).toHaveCount(0);
+	await project.press("Escape");
+	await expectDropdownValue(skip, "planner-subtasks");
+	await expectDropdownValue(recommendations, "ask");
+	await chooseDropdown(skip, "one-shot");
 	await expect(skip).toBeEnabled();
-	await recommendations.selectOption("recommendations");
+	await chooseDropdown(recommendations, "recommendations");
 	await expect(recommendations).toBeEnabled();
-	await panel.getByRole("combobox", { name: "Implementer", exact: true }).selectOption(projectId);
-	await panel.getByRole("combobox", { name: "Permissions", exact: true }).selectOption("approve-for-me");
+	await chooseDropdown(panel.getByRole("combobox", { name: "Implementer", exact: true }), projectId);
+	await chooseDropdown(panel.getByRole("combobox", { name: "Permissions", exact: true }), "approve-for-me");
 	await expect(panel.getByRole("combobox", { name: "Permissions", exact: true })).toBeEnabled();
 	await dragToReady(page);
 	await panel.getByRole("button", { name: "Close ticket" }).click();
 	await open.click();
-	await expect(panel.getByRole("combobox", { name: "Implementer", exact: true })).toHaveValue(projectId);
-	await expect(skip).toHaveValue("one-shot");
-	await expect(recommendations).toHaveValue("recommendations");
+	await expect(panel.getByRole("combobox", { name: "Implementer", exact: true })).toHaveText("Default agent");
+	await expect(skip).toHaveText("One shot, no planner");
+	await expect(recommendations).toHaveText("Accept recommendations");
 	await expect(skip).toBeDisabled();
 	await expect(recommendations).toBeDisabled();
 });
@@ -3463,11 +3514,11 @@ test("Auto-approve plan follows the workflow preset, saves and rolls back on fai
 	await panel.getByRole("button", { name: "Close ticket" }).click();
 	await open.click();
 	await expect(autoApprove()).toBeChecked();
-	await workflow.selectOption("planner-subtasks");
+	await chooseDropdown(workflow, "planner-subtasks");
 	await expect(autoApprove()).toBeChecked();
-	await workflow.selectOption("one-shot");
+	await chooseDropdown(workflow, "one-shot");
 	await expect(autoApprove()).toHaveCount(0);
-	await workflow.selectOption("planner-implementer");
+	await chooseDropdown(workflow, "planner-implementer");
 	await expect(autoApprove()).toBeChecked();
 	await dragToReady(page);
 	await expect(autoApprove()).toBeDisabled();
@@ -3514,16 +3565,16 @@ test("ticket flags retain saved values on failure and disable during saving and 
 		await pending;
 		await route.fulfill({ status: 503, json: { error: "ticket-unavailable" } });
 	});
-	await skip.selectOption("one-shot");
+	await chooseDropdown(skip, "one-shot");
 	await expect(skip).toBeDisabled();
 	await expect(recommendations).toBeDisabled();
 	release();
 	await expect(page.getByRole("alert")).toBeVisible();
 	await expect(skip).toBeEnabled();
-	await expect(skip).toHaveValue("planner-subtasks");
-	await expect(recommendations).toHaveValue("ask");
+	await expectDropdownValue(skip, "planner-subtasks");
+	await expectDropdownValue(recommendations, "ask");
 	await page.unroute("**/api/tickets/TASK-1/settings");
-	await recommendations.selectOption("recommendations");
+	await chooseDropdown(recommendations, "recommendations");
 	await expect(recommendations).toBeEnabled();
 	const ticket = fixture.tickets()[0]!;
 	ticket.resetting = true;
@@ -3541,7 +3592,7 @@ test("ticket flags retain saved values on failure and disable during saving and 
 	await expect(panel.getByText("Archived · Read only", { exact: true })).toBeVisible();
 	await expect(skip).toBeDisabled();
 	await expect(recommendations).toBeDisabled();
-	await expect(recommendations).toHaveValue("recommendations");
+	await expect(recommendations).toHaveText("Accept recommendations");
 });
 
 test("ticket archive requires confirmation and removes the card only after success", async ({ page }) => {
@@ -3694,13 +3745,19 @@ test("board settings persist automatic sync and retain the confirmed value on fa
 	const modal = page.getByRole("dialog", { name: "Board settings" });
 	const checkbox = modal.getByRole("checkbox", { name: "Automatically sync main after ticket merges" });
 	await expect(checkbox).not.toBeChecked();
+	const box = (await checkbox.boundingBox())!;
+	const caption = (await modal
+		.getByText("Automatically sync main after ticket merges", { exact: true })
+		.boundingBox())!;
+	expect(box.x + box.width).toBeLessThan(caption.x);
+	expect(Math.abs(box.y + box.height / 2 - caption.y - caption.height / 2)).toBeLessThan(1);
 	const enabled = page.waitForRequest(
 		(request) => request.url().endsWith("/api/board/settings") && request.method() === "PATCH",
 	);
 	await checkbox.click();
 	expect((await enabled).postDataJSON()).toEqual({ autoSyncMain: true });
 	await expect(checkbox).toBeChecked();
-	await modal.getByRole("button", { name: "Cancel" }).click();
+	await modal.getByRole("button", { name: "Close board settings" }).click();
 	await button.click();
 	await expect(checkbox).toBeChecked();
 	const disabled = page.waitForRequest(
@@ -3719,7 +3776,7 @@ test("board settings persist automatic sync and retain the confirmed value on fa
 	await expect(page.getByRole("alert")).toBeVisible();
 });
 
-test("board settings control pause, stop and resume without a board-wide limit", async ({ page }) => {
+test("board settings automatically save the limit and control pause, stop and resume", async ({ page }) => {
 	const fixture = await setup(page);
 	const settings = page.getByRole("button", { name: "Board settings", exact: true });
 	const toolbar = page.getByRole("group", { name: "Board actions" });
@@ -3733,19 +3790,15 @@ test("board settings control pause, stop and resume without a board-wide limit",
 	await expect(slider).toHaveAttribute("aria-valuetext", "3");
 	await expect(modal.locator(".task-agent-concurrency-stops")).toHaveText("1234510");
 	await expect(modal.getByText("Standalone chats are not limited by this setting.")).toBeVisible();
-	const saveLimit = modal.getByRole("button", { name: "Save limit" });
-	await expect(saveLimit).toBeDisabled();
 	await slider.press("End");
-	await expect(slider).toHaveAttribute("aria-valuetext", "10");
-	await expect(saveLimit).toBeEnabled();
+	await expect(modal.getByRole("status")).toHaveText("In progress tickets are limited to 10.");
 	await slider.press("ArrowLeft");
 	await expect(slider).toHaveAttribute("aria-valuetext", "5");
-	await saveLimit.click();
 	await expect(modal.getByRole("status")).toHaveText("In progress tickets are limited to 5.");
-	await expect(saveLimit).toBeDisabled();
+	await expect(modal.getByRole("button", { name: "Save limit" })).toHaveCount(0);
 	await modal.getByRole("button", { name: "Pause new tickets" }).click();
 	await expect(modal.getByRole("status")).toHaveText("New tickets are paused.");
-	await modal.getByRole("button", { name: "Cancel" }).click();
+	await modal.getByRole("button", { name: "Close board settings" }).click();
 	await expect(toolbar.getByRole("button", { name: "Resume ticket dispatch" })).toBeEnabled();
 	await settings.click();
 	expect(fixture.stopRequests()).toBe(0);
@@ -3760,7 +3813,7 @@ test("board settings control pause, stop and resume without a board-wide limit",
 	await expect(modal.getByRole("status")).toHaveText("Interruption requested for 0 agents. Executions settled: 1.");
 	await modal.getByRole("button", { name: "Resume ticket dispatch" }).click();
 	await expect(modal.getByRole("status")).toHaveText("Ticket dispatch resumed.");
-	await modal.getByRole("button", { name: "Cancel" }).click();
+	await modal.getByRole("button", { name: "Close board settings" }).click();
 	await expect(settings).toBeFocused();
 	await settings.click();
 	await expect(modal.getByText("Ready tickets start when agent and provider capacity opens.")).toBeVisible();
@@ -3787,19 +3840,21 @@ test("project board settings select and clear a required check, including a save
 	});
 	const button = page.getByRole("button", { name: "Board settings", exact: true });
 	await button.click();
-	const selector = page.getByLabel("Required merge check");
+	const selector = page.getByRole("combobox", { name: "Required merge check" });
 	await expect(selector).toBeEnabled();
-	await expect(selector).toHaveValue("");
-	await selector.selectOption({ label: "Continuous integration (ci.yml)" });
-	await expect(selector).toHaveValue(workflow.path);
-	await page.getByRole("button", { name: "Cancel" }).click();
+	await expectDropdownValue(selector, "");
+	await chooseDropdown(selector, workflow.path);
+	await expectDropdownValue(selector, workflow.path);
+	await page.getByRole("button", { name: "Close board settings" }).click();
 	unavailable = true;
 	await button.click();
-	await expect(selector).toHaveValue(workflow.path);
-	await expect(page.getByRole("option", { name: "ci.yml (unavailable)" })).toHaveAttribute("disabled", "");
+	await expect(selector).toHaveText("ci.yml (unavailable)");
+	await selector.click();
+	await expect(page.getByRole("option", { name: "ci.yml (unavailable)" })).toHaveAttribute("aria-disabled", "true");
+	await selector.press("Escape");
 	await expect(page.getByText("The saved workflow is missing.")).toBeVisible();
-	await selector.selectOption({ label: "None" });
-	await expect(selector).toHaveValue("");
+	await chooseDropdown(selector, "");
+	await expectDropdownValue(selector, "");
 });
 
 test("ticket details display a blocked required check and the retry action", async ({ page }) => {
@@ -3844,7 +3899,7 @@ test("Docker statistics, cleanup progress and retries stay independent of agent 
 			},
 		],
 	});
-	await page.getByRole("button", { name: "Board settings", exact: true }).click();
+	await page.goto("/settings?view=docker");
 	const section = page.getByRole("region", { name: "Docker containers" });
 	await expect(section.getByText("unattributed", { exact: false })).toBeVisible();
 	for (const value of ["aaaaaaaaaaaa", "2.50%", "12MiB / 1GiB", "1kB / 2kB", "3kB / 4kB", "5"])
@@ -3860,7 +3915,6 @@ test("Docker statistics, cleanup progress and retries stay independent of agent 
 	await expect(section.getByRole("button", { name: "Refresh Docker" })).toBeEnabled();
 	expect(fixture.dockerCleanups).toEqual([id]);
 	expect(fixture.stopRequests()).toBe(0);
-	await expect(page.getByRole("button", { name: "Stop all agents", exact: true })).toBeEnabled();
 	const operation: DockerOperation = {
 		id: "123e4567-e89b-42d3-a456-426614174099",
 		target: id,
@@ -3886,12 +3940,20 @@ test("Docker statistics, cleanup progress and retries stay independent of agent 
 	expect(fixture.stopRequests()).toBe(0);
 });
 
-test("Docker polls only while settings are visible and open, and unavailable Docker leaves Stop all agents enabled", async ({
-	page,
-}) => {
+test("Docker tab follows Disk usage and polls only while selected and visible", async ({ page }) => {
 	await page.clock.install();
 	const fixture = await setup(page);
 	await page.getByRole("button", { name: "Board settings", exact: true }).click();
+	await expect(page.getByRole("region", { name: "Docker containers" })).toHaveCount(0);
+	await page.keyboard.press("Escape");
+	await page.goto("/settings?view=disk");
+	const disk = page.getByRole("tab", { name: "Disk usage" });
+	const docker = page.getByRole("tab", { name: "Docker containers" });
+	const tabs = page.getByRole("tablist", { name: "Settings sections" }).getByRole("tab");
+	await expect(disk).toBeVisible();
+	expect((await tabs.allTextContents()).slice(-2)).toEqual(["Disk usage", "Docker containers"]);
+	await docker.click();
+	await expect(page.getByRole("tab", { name: "Docker containers" })).toHaveAttribute("aria-selected", "true");
 	const section = page.getByRole("region", { name: "Docker containers" });
 	await expect(section.getByText(/No running containers/)).toBeVisible();
 	const first = fixture.dockerReads();
@@ -3912,8 +3974,7 @@ test("Docker polls only while settings are visible and open, and unavailable Doc
 		document.dispatchEvent(new Event("visibilitychange"));
 	});
 	await expect(page.getByRole("alert")).toContainText("Docker unavailable");
-	await expect(page.getByRole("button", { name: "Stop all agents", exact: true })).toBeEnabled();
-	await page.getByRole("button", { name: "Cancel" }).click();
+	await disk.click();
 	const closed = fixture.dockerReads();
 	await page.clock.fastForward(21_000);
 	expect(fixture.dockerReads()).toBe(closed);
@@ -3922,7 +3983,7 @@ test("Docker polls only while settings are visible and open, and unavailable Doc
 test("Docker refreshes do not overlap and closing cancels a pending poll", async ({ page }) => {
 	await page.clock.install();
 	await setup(page);
-	await page.getByRole("button", { name: "Board settings", exact: true }).click();
+	await page.goto("/settings?view=docker");
 	await expect(
 		page.getByRole("region", { name: "Docker containers" }).getByText(/No running containers/),
 	).toBeVisible();
@@ -3945,7 +4006,7 @@ test("Docker refreshes do not overlap and closing cancels a pending poll", async
 	await page.clock.fastForward(15000);
 	expect(reads).toBe(1);
 	await expect(page.getByRole("button", { name: "Refresh Docker" })).toBeDisabled();
-	await page.getByRole("button", { name: "Cancel" }).click();
+	await page.getByRole("tab", { name: "Disk usage" }).click();
 	release();
 	await page.clock.fastForward(15000);
 	expect(reads).toBe(1);
@@ -4190,7 +4251,7 @@ test("History appends live milestones from earlier visits and preserves reading 
 	await page.screenshot({ path: "../../artifacts/forge-browser/ticket-history-mobile.png" });
 });
 
-test("History shows named agent assignments on cursor-loaded pages", async ({ page }) => {
+test("History follows every cursor automatically and shows named agent assignments", async ({ page }) => {
 	await mockLiveUpdates(page);
 	await setup(page);
 	const history = historyFixture("TASK-1");
@@ -4205,13 +4266,8 @@ test("History shows named agent assignments on cursor-loaded pages", async ({ pa
 	const modal = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await modal.getByRole("tab", { name: "History", exact: true }).click();
 	const panel = modal.getByRole("tabpanel", { name: "History", exact: true });
-	await expect(panel.locator(".history-phase")).toHaveCount(1);
-	// The first cursor page stops before the assignment rows.
-	await expect(panel.getByText("Planner: Atlas")).toHaveCount(0);
-	await expect(panel.getByText("Implementer: Mercury")).toHaveCount(0);
-	await panel.getByRole("button", { name: "Load more history" }).click();
-	await expect(panel.locator(".history-phase")).toHaveCount(2);
-	// The cursor-loaded page brings the named assignments into the Backlog phase.
+	await expect(panel.locator(".history-phase")).toHaveCount(6);
+	await expect(panel.getByRole("button", { name: "Load more history" })).toHaveCount(0);
 	const backlog = panel.locator(".history-phase").first().getByRole("button");
 	await backlog.click();
 	const assignments = panel.getByText("Agent assigned", { exact: true });
@@ -4242,7 +4298,7 @@ test("History exposes loading, retryable errors, empty data and cursor pages", a
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	await page.getByRole("tab", { name: "History", exact: true }).click();
 	const panel = page.getByRole("tabpanel", { name: "History", exact: true });
-	await expect(panel.getByRole("status")).toHaveText("Loading history…");
+	await expect(panel.locator(".skeleton-panel").first()).toBeVisible();
 	release();
 	await expect(page.getByRole("alert")).toContainText("History is unavailable");
 	fail = false;
@@ -4251,20 +4307,12 @@ test("History exposes loading, retryable errors, empty data and cursor pages", a
 	empty = false;
 	await publish("history");
 	const phases = panel.locator(".history-phase");
-	const loadMore = panel.getByRole("button", { name: "Load more history" });
-	await expect(loadMore).toBeAttached();
-	// The first page cuts the In progress visit mid-phase at its settled outcome.
-	await expect(phases).toHaveCount(3);
-	await expect(phases.filter({ hasText: "In progress" })).toHaveCount(1);
+	await expect(phases).toHaveCount(6);
 	const inProgress = phases.nth(2);
 	await inProgress.getByRole("button").click();
-	await expect(inProgress.locator(".history-events li")).toHaveCount(2);
-	await loadMore.click();
-	// The continuation extends the phase in place without duplicating it across the page boundary.
-	await expect(phases).toHaveCount(6);
 	await expect(inProgress.locator(".history-events li")).toHaveCount(6);
 	await expect(phases.filter({ hasText: "In progress" })).toHaveCount(2);
-	await expect(loadMore).toHaveCount(0);
+	await expect(panel.getByRole("button", { name: "Load more history" })).toHaveCount(0);
 });
 
 for (const threshold of [64000, undefined, 128000, 256000]) {
@@ -4401,27 +4449,81 @@ test("ticket Cost shows this ticket's estimates and token counts", async ({ page
 		0.015 / 1.44,
 	);
 	totals.incomplete.api = 1;
-	await page.route("**/api/tickets/TASK-1/cost", (route) =>
-		route.fulfill({
+	totals.incomplete.tokens = 1;
+	totals.localCurrencies.push({ currency: "USD", effective: 0.01, incomplete: 0 });
+	const openai = {
+		input: 800_000,
+		cached: 200_000,
+		output: 16_000,
+		turns: 1,
+		incomplete: 0,
+		incompleteTokens: 0,
+		details: {
+			pricedTurns: 1,
+			noPrice: 0,
+			noFx: 0,
+			backfilled: 0,
+			approximate: 0,
+			completedTurns: 1,
+			failedTurns: 0,
+			interruptedTurns: 0,
+			unknownOutcome: 0,
+			durationMs: 9300,
+			timedTurns: 1,
+			partialTurns: 0,
+			benchmarkModels: [],
+		},
+	};
+	totals.providerTotals = {
+		openai,
+		ollama: {
+			input: 400_000,
+			cached: 99_800,
+			output: 8680,
+			turns: 1,
+			incomplete: 0,
+			incompleteTokens: 0,
+			incompleteWeekly: 0,
+		},
+	};
+	const phases = phaseFixtures(totals);
+	phases[0]!.providerTotals = totals.providerTotals;
+	let releaseCost = () => {};
+	const pending = new Promise<void>((resolve) => {
+		releaseCost = resolve;
+	});
+	await page.route("**/api/tickets/TASK-1/cost", async (route) => {
+		await pending;
+		await route.fulfill({
 			json: {
 				since: createdAt,
 				totals,
-				phases: phaseFixtures(totals),
+				phases,
 				ticket: {
 					...totals,
 					id: "TASK-1",
 					title: "First task",
 				},
 			},
-		}),
-	);
+		});
+	});
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const modal = page.getByRole("dialog", { name: "TASK-1" });
 	await expect(modal.getByRole("tab", { name: "Cost" })).toBeVisible();
 	await modal.getByRole("tab", { name: "Cost" }).click();
 	const cost = modal.getByRole("tabpanel", { name: "Cost" });
+	await expect(cost.locator(".skeleton-panel").first()).toBeVisible();
+	releaseCost();
 	await expect(cost.getByRole("definition").filter({ hasText: "1.2m" })).toHaveText("1.2m (25% cached)");
 	await expect(cost.getByText("Cached input tokens", { exact: true })).toHaveCount(0);
+	await expect(cost.getByText(/Quota attribution and effective costs are estimates/)).toHaveCount(0);
+	const openaiCosts = cost.getByRole("region", { name: "OpenAI", exact: true });
+	const ollamaCosts = cost.getByRole("region", { name: "Ollama", exact: true });
+	await expect(openaiCosts.getByText("Estimated API cost", { exact: true })).toBeVisible();
+	await expect(openaiCosts.getByText("800k (25% cached)", { exact: true })).toBeVisible();
+	await expect(ollamaCosts.getByText("OpenAI API equivalent (estimate)")).toBeVisible();
+	await expect(ollamaCosts.getByText("400k (25% cached)", { exact: true })).toBeVisible();
+	await expect(cost.getByText(/recorded across|completed ·/)).toHaveCount(0);
 	await expect(
 		cost.getByRole("definition").filter({ hasText: "AUD $0.02" }).getByText("USD $0.01", { exact: true }),
 	).toBeVisible();
@@ -4431,11 +4533,12 @@ test("ticket Cost shows this ticket's estimates and token counts", async ({ page
 		"2",
 		"AUD $0.02",
 		"AUD $0.09",
-		"Partial / unavailable: 1 turn missing pricing or usage",
+		"Partial token counts: 1 turns missing usage.",
 		"0.123%",
 	])
 		await expect(cost.getByText(value, { exact: true })).toBeVisible();
 	await expect(cost.getByRole("row", { name: /^planning/ }).getByRole("cell", { name: "612k / 1" })).toBeVisible();
+	await expect(cost.getByRole("row", { name: /^planning/ }).getByText(/cached|turns/)).toHaveCount(0);
 	await expect(cost.getByText("A$1.99")).toHaveCount(0);
 });
 
@@ -5897,7 +6000,7 @@ test("unavailable and loading tickets use a closable surface on every presentati
 	});
 	await page.goto("/settings?ticket=TASK-999");
 	const ticket = page.getByRole("dialog", { name: "Ticket", exact: true });
-	await expect(ticket.getByRole("status")).toHaveText("Loading ticket…");
+	await expect(ticket.locator(".skeleton-panel").first()).toBeVisible();
 	release();
 	await expect(ticket.getByRole("status")).toHaveText("Ticket unavailable.");
 	await page.setViewportSize({ width: 690, height: 900 });
@@ -6259,7 +6362,7 @@ test("home exposes global board controls and weekly usage without project-only a
 	await expect(dialog).toBeVisible();
 	await expect(dialog.getByLabel("Required merge check")).toHaveCount(0);
 	await expect(dialog.getByRole("button", { name: "Stop all agents", exact: true })).toBeVisible();
-	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+	await dialog.getByRole("button", { name: "Close board settings", exact: true }).click();
 	await expect(dialog).toBeHidden();
 });
 
@@ -6327,7 +6430,7 @@ test("dependency dropdown filters candidates, saves on change, and retains exist
 	await expect(search).toBeHidden();
 	await trigger.press("Enter");
 	await expect(search).toBeFocused();
-	await expect(dialog.getByRole("checkbox")).toHaveCount(50);
+	await expect(dialog.getByRole("group", { name: "Matching tickets" }).getByRole("checkbox")).toHaveCount(50);
 	await expect(dialog.getByRole("status").filter({ hasText: "Showing 50 of 57" })).toBeVisible();
 	for (const id of ["TASK-1", "TASK-2", "TASK-3"]) {
 		await search.fill(id);

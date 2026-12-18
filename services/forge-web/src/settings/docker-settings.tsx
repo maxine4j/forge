@@ -7,6 +7,8 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import { PanelSkeleton } from "../loading-skeleton.tsx";
+import { SectionHeader } from "../section-header.tsx";
 import { useErrorState, useFailureToast } from "../toasts/toasts.tsx";
 
 export const DockerSettings = ({ api }: { api: IWorkspaceApi }) => {
@@ -99,11 +101,11 @@ export const DockerSettings = ({ api }: { api: IWorkspaceApi }) => {
 	const cleaning = busy || operation?.status === "running";
 	return (
 		<section className='docker-settings' aria-label='Docker containers'>
-			<h3>Docker containers</h3>
+			<SectionHeader title='Docker containers' banded />
 			<p>
 				Docker workload data is disposable. Global cleanup leaves agents running and ticket dispatch unchanged.
 			</p>
-			<div className='board-settings-actions'>
+			<div className='docker-settings-actions'>
 				<button type='button' disabled={refreshing} onClick={() => refresh.current()}>
 					Refresh Docker
 				</button>
@@ -111,7 +113,7 @@ export const DockerSettings = ({ api }: { api: IWorkspaceApi }) => {
 					Kill all and clean Docker
 				</button>
 			</div>
-			{!overview && !error && <p role='status'>Loading Docker…</p>}
+			{!overview && !error && <PanelSkeleton label='Loading Docker' />}
 
 			{overview?.available && (
 				<>

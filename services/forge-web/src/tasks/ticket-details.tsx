@@ -1,10 +1,5 @@
 import type { AgentView } from "@forge/contracts/agents";
-import {
-	updateTicketSchema,
-	ticketSchema,
-	renderTicketPlan,
-	resolveTicketWorkflowPreset,
-} from "@forge/contracts/tickets";
+import { updateTicketSchema, ticketSchema, renderTicketPlan } from "@forge/contracts/tickets";
 import {
 	ticketWorkflowSchema,
 	ticketCheckpointSchema,
@@ -25,6 +20,7 @@ import { subscribeLiveUpdates } from "../api/live-updates.ts";
 import { ResourcePoller } from "../api/resource-poller.ts";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown, DropdownSurface } from "../dropdown.tsx";
+import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { useDialogDismissal, useModalDraft, useModalNavigation } from "../navigation/controller.tsx";
 import { useErrorState, useFailureToast, useToast } from "../toasts/toasts.tsx";
 import { AgentAvatar } from "./agent-avatar.tsx";
@@ -123,6 +119,7 @@ export const TicketDetails = ({
 	const fieldId = useId();
 	const poller = useRef<ResourcePoller<TicketWorkflow> | undefined>(undefined);
 	const [job, setJob] = useState<TicketWorkflow>();
+	const [workflowUnavailable, setWorkflowUnavailable] = useState(false);
 	const [feedbackPending, setFeedbackPending] = useState(false);
 	const [utility, setUtility] = useState<{ pending?: string; success?: string; error?: string }>({});
 	const section = tabs.find((name) => name === explicitTab);
@@ -333,9 +330,13 @@ export const TicketDetails = ({
 			(signal) => api.read(`tickets/${ticket.id}/workflow`, ticketWorkflowSchema, "GET", undefined, signal),
 			(value) => {
 				setJob(value);
+				setWorkflowUnavailable(false);
 				setError("");
 			},
-			setError,
+			(message) => {
+				setWorkflowUnavailable(true);
+				setError(message);
+			},
 			{ interval: false, retryInterval: 4000, notifyAfterReadFailures: 3 },
 		);
 		poller.current = resource;
@@ -553,12 +554,14 @@ export const TicketDetails = ({
 						)}
 						<Dropdown
 							aria-label={parentId ? "Change epic" : "Add epic"}
-							className='ticket-epic-trigger'
+							className={
+								parentId ? "ticket-epic-trigger ticket-epic-trigger-icon" : "ticket-epic-trigger"
+							}
 							emptyLabel='No epics available.'
 							disabled={busy}
 							value={parentId ?? ""}
 							onChange={(id) => chooseEpic(id || null)}
-							trigger={parentId ? <span aria-hidden='true' /> : "+ Add"}
+							trigger={parentId ? "" : "+ Add"}
 							options={[
 								...epics
 									.filter(
@@ -948,62 +951,15 @@ export const TicketDetails = ({
 						disabled={!editable || busy || !!pendingProject}
 					/>
 				</fieldset>
-				<fieldset className='ticket-detail-section ticket-agent-settings'>
-					<legend>Agent Settings</legend>
-					<label>
-						Workflow
-						<select
-							value={resolveTicketWorkflowPreset(settings)}
-							disabled={settingsDisabled}
-							onChange={(event) =>
-								changeSettings({
-									workflowPreset: event.target.value as NonNullable<
-										TicketExecutionSettings["workflowPreset"]
-									>,
-								})
-							}
-						>
-							<option value='planner-subtasks'>Planner + subtasks</option>
-							<option value='planner-implementer'>Planner + implementer</option>
-							<option value='one-shot'>One shot, no planner</option>
-						</select>
-					</label>
-					{resolveTicketWorkflowPreset(settings) !== "one-shot" && (
-						<div className='ticket-execution-flag'>
-							<label>
-								<input
-									type='checkbox'
-									checked={settings.autoApprovePlan === true}
-									disabled={settingsDisabled}
-									onChange={(event) => changeSettings({ autoApprovePlan: event.target.checked })}
-								/>
-								Auto-approve plan
-							</label>
-						</div>
-					)}
-					<TicketAgentSettings
-						api={api}
-						settings={settings}
-						job={job}
-						change={changeSettings}
-						implementerChange={ticket.status === "in-progress" ? changeImplementer : undefined}
-						disabled={settingsLocked}
-						statusLocked={ticket.status !== "backlog"}
-					/>
-					<label>
-						Agent input
-						<select
-							value={settings.acceptRecommendations ? "recommendations" : "ask"}
-							disabled={settingsDisabled}
-							onChange={(event) =>
-								changeSettings({ acceptRecommendations: event.target.value === "recommendations" })
-							}
-						>
-							<option value='ask'>Ask me</option>
-							<option value='recommendations'>Accept recommendations</option>
-						</select>
-					</label>
-				</fieldset>
+				<TicketAgentSettings
+					api={api}
+					settings={settings}
+					job={job}
+					change={changeSettings}
+					implementerChange={ticket.status === "in-progress" ? changeImplementer : undefined}
+					disabled={settingsLocked}
+					statusLocked={ticket.status !== "backlog"}
+				/>
 				{ticket.status !== "backlog" && (
 					<p>
 						Scope is fixed after execution starts, except the Implementer, which can change while the ticket
@@ -1045,6 +1001,8 @@ export const TicketDetails = ({
 							refreshBoard();
 						}}
 					/>
+				) : !job && !workflowUnavailable ? (
+					<PanelSkeleton label='Loading ticket chat' count={3} layout='rows' />
 				) : (
 					<p>
 						{ticket.status === "backlog"

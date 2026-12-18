@@ -9,12 +9,12 @@ import {
 import { useEffect, useId, useRef, useState } from "react";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
+import { Dropdown, DropdownOption } from "../dropdown.tsx";
 import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { useDialogDismissal, useModalDialog, useModalNavigation } from "../navigation/controller.tsx";
 import { InterfaceIcon } from "../navigation/interface-icon.tsx";
 import { useErrorState } from "../toasts/toasts.tsx";
 import { ToolbarButton } from "../toolbar-button.tsx";
-import { DockerSettings } from "./docker-settings.tsx";
 
 export const useBoardSettings = (api: IWorkspaceApi, visible: boolean) => {
 	const [settings, setSettings] = useState<BoardSettings>();
@@ -23,6 +23,8 @@ export const useBoardSettings = (api: IWorkspaceApi, visible: boolean) => {
 	const [notice, setNotice] = useState("");
 	const [loadAttempt, setLoadAttempt] = useState(0);
 	const updating = useRef(false);
+	const [limitDraft, setLimitDraft] = useState<number>();
+	const nextLimit = useRef<number | undefined>(undefined);
 	useEffect(() => {
 		if (!visible || settings) return;
 		let current = true;
@@ -60,6 +62,32 @@ export const useBoardSettings = (api: IWorkspaceApi, visible: boolean) => {
 			setSettings(value);
 			setNotice(message);
 		});
+	const saveLimit = (limit: number) => {
+		if (updating.current && nextLimit.current === undefined) return;
+		const saving = nextLimit.current !== undefined;
+		nextLimit.current = limit;
+		setLimitDraft(limit);
+		if (saving) return;
+		void act(async () => {
+			try {
+				let savedLimit = settings?.maxInProgressTickets;
+				// Serialize writes and coalesce changes made while a write is in flight.
+				while (nextLimit.current !== undefined && nextLimit.current !== savedLimit) {
+					const requested = nextLimit.current;
+					const value = await api.read("board/settings", boardSettingsSchema, "PATCH", {
+						maxInProgressTickets: requested,
+					});
+					setSettings(value);
+					savedLimit = value.maxInProgressTickets;
+					if (nextLimit.current === requested) break;
+				}
+				setNotice(`In progress tickets are limited to ${savedLimit}.`);
+			} finally {
+				nextLimit.current = undefined;
+				setLimitDraft(undefined);
+			}
+		});
+	};
 	const stop = () =>
 		act(async () => {
 			const result = await api.read("board/settings/stop", boardStopSchema, "POST");
@@ -80,7 +108,7 @@ export const useBoardSettings = (api: IWorkspaceApi, visible: boolean) => {
 		setError("");
 		setLoadAttempt((attempt) => attempt + 1);
 	};
-	return { settings, busy, error, notice, update, stop, dispatchLabel, toggleDispatch, retry };
+	return { settings, busy, error, notice, update, stop, dispatchLabel, toggleDispatch, retry, limitDraft, saveLimit };
 };
 
 const boardConcurrencyStops = [1, 2, 3, 4, 5, 10];
@@ -133,13 +161,23 @@ export const BoardSettingsDialog = ({
 }) => {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const titleId = useId();
-	const { settings, busy, error, notice, update, stop, dispatchLabel, toggleDispatch, retry } = board;
+	const { settings, busy, error, notice, update, stop, dispatchLabel, toggleDispatch, retry, limitDraft, saveLimit } =
+		board;
 	const dismissal = useDialogDismissal(busy);
 	useModalDialog(dialog);
 	return (
 		<dialog ref={dialog} className='ticket-dialog board-settings' aria-labelledby={titleId} {...dismissal}>
 			<div className='ticket-dialog-heading'>
 				<h2 id={titleId}>Board settings</h2>
+				<button
+					type='button'
+					className='dialog-close-icon'
+					aria-label='Close board settings'
+					disabled={busy}
+					onClick={close}
+				>
+					<span aria-hidden='true'>✕</span>
+				</button>
 			</div>
 			{settings ? (
 				<>
@@ -159,14 +197,12 @@ export const BoardSettingsDialog = ({
 						</button>
 					</div>
 					<InProgressLimitSetting
-						limit={settings.maxInProgressTickets}
-						busy={busy}
-						onSave={(limit) =>
-							void update({ maxInProgressTickets: limit }, `In progress tickets are limited to ${limit}.`)
-						}
+						value={limitDraft ?? settings.maxInProgressTickets}
+						disabled={busy && limitDraft === undefined}
+						onChange={saveLimit}
 					/>
 					<p className='board-settings-help'>Stop interrupts ticket agents throughout Forge.</p>
-					<label>
+					<label className='board-auto-sync'>
 						<input
 							type='checkbox'
 							checked={settings.autoSyncMain}
@@ -175,7 +211,7 @@ export const BoardSettingsDialog = ({
 								void update({ autoSyncMain: event.target.checked }, "Board settings saved.")
 							}
 						/>
-						Automatically sync main after ticket merges
+						<span>Automatically sync main after ticket merges</span>
 					</label>
 					<p className='board-settings-help'>
 						Applies across projects with a configured upstream whose default branch is main.
@@ -189,27 +225,20 @@ export const BoardSettingsDialog = ({
 				<PanelSkeleton label='Loading board settings' />
 			)}
 			{projectId && <RequiredMergeCheck key={projectId} api={api} projectId={projectId} />}
-			<DockerSettings api={api} />
 			{notice && <p role='status'>{notice}</p>}
-			<div className='ticket-dialog-actions'>
-				<button type='button' disabled={busy} onClick={close}>
-					Cancel
-				</button>
-			</div>
 		</dialog>
 	);
 };
 
 const InProgressLimitSetting = ({
-	limit,
-	busy,
-	onSave,
+	value,
+	disabled,
+	onChange,
 }: {
-	limit: number;
-	busy: boolean;
-	onSave: (limit: number) => void;
+	value: number;
+	disabled: boolean;
+	onChange: (limit: number) => void;
 }) => {
-	const [value, setValue] = useState(limit);
 	return (
 		<>
 			<label className='task-agent-concurrency'>
@@ -223,7 +252,8 @@ const InProgressLimitSetting = ({
 					aria-valuetext={String(value)}
 					aria-describedby='board-in-progress-help'
 					value={boardConcurrencyStops.indexOf(value)}
-					onChange={(event) => setValue(boardConcurrencyStops[Number(event.target.value)] ?? limit)}
+					disabled={disabled}
+					onChange={(event) => onChange(boardConcurrencyStops[event.currentTarget.valueAsNumber] ?? value)}
 				/>
 				<span className='task-agent-concurrency-stops' aria-hidden='true'>
 					{boardConcurrencyStops.map((stop, index) => (
@@ -233,9 +263,6 @@ const InProgressLimitSetting = ({
 					))}
 				</span>
 			</label>
-			<button type='button' disabled={busy || value === limit} onClick={() => onSave(value)}>
-				Save limit
-			</button>
 			<small id='board-in-progress-help'>
 				A ticket stays In progress while it awaits plan approval or retries a failed setup. Standalone chats are
 				not limited by this setting.
@@ -283,23 +310,24 @@ function RequiredMergeCheck({ api, projectId }: { api: IWorkspaceApi; projectId:
 		<div>
 			<label>
 				Required merge check
-				<select
+				<Dropdown
+					aria-label='Required merge check'
 					disabled={!settings || saving}
 					value={saved ?? ""}
-					onChange={(event) => void save(event.target.value)}
+					onChange={(path) => void save(path)}
 				>
-					<option value=''>None</option>
+					<DropdownOption value=''>None</DropdownOption>
 					{missing && (
-						<option value={saved} disabled>
+						<DropdownOption value={saved} disabled>
 							{saved.split("/").at(-1)} (unavailable)
-						</option>
+						</DropdownOption>
 					)}
 					{settings?.workflows.map(({ path, name }) => (
-						<option key={path} value={path}>
+						<DropdownOption key={path} value={path}>
 							{name} ({path.split("/").at(-1)})
-						</option>
+						</DropdownOption>
 					))}
-				</select>
+				</Dropdown>
 			</label>
 			<p className='board-settings-help'>
 				GitHub evaluates branch and path filters against the <code>forge-ci/&lt;run ID&gt;</code> push. These

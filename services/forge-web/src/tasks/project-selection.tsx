@@ -42,10 +42,14 @@ export const ProjectSelection = ({
 				value={value ?? ""}
 				disabled={disabled || !projects?.length}
 				onChange={change}
+				trigger={
+					projects?.some((project) => project.id === value)
+						? undefined
+						: projects?.length === 0
+							? "No projects available"
+							: "Select a project"
+				}
 			>
-				<DropdownOption value='' disabled>
-					{projects?.length === 0 ? "No projects available" : "Select a project"}
-				</DropdownOption>
 				{projects?.map((project) => (
 					<DropdownOption key={project.id} value={project.id}>
 						{project.name}

@@ -4,7 +4,6 @@ import { Link, useLocation, useSearchParams } from "react-router";
 import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from "recharts";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
-import ollamaIcon from "../assets/ollama.svg";
 import { Dropdown, DropdownOption } from "../dropdown.tsx";
 import { PanelSkeleton } from "../loading-skeleton.tsx";
 import { nextModal } from "../navigation/controller.tsx";
@@ -16,10 +15,12 @@ import {
 	Money,
 	OllamaEstimate,
 	PhaseCosts,
+	ProviderCostCard,
+	ProviderEstimate,
 	WeeklyUsage,
 	formatPercent,
 	formatTokens,
-	money,
+	providerLabels,
 } from "./cost-metrics.tsx";
 import { CostTime } from "./cost-time.tsx";
 import { WeeklyBudgetChart } from "./weekly-budget.tsx";
@@ -27,7 +28,6 @@ import { currentWeeklyWindow, weeklyRemaining } from "./weekly-limit.ts";
 
 const number = new Intl.NumberFormat("en-AU");
 const workShare = new Intl.NumberFormat("en-AU", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const providerLabels = { openai: "OpenAI", ollama: "Ollama" } as const;
 const day = new Intl.DateTimeFormat("en-AU", { month: "short", day: "numeric", timeZone: "UTC" });
 const hour = new Intl.DateTimeFormat("en-AU", {
 	month: "short",
@@ -196,75 +196,33 @@ const Quotas = ({ limits, now }: { limits: Costs["limits"]; now: number }) => (
 	</section>
 );
 
-const ProviderEstimate = ({ value, currency = false }: { value?: number; currency?: boolean }) => (
-	<span>{value === undefined ? "Unavailable" : currency ? `AUD ${money(value, "AUD")}` : formatPercent(value)}</span>
-);
-
 const ProviderCosts = ({ cost, now }: { cost: Costs; now: number }) => {
 	const current = currentWeeklyWindow(cost.limits);
 	const remaining = current && weeklyRemaining(current.usedPercent);
 	return (
 		<>
 			<div className='cost-provider-summary'>
-				{(Object.keys(providerLabels) as (keyof typeof providerLabels)[]).map((kind) => {
-					const usage = cost.providerTotals[kind];
-					return (
-						<section
-							key={kind}
-							className='cost-card cost-provider'
-							aria-labelledby={`cost-provider-${kind}`}
-						>
-							<h3 id={`cost-provider-${kind}`} className='provider-metrics-name'>
-								{kind === "ollama" ? (
-									<img src={ollamaIcon} alt='' width='16' height='16' />
-								) : (
-									<InterfaceIcon name='cloud' />
-								)}
-								{providerLabels[kind]}
-							</h3>
-							<dl className='cost-metrics'>
-								<div>
-									<dt>Input tokens</dt>
-									<dd>
-										<InputTokens input={usage.input} cached={usage.cached} />
-									</dd>
-								</div>
-								<div>
-									<dt>Output tokens</dt>
-									<dd>{formatTokens(usage.output)}</dd>
-								</div>
-								<div>
-									<dt>
-										{kind === "ollama" ? "OpenAI API equivalent (estimate)" : "Estimated API cost"}
-									</dt>
-									<dd>
-										<ProviderEstimate value={usage.apiAud} currency />
-									</dd>
-								</div>
-								{kind === "ollama" ? (
-									<div>
-										<dt>Weekly limit saved (estimate)</dt>
-										<dd>
-											<ProviderEstimate value={cost.providerTotals.ollama.weeklySavedPercent} />
-										</dd>
-									</div>
-								) : (
-									<div>
-										<dt>Weekly limit remaining</dt>
-										<dd>
-											{remaining === undefined ? "Unavailable" : `${number.format(remaining)}%`}
-											{current?.resetsAt && (
-												<small>
-													Resets <CostTime now={now} value={current.resetsAt} />
-												</small>
-											)}
-										</dd>
-									</div>
-								)}
-							</dl>
-						</section>
-					);
-				})}
+				<ProviderCostCard kind='openai' usage={cost.providerTotals.openai}>
+					<div>
+						<dt>Weekly limit remaining</dt>
+						<dd>
+							{remaining === undefined ? "Unavailable" : `${number.format(remaining)}%`}
+							{current?.resetsAt && (
+								<small>
+									Resets <CostTime now={now} value={current.resetsAt} />
+								</small>
+							)}
+						</dd>
+					</div>
+				</ProviderCostCard>
+				<ProviderCostCard kind='ollama' usage={cost.providerTotals.ollama}>
+					<div>
+						<dt>Weekly limit saved (estimate)</dt>
+						<dd>
+							<ProviderEstimate value={cost.providerTotals.ollama.weeklySavedPercent} />
+						</dd>
+					</div>
+				</ProviderCostCard>
 			</div>
 			<Quotas now={now} limits={cost.limits} />
 			<section className='cost-card'>
@@ -551,11 +509,18 @@ export default function CostDashboard({ api, settings }: { api: IWorkspaceApi; s
 				className='ticket-dialog cost-settings-dialog'
 				aria-labelledby='cost-settings-title'
 			>
-				<h2 id='cost-settings-title'>Cost settings</h2>
+				<div className='ticket-dialog-heading'>
+					<h2 id='cost-settings-title'>Cost settings</h2>
+					<button
+						type='button'
+						className='dialog-close-icon'
+						aria-label='Close cost settings'
+						onClick={() => settingsDialog.current?.close()}
+					>
+						<span aria-hidden='true'>✕</span>
+					</button>
+				</div>
 				{settings}
-				<form method='dialog' className='ticket-dialog-actions'>
-					<button>Cancel</button>
-				</form>
 			</dialog>
 			{custom !== undefined && (
 				<form
