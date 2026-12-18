@@ -272,7 +272,9 @@ Ticket and epic URLs on the home use the standard [modal history](#task-navigati
 and support direct load, reload and Back/Forward; closing returns to home. The
 home dock presentation follows the shared navigation contract: details dock
 beside the grid at ≥1024px and open full-screen below it. With the dock closed,
-the home content uses the same centered maximum width as the Projects page. See
+the home content uses the same centered maximum width as the Projects page, and
+home content keeps that same maximum width when a ticket docks instead of
+growing to the full viewport. See
 [navigation](foundation.md#navigation) and
 [workspace navigation](workspaces.md#navigation-history).
 

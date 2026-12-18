@@ -1901,6 +1901,11 @@
 	.shell-constrained main:not(.ticket-docked-layout) > :is(.active-tasks-view, .project-view) {
 		padding-inline: 32px;
 	}
+	.shell-constrained main > .tasks-view.active-tasks-view {
+		width: 100%;
+		max-width: var(--workbench-max-width);
+		margin-inline: auto;
+	}
 	.shell.shell-constrained main.ticket-docked-layout {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) 580px;
@@ -2717,6 +2722,7 @@ body:has(.shell-constrained) {
 	overflow: hidden;
 }
 .shell-constrained {
+	--workbench-max-width: 1376px;
 	container-type: size;
 	position: fixed;
 	left: 0;
@@ -2744,7 +2750,6 @@ main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden]), > .settings
 	min-height: 0;
 }
 .shell-constrained .workbench {
-	--workbench-max-width: 1376px;
 	width: 100%;
 	max-width: var(--workbench-max-width);
 	margin-inline: auto;

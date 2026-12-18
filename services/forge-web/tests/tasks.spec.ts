@@ -6249,6 +6249,39 @@ for (const width of [390, 820, 1280]) {
 	});
 }
 
+for (const width of [1440, 2000]) {
+	test(`home content keeps the board max width when a ticket docks at ${width}px`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 900 });
+		await setup(page);
+		await page.goto("/");
+		const content = page.locator(".tasks-view.active-tasks-view");
+		await expect(content).toBeVisible();
+		const closed = (await content.boundingBox())!;
+		expect(closed.width).toBeLessThanOrEqual(1376);
+		await page.goto("/?ticket=TASK-1");
+		const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
+		await expect(ticket).toBeVisible();
+		const settled = page.locator("main");
+		await settled.evaluate((element) =>
+			Promise.all(element.getAnimations().map((animation) => animation.finished)),
+		);
+		const rect = (await ticket.boundingBox())!;
+		expect(rect).toMatchObject({ width: 580 });
+		expect(rect.x).toBe(width - 580);
+		const docked = (await content.boundingBox())!;
+		expect(docked.width).toBeLessThanOrEqual(1376);
+		expect(docked.width).toBe(Math.min(closed.width, width - 580));
+		expect(docked.width).toBeLessThanOrEqual(closed.width);
+		if (width - 580 >= 1376) expect(docked.width).toBe(closed.width);
+		await ticket.getByRole("button", { name: "Close ticket", exact: true }).click();
+		await expect(ticket).toHaveCount(0);
+		await settled.evaluate((element) =>
+			Promise.all(element.getAnimations().map((animation) => animation.finished)),
+		);
+		expect((await content.boundingBox())!.width).toBe(closed.width);
+	});
+}
+
 test("home groups active work by status across projects and keeps the ready queue in scheduler order", async ({
 	page,
 }) => {
