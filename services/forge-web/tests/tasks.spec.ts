@@ -6011,13 +6011,74 @@ test("unavailable and loading tickets use a closable surface on every presentati
 	});
 	await page.goto("/settings?ticket=TASK-999");
 	const ticket = page.getByRole("dialog", { name: "Ticket", exact: true });
-	await expect(ticket.locator(".skeleton-panel").first()).toBeVisible();
+	await expect(ticket.getByRole("tabpanel", { name: "Details" }).getByRole("status")).toHaveAccessibleName(
+		"Loading ticket",
+	);
 	release();
 	await expect(ticket.getByRole("status")).toHaveText("Ticket unavailable.");
 	await page.setViewportSize({ width: 690, height: 900 });
 	await expect(ticket).toHaveClass(/ticket-full-screen/);
 	await ticket.getByRole("button", { name: "Close ticket" }).click();
 	await expect(page).toHaveURL("/settings");
+});
+
+test("ticket loading keeps the header controls and aligns chat bubbles with the transcript edges", async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 900 });
+	await setup(page, false, true);
+	const ticketResponse = Promise.withResolvers<void>();
+	const workflowResponse = Promise.withResolvers<void>();
+	const historyResponse = Promise.withResolvers<void>();
+	await page.route("**/api/tickets/TASK-1", async (route) => {
+		await ticketResponse.promise;
+		await route.fallback();
+	});
+	await page.route("**/api/tickets/TASK-1/workflow", async (route) => {
+		await workflowResponse.promise;
+		await route.fallback();
+	});
+	await page.route("**/api/agents/123e4567-e89b-42d3-a456-426614174010", async (route) => {
+		await historyResponse.promise;
+		await route.fallback();
+	});
+	await page.goto(`${boardPath}?ticket=TASK-1`);
+	const pending = page.getByRole("dialog", { name: "Ticket", exact: true });
+	await expect(pending.getByRole("heading", { name: "TASK-1" })).toBeVisible();
+	await expect(pending.locator(".ticket-title-placeholder")).toBeVisible();
+	await expect(pending.getByRole("button", { name: "Close ticket" })).toBeEnabled();
+	await expect(pending.getByRole("button", { name: "Ticket actions" })).toBeDisabled();
+	await expect(pending.getByRole("tab")).toHaveText(["Details", "Diff", "Chat", "History", "Cost"]);
+	await pending.getByRole("tab", { name: "Details" }).press("End");
+	await expect(pending.getByRole("tabpanel", { name: "Cost" })).toBeVisible();
+	await pending.getByRole("tab", { name: "Chat" }).click();
+	await expect(pending.getByRole("tabpanel", { name: "Chat" }).getByRole("status")).toHaveAccessibleName(
+		"Loading ticket chat",
+	);
+
+	ticketResponse.resolve();
+	const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	const chat = ticket.getByRole("tabpanel", { name: "Chat" });
+	await expect(chat.getByRole("status", { name: "Loading ticket chat" })).toBeVisible();
+	workflowResponse.resolve();
+	const transcript = chat.getByLabel("Conversation history");
+	await expect(transcript.getByRole("status", { name: "Loading chat history" })).toBeVisible();
+	const bubbles = transcript.locator(".chat-skeleton-bubble");
+	await expect(bubbles).toHaveCount(3);
+	for (const [width, presentation] of [
+		[390, "ticket-full-screen"],
+		[1280, "ticket-docked"],
+	] as const) {
+		await page.setViewportSize({ width, height: 900 });
+		await expect(ticket).toHaveClass(new RegExp(presentation));
+		const [log, right, left] = await Promise.all([
+			transcript.boundingBox(),
+			bubbles.nth(0).boundingBox(),
+			bubbles.nth(1).boundingBox(),
+		]);
+		expect(Math.abs(left!.x - log!.x)).toBeLessThan(8);
+		expect(Math.abs(right!.x + right!.width - log!.x - log!.width)).toBeLessThan(8);
+	}
+	historyResponse.resolve();
+	await expect(bubbles).toHaveCount(0);
 });
 
 test("an unavailable Agents ticket uses the centred surface", async ({ page }) => {

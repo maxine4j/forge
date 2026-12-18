@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 
 import { ResourcePoller } from "../api/resource-poller.ts";
 import { ProjectChatCapacityError, type IWorkspaceApi } from "../api/workspace-api.ts";
-import { PanelSkeleton } from "../loading-skeleton.tsx";
+import { LoadingSkeleton, SkeletonBar } from "../loading-skeleton.tsx";
 import { useErrorState, useFailureToast } from "../toasts/toasts.tsx";
 import {
 	buildPreviewFeedbackPayload,
@@ -24,6 +24,25 @@ export type ConversationScroll = {
 	activity?: Map<string, string>;
 };
 type EarlierThread = { id: string; planText?: string; planMarkdown?: string };
+
+export const ChatSkeleton = ({ label }: { label: string }) => (
+	<LoadingSkeleton label={label}>
+		<div className='chat-skeleton'>
+			<div className='chat-skeleton-bubble chat-skeleton-user skeleton-lines'>
+				<SkeletonBar width='100%' />
+				<SkeletonBar width='65%' />
+			</div>
+			<div className='chat-skeleton-bubble skeleton-lines'>
+				<SkeletonBar width='100%' />
+				<SkeletonBar width='85%' />
+				<SkeletonBar width='55%' />
+			</div>
+			<div className='chat-skeleton-bubble chat-skeleton-user skeleton-lines'>
+				<SkeletonBar width='100%' />
+			</div>
+		</div>
+	</LoadingSkeleton>
+);
 
 const withSavedPlan = (items: AgentItem[], planText?: string): AgentItem[] => {
 	if (!planText || items.some((item) => item.kind === "plan" && item.text.trim() === planText.trim())) return items;
@@ -379,12 +398,7 @@ export const Conversation = ({
 			<div className='agent-history'>
 				<div className='agent-chat-notices'>
 					{reconnecting && <p role='status'>Reconnecting to live updates…</p>}
-					{loadingHistory
-						&& (ticketChat && !view ? (
-							<PanelSkeleton label='Loading chat history' count={3} layout='rows' />
-						) : (
-							<p role='status'>Loading history…</p>
-						))}
+					{loadingHistory && (!ticketChat || view) && <p role='status'>Loading history…</p>}
 					{!ticketChat && view?.truncated && <p>Some history or output was omitted.</p>}
 					{notices}
 					{historyFailed && (
@@ -455,6 +469,7 @@ export const Conversation = ({
 							</div>
 						) : undefined}
 						{prefix}
+						{ticketChat && loadingHistory && !view && <ChatSkeleton label='Loading chat history' />}
 						{view
 							&& !messagePath
 							&& !loadingHistory

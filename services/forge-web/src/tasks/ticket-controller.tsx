@@ -15,14 +15,13 @@ import { useLocation, useNavigate } from "react-router";
 import { liveFallbackInterval, subscribeLiveUpdates } from "../api/live-updates.ts";
 import { ResourcePoller } from "../api/resource-poller.ts";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
-import { PanelSkeleton } from "../loading-skeleton.tsx";
-import { directModalParent, nextModal, useModalNavigation, useDialogDismissal } from "../navigation/controller.tsx";
+import { directModalParent, nextModal, useModalNavigation } from "../navigation/controller.tsx";
 import { isTicketWorkspace, projectPath, resolveRoute } from "../navigation/routes.ts";
 import type { ProjectRouteIndex } from "../navigation/types.ts";
 import { useErrorState, useFailureToast, ToastVisibility } from "../toasts/toasts.tsx";
-import { TicketDetails, type TicketReadingState } from "./ticket-details.tsx";
+import { TicketDetails, TicketPending, type TicketReadingState } from "./ticket-details.tsx";
 import { ticketLabels as labels } from "./ticket-labels.ts";
-import { useTicketPresentation, useTicketDialog, useDockedDismissal } from "./ticket-presentation.tsx";
+import { useTicketPresentation } from "./ticket-presentation.tsx";
 
 const useController = (api: IWorkspaceApi) => {
 	const location = useLocation();
@@ -317,35 +316,10 @@ export const TicketHost = ({ projectRoutes }: { projectRoutes: ProjectRouteIndex
 	) : (
 		<TicketPending
 			presentation={presentation}
+			ticketId={linkedId}
+			rememberedTab={reading.get(linkedId)?.tab}
 			error={linked?.id === linkedId ? linked.error : undefined}
 			close={close}
 		/>
-	);
-};
-const TicketPending = ({
-	presentation,
-	error,
-	close,
-}: {
-	presentation: ReturnType<typeof useTicketPresentation>;
-	error?: string;
-	close: () => void;
-}) => {
-	const dialog = useRef<HTMLDialogElement>(null);
-	useTicketDialog(dialog, presentation);
-	const dismissal = useDialogDismissal(false);
-	useDockedDismissal(presentation, false);
-	return (
-		<dialog
-			ref={dialog}
-			className={`ticket-dialog ticket-details ticket-${presentation}`}
-			aria-label='Ticket'
-			{...dismissal}
-		>
-			<button type='button' onClick={close}>
-				Close ticket
-			</button>
-			{error ? <p role='status'>{error}</p> : <PanelSkeleton label='Loading ticket' count={3} />}
-		</dialog>
 	);
 };

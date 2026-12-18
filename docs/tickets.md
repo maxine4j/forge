@@ -770,7 +770,10 @@ checks. Transition conflicts return 409. Board and ticket details refresh while
 execution continues. Project boards and Backlog select a ticket with `?ticket=:id`. Details,
 workflow, model options and cost load by ticket ID even outside active board
 membership. Removed repository ticket APIs return not-found. The ticket modal has keyboard-accessible Details, Chat, History and Cost
-tabs. The header's **Ticket actions** menu offers available checkpoint, merge, return and archive actions in that order. Unavailable actions are omitted and the ellipsis is disabled when none are available. Recovery results remain on the ticket. Details shows the complete latest saved plan below Description, including
+tabs. While the ticket loads, the modal shows its key, section tabs, close button and
+disabled actions menu. Placeholders mark the epic, title and selected section.
+Chat loading places message bubble placeholders along both edges of the transcript.
+The header's **Ticket actions** menu offers available checkpoint, merge, return and archive actions in that order. Unavailable actions are omitted and the ellipsis is disabled when none are available. Recovery results remain on the ticket. Details shows the complete latest saved plan below Description, including
 after approval. The tabs share a row with the live execution label on the right.
 The header epic link shows its icon and key, with the full title in its tooltip
 and membership picker. The larger ticket title aligns with the Details tab content.

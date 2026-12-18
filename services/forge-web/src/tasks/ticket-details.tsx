@@ -14,13 +14,13 @@ import {
 import { useEffect, useRef, useState, useId } from "react";
 import { useLocation } from "react-router";
 
-import { Conversation } from "../agents/agent-chat.tsx";
+import { ChatSkeleton, Conversation } from "../agents/agent-chat.tsx";
 import { PlanReviewControls } from "../agents/plan-review-controls.tsx";
 import { subscribeLiveUpdates } from "../api/live-updates.ts";
 import { ResourcePoller } from "../api/resource-poller.ts";
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown, DropdownSurface } from "../dropdown.tsx";
-import { PanelSkeleton } from "../loading-skeleton.tsx";
+import { LoadingSkeleton, PanelSkeleton, SkeletonBar } from "../loading-skeleton.tsx";
 import { useDialogDismissal, useModalDraft, useModalNavigation } from "../navigation/controller.tsx";
 import { useErrorState, useFailureToast, useToast } from "../toasts/toasts.tsx";
 import { AgentAvatar } from "./agent-avatar.tsx";
@@ -60,6 +60,188 @@ export interface TicketReadingState {
 	descriptionDraft?: string;
 }
 
+const useTicketSection = (fieldId: string) => {
+	const location = useLocation();
+	const navigation = useModalNavigation();
+	const explicitTab = new URLSearchParams(location.search).get("tab");
+	const section = tabs.find((name) => name === explicitTab);
+	const setTab = (tab: TicketTab) => {
+		const query = new URLSearchParams(location.search);
+		query.set("tab", tab);
+		navigation.select(`${location.pathname}?${query}${location.hash}`);
+		document.getElementById(`${fieldId}-tab-${tab}`)?.focus();
+	};
+	return { section, setTab };
+};
+
+const ticketPanel = (fieldId: string, tab: TicketTab, name: TicketTab) => ({
+	id: `${fieldId}-panel-${name}`,
+	role: "tabpanel",
+	"aria-labelledby": `${fieldId}-tab-${name}`,
+	hidden: tab !== name,
+	tabIndex: 0,
+});
+
+const TicketSections = ({
+	fieldId,
+	tab,
+	setTab,
+}: {
+	fieldId: string;
+	tab: TicketTab;
+	setTab: (tab: TicketTab) => void;
+}) => (
+	<div className='ticket-sections-row'>
+		<div role='tablist' aria-label='Ticket sections' className='section-tabs'>
+			{tabs.map((name, index) => (
+				<button
+					key={name}
+					type='button'
+					role='tab'
+					id={`${fieldId}-tab-${name}`}
+					aria-controls={`${fieldId}-panel-${name}`}
+					aria-selected={tab === name}
+					tabIndex={tab === name ? 0 : -1}
+					onClick={() => setTab(name)}
+					onKeyDown={(event) => {
+						const adjacent = {
+							ArrowLeft: index - 1,
+							ArrowRight: index + 1,
+							Home: 0,
+							End: tabs.length - 1,
+						};
+						const next = adjacent[event.key as keyof typeof adjacent];
+						if (typeof next !== "number") return;
+						event.preventDefault();
+						setTab(tabs.at((next + tabs.length) % tabs.length)!);
+					}}
+				>
+					<svg
+						width='15'
+						height='15'
+						viewBox='0 0 24 24'
+						fill='none'
+						stroke='currentColor'
+						strokeWidth='1.75'
+						strokeLinecap='round'
+						strokeLinejoin='round'
+						aria-hidden='true'
+					>
+						<path d={tabIcons[name]} />
+					</svg>
+					{tabLabels[name]}
+				</button>
+			))}
+		</div>
+	</div>
+);
+
+const TicketChatLoading = () => (
+	<div className='agent-messages'>
+		<ChatSkeleton label='Loading ticket chat' />
+	</div>
+);
+
+const TicketSectionLoading = ({ tab }: { tab: TicketTab }) => {
+	if (tab === "chat") return <TicketChatLoading />;
+	if (tab !== "details") return <PanelSkeleton label={`Loading ticket ${tab}`} layout='rows' count={3} />;
+	return (
+		<LoadingSkeleton label='Loading ticket'>
+			<div className='ticket-description-placeholder skeleton-lines'>
+				<SkeletonBar width='6rem' />
+				<SkeletonBar width='90%' />
+				<SkeletonBar width='62%' />
+			</div>
+		</LoadingSkeleton>
+	);
+};
+
+export const TicketPending = ({
+	presentation,
+	ticketId,
+	rememberedTab,
+	error,
+	close,
+}: {
+	presentation: TicketPresentation;
+	ticketId: string;
+	rememberedTab?: TicketTab;
+	error?: string;
+	close: () => void;
+}) => {
+	const dialog = useRef<HTMLDialogElement>(null);
+	const fieldId = useId();
+	const { section, setTab } = useTicketSection(fieldId);
+	const tab = section ?? rememberedTab ?? "details";
+	useTicketDialog(dialog, presentation);
+	const dismissal = useDialogDismissal(false);
+	useDockedDismissal(presentation, false);
+	return (
+		<dialog
+			ref={dialog}
+			className={`ticket-details ticket-dialog ticket-${presentation}`}
+			aria-label='Ticket'
+			{...dismissal}
+			onKeyDown={presentation === "docked" ? undefined : dismissal.onKeyDown}
+		>
+			<div className='ticket-details-heading'>
+				<div className='ticket-details-key-row'>
+					{!error && (
+						<>
+							<span className='ticket-epic-placeholder' aria-hidden='true'>
+								<EpicIcon />
+								<SkeletonBar width='3.5rem' />
+							</span>
+							<span className='ticket-breadcrumb-divider' aria-hidden='true'>
+								/
+							</span>
+						</>
+					)}
+					<h2>
+						<span className='ticket-type' aria-hidden='true'>
+							✓
+						</span>
+						<span className='ticket-key-label'>{ticketId}</span>
+					</h2>
+				</div>
+				<div className='ticket-details-actions'>
+					<DropdownSurface
+						label='Ticket actions'
+						disabled
+						trigger='⋯'
+						showChevron={false}
+						className='ticket-actions-trigger'
+					>
+						{() => null}
+					</DropdownSurface>
+					<button type='button' aria-label='Close ticket' onClick={close}>
+						✕
+					</button>
+				</div>
+			</div>
+			{error ? (
+				<p role='status'>{error}</p>
+			) : (
+				<>
+					<div className='ticket-title ticket-title-placeholder' aria-hidden='true'>
+						<SkeletonBar width='min(75%, 22rem)' />
+					</div>
+					<TicketSections fieldId={fieldId} tab={tab} setTab={setTab} />
+					{tabs.map((name) => (
+						<div
+							key={name}
+							className={name === "chat" ? "ticket-chat" : "ticket-fields"}
+							{...ticketPanel(fieldId, tab, name)}
+						>
+							{tab === name && <TicketSectionLoading tab={name} />}
+						</div>
+					))}
+				</>
+			)}
+		</dialog>
+	);
+};
+
 export const TicketDetails = ({
 	presentation,
 	ticket,
@@ -98,8 +280,6 @@ export const TicketDetails = ({
 	const { notify } = useToast();
 	const navigation = useModalNavigation();
 	const location = useLocation();
-	const query = new URLSearchParams(location.search);
-	const explicitTab = query.get("tab");
 	const archived = !!ticket.archivedAt;
 	const dialog = useRef<HTMLDialogElement>(null);
 	const [state] = useState<TicketReadingState>(() => {
@@ -117,17 +297,12 @@ export const TicketDetails = ({
 	const returning = useRef(false);
 	const [returnPending, setReturnPending] = useState(false);
 	const fieldId = useId();
+	const { section, setTab } = useTicketSection(fieldId);
 	const poller = useRef<ResourcePoller<TicketWorkflow> | undefined>(undefined);
 	const [job, setJob] = useState<TicketWorkflow>();
 	const [workflowUnavailable, setWorkflowUnavailable] = useState(false);
 	const [feedbackPending, setFeedbackPending] = useState(false);
 	const [utility, setUtility] = useState<{ pending?: string; success?: string; error?: string }>({});
-	const section = tabs.find((name) => name === explicitTab);
-	const setTab = (nextTab: TicketTab) => {
-		const next = new URLSearchParams(location.search);
-		next.set("tab", nextTab);
-		navigation.select(`${location.pathname}?${next}${location.hash}`);
-	};
 	const [acting, setActing] = useState(false);
 	const dismissal = useDialogDismissal(busy || acting || returnPending);
 	const archiveDismissal = useDialogDismissal(busy);
@@ -374,17 +549,7 @@ export const TicketDetails = ({
 		next.set("tab", tab);
 		navigation.select(`${location.pathname}?${next}${location.hash}`, true, location.key);
 	}, [section, job, tab, location.pathname, location.search, location.hash, location.key, navigation]);
-	const selectTab = (next: TicketTab) => {
-		setTab(next);
-		document.getElementById(`${fieldId}-tab-${next}`)?.focus();
-	};
-	const panel = (name: TicketTab) => ({
-		id: `${fieldId}-panel-${name}`,
-		role: "tabpanel",
-		"aria-labelledby": `${fieldId}-tab-${name}`,
-		hidden: tab !== name,
-		tabIndex: 0,
-	});
+	const panel = (name: TicketTab) => ticketPanel(fieldId, tab, name);
 	const steering = !!job && ["implementation", "rebase"].includes(job.phase) && job.state === "running";
 	useFailureToast(job?.resetError);
 	useFailureToast(
@@ -773,49 +938,7 @@ export const TicketDetails = ({
 					</button>
 				</div>
 			</dialog>
-			<div className='ticket-sections-row'>
-				<div role='tablist' aria-label='Ticket sections' className='section-tabs'>
-					{tabs.map((name, index) => (
-						<button
-							key={name}
-							type='button'
-							role='tab'
-							id={`${fieldId}-tab-${name}`}
-							aria-controls={`${fieldId}-panel-${name}`}
-							aria-selected={tab === name}
-							tabIndex={tab === name ? 0 : -1}
-							onClick={() => setTab(name)}
-							onKeyDown={(event) => {
-								const adjacent = {
-									ArrowLeft: index - 1,
-									ArrowRight: index + 1,
-									Home: 0,
-									End: tabs.length - 1,
-								};
-								const next = adjacent[event.key as keyof typeof adjacent];
-								if (typeof next !== "number") return;
-								event.preventDefault();
-								selectTab(tabs.at((next + tabs.length) % tabs.length)!);
-							}}
-						>
-							<svg
-								width='15'
-								height='15'
-								viewBox='0 0 24 24'
-								fill='none'
-								stroke='currentColor'
-								strokeWidth='1.75'
-								strokeLinecap='round'
-								strokeLinejoin='round'
-								aria-hidden='true'
-							>
-								<path d={tabIcons[name]} />
-							</svg>
-							{tabLabels[name]}
-						</button>
-					))}
-				</div>
-			</div>
+			<TicketSections fieldId={fieldId} tab={tab} setTab={setTab} />
 			{job?.resetError && (
 				<div className='ticket-recovery'>
 					<button type='button' disabled={acting} onClick={() => act("reconcile", {})}>
@@ -890,7 +1013,7 @@ export const TicketDetails = ({
 							</div>
 							{approvePlan && (
 								<div className='ticket-plan-actions'>
-									<button type='button' onClick={() => selectTab("chat")}>
+									<button type='button' onClick={() => setTab("chat")}>
 										Request changes
 									</button>
 									{approvePlan}
@@ -1002,7 +1125,7 @@ export const TicketDetails = ({
 						}}
 					/>
 				) : !job && !workflowUnavailable ? (
-					<PanelSkeleton label='Loading ticket chat' count={3} layout='rows' />
+					<TicketChatLoading />
 				) : (
 					<p>
 						{ticket.status === "backlog"
