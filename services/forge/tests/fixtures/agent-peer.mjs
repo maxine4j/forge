@@ -351,7 +351,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 				phase: "final_answer",
 				text:
 					(thread.checkpointMode === "NO_PROGRESS" ? "Still investigating.\n" : "")
-					+ JSON.stringify({ status: "handoff", handover: "Finish controlled work" }),
+					+ JSON.stringify({ status: "handover", handoff: "Finish controlled work" }),
 			};
 			if (!thread.lowHeadroom && (!thread.checkpointMode || thread.checkpointMode === "NO_PROGRESS")) {
 				turn.items.push(answer);

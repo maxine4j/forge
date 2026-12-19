@@ -29,8 +29,8 @@ export function completionReportRequirements(hasNextSubtask = false, emergency =
 		{ name: "remaining", required: true },
 		{ name: "summary", required: false },
 	];
-	const handoff: ReportField[] = [{ name: "handover", required: true, bounded: true }];
-	return { complete, incomplete: emergency ? undefined : incomplete, handoff };
+	const handover: ReportField[] = [{ name: "handover", required: true, bounded: true }];
+	return { complete, incomplete: emergency ? undefined : incomplete, handover };
 }
 
 type CompletionRequirements = ReturnType<typeof completionReportRequirements>;
@@ -88,16 +88,20 @@ function validateReportObject(
 	value: Record<string, unknown>,
 	requirements: CompletionRequirements,
 ): CompletionReportValidation {
-	const messages: string[] = [];
 	const allowed = (Object.keys(requirements) as (keyof CompletionRequirements)[]).filter(
 		(status) => requirements[status],
 	);
-	const status = value["status"];
-	if (!("status" in value)) messages.push("The completion report is missing the required status field.");
-	else if (typeof status !== "string" || !allowed.includes(status as keyof CompletionRequirements))
-		messages.push(`The status field must be one of: ${allowed.join(", ")}.`);
-	const fields = typeof status === "string" ? requirements[status as keyof CompletionRequirements] : undefined;
-	if (!fields) return { valid: false, messages: messages.slice(0, reportDiagnosticLimit) };
+	const status = value["status"] === "handoff" ? "handover" : value["status"];
+	if (!("status" in value))
+		return { valid: false, messages: ["The completion report is missing the required status field."] };
+	const outcome = allowed.find((candidate) => candidate === status);
+	if (!outcome) return { valid: false, messages: [`The status field must be one of: ${allowed.join(", ")}.`] };
+	const fields = requirements[outcome]!;
+	if (outcome === "handover" && !("handover" in value) && "handoff" in value) {
+		const { handoff, ...rest } = value;
+		value = { ...rest, handover: handoff };
+	}
+	const messages: string[] = [];
 	const unknown = Object.keys(value).some((key) => key !== "status" && !fields.some(({ name }) => name === key));
 	if (unknown) messages.push("The completion report contains fields that are not allowed for this outcome.");
 	const validated: Partial<Record<ReportField["name"], string>> = {};
@@ -124,7 +128,7 @@ function validateReportObject(
 	}
 	if (messages.length) return { valid: false, messages: messages.slice(0, reportDiagnosticLimit) };
 	const { summary, remaining, handover } = validated;
-	if (status === "handoff" && handover) return { valid: true, report: { status, handover } };
+	if (status === "handover" && handover) return { valid: true, report: { status: "handoff", handover } };
 	if (status === "incomplete" && remaining)
 		return { valid: true, report: { status, remaining, ...(summary && { summary }) } };
 	if (status === "complete") return { valid: true, report: { status, ...(summary && { summary }) } };

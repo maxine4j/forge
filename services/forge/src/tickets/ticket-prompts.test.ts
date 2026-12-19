@@ -45,6 +45,8 @@ test("strips repeated exact historical completion blocks and preserves surroundi
 	const finish = "Report complete only after finishing your assigned scope and committing the required changes.";
 	const currentFinish =
 		"Report complete only when the full assignment is finished and the required changes are committed. Assess the full assignment even when the latest request is a diagnostic or recovery instruction.";
+	const previousHandoffInstruction =
+		"Report handoff when a fresh thread should continue, including after research or with uncommitted changes. A commit is optional for handoff. Report incomplete and list what remains when work should continue in this thread.";
 	const checkpointRequirement =
 		"Report handoff only if the work turn created a new safe checkpoint commit. If the assignment is unfinished and there is no new safe checkpoint, report incomplete and list what remains.";
 	const emergencyCheckpoint =
@@ -56,6 +58,7 @@ test("strips repeated exact historical completion blocks and preserves surroundi
 		ticketCompletionInstructions(),
 		ticketCompletionInstructions(completionReportRequirements(true)),
 		...[complete, bounded].flatMap((outcome) => [
+			`${prefix} ${outcome} ${incomplete} ${handoff} ${currentFinish} ${previousHandoffInstruction} ${guidance}`,
 			`${prefix} ${outcome} ${incomplete} ${finish}${outcome === bounded ? ` ${guidance}` : ""}`,
 			`${prefix} ${outcome} ${handoff} ${finish} ${guidance}`,
 			`${prefix} ${outcome} ${incomplete} ${handoff} ${finish} Report handoff only after committing a safe checkpoint. ${guidance}`,
@@ -88,8 +91,10 @@ test("work, report-only and emergency prompts allow research and uncommitted cha
 		emergencyHandoverSteer(true),
 	]) {
 		expect(prompt).toContain(
-			"including after research or with uncommitted changes. A commit is optional for handoff.",
+			"including after research or with uncommitted changes. A commit is optional for handover.",
 		);
+		expect(prompt).toContain('{"status":"handover","handover":"…"}');
+		expect(prompt).not.toContain('"status":"handoff"');
 		expect(prompt).not.toContain("checkpoint");
 	}
 	expect(report).toContain("Report incomplete and list what remains when work should continue in this thread.");
@@ -133,7 +138,7 @@ test("invalid-report corrections name the failed rules and require the final lin
 test.each([false, true])("advertised report examples pass validation (has next subtask=%s)", (hasNextSubtask) => {
 	const requirements = completionReportRequirements(hasNextSubtask);
 	const examples = ticketCompletionInstructions(requirements).match(/\{"status":[^}]+\}/g);
-	expect(examples).toContain('{"status":"handoff","handover":"…"}');
+	expect(examples).toContain('{"status":"handover","handover":"…"}');
 	expect(examples).toHaveLength(3);
 	for (const example of examples!) expect(parseCompletionReport(example, requirements)).toBeDefined();
 });

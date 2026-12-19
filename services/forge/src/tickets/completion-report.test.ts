@@ -62,14 +62,29 @@ describe("parseCompletionReport", () => {
 		])
 			expect(parseCompletionReport(answer)).toBeUndefined();
 	});
-	it("accepts handoff and rejects invalid handoff fields", () => {
-		expect(parseCompletionReport('{"status":"handoff","handover":" notes "}')).toEqual({
-			status: "handoff",
-			handover: "notes",
-		});
+	it.each([
+		["handover", "handover"],
+		["handover", "handoff"],
+		["handoff", "handover"],
+		["handoff", "handoff"],
+	])("accepts status %s with the %s field for ordinary and emergency reports", (status, field) => {
+		const answer = JSON.stringify({ status, [field]: " notes " });
+		for (const emergency of [false, true]) {
+			expect(parseCompletionReport(answer, completionReportRequirements(false, emergency))).toEqual({
+				status: "handoff",
+				handover: "notes",
+			});
+		}
+	});
+	it("rejects invalid handover fields", () => {
 		for (const invalid of [
 			'{"status":"complete","handover":"notes"}',
+			'{"status":"complete","handoff":"notes"}',
+			'{"status":"incomplete","remaining":"tests","handoff":"notes"}',
 			'{"status":"handoff","handover":"notes","summary":"extra"}',
+			'{"status":"handover","handover":"notes","handoff":"other notes"}',
+			'{"status":"handover","handoff":" "}',
+			'{"status":"handover","handoff":null}',
 			'{"status":"handoff","handover":" "}',
 			'{"status":"handoff","handover":null}',
 			'{"status":"handoff"}',
@@ -139,7 +154,7 @@ describe("validateCompletionReport", () => {
 	it("lists the allowed outcomes for a disallowed status", () => {
 		expect(validateCompletionReport('{"status":"unknown"}')).toEqual({
 			valid: false,
-			messages: ["The status field must be one of: complete, incomplete, handoff."],
+			messages: ["The status field must be one of: complete, incomplete, handover."],
 		});
 		// An emergency handover may not report incomplete.
 		expect(
@@ -149,7 +164,7 @@ describe("validateCompletionReport", () => {
 			),
 		).toEqual({
 			valid: false,
-			messages: ["The status field must be one of: complete, handoff."],
+			messages: ["The status field must be one of: complete, handover."],
 		});
 	});
 	it("names disallowed fields for the chosen outcome", () => {

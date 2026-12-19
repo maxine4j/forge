@@ -8,10 +8,10 @@ import type { TicketWorkflowRecord } from "./types.ts";
 type TicketInstructions = Pick<ForgeSettings, "planningInstructions" | "implementationInstructions">;
 const completionInstruction =
 	"Report complete only when the full assignment is finished and the required changes are committed. Assess the full assignment even when the latest request is a diagnostic or recovery instruction.";
-const handoffInstruction =
-	" Report handoff when a fresh thread should continue, including after research or with uncommitted changes. A commit is optional for handoff. Report incomplete and list what remains when work should continue in this thread.";
-const emergencyHandoffInstruction =
-	"Use only what you already know. Choose complete only if the assignment is ready to advance or merge. Otherwise choose handoff, including after research or with uncommitted changes. A commit is optional for handoff. In the handover, briefly state what you learned or changed, what is committed or uncommitted, which verification finished, and what the next agent should do.";
+const handoverInstruction =
+	" Report handover when a fresh thread should continue, including after research or with uncommitted changes. A commit is optional for handover. Report incomplete and list what remains when work should continue in this thread.";
+const emergencyHandoverInstruction =
+	"Use only what you already know. Choose complete only if the assignment is ready to advance or merge. Otherwise choose handover, including after research or with uncommitted changes. A commit is optional for handover. In the handover, briefly state what you learned or changed, what is committed or uncommitted, which verification finished, and what the next agent should do.";
 
 export function emergencyHandoverSteer(hasNextSubtask: boolean): string {
 	const report = renderCompletionInstructions(
@@ -26,7 +26,7 @@ You MUST NOT finish the current operation, even if it is almost done. You MUST N
 
 You may report immediately. The only optional tool actions are Git status, staging, and committing existing assignment changes on the current branch if you can save them immediately and safely. Never create an empty commit. If a safe commit is blocked or fails, report what is uncommitted immediately.
 
-${report} ${emergencyHandoffInstruction}`;
+${report} ${emergencyHandoverInstruction}`;
 }
 
 export function assignedSubtask(ticket: Ticket, job: TicketWorkflowRecord) {
@@ -46,13 +46,13 @@ export function hasNextSubtask(ticket: Ticket | undefined, job: TicketWorkflowRe
 type CompletionRequirements = ReturnType<typeof completionReportRequirements>;
 
 export function ticketCompletionInstructions(requirements = completionReportRequirements()): string {
-	return renderCompletionInstructions(requirements, completionInstruction, handoffInstruction);
+	return renderCompletionInstructions(requirements, completionInstruction, handoverInstruction);
 }
 
 function renderCompletionInstructions(
 	requirements: { [Status in keyof CompletionRequirements]: CompletionRequirements[Status] | undefined },
 	completion: string,
-	handoff: string,
+	handover: string,
 ): string {
 	const outcomes = Object.entries(requirements).flatMap(([status, fields]) => {
 		if (!fields) return [];
@@ -66,10 +66,10 @@ function renderCompletionInstructions(
 		return [`${example} (${descriptions.join(". ")}).`];
 	});
 	const guidance =
-		requirements.handoff || requirements.complete?.some(({ bounded }) => bounded)
+		requirements.handover || requirements.complete?.some(({ bounded }) => bounded)
 			? " In handover or the next-subtask summary, retain concise progress, next actions, decisions, blockers, and verification results as applicable. Omit code dumps, long logs, and repeated plan text."
 			: "";
-	return `End your final answer with exactly one JSON object, without Markdown fences or surrounding prose. Use only the fields shown for your outcome. ${outcomes.join(" ")} ${completion}${requirements.handoff ? handoff : ""}${guidance}`;
+	return `End your final answer with exactly one JSON object, without Markdown fences or surrounding prose. Use only the fields shown for your outcome. ${outcomes.join(" ")} ${completion}${requirements.handover ? handover : ""}${guidance}`;
 }
 
 export function ticketFinalizationPrompt(
@@ -80,7 +80,7 @@ export function ticketFinalizationPrompt(
 	const report = renderCompletionInstructions(
 		requirements,
 		completionInstruction,
-		emergency ? ` ${emergencyHandoffInstruction}` : handoffInstruction,
+		emergency ? ` ${emergencyHandoverInstruction}` : handoverInstruction,
 	);
 	const correction = diagnostics
 		? ` Your previous reply did not contain a valid completion report. Correct only the report and resubmit your verdict on this thread.${
@@ -95,6 +95,7 @@ export function ticketIncompleteContinuationPrompt(requirements: CompletionRequi
 }
 
 // Match historical paragraphs for removal from saved or pasted assignments.
+const legacyHandoffInstruction = handoverInstruction.replaceAll("handover", "handoff");
 const legacyCheckpointRequirement =
 	" Report handoff only if the work turn created a new safe checkpoint commit. If the assignment is unfinished and there is no new safe checkpoint, report incomplete and list what remains.";
 const legacyWorkCheckpointInstruction = ` For a handoff, commit only existing uncommitted assignment changes if a safe checkpoint is immediately possible.${legacyCheckpointRequirement}`;
@@ -110,8 +111,8 @@ const completionBlocks = new Set([
 		const work = completionReportRequirements(hasNext);
 		const checkpoint = { ...work, incomplete: undefined };
 		const legacyReportInstruction = legacyCompletionInstruction.replace(" and committing the required changes", "");
-		return [
-			ticketCompletionInstructions(work),
+		const legacyBlocks = [
+			renderCompletionInstructions(work, completionInstruction, legacyHandoffInstruction),
 			renderCompletionInstructions(work, completionInstruction, legacyWorkCheckpointInstruction),
 			renderCompletionInstructions(work, completionInstruction, legacyCheckpointRequirement),
 			...[work, checkpoint].flatMap((requirements) => [
@@ -124,7 +125,11 @@ const completionBlocks = new Set([
 				renderCompletionInstructions(requirements, legacyReportInstruction, ""),
 			]),
 			renderCompletionInstructions(checkpoint, legacyCompletionInstruction, ""),
-			renderCompletionInstructions({ ...work, handoff: undefined }, legacyCompletionInstruction, ""),
+			renderCompletionInstructions({ ...work, handover: undefined }, legacyCompletionInstruction, ""),
+		];
+		return [
+			ticketCompletionInstructions(work),
+			...legacyBlocks.map((block) => block.replace('"status":"handover"', '"status":"handoff"')),
 		];
 	}),
 ]);

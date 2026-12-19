@@ -62,7 +62,7 @@ const reportIntro = "End your final answer with exactly one JSON object, without
 const reportIncomplete =
 	'{"status":"incomplete","remaining":"…","summary":"…"} (remaining is required and must be nonblank text of at most 2,000 characters. summary is optional and must be nonblank text of at most 2,000 characters).';
 const reportHandoff =
-	'{"status":"handoff","handover":"…"} (handover is required and must be nonblank text of at most 1,500 tokens).';
+	'{"status":"handover","handover":"…"} (handover is required and must be nonblank text of at most 1,500 tokens).';
 const reportFinish =
 	"Report complete only when the full assignment is finished and the required changes are committed. Assess the full assignment even when the latest request is a diagnostic or recovery instruction.";
 const reportGuidance =
@@ -87,7 +87,7 @@ const reportBlock = (nonfinal = false) =>
 		reportIncomplete,
 		reportHandoff,
 		reportFinish,
-		"Report handoff when a fresh thread should continue, including after research or with uncommitted changes. A commit is optional for handoff. Report incomplete and list what remains when work should continue in this thread.",
+		"Report handover when a fresh thread should continue, including after research or with uncommitted changes. A commit is optional for handover. Report incomplete and list what remains when work should continue in this thread.",
 		reportGuidance,
 	].join(" ");
 const legacyBlock =

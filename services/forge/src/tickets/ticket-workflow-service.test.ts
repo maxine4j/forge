@@ -988,7 +988,7 @@ test("steers an implementation once at the context threshold", async () => {
 	expect(f.agents.steer).toHaveBeenCalledOnce();
 	const prompt = f.agents.steer.mock.lastCall?.[3];
 	expect(prompt).toContain('{"status":"complete","summary":"…"}');
-	expect(prompt).toContain('{"status":"handoff","handover":"…"}');
+	expect(prompt).toContain('{"status":"handover","handover":"…"}');
 	expect(prompt).not.toContain('"status":"incomplete"');
 });
 
@@ -1009,7 +1009,7 @@ test.each([8000, 8001])("uses the pinned threshold at a turn peak of %i", async 
 		actor,
 		job.implementerId,
 		job.turnId,
-		expect.stringContaining('{"status":"handoff","handover":"…"}'),
+		expect.stringContaining('{"status":"handover","handover":"…"}'),
 	);
 	f.agents.contextSample.mockResolvedValue({ used: 2000, peak, crossed: false });
 	await f.makeService().tick(actor);
@@ -1030,7 +1030,7 @@ test("rebase handoff preserves the merge attempt, assignment and worktree", asyn
 	await f.service.tick(actor);
 	const rebase = f.jobs.get(ticket.id)!;
 	const prompt = f.agents.dispatch.mock.lastCall![2];
-	expect(prompt).toContain('{"status":"handoff","handover":"…"}');
+	expect(prompt).toContain('{"status":"handover","handover":"…"}');
 	await f.service.message(actor, ticket, "  Keep the new API  ", rebase.turnId);
 	expect(f.agents.steer).toHaveBeenLastCalledWith(actor, id, rebase.turnId, "Keep the new API");
 	f.agents.contextSample.mockResolvedValue({ used: 8000, peak: 8000, crossed: false });
@@ -1091,7 +1091,7 @@ test.each(["one-shot", "planner-implementer", "planner-subtasks"] as const)(
 		const first = f.jobs.get(ticket.id)!;
 		const id = first.implementerId!;
 		const prompt = f.agents.dispatch.mock.lastCall![2];
-		expect(prompt).toContain('{"status":"handoff","handover":"…"}');
+		expect(prompt).toContain('{"status":"handover","handover":"…"}');
 		const notes = "Finish tests ".repeat(700);
 		f.agents.finalAnswer.mockResolvedValue(JSON.stringify({ status: "handoff", handover: notes }));
 		f.complete(id);
