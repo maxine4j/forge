@@ -325,6 +325,15 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await expect(page.getByRole("img", { name: "Ticket tokens by phase" })).toHaveAccessibleDescription("Review 1.22m");
 	await expect(page.getByText("5-hour window")).toBeVisible();
 	await expect(page.getByText("Weekly window")).toBeVisible();
+	const fiveHourBar = page.getByRole("progressbar", { name: "Codex 5-hour window remaining" });
+	await expect(fiveHourBar).toHaveAttribute("value", "58");
+	await expect(fiveHourBar).toHaveAttribute("max", "100");
+	await expect(page.getByText("58% remaining", { exact: true })).toBeVisible();
+	await expect(page.locator("time[datetime='2026-11-12T00:00:00.000Z']")).toHaveText("in 5 days");
+	const weeklyBar = page.getByRole("progressbar", { name: "Codex Weekly window remaining" });
+	await expect(weeklyBar).toHaveAttribute("value", "33");
+	await expect(weeklyBar).toHaveAttribute("max", "100");
+	await expect(page.getByText("33% remaining", { exact: true })).toBeVisible();
 	const ticket = page.getByRole("row", { name: /TASK-2 Search/ });
 	await expect(ticket.getByRole("link")).toHaveCount(1);
 	await expect(ticket.getByRole("link", { name: "TASK-2 Search" })).toBeVisible();
@@ -373,6 +382,60 @@ test("Cost deep links render charts, ticket estimates and account windows on mob
 	await page.setViewportSize({ width: 1280, height: 900 });
 	await expect(otherChart).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("Cost account windows show remaining allowance and refill after reset", async ({ page }) => {
+	await page.clock.install({ time: new Date("2026-11-06T12:00:00.000Z") });
+	let windows: { bucket: string; minutes?: number; usedPercent: number; resetsAt?: string }[] = [
+		{ bucket: "Codex", minutes: 300, usedPercent: 0 },
+		{ bucket: "Codex", minutes: 10080, usedPercent: 0 },
+	];
+	await page.route(
+		(url) => url.pathname.startsWith("/api/") && url.pathname !== "/api/settings",
+		(route) => {
+			const path = new URL(route.request().url()).pathname;
+			if (path === "/api/costs") return route.fulfill({ json: { ...cost, limits: { plan: "plus", windows } } });
+			if (path === "/api/accounts")
+				return route.fulfill({
+					json: {
+						codex: { connection: "available", login: { state: "idle" } },
+						github: { connection: "available", login: { state: "idle" } },
+					},
+				});
+			return route.fulfill({ json: [] });
+		},
+	);
+	await page.goto("/settings?view=costs");
+	const fiveHourBar = page.getByRole("progressbar", { name: "Codex 5-hour window remaining" });
+	const weeklyBar = page.getByRole("progressbar", { name: "Codex Weekly window remaining" });
+	const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+	await expect(fiveHourBar).toHaveAttribute("value", "100");
+	await expect(fiveHourBar).toHaveAttribute("max", "100");
+	await expect(weeklyBar).toHaveAttribute("value", "100");
+	await expect(weeklyBar).toHaveAttribute("max", "100");
+	await expect(page.getByText("100% remaining", { exact: true })).toHaveCount(2);
+	windows = windows.map((window) => ({ ...window, usedPercent: 100 }));
+	await refresh.click();
+	await expect(fiveHourBar).toHaveAttribute("value", "0");
+	await expect(weeklyBar).toHaveAttribute("value", "0");
+	await expect(page.getByText("0% remaining", { exact: true })).toHaveCount(2);
+	windows = windows.map((window) => ({ ...window, usedPercent: 125 }));
+	await refresh.click();
+	await expect(fiveHourBar).toHaveAttribute("value", "0");
+	await expect(weeklyBar).toHaveAttribute("value", "0");
+	await expect(page.getByText("0% remaining", { exact: true })).toHaveCount(2);
+	windows = [
+		{ bucket: "Codex", minutes: 300, usedPercent: 0 },
+		{ bucket: "Codex", minutes: 10080, usedPercent: 0 },
+	];
+	await refresh.click();
+	await expect(fiveHourBar).toHaveAttribute("value", "100");
+	await expect(weeklyBar).toHaveAttribute("value", "100");
+	await expect(page.getByText("100% remaining", { exact: true })).toHaveCount(2);
+	windows = [];
+	await refresh.click();
+	await expect(page.getByText("Codex hasn’t reported any usage windows.")).toBeVisible();
+	await expect(page.locator(".cost-quota-grid progress")).toHaveCount(0);
 });
 
 test("ticket costs load in sorted batches", async ({ page }) => {

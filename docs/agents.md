@@ -709,8 +709,10 @@ Account-wide quota windows come from `account/rateLimits/read` when available.
 The current OpenAI section shows the live percent remaining for the sole weekly
 window or the `codex` bucket when multiple weekly windows exist. If neither can
 be read, the live figure is unavailable. The account details show reported
-window length, percent used and reset time. The [project Board toolbar](tickets.md#agentic-ticket-board)
-uses the same weekly allowance. A quota timeout leaves the shared
+window length, remaining allowance and reset time. Each window bar starts full
+at 100% remaining and shrinks toward 0% as usage increases, matching the
+[project Board toolbar](tickets.md#agentic-ticket-board)
+allowance convention. A quota timeout leaves the shared
 execution connection open.
 
 #### Quota cost attribution

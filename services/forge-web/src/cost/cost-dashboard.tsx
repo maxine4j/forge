@@ -17,7 +17,6 @@ import {
 	ProviderCostCard,
 	ProviderEstimate,
 	WeeklyUsage,
-	formatPercent,
 	formatTokens,
 	providerLabels,
 } from "./cost-metrics.tsx";
@@ -170,19 +169,16 @@ const Quotas = ({ limits, now }: { limits: Costs["limits"]; now: number }) => (
 								: window.minutes
 									? `${number.format(window.minutes)}-minute window`
 									: "Usage window";
+					const remaining = weeklyRemaining(window.usedPercent);
 					return (
 						<div className='cost-phase' key={index}>
 							<div>
 								<span>
 									{label} <small>{window.bucket}</small>
 								</span>
-								<strong>{formatPercent(window.usedPercent)} used</strong>
+								<strong>{`${number.format(remaining)}% remaining`}</strong>
 							</div>
-							<progress
-								max={100}
-								value={Math.min(100, window.usedPercent)}
-								aria-label={`${window.bucket} ${label}`}
-							/>
+							<progress max={100} value={remaining} aria-label={`${window.bucket} ${label} remaining`} />
 							{window.resetsAt && (
 								<small>
 									Resets <CostTime now={now} value={window.resetsAt} />
