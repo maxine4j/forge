@@ -164,6 +164,13 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 			);
 			if (!columns.length) await this.database.run("ALTER TABLE ticket_history ADD COLUMN subtaskNumber INTEGER");
 		});
+		await this.guard(async () => {
+			// Legacy databases may predate accepted-handoff numbering; the column stays nullable.
+			const columns = await this.database.all(
+				"SELECT name FROM pragma_table_info('ticket_history') WHERE name='handoffNumber'",
+			);
+			if (!columns.length) await this.database.run("ALTER TABLE ticket_history ADD COLUMN handoffNumber INTEGER");
+		});
 		await this.guard(() => migrateTicketProjects(this.database));
 	}
 	async insert(input: CreateTicket, createdAt: string): Promise<Ticket> {

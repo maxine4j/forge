@@ -75,12 +75,18 @@ const OutcomeNode = ({ outcome }: { outcome: Outcome }) => (
 	</span>
 );
 
+/** Numbered accepted handoffs show their consecutive count; unnumbered events keep the plain label. */
+const historyTitle = (event: TicketHistoryEvent): string =>
+	event.type === "handed-off" && event.handoffNumber !== undefined
+		? `Handoff ${event.handoffNumber}`
+		: labels[event.type];
+
 const HistoryNode = ({ event }: { event: TicketHistoryEvent }) => (
 	<div className={`history-entry history-${event.outcome}`}>
 		<OutcomeNode outcome={event.outcome} />
 		<div>
 			<strong>
-				{labels[event.type]}
+				{historyTitle(event)}
 				{event.subtaskNumber ? ` · Subtask ${event.subtaskNumber}` : ""}
 				{event.revision ? ` · Revision ${event.revision}` : ""}
 			</strong>

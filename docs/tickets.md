@@ -1291,10 +1291,14 @@ dispatches. Report-only clarifications and automatic incomplete-report follow-up
 continue the row already spinning; an owner-directed turn, a retry and a successor
 Implementer each open a new one. Forge checks the current row when a verified
 candidate is saved, when a successful report advances to the next subtask, and on
-an accepted handoff, which appends a checked Handed off marker before the
-successor starts. A rejected handoff follows the failure path instead, and
-owner-driven reassignment of a running ticket records Handed off when it retires
-the Implementer.
+an accepted handoff, which appends a checked Handoff marker numbered with the
+consecutive accepted-handoff count Forge used to evaluate the provider's max
+handoffs limit, captured at write time so later limit edits or counter resets
+cannot change the recorded label; see the
+[managed Implementer completion report rules](agents.md#managed-implementer-completion-reports).
+A rejected handoff follows the failure path instead, and owner-driven
+reassignment of a running ticket records an unnumbered Handed off marker when it
+retires the Implementer, as do legacy rows written before the count was saved.
 
 `ticket_history` stores ordered event IDs, ticket ID, UTC timestamp, status visit,
 milestone, outcome, optional revision and normalized reason. Creation and actual

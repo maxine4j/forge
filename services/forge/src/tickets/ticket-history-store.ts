@@ -23,7 +23,7 @@ export const historyTables: SqlStatement[] = [
 	 id INTEGER PRIMARY KEY AUTOINCREMENT, ticketId TEXT NOT NULL REFERENCES tickets(id),
 	 at TEXT NOT NULL, visitId INTEGER REFERENCES ticket_history(id), status TEXT NOT NULL,
 	 type TEXT NOT NULL, outcome TEXT NOT NULL, revision INTEGER, reason TEXT,
-	 attempt TEXT, bootstrapped INTEGER NOT NULL DEFAULT 0, subtaskNumber INTEGER)`,
+	 attempt TEXT, bootstrapped INTEGER NOT NULL DEFAULT 0, subtaskNumber INTEGER, handoffNumber INTEGER)`,
 	},
 	{ sql: "CREATE INDEX IF NOT EXISTS ticket_history_ticket ON ticket_history(ticketId,id)" },
 	{
@@ -58,7 +58,10 @@ export const historyTables: SqlStatement[] = [
 	},
 ];
 
-type Milestone = Pick<TicketHistoryEvent, "type" | "outcome" | "revision" | "reason" | "subtaskNumber"> & {
+type Milestone = Pick<
+	TicketHistoryEvent,
+	"type" | "outcome" | "revision" | "reason" | "subtaskNumber" | "handoffNumber"
+> & {
 	independentFailure?: boolean;
 };
 /** Facts only the workflow service can supply: which attempt kind starts and what approves a plan. */
@@ -71,6 +74,8 @@ export interface WorkflowHistoryIntent {
 	subtaskNumber?: number;
 	/** The accepted handoff retires the current Implementer before its successor starts. */
 	handedOff?: boolean;
+	/** Consecutive accepted-handoff count captured at write time; only accepted handoffs number their rows. */
+	handoffNumber?: number;
 }
 const attemptType = (next: TicketWorkflowRecord, intent?: WorkflowHistoryIntent): Milestone["type"] =>
 	intent?.planningAttempt
@@ -113,7 +118,12 @@ export function workflowMilestones(
 	}
 	if (intent?.planApproved && next.approvedRevision && next.approvedRevision !== old?.approvedRevision)
 		events.push({ type: "plan-approved", outcome: "completed", revision: next.approvedRevision });
-	if (intent?.handedOff) add("handed-off");
+	if (intent?.handedOff)
+		events.push({
+			type: "handed-off",
+			outcome: "completed",
+			...(intent.handoffNumber && { handoffNumber: intent.handoffNumber }),
+		});
 	if (["queued", "merge-queued"].includes(next.state) && old && ["failed", "setup-failed"].includes(old.state))
 		add("retry", "queued");
 	if (next.state === "queued" && (old?.state !== "queued" || old?.phase !== next.phase))
@@ -284,8 +294,8 @@ export function historyMilestoneStatements(
 	return events.map((event) => {
 		const operation = event.independentFailure ? undefined : attempt;
 		return {
-			sql: `INSERT INTO ticket_history(ticketId,at,visitId,status,type,outcome,revision,reason,attempt,subtaskNumber)
-		 SELECT ticketId,?,id,status,?,?,?,?,?,? FROM ticket_history WHERE id=COALESCE((SELECT visitId FROM ticket_history_workspaces WHERE workspaceId=?),(SELECT MAX(id) FROM ticket_history WHERE ticketId=? AND type='status'))
+			sql: `INSERT INTO ticket_history(ticketId,at,visitId,status,type,outcome,revision,reason,attempt,subtaskNumber,handoffNumber)
+		 SELECT ticketId,?,id,status,?,?,?,?,?,?,? FROM ticket_history WHERE id=COALESCE((SELECT visitId FROM ticket_history_workspaces WHERE workspaceId=?),(SELECT MAX(id) FROM ticket_history WHERE ticketId=? AND type='status'))
 		 AND (?<>'failure' OR ? IS NULL OR NOT EXISTS (SELECT 1 FROM ticket_history WHERE ticketId=? AND type IN ('failure','canceled') AND attempt=?))`,
 			parameters: [
 				at,
@@ -295,6 +305,7 @@ export function historyMilestoneStatements(
 				event.reason ?? null,
 				operation ?? null,
 				event.subtaskNumber ?? null,
+				event.handoffNumber ?? null,
 				workspaceId ?? null,
 				ticketId,
 				event.type,
@@ -324,7 +335,7 @@ export class TicketHistoryStore implements ITicketHistoryStore, ITicketAgentHist
 	}
 	async read(ticketId: string): Promise<TicketHistoryRecording> {
 		const rows = await this.database.all(
-			`SELECT id,ticketId,at,COALESCE(visitId,id) AS visitId,status,type,outcome,revision,reason,subtaskNumber,bootstrapped
+			`SELECT id,ticketId,at,COALESCE(visitId,id) AS visitId,status,type,outcome,revision,reason,subtaskNumber,handoffNumber,bootstrapped
 			 FROM ticket_history WHERE ticketId=? ORDER BY id`,
 			[ticketId],
 		);
@@ -336,6 +347,7 @@ export class TicketHistoryStore implements ITicketHistoryStore, ITicketAgentHist
 				revision,
 				reason,
 				subtaskNumber,
+				handoffNumber,
 				bootstrapped: _bootstrapped,
 				outcome,
 				...event
@@ -347,6 +359,7 @@ export class TicketHistoryStore implements ITicketHistoryStore, ITicketAgentHist
 				...(revision !== null && { revision }),
 				...(reason !== null && { reason }),
 				...(subtaskNumber !== null && { subtaskNumber }),
+				...(handoffNumber !== null && { handoffNumber }),
 			});
 		});
 		return {

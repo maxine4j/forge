@@ -98,6 +98,8 @@ export const ticketHistoryEventSchema = z.strictObject({
 	outcome: z.enum(["completed", "working", "failed", "action-required", "queued", "canceled"]),
 	revision: z.number().int().positive().optional(),
 	subtaskNumber: z.number().int().positive().optional(),
+	/** Consecutive accepted-handoff count captured at write time; only handed-off events carry it. */
+	handoffNumber: z.number().int().positive().optional(),
 	/** Projection-only identity of the contiguous visit run; never persisted. */
 	phaseId: z.number().int().positive().optional(),
 	reason: z.string().max(500).optional(),

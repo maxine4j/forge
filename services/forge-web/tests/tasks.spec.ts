@@ -4261,6 +4261,32 @@ test("History appends live milestones from earlier visits and preserves reading 
 	await page.screenshot({ path: "../../artifacts/forge-browser/ticket-history-mobile.png" });
 });
 
+test("History numbers accepted handoffs and keeps owner reassignments unnumbered", async ({ page }) => {
+	await mockLiveUpdates(page);
+	await setup(page, false, true);
+	const history = historyFixture("TASK-1", "in-progress");
+	const last = history.events.at(-1)!;
+	const addHandoff = (handoffNumber?: number) => {
+		const id = history.events.length + 1;
+		history.events.push({ ...last, id, type: "handed-off", outcome: "completed", handoffNumber });
+	};
+	addHandoff(1);
+	addHandoff(2);
+	addHandoff(undefined);
+	await page.route("**/api/tickets/TASK-1/history?*", (route) => {
+		const after = Number(new URL(route.request().url()).searchParams.get("after"));
+		return route.fulfill({ json: { ...history, events: history.events.filter((event) => event.id > after) } });
+	});
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const modal = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await modal.getByRole("tab", { name: "History", exact: true }).click();
+	const panel = modal.getByRole("tabpanel", { name: "History", exact: true });
+	const visit = panel.locator(".history-phase").filter({ hasText: "Handoff 1" });
+	await expect(visit.getByText("Handoff 1", { exact: true })).toBeVisible();
+	await expect(visit.getByText("Handoff 2", { exact: true })).toBeVisible();
+	await expect(visit.getByText("Handed off", { exact: true })).toBeVisible();
+});
+
 test("History follows every cursor automatically and shows named agent assignments", async ({ page }) => {
 	await mockLiveUpdates(page);
 	await setup(page);

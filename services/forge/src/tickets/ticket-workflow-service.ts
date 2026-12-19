@@ -1720,7 +1720,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 						},
 					},
 					undefined,
-					{ handedOff: true },
+					// The accepted handoff count is captured at write time, not projected from saved state.
+					{ handedOff: true, handoffNumber: attempts },
 				);
 				this.wake();
 				return;

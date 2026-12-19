@@ -84,6 +84,7 @@ test("ordered visits are atomic, survive archive/restart, and ignore reordering"
 test("upgrades legacy ticket history before the first workflow write after restart", async () => {
 	const { directory, db, ticket } = await setup();
 	await db.run("ALTER TABLE ticket_history DROP COLUMN subtaskNumber");
+	await db.run("ALTER TABLE ticket_history DROP COLUMN handoffNumber");
 	await db.close();
 	const reopened = new SqliteDatabase(join(directory, "db.sqlite"));
 	cleanup.push(() => reopened.close());
@@ -102,6 +103,22 @@ test("upgrades legacy ticket history before the first workflow write after resta
 	expect(events[0]).toMatchObject({ type: "status", status: "backlog", at });
 	expect(events[0]).not.toHaveProperty("subtaskNumber");
 	expect(events).toContainEqual(expect.objectContaining({ type: "implementing-subtask", subtaskNumber: 2 }));
+	// Legacy and unnumbered handoff rows omit the field entirely for the API response.
+	await workflow.save(
+		{ ticketId: ticket.id, phase: "implementation", state: "queued", handoffAttempts: 1, mergeAttempts: 0 },
+		undefined,
+		{ handedOff: true },
+	);
+	await workflow.save(
+		{ ticketId: ticket.id, phase: "implementation", state: "queued", handoffAttempts: 2, mergeAttempts: 0 },
+		undefined,
+		{ handedOff: true, handoffNumber: 2 },
+	);
+	const upgraded = await new TicketHistoryStore(reopened).read(ticket.id);
+	expect(upgraded.events.filter((event) => event.type === "handed-off").map((event) => event.handoffNumber)).toEqual([
+		undefined,
+		2,
+	]);
 });
 
 test("additive bootstrap uses recording time and is idempotent without inventing past transitions", async () => {
@@ -675,12 +692,15 @@ test("a handoff settles the attempt, marks the handoff, then the successor spins
 	await admit();
 	await save({ state: "dispatching" }, { implementationAttempt: "starting" });
 	await save({ state: "running", turnId: "turn-1" });
-	await save({ state: "queued", handoffAttempts: 1, implementerId: undefined }, { handedOff: true });
+	await save(
+		{ state: "queued", handoffAttempts: 1, implementerId: undefined },
+		{ handedOff: true, handoffNumber: 1 },
+	);
 	await save({ state: "dispatching" }, { implementationAttempt: "starting" });
 	const recorded = await events();
 	const handed = recorded.filter((event) => event.type === "handed-off");
 	expect(handed).toHaveLength(1);
-	expect(handed[0]).toMatchObject({ outcome: "completed" });
+	expect(handed[0]).toMatchObject({ outcome: "completed", handoffNumber: 1 });
 	expect(recorded.filter((event) => event.type === "implementing").map(({ outcome }) => outcome)).toEqual([
 		"queued",
 		"completed",
@@ -699,6 +719,40 @@ test("a handoff settles the attempt, marks the handoff, then the successor spins
 			.slice(handedOffIndex + 1)
 			.filter((event) => event.outcome === "working" && event.type === "implementing"),
 	).toHaveLength(1);
+});
+
+test("numbered handoffs round trip through storage while reassignments stay unnumbered", async () => {
+	const { directory, db, ticket, save, events, admit } = await implementationFixture();
+	await admit();
+	await save({ state: "dispatching" }, { implementationAttempt: "starting" });
+	await save({ state: "running", turnId: "turn-1" });
+	await save(
+		{ state: "queued", handoffAttempts: 1, implementerId: undefined },
+		{ handedOff: true, handoffNumber: 1 },
+	);
+	await save({ state: "dispatching" }, { implementationAttempt: "starting" });
+	await save(
+		{ state: "queued", handoffAttempts: 2, implementerId: undefined },
+		{ handedOff: true, handoffNumber: 2 },
+	);
+	await save({ state: "queued", implementerId: undefined }, { handedOff: true });
+	expect((await events()).filter((event) => event.type === "handed-off").map((event) => event.handoffNumber)).toEqual(
+		[1, 2, undefined],
+	);
+	await db.close();
+	const reopened = new SqliteDatabase(join(directory, "db.sqlite"));
+	cleanup.push(() => reopened.close());
+	await reopened.initialize();
+	const tickets = new TicketStore(reopened);
+	await tickets.initialize();
+	const workflow = new TicketWorkflowStore(reopened, () => new Date(at));
+	await workflow.initialize();
+	const restored = await new TicketHistoryStore(reopened).read(ticket.id);
+	expect(restored.events.filter((event) => event.type === "handed-off").map((event) => event.handoffNumber)).toEqual([
+		1,
+		2,
+		undefined,
+	]);
 });
 
 test("an exhausted handoff loop settles the attempt failed without a handoff row", async () => {

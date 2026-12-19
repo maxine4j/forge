@@ -856,7 +856,11 @@ test("accepted handoffs retire the attempt before the successor starts", async (
 	}
 	const intents = () => f.store.save.mock.calls.map(([, , intent]) => intent);
 	// Each accepted handoff is recorded exactly once; the successor still opens a fresh work row.
-	expect(intents().filter((intent) => intent?.handedOff)).toHaveLength(2);
+	expect(
+		intents()
+			.filter((intent) => intent?.handedOff)
+			.map((intent) => intent?.handoffNumber),
+	).toEqual([1, 2]);
 	expect(intents().filter((intent) => intent?.implementationAttempt === "starting")).toHaveLength(3);
 	const third = f.jobs.get(ticket.id)!;
 	f.complete(third.implementerId!);
@@ -881,7 +885,12 @@ test("an owner-driven Implementer swap records a handoff when it retires one", a
 	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: (await f.addAgent("Next")).id });
 	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "queued", implementerId: undefined });
 	const intents = () => f.store.save.mock.calls.map(([, , intent]) => intent);
-	expect(intents().filter((intent) => intent?.handedOff)).toHaveLength(1);
+	// The owner-driven reassignment records an unnumbered handoff.
+	expect(
+		intents()
+			.filter((intent) => intent?.handedOff)
+			.map((intent) => intent?.handoffNumber),
+	).toEqual([undefined]);
 	await f.service.tick(actor);
 	expect(f.jobs.get(ticket.id)!.implementerId).not.toBe(first.implementerId);
 	expect(intents().filter((intent) => intent?.handedOff)).toHaveLength(1);
@@ -1693,6 +1702,12 @@ test.each(["ordinary", "emergency"] as const)(
 		expect(f.agents.dispatch).toHaveBeenCalledTimes(4);
 		expect(f.agents.dispatch.mock.lastCall?.[2]).toContain("Handover:\nKeep investigating");
 		await fail(6);
+		// Each round records Handoff 1 and Handoff 2; the counter reset restarts the labels.
+		expect(
+			f.store.save.mock.calls
+				.map(([, , intent]) => intent?.handoffNumber)
+				.filter((handoffNumber) => handoffNumber !== undefined),
+		).toEqual([1, 2, 1, 2]);
 		expect(f.merges.candidate).not.toHaveBeenCalled();
 		expect(f.merges.merge).not.toHaveBeenCalled();
 	},
@@ -1872,6 +1887,12 @@ test("an Unlimited provider keeps queueing successors past ten handoff reports",
 	}
 	expect(f.jobs.get(ticket.id)).toMatchObject({ handoffAttempts: 11 });
 	expect(f.jobs.get(ticket.id)!.state).not.toBe("failed");
+	// Recorded labels can pass ten when the provider's count is Unlimited.
+	expect(
+		f.store.save.mock.calls
+			.map(([, , intent]) => intent?.handoffNumber)
+			.filter((handoffNumber) => handoffNumber !== undefined),
+	).toEqual(Array.from({ length: 11 }, (_, index) => index + 1));
 });
 
 test("a saved limit edit applies to the next report without resetting the count", async () => {
