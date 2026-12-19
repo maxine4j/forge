@@ -259,8 +259,9 @@ The **Board** tab at `/board` uses the project Board columns and move controls
 across all projects, with the project name on each card. Its Ready column follows
 scheduler scan order. Drag tickets between projects within the same Ready
 priority to set queue order. Use ticket Details to change priority. A global
-move keeps the ticket's owning project. Ticket and epic creation and project
-merge checks are available from project boards.
+move keeps the ticket's owning project. Project merge checks are available from
+project boards; ticket and epic creation is available from both the home toolbars
+and project views.
 
 Each section lists tickets together across epics and projects. In-progress rows
 use the backlog comparator across the entire section.
@@ -296,6 +297,19 @@ The global header of the home exposes the account-wide Board controls: the
 shared Board settings dialog without the project-only merge check, the
 pause/resume dispatch action, and the account-wide OpenAI weekly allowance bar
 documented with the [project Board toolbar](#agentic-ticket-board).
+
+The Overview and Board tabs share a Board actions toolbar offering Create ticket
+and Create epic. Home creation always requires choosing the destination project:
+the ticket form lists Project first in Fields and the epic form offers the same
+Project selector after Description. Both forms mark Project as required, block
+submission with a validation error until a project is chosen, and treat a
+project-only selection as an unsaved draft. Changing the project in a ticket
+draft clears the selected epic and dependencies while preserving the other
+edits, and Epic and Dependencies stay disabled until a project is selected. A
+successful ticket save closes the form and starts the ticket in Backlog; a
+successful epic save opens the new epic's details on the originating home tab.
+Project-scoped Board and Backlog creation keeps using the current project and
+omits the Project selector.
 
 ## Agentic ticket board
 
@@ -475,7 +489,9 @@ align to the right edge of the title column before the status pill, stay vertica
 centered and do not shrink. Arrow keys, Home and End
 select views; ticket-open buttons and dialog tabs support keyboard navigation.
 The creation form contains Title and Description. Fields groups Priority,
-Dependencies and Epic, with Priority defaulting to P3 Standard. Agent Settings
+Dependencies and Epic, with Priority defaulting to P3 Standard. Home toolbar
+creation prepends a required Project selector before Priority; project-scoped
+creation offers no project selector. Agent Settings
 uses the same workflow, Planner, Implementer, permissions and agent input controls
 as Ticket Details. Creation starts in Backlog and applies the default
 [execution settings](#ticket-execution-settings) for choices left unset.
@@ -571,7 +587,8 @@ across projects, restarts and concurrent creation. New tickets require an existi
 project and start in Backlog. The owner can edit project scope, the trimmed title
 (1–120 characters) and plain-text description (0–4000 characters, default empty)
 while the ticket is in Backlog. Creating from a project board or backlog uses that
-project and the creation form offers no project selector; only ticket details can change it.
+project and the creation form offers no project selector, while home toolbar
+creation requires an explicit project; only ticket details can change it.
 The global capacity is 1000 active tickets.
 
 Moving to Ready requires the project's repository to be ready. Dispatch revalidates
@@ -928,7 +945,9 @@ updates and mutations refresh tickets and epic summaries together, preserving
 collapse state and unsaved dialog edits. Backlog list errors clear after a
 successful refresh. Errors remain retryable in open dialogs.
 
-Create epic opens an editable dialog. Existing epics open in a centered dialog
+Create epic opens an editable dialog; when creation starts from a home toolbar it
+includes the required Project selector after Description, and epic creation from
+a project Backlog uses that project without the selector. Existing epics open in a centered dialog
 with inline title and description editing and a Child tickets table with
 progress and links to all non-archived children, including Done, using the same
 sorting contract as Backlog regardless of its filters. The Epic actions menu

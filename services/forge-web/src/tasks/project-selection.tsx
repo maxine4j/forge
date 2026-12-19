@@ -10,11 +10,13 @@ export const ProjectSelection = ({
 	value,
 	change,
 	disabled = false,
+	required = false,
 }: {
 	api: IWorkspaceApi;
 	value: string | null;
 	change: (id: string) => void;
 	disabled?: boolean;
+	required?: boolean;
 }) => {
 	const [projects, setProjects] = useState<Project[]>();
 	const [error, setError] = useErrorState();
@@ -36,7 +38,7 @@ export const ProjectSelection = ({
 	}, [api, revision, setError]);
 	return (
 		<label>
-			Project
+			{required ? "Project *" : "Project"}
 			<Dropdown
 				aria-label='Project'
 				value={value ?? ""}

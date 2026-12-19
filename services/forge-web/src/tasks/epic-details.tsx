@@ -277,12 +277,7 @@ export const EpicDetails = ({
 							onChange={(event) => setDescription(event.target.value)}
 						/>
 					</label>
-					<ProjectSelection
-						api={api}
-						value={projectId}
-						change={setProjectId}
-						disabled={busy || !!initialProject}
-					/>
+					{!initialProject && <ProjectSelection api={api} value={projectId} change={setProjectId} required />}
 					<div className='ticket-dialog-actions'>
 						<button type='button' disabled={busy} onClick={close}>
 							Cancel

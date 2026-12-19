@@ -18,6 +18,7 @@ import { chooseDropdown, expectDropdownValue } from "./dropdown-helpers.ts";
 import { expectToastPlacement } from "./toast-placement.ts";
 
 const projectId = "123e4567-e89b-42d3-a456-426614174000";
+const referenceProjectId = "123e4567-e89b-42d3-a456-426614174001";
 const localAgentId = "123e4567-e89b-42d3-a456-426614174999";
 const boardPath = "/projects/forge/board";
 const backlogPath = "/projects/forge/backlog";
@@ -1765,7 +1766,7 @@ const setup = async (
 					json: [
 						{ id: projectId, name: "Forge", status: "ready", createdAt },
 						{
-							id: "123e4567-e89b-42d3-a456-426614174001",
+							id: referenceProjectId,
 							name: "Reference repo",
 							status: "ready",
 							createdAt,
@@ -2645,7 +2646,7 @@ test("epic details edit with retry, restore history, link Done children and pres
 	let dialog = page.getByRole("dialog", { name: "Create epic", exact: true });
 	await dialog.getByLabel("Title", { exact: true }).fill("First milestone");
 	await dialog.getByLabel("Description", { exact: true }).fill("Epic scope");
-	await expect(dialog.getByRole("combobox", { name: "Project", exact: true })).toHaveText("Forge");
+	await expect(dialog.getByRole("combobox", { name: "Project", exact: true })).toHaveCount(0);
 	f.failSaves(true);
 	await dialog.getByRole("button", { name: "Create", exact: true }).click();
 	await expect(dialog.getByRole("alert")).toContainText("Epics are unavailable");
@@ -6711,14 +6712,14 @@ test("home weekly limit stays in place between tabs on a phone", async ({ page }
 	expect(board?.width).toBe(overview?.width);
 });
 
-test("home exposes global board controls and weekly usage without project-only actions", async ({ page }) => {
+test("home exposes global board controls and weekly usage", async ({ page }) => {
 	await setup(page);
 	await page.goto("/");
 	const actions = page.getByRole("group", { name: "Board actions", exact: true });
 	await expect(actions.getByRole("button", { name: "Board settings", exact: true })).toBeVisible();
 	await expect(actions.getByRole("button", { name: "Pause new tickets", exact: true })).toBeVisible();
-	await expect(page.getByRole("button", { name: "Create ticket", exact: true })).toHaveCount(0);
-	await expect(page.getByRole("button", { name: "Create epic", exact: true })).toHaveCount(0);
+	await expect(actions.getByRole("button", { name: "Create ticket", exact: true })).toBeVisible();
+	await expect(actions.getByRole("button", { name: "Create epic", exact: true })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Filters", exact: true })).toHaveCount(0);
 	// Without the costs API the weekly bar reports that usage is unavailable.
 	await expect(page.locator(".board-weekly-limit")).toContainText("Unavailable");
@@ -6751,6 +6752,262 @@ test("home exposes global board controls and weekly usage without project-only a
 	await expect(dialog.getByRole("button", { name: "Stop all agents", exact: true })).toBeVisible();
 	await dialog.getByRole("button", { name: "Close board settings", exact: true }).click();
 	await expect(dialog).toBeHidden();
+});
+
+for (const homePath of ["/", "/board"]) {
+	test(`home ticket creation on ${homePath} requires an explicit project and posts its id`, async ({ page }) => {
+		const fixture = await setup(page);
+		let ticketPosts = 0;
+		await page.route(
+			(url) => url.pathname === "/api/tickets",
+			async (route) => {
+				if (route.request().method() === "POST") ticketPosts++;
+				return route.fallback();
+			},
+		);
+		await page.goto(homePath);
+		const actions = page.getByRole("group", { name: "Board actions", exact: true });
+		await expect(actions.getByRole("button", { name: "Create epic", exact: true })).toBeVisible();
+		const create = actions.getByRole("button", { name: "Create ticket", exact: true });
+		await expect(create).toBeVisible();
+		await create.click();
+		const dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
+		await expect(dialog).toBeVisible();
+		const project = dialog.getByRole("combobox", { name: "Project", exact: true });
+		const priority = dialog.getByRole("combobox", { name: "Priority", exact: true });
+		const epic = dialog.getByRole("combobox", { name: "Epic", exact: true });
+		const dependencies = dialog.getByRole("button", { name: "Dependencies", exact: true });
+		await expect(dialog.getByText("Project *")).toBeVisible();
+		await expect(project).toContainText("Select a project");
+		expect((await project.boundingBox())!.y).toBeLessThan((await priority.boundingBox())!.y);
+		await expect(epic).toBeDisabled();
+		await expect(dependencies).toBeDisabled();
+		await dialog.getByLabel("Title", { exact: true }).fill("Home scoped ticket");
+		await dialog.getByRole("button", { name: "Create", exact: true }).click();
+		await expect(
+			page.getByRole("alert").filter({ hasText: "Select a project before creating a ticket." }),
+		).toBeVisible();
+		expect(ticketPosts).toBe(0);
+		await project.press("ArrowDown");
+		await project.press("ArrowDown");
+		await project.press("Enter");
+		await expectDropdownValue(project, referenceProjectId);
+		await expect(epic).toBeEnabled();
+		await expect(dependencies).toBeEnabled();
+		fixture.failSaves(true);
+		await dialog.getByRole("button", { name: "Create", exact: true }).click();
+		await expect(page.getByRole("alert").filter({ hasText: "Tickets are unavailable" })).toBeVisible();
+		await expect(dialog.getByLabel("Title", { exact: true })).toHaveValue("Home scoped ticket");
+		fixture.failSaves(false);
+		const posted = page.waitForRequest(
+			(request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/tickets",
+		);
+		await dialog.getByRole("button", { name: "Create", exact: true }).click();
+		expect((await posted).postDataJSON()).toEqual({
+			title: "Home scoped ticket",
+			description: "",
+			projectId: referenceProjectId,
+			epicId: null,
+			priority: "P3",
+		});
+		await expect(dialog).toBeHidden();
+		expect(
+			fixture.tickets().some((ticket) => ticket.id === "TASK-3" && ticket.projectId === referenceProjectId),
+		).toBe(true);
+	});
+}
+
+test("switching the project in a home ticket draft clears epic and dependency selections", async ({ page }) => {
+	const fixture = await setup(page);
+	fixture.epics.push({ id: "EPIC-1", projectId, title: "First milestone", description: "", createdAt });
+	await page.goto("/");
+	await page
+		.getByRole("group", { name: "Board actions", exact: true })
+		.getByRole("button", { name: "Create ticket", exact: true })
+		.click();
+	const dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
+	const project = dialog.getByRole("combobox", { name: "Project", exact: true });
+	const epic = dialog.getByRole("combobox", { name: "Epic", exact: true });
+	const dependencies = dialog.getByRole("button", { name: "Dependencies", exact: true });
+	await expect(project).toBeEnabled();
+	await project.press("ArrowDown");
+	await project.press("Enter");
+	await expectDropdownValue(project, projectId);
+	await expect(epic).toBeEnabled();
+	await chooseDropdown(epic, "EPIC-1");
+	await expectDropdownValue(epic, "EPIC-1");
+	await dependencies.press("Enter");
+	const task1 = dialog.getByRole("checkbox", { name: /^TASK-1 ·/ });
+	await expect(task1).toBeVisible();
+	await task1.check();
+	await expect(dependencies).toContainText("TASK-1");
+	await dialog.getByLabel("Title", { exact: true }).fill("Switched draft");
+	await project.press("ArrowDown");
+	await project.press("ArrowDown");
+	await project.press("Enter");
+	await expectDropdownValue(project, referenceProjectId);
+	await expect(epic).toHaveText("No epic");
+	await expect(dependencies).toContainText("Select dependencies");
+	const posted = page.waitForRequest(
+		(request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/tickets",
+	);
+	await dialog.getByRole("button", { name: "Create", exact: true }).click();
+	const body = (await posted).postDataJSON();
+	expect(body.title).toBe("Switched draft");
+	expect(body.projectId).toBe(referenceProjectId);
+	expect(body.epicId).toBeNull();
+	expect(body).not.toHaveProperty("dependencyIds");
+	await expect(dialog).toBeHidden();
+});
+
+for (const homePath of ["/", "/board"]) {
+	test(`home epic creation on ${homePath} requires a project and opens the new epic`, async ({ page }) => {
+		await setup(page);
+		let epicPosts = 0;
+		await page.route(
+			(url) => url.pathname === "/api/epics",
+			async (route) => {
+				if (route.request().method() === "POST") epicPosts++;
+				return route.fallback();
+			},
+		);
+		await page.goto(homePath);
+		await page
+			.getByRole("group", { name: "Board actions", exact: true })
+			.getByRole("button", { name: "Create epic", exact: true })
+			.click();
+		const dialog = page.getByRole("dialog", { name: "Create epic", exact: true });
+		const project = dialog.getByRole("combobox", { name: "Project", exact: true });
+		await expect(project).toHaveCount(1);
+		await expect(project).toBeEnabled();
+		await dialog.getByLabel("Title", { exact: true }).fill("Home milestone");
+		await dialog.getByRole("button", { name: "Create", exact: true }).click();
+		await expect(page.getByRole("alert").filter({ hasText: "Select a project" })).toBeVisible();
+		expect(epicPosts).toBe(0);
+		await project.press("ArrowDown");
+		await project.press("ArrowDown");
+		await project.press("Enter");
+		await expectDropdownValue(project, referenceProjectId);
+		const posted = page.waitForRequest(
+			(request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/epics",
+		);
+		await dialog.getByRole("button", { name: "Create", exact: true }).click();
+		const body = (await posted).postDataJSON();
+		expect(body.projectId).toBe(referenceProjectId);
+		expect(body.title).toBe("Home milestone");
+		expect(epicPosts).toBe(1);
+		await expect(page.getByRole("dialog", { name: "EPIC-1", exact: true })).toBeVisible();
+		await expect(page).toHaveURL(`${homePath}?epic=EPIC-1`);
+		await page
+			.getByRole("dialog", { name: "EPIC-1", exact: true })
+			.getByRole("button", { name: "Close epic", exact: true })
+			.click();
+		expect(new URL(page.url()).pathname).toBe(homePath);
+		expect(new URL(page.url()).searchParams.get("epic")).toBeNull();
+	});
+}
+
+test("home epic children preselect the epic and the home toolbars stay labeled on a phone", async ({ page }) => {
+	const fixture = await setup(page);
+	fixture.epics.push({ id: "EPIC-1", projectId, title: "First milestone", description: "", createdAt });
+	await page.goto("/board?epic=EPIC-1");
+	const epic = page.getByRole("dialog", { name: "EPIC-1", exact: true });
+	await expect(epic).toBeVisible();
+	await epic.getByRole("button", { name: "Create ticket", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
+	await expect(dialog.getByRole("combobox", { name: "Project", exact: true })).toHaveCount(0);
+	const epicField = dialog.getByRole("combobox", { name: "Epic", exact: true });
+	await expectDropdownValue(epicField, "EPIC-1");
+	await dialog.getByLabel("Title", { exact: true }).fill("Epic child");
+	const posted = page.waitForRequest(
+		(request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/tickets",
+	);
+	await dialog.getByRole("button", { name: "Create", exact: true }).click();
+	expect((await posted).postDataJSON()).toMatchObject({ projectId, epicId: "EPIC-1", title: "Epic child" });
+	await expect(dialog).toBeHidden();
+	await page.goto("/?epic=EPIC-1");
+	const overview = page.getByRole("dialog", { name: "EPIC-1", exact: true });
+	await expect(overview).toBeVisible();
+	await expect(overview.getByRole("button", { name: "Create ticket", exact: true })).toHaveCount(0);
+	await overview.getByRole("button", { name: "Close epic", exact: true }).click();
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto("/");
+	const actions = page.getByRole("group", { name: "Board actions", exact: true });
+	await expect
+		.poll(() => actions.getByRole("button", { name: "Create ticket", exact: true }).innerText())
+		.toBe("Create ticket");
+	await expect
+		.poll(() => actions.getByRole("button", { name: "Create epic", exact: true }).innerText())
+		.toBe("Create epic");
+	await page.goto("/board");
+	const boardActions = page.getByRole("group", { name: "Board actions", exact: true });
+	await expect
+		.poll(() => boardActions.getByRole("button", { name: "Create ticket", exact: true }).innerText())
+		.toBe("Create ticket");
+	await expect
+		.poll(() => boardActions.getByRole("button", { name: "Create epic", exact: true }).innerText())
+		.toBe("Create epic");
+});
+
+test("home ticket creation covers project load failure, empty projects and the draft guard", async ({ page }) => {
+	let mode: "fail" | "ok" | "empty" = "fail";
+	let ticketPosts = 0;
+	await setup(page);
+	await page.route("**/api/projects", (route) => {
+		if (mode === "fail") return route.fulfill({ status: 503, json: { error: "projects-unavailable" } });
+		if (mode === "empty") return route.fulfill({ json: [] });
+		return route.fallback();
+	});
+	await page.route(
+		(url) => url.pathname === "/api/tickets",
+		async (route) => {
+			if (route.request().method() === "POST") ticketPosts++;
+			return route.fallback();
+		},
+	);
+	await page.goto("/");
+	const create = page
+		.getByRole("group", { name: "Board actions", exact: true })
+		.getByRole("button", { name: "Create ticket", exact: true });
+	await create.click();
+	const dialog = page.getByRole("dialog", { name: "Create ticket", exact: true });
+	const project = dialog.getByRole("combobox", { name: "Project", exact: true });
+	await expect(page.getByRole("alert").filter({ hasText: "Could not load projects." })).toBeVisible();
+	await expect(project).toBeDisabled();
+	mode = "ok";
+	await dialog.getByRole("button", { name: "Retry loading projects", exact: true }).click();
+	await expect(project).toBeEnabled();
+	await expect(project).toContainText("Select a project");
+	await project.press("ArrowDown");
+	await project.press("ArrowDown");
+	await project.press("Enter");
+	await expectDropdownValue(project, referenceProjectId);
+	const guard = page.getByRole("dialog", { name: "Unsaved changes" });
+	await page.goBack();
+	await expect(guard).toBeVisible();
+	await guard.getByRole("button", { name: "Keep editing", exact: true }).click();
+	await expect(guard).toBeHidden();
+	await expect(dialog).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(guard).toBeVisible();
+	await guard.getByRole("button", { name: "Discard changes", exact: true }).click();
+	await expect(guard).toBeHidden();
+	await expect(dialog).toHaveCount(0);
+	await expect(page).toHaveURL("/");
+	await expect(create).toBeFocused();
+	mode = "empty";
+	await page.reload();
+	await create.click();
+	await expect(dialog.getByRole("combobox", { name: "Project", exact: true })).toContainText("No projects available");
+	await expect(dialog.getByRole("combobox", { name: "Project", exact: true })).toBeDisabled();
+	await dialog.getByLabel("Title", { exact: true }).fill("Orphan ticket");
+	await dialog.getByRole("button", { name: "Create", exact: true }).click();
+	await expect(
+		page.getByRole("alert").filter({ hasText: "Select a project before creating a ticket." }),
+	).toBeVisible();
+	expect(ticketPosts).toBe(0);
+	await expect(dialog).toBeVisible();
 });
 
 test("home ticket and epic links support direct load, reload, and history", async ({ page }) => {

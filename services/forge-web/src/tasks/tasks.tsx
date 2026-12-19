@@ -28,6 +28,7 @@ import { backlogFiltersKey, readBacklogFilters, type BacklogFilters } from "./ba
 import { BoardSettingsDialog, BoardToolbarControls, useBoardSettings } from "./board-settings-dialog.tsx";
 import { BoardWeeklyLimit } from "./board-weekly-limit.tsx";
 import { EpicDetails, EpicSelection } from "./epic-details.tsx";
+import { ProjectSelection } from "./project-selection.tsx";
 import { BacklogFilterControl, TaskBacklog } from "./task-backlog.tsx";
 import { TaskBoard } from "./task-board.tsx";
 import { TaskNotifications } from "./task-notifications.tsx";
@@ -61,8 +62,10 @@ const TicketEditor = ({
 	const [title, setTitle] = useState("");
 	const [description, setDescription] = useState("");
 	const [priority, setPriority] = useState<TicketPriority>("P3");
+	const [selectedProject, setSelectedProject] = useState<string | null>(projectId);
+	const choosingProject = projectId === null;
 	const epicAvailable = (id: string | null) =>
-		id !== null && epics.some((epic) => epic.id === id && epic.projectId === projectId && !epic.archivedAt);
+		id !== null && epics.some((epic) => epic.id === id && epic.projectId === selectedProject && !epic.archivedAt);
 	const initialSelection = epicAvailable(initialEpic) ? initialEpic : null;
 	const [epicId, setEpicId] = useState<string | null>(initialSelection);
 	const [dependencyIds, setDependencyIds] = useState<string[]>([]);
@@ -71,12 +74,13 @@ const TicketEditor = ({
 	useEffect(() => {
 		setEpicId((current) => (epicAvailable(current) ? current : null));
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [epics, projectId, initialEpic]);
+	}, [epics, selectedProject, initialEpic]);
 	const [, setError] = useErrorState();
 	const release = useModalDraft(
 		!!(
 			title
 			|| description
+			|| selectedProject !== projectId
 			|| epicId !== initialSelection
 			|| dependencyIds.length
 			|| priority !== "P3"
@@ -91,10 +95,14 @@ const TicketEditor = ({
 	}, [visible]);
 	const submit = async (event: FormEvent) => {
 		event.preventDefault();
+		if (choosingProject && !selectedProject) {
+			setError("Select a project before creating a ticket.");
+			return;
+		}
 		const input = createTicketSchema.safeParse({
 			title,
 			description,
-			projectId,
+			projectId: selectedProject,
 			epicId,
 			...(dependencyIds.length ? { dependencyIds } : {}),
 			priority,
@@ -143,19 +151,31 @@ const TicketEditor = ({
 				</label>
 				<fieldset className='ticket-detail-section ticket-metadata-fields'>
 					<legend>Fields</legend>
+					{choosingProject && (
+						<ProjectSelection
+							api={api}
+							value={selectedProject}
+							change={(id) => {
+								setSelectedProject(id);
+								setEpicId(null);
+								setDependencyIds([]);
+							}}
+							required
+						/>
+					)}
 					<TicketPrioritySelection value={priority} disabled={busy} change={setPriority} />
 					<TicketDependenciesField
 						tickets={tickets}
-						projectId={projectId}
+						projectId={selectedProject}
 						value={dependencyIds}
 						change={setDependencyIds}
 						disabled={busy}
 					/>
 					<EpicSelection
-						epics={epics.filter((epic) => epic.projectId === projectId && !epic.archivedAt)}
+						epics={epics.filter((epic) => epic.projectId === selectedProject && !epic.archivedAt)}
 						value={epicId}
 						change={setEpicId}
-						disabled={busy || !projectId}
+						disabled={busy || !selectedProject}
 					/>
 				</fieldset>
 				<TicketAgentSettings
@@ -364,30 +384,26 @@ export const Tasks = ({
 							<BoardToolbarControls board={board} disabled={view === "board" && dragging} />
 						)}
 						{view === "backlog" && <BacklogFilterControl filters={filters} changeFilter={changeFilter} />}
-						{project && (
-							<>
-								<ToolbarButton
-									type='button'
-									disabled={actionsBusy}
-									onClick={() => {
-										rememberFocus();
-										navigation.open("create-epic");
-									}}
-								>
-									Create epic
-								</ToolbarButton>
-								<ToolbarButton
-									type='button'
-									className='primary'
-									aria-label='Create ticket'
-									title='Create ticket'
-									disabled={actionsBusy}
-									onClick={create}
-								>
-									Create ticket
-								</ToolbarButton>
-							</>
-						)}
+						<ToolbarButton
+							type='button'
+							disabled={actionsBusy}
+							onClick={() => {
+								rememberFocus();
+								navigation.open("create-epic");
+							}}
+						>
+							Create epic
+						</ToolbarButton>
+						<ToolbarButton
+							type='button'
+							className='primary'
+							aria-label='Create ticket'
+							title='Create ticket'
+							disabled={actionsBusy}
+							onClick={create}
+						>
+							Create ticket
+						</ToolbarButton>
 					</div>
 				</div>
 			)}
