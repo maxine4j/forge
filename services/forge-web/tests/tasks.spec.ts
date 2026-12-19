@@ -5177,6 +5177,7 @@ test("the Done column keeps the past seven days newest first", async ({ page }) 
 	const now = Date.parse(createdAt);
 	const completedDaysAgo = (days: number) => new Date(now - days * 86_400_000).toISOString();
 	await page.clock.install({ time: now });
+	const live = await mockLiveUpdates(page);
 	const fixture = await setup(page);
 	const tickets = fixture.tickets();
 	const first = tickets.at(0)!;
@@ -5196,15 +5197,59 @@ test("the Done column keeps the past seven days newest first", async ({ page }) 
 		{ ...second, id: "TASK-7", title: "Simultaneous first", completedAt: completedDaysAgo(2) },
 		{ ...second, id: "TASK-8", title: "Simultaneous second", completedAt: completedDaysAgo(2) },
 	);
+	const completedHoursAgo = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
+	tickets.push(
+		{ ...second, id: "TASK-9", title: "Filler 1", completedAt: completedHoursAgo(12) },
+		{ ...second, id: "TASK-10", title: "Filler 2", completedAt: completedHoursAgo(36) },
+		{ ...second, id: "TASK-11", title: "Filler 3", completedAt: completedHoursAgo(60) },
+		{ ...second, id: "TASK-12", title: "Filler 4", completedAt: completedHoursAgo(72) },
+		{ ...second, id: "TASK-13", title: "Filler 5", completedAt: completedHoursAgo(84) },
+		{ ...second, id: "TASK-14", title: "Filler 6", completedAt: completedHoursAgo(96) },
+		{ ...second, id: "TASK-15", title: "Filler 7", completedAt: completedHoursAgo(108) },
+		{ ...second, id: "TASK-16", title: "Filler 8", completedAt: completedHoursAgo(120) },
+		{ ...second, id: "TASK-17", title: "Filler 9", completedAt: completedHoursAgo(132) },
+		{ ...second, id: "TASK-18", title: "Filler 10", completedAt: completedHoursAgo(144) },
+	);
 	const done = page.getByRole("region", { name: "Done", exact: true });
 	const cards = done.locator(".ticket-title");
-	await expect(cards).toHaveText(["Second task", "Simultaneous first", "Simultaneous second"]);
-	await expect(done.locator(".kanban-count")).toHaveText("3");
+	// The project Board has no cap and keeps every eligible completion newest first.
+	await live("board");
+	await expect(cards).toHaveText([
+		"Filler 1",
+		"Second task",
+		"Filler 2",
+		"Simultaneous first",
+		"Simultaneous second",
+		"Filler 3",
+		"Filler 4",
+		"Filler 5",
+		"Filler 6",
+		"Filler 7",
+		"Filler 8",
+		"Filler 9",
+		"Filler 10",
+	]);
+	await expect(done.locator(".kanban-count")).toHaveText("13");
 	await expect(done.getByRole("button", { name: /^Drag / })).toHaveCount(0);
 	Object.assign(first, { status: "done", completedAt: new Date(now).toISOString() });
-	await page.clock.fastForward(21_000);
-	await expect(cards).toHaveText(["First task", "Second task", "Simultaneous first", "Simultaneous second"]);
-	await expect(done.locator(".kanban-count")).toHaveText("4");
+	await live("board");
+	await expect(cards).toHaveText([
+		"First task",
+		"Filler 1",
+		"Second task",
+		"Filler 2",
+		"Simultaneous first",
+		"Simultaneous second",
+		"Filler 3",
+		"Filler 4",
+		"Filler 5",
+		"Filler 6",
+		"Filler 7",
+		"Filler 8",
+		"Filler 9",
+		"Filler 10",
+	]);
+	await expect(done.locator(".kanban-count")).toHaveText("14");
 });
 
 test("a Done card ages out of the open board without a reload", async ({ page }) => {
@@ -6485,6 +6530,83 @@ test("the home Done section ages a completion out without a reload and keeps its
 	await expect(done.locator(".kanban-empty")).toHaveText("No tickets completed in the past 7 days.");
 	await expect(dialog).toBeVisible();
 	expect(reads).toBe(before);
+});
+
+test("home Overview caps Done at ten newest eligible completions", async ({ page }) => {
+	const now = Date.parse(createdAt);
+	await page.clock.install({ time: now });
+	const live = await mockLiveUpdates(page);
+	const fixture = await setup(page);
+	const otherProjectId = "123e4567-e89b-42d3-a456-426614174001";
+	const completedHoursAgo = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
+	const tickets = fixture.tickets();
+	const doneTicket = (id: string, title: string, projectId: string, completedAt?: string, archivedAt?: string) => ({
+		id,
+		projectId,
+		title,
+		description: "",
+		status: "done",
+		createdAt,
+		completedAt,
+		archivedAt,
+	});
+	// Eligible completions arrive across two projects in nonchronological input order.
+	tickets.push(
+		doneTicket("TASK-3", "Five hours", otherProjectId, completedHoursAgo(5)),
+		doneTicket("TASK-4", "One hour", projectId, completedHoursAgo(1)),
+		doneTicket("TASK-5", "Four hours", projectId, completedHoursAgo(4)),
+		doneTicket("TASK-6", "Tied first", otherProjectId, completedHoursAgo(10)),
+		doneTicket("TASK-7", "Nine hours", projectId, completedHoursAgo(9)),
+		doneTicket("TASK-8", "Tied second", projectId, completedHoursAgo(10)),
+		doneTicket("TASK-9", "Six hours", otherProjectId, completedHoursAgo(6)),
+		doneTicket("TASK-10", "Three hours", projectId, completedHoursAgo(3)),
+		doneTicket("TASK-11", "Seven hours", otherProjectId, completedHoursAgo(7)),
+		doneTicket("TASK-12", "Two hours", projectId, completedHoursAgo(2)),
+		doneTicket("TASK-13", "Eight hours", otherProjectId, completedHoursAgo(8)),
+		doneTicket("TASK-14", "Eleven hours", projectId, completedHoursAgo(11)),
+		doneTicket("TASK-15", "Exact cutoff", otherProjectId, new Date(now - 604_800_000).toISOString()),
+		doneTicket("TASK-16", "Future completion", projectId, new Date(now + 86_400_000).toISOString()),
+		doneTicket("TASK-17", "Archived completion", projectId, completedHoursAgo(1), createdAt),
+	);
+	await page.goto("/");
+	await live("board");
+	const done = page.getByRole("region", { name: "Done", exact: true });
+	// The cap keeps the ten newest completions; the tie at the cutoff keeps input order.
+	await expect(await rowLabels(done)).toEqual([
+		"TASK-4 One hour",
+		"TASK-12 Two hours",
+		"TASK-10 Three hours",
+		"TASK-5 Four hours",
+		"TASK-3 Five hours",
+		"TASK-9 Six hours",
+		"TASK-11 Seven hours",
+		"TASK-13 Eight hours",
+		"TASK-7 Nine hours",
+		"TASK-6 Tied first",
+	]);
+	// A newer completion arrives live and displaces the oldest visible row.
+	Object.assign(tickets[0]!, { status: "done", completedAt: new Date(now).toISOString() });
+	await live("board");
+	await expect
+		.poll(async () => rowLabels(done))
+		.toEqual([
+			"TASK-1 First task",
+			"TASK-4 One hour",
+			"TASK-12 Two hours",
+			"TASK-10 Three hours",
+			"TASK-5 Four hours",
+			"TASK-3 Five hours",
+			"TASK-9 Six hours",
+			"TASK-11 Seven hours",
+			"TASK-13 Eight hours",
+			"TASK-7 Nine hours",
+		]);
+	// The global Board is not capped and shows every eligible completion.
+	await page.goto("/board");
+	const column = page.getByRole("region", { name: "Done", exact: true });
+	await expect(column.locator(".ticket-card")).toHaveCount(13);
+	await expect(column.getByText("Tied second", { exact: true })).toBeAttached();
+	await expect(column.getByText("Eleven hours", { exact: true })).toBeAttached();
 });
 
 test("home Board reorders the global Ready queue across projects within a priority", async ({ page }) => {

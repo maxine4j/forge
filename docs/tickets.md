@@ -246,11 +246,14 @@ Done lists unarchived Done tickets from every project in the past seven elapsed
 [Done completion window](#board-columns-and-the-done-window): a completion at the
 current time is listed and a completion exactly seven days old is excluded, and
 missing, invalid and future `completedAt` values keep a ticket out of the section
-just as they do on the Board. Rows keep completion order, and a row that expires
-while Overview stays open disappears without a reload, leaving its open details
-panel in place. The section reads “No tickets completed in the past 7 days.” when
-the list loads successfully with no eligible ticket; loading and error states
-suppress that message.
+just as they do on the Board. Overview shows at most the 10 newest eligible
+completions across all projects; equal completion times keep their input order
+at the cutoff. This cap is specific to Overview, so the Board's Done column
+still lists every eligible ticket. Rows keep completion order, and a row that
+expires while Overview stays open disappears without a reload, leaving its open
+details panel in place. The section reads “No tickets completed in the past 7
+days.” when the list loads successfully with no eligible ticket; loading and
+error states suppress that message.
 
 The **Board** tab at `/board` uses the project Board columns and move controls
 across all projects, with the project name on each card. Its Ready column follows

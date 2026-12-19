@@ -3,6 +3,8 @@ import { compareTicketPriority } from "./ticket-labels.ts";
 import { TicketTable } from "./ticket-table.tsx";
 import { useRecentDoneTickets } from "./use-recent-done-tickets.ts";
 
+const overviewDoneLimit = 10;
+
 const ActiveTaskRegion = ({
 	title,
 	titleId,
@@ -32,7 +34,7 @@ const ActiveTaskRegion = ({
 
 export const ActiveTasks = ({ tickets, busy, loading, error, open }: TaskViewProps) => {
 	const active = tickets.filter((ticket) => !ticket.archivedAt);
-	const done = useRecentDoneTickets(active);
+	const done = useRecentDoneTickets(active).slice(0, overviewDoneLimit);
 	return (
 		<div className='task-backlog active-tasks'>
 			<div
