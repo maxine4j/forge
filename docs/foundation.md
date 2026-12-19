@@ -6,13 +6,16 @@ Forge opens Home Overview at `/`, a cross-project view of unarchived in-progress
 and Ready tickets. The Home Board tab at `/board` lets the owner manage the queue
 across projects. See the
 [home queue contract](tickets.md#global-active-tasks-home). The right-aligned
-global navigation contains Projects, Settings (`/settings`) and a
-[notification bell](tickets.md#pending-notifications) (`/notifications`).
+global navigation contains Projects, a [notification bell](tickets.md#pending-notifications)
+(`/notifications`), the Costs page (`/costs`) and Settings (`/settings`). The bell,
+Costs and settings controls are icon-only links with matching square hit areas,
+in that order.
 The Projects navigation control displays the current ready project, or the first ready project when none is selected. Its name opens the global home; within a project it opens that project at Code. Its chevron opens a searchable switcher and a separate View all projects link, which is the only in-app entry to the Projects page (`/projects`). Switching to another ready project from the switcher keeps the selected project tab: the destination opens at the same section's base URL, without the source project's ticket, chat, branch, file, pipeline run or fragment. On global pages such as Projects, Settings and Notifications the switcher opens Code. The switcher renders even with no ready projects, and View all projects still opens the Projects list, which handles repository creation, import and retry. `/projects` stays directly addressable for legacy bookmarks. A project opens at Code and
 offers Code, Board, [Backlog](tickets.md#agentic-ticket-board), Pipelines, Terminals and
 [Chats](workspaces.md#project-chats) tabs. Settings offers
-Model providers, Agents, [Costs](agents.md#cost-and-usage), Git, CI providers, Disk usage
-and [Docker containers](tickets.md#docker-containers) tabs.
+Model providers, Agents, Git, CI providers, Disk usage and
+[Docker containers](tickets.md#docker-containers) tabs. Costs is a standalone global
+page at `/costs`; see [cost and usage](agents.md#cost-and-usage).
 See [project navigation details](workspaces.md#navigation-history).
 
 Project browser URLs use the local repository name, for example
@@ -35,7 +38,7 @@ retain their dismissal priority. Hidden retained views have no active dialogs.
 
 Every page accepts `ticket=TASK-n` with `tab=details|chat|history|cost|utils`. Direct
 links establish a dismissible parent preserving the pathname, unrelated query
-parameters and hash. Costs opens tickets over its own `/settings?view=costs` URL. The shared
+parameters and hash. Costs opens tickets over its own `/costs` URL. The shared
 application ticket host stays outside retained page containers and shares the
 live ticket, epic and notification collection. At widths ≥1024px those views shrink beside a
 580px non-modal right panel below navigation; other pages show a centred 580px
@@ -56,8 +59,11 @@ The editor retains its commit/discard exit restriction. See
 [task modal ancestry](tickets.md#task-navigation) and
 [workspace navigation](workspaces.md#navigation-history).
 
-Legacy `/repos`, `/tasks`, `/agents`, `/config` and `/costs` browser URLs redirect to the
-corresponding views and preserve ticket deep links. Bare `/tasks` and `/backlog` links open the
+Legacy `/repos`, `/tasks`, `/agents` and `/config` browser URLs redirect to the
+corresponding views and preserve ticket deep links. Legacy Costs links such as
+`/settings?view=costs` replace-redirect to the canonical `/costs`, removing
+`view=costs` and preserving every other query parameter and the fragment. Bare
+`/tasks` and `/backlog` links open the
 global home, while legacy links that name a ticket, epic or view keep their existing resolution.
 Old provider links open in Model providers.
 Old Config links without a provider open in Git.
@@ -81,7 +87,7 @@ installation and Forge provides no offline cache. See
 [browser push notifications](tickets.md#browser-push-notifications),
 [installation and device verification](development.md#phone-installation) and
 [browser push verification](development.md#browser-push-verification).
-The Costs tab's Cost tracking section uses the owner-only settings API to persist local
+The Costs page's Cost tracking section uses the owner-only settings API to persist local
 currency and monthly plan price (AUD and A$30 by default). Validate a supported
 currency and a finite, nonnegative amount. Changes affect future turns. Cost APIs are owner-only and
 project-independent. See [cost settings](development.md#cost-settings) and

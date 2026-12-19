@@ -20,6 +20,7 @@ import {
 } from "./navigation/controller.tsx";
 import { InterfaceIcon } from "./navigation/interface-icon.tsx";
 import {
+	costsPath,
 	indexProjectRoutes,
 	isTicketWorkspace,
 	pipelineRunPath,
@@ -48,7 +49,6 @@ const CostDashboard = lazy(() => import("./cost/cost-dashboard.tsx"));
 const settingsTabs = [
 	["providers", "Model providers"],
 	["agents", "Agents"],
-	["costs", "Costs"],
 	["git", "Git"],
 	["ci", "CI providers"],
 	["disk", "Disk usage"],
@@ -167,7 +167,7 @@ const NotificationLink = ({ selected }: { selected: boolean }) => {
 			aria-current={selected ? "page" : undefined}
 			aria-label={notificationsLoaded ? `Notifications (${notifications.length})` : "Notifications"}
 			title='Notifications'
-			className={`global-notifications${notifications.length ? " has-notifications" : ""}${pulse ? ` notifications-pulse${pulse % 2 ? "" : " notifications-pulse-repeat"}` : ""}`}
+			className={`global-notifications global-icon${notifications.length ? " has-notifications" : ""}${pulse ? ` notifications-pulse${pulse % 2 ? "" : " notifications-pulse-repeat"}` : ""}`}
 			onAnimationEnd={() => setPulse(0)}
 		>
 			<InterfaceIcon name='notifications' />
@@ -229,7 +229,11 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 	}, []);
 	const settings = route.page === "settings";
 	const global =
-		settings || route.page === "notifications" || route.page === "legacy-backlog" || route.page === "active-tasks";
+		settings
+		|| route.page === "notifications"
+		|| route.page === "legacy-backlog"
+		|| route.page === "active-tasks"
+		|| route.page === "costs";
 	const [retained, setRetained] = useState<Project>();
 	const [projects, setProjects] = useState<Project[]>();
 	const [projectSearch, setProjectSearch] = useState("");
@@ -262,6 +266,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 				&& next.page !== "notifications"
 				&& next.page !== "legacy-backlog"
 				&& next.page !== "active-tasks"
+				&& next.page !== "costs"
 				&& !(
 					selected
 					&& next.page === "project"
@@ -482,10 +487,20 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 					</div>
 					<NotificationLink selected={route.page === "notifications"} />
 					<Link
+						to={costsPath}
+						aria-current={route.page === "costs" ? "page" : undefined}
+						aria-label='Costs'
+						title='Costs'
+						className='global-icon'
+					>
+						<InterfaceIcon name='costs' />
+					</Link>
+					<Link
 						to={settingsPath}
 						aria-current={settings ? "page" : undefined}
 						aria-label='Settings'
 						title='Settings'
+						className='global-icon'
 					>
 						<InterfaceIcon name='settings' />
 					</Link>
@@ -579,27 +594,6 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 								/>
 							)}
 							{settingsTab === "agents" && <TaskAgents api={workspaceApi} />}
-							{settingsTab === "costs" && (
-								<Suspense
-									fallback={
-										<div className='cost-dashboard' aria-busy='true'>
-											<SectionHeader title='Costs' banded />
-											<CostSkeleton />
-										</div>
-									}
-								>
-									<CostDashboard
-										api={workspaceApi}
-										settings={
-											<ForgeSettingsForm
-												api={workspaceApi}
-												defaultsSaved={defaultsSaved}
-												section='costs'
-											/>
-										}
-									/>
-								</Suspense>
-							)}
 							{settingsTab === "git" && (
 								<div className='forge-settings forge-settings-wide'>
 									<SectionHeader
@@ -639,6 +633,29 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 								}
 							/>
 						</div>
+					</section>
+				)}
+				{route.page === "costs" && (
+					<section className='tasks costs-view' aria-label='Costs'>
+						<Suspense
+							fallback={
+								<div className='cost-dashboard' aria-busy='true'>
+									<SectionHeader title='Costs' banded />
+									<CostSkeleton />
+								</div>
+							}
+						>
+							<CostDashboard
+								api={workspaceApi}
+								settings={
+									<ForgeSettingsForm
+										api={workspaceApi}
+										defaultsSaved={defaultsSaved}
+										section='costs'
+									/>
+								}
+							/>
+						</Suspense>
 					</section>
 				)}
 				{route.page === "not-found" && !redirect && (

@@ -30,6 +30,7 @@ export const resolveRoute = (pathname: string): ForgeRoute => {
 	if (matchPath("/notifications", pathname)) return { page: "notifications" };
 	if (matchPath("/projects", pathname)) return { page: "projects" };
 	if (matchPath("/settings", pathname)) return { page: "settings" };
+	if (matchPath("/costs", pathname)) return { page: "costs" };
 	const pipeline = matchPath("/projects/:projectKey/pipelines/runs/:runId", pathname)?.params;
 	if (pipeline?.projectKey && pipeline.runId && projectIdSchema.safeParse(pipeline.runId).success) {
 		return {
@@ -61,6 +62,7 @@ export const pipelineRunPath = (projectKey: string, runId: string): string =>
 	`${projectPath(projectKey, "pipelines")}/runs/${runId}`;
 
 export const settingsPath = "/settings";
+export const costsPath = "/costs";
 
 export const isTicketWorkspace = (route: ForgeRoute) =>
 	route.page === "notifications"
@@ -81,9 +83,6 @@ export const redirectRoute = (
 	else if (matchPath("/config", pathname)) {
 		path = settingsPath;
 		if (!query.has("provider")) query.set("view", "git");
-	} else if (matchPath("/costs", pathname)) {
-		path = settingsPath;
-		query.set("view", "costs");
 	} else if (resolveRoute(pathname).page === "legacy-backlog") {
 		const view = query.get("view");
 		query.delete("view");
@@ -99,12 +98,18 @@ export const redirectRoute = (
 					? "/"
 					: "/notifications";
 		} else path = "/";
+	} else if (resolveRoute(pathname).page === "settings" && query.get("view") === "costs") {
+		path = settingsPath;
 	} else {
 		const legacy = matchPath("/repos/:projectKey/:section", pathname);
 		const project = matchPath("/projects/:projectKey", pathname);
 		if (legacy) return `/projects/${legacy.params.projectKey}/${legacy.params.section}${search}${hash}`;
 		if (project?.params.projectKey) return projectPath(project.params.projectKey, "code") + search + hash;
 		return undefined;
+	}
+	if (path === settingsPath && query.get("view") === "costs") {
+		query.delete("view");
+		path = costsPath;
 	}
 	return path + (query.size ? `?${query}` : "") + hash;
 };

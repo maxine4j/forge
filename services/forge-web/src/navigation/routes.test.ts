@@ -23,7 +23,8 @@ test("repository slugs resolve to the same projects as legacy UUIDs", () => {
 test("recognizes global views and project sections", () => {
 	expect(resolveRoute("/")).toEqual({ page: "active-tasks", section: "overview" });
 	expect(resolveRoute("/board")).toEqual({ page: "active-tasks", section: "board" });
-	for (const page of ["projects", "notifications", "settings"]) expect(resolveRoute(`/${page}`)).toEqual({ page });
+	for (const page of ["projects", "notifications", "settings", "costs"])
+		expect(resolveRoute(`/${page}`)).toEqual({ page });
 	for (const section of ["code", "pipelines", "board", "backlog", "terminals"])
 		expect(resolveRoute(`/projects/repository/${section}`)).toEqual({
 			page: "project",
@@ -52,9 +53,20 @@ test("redirects retired URLs and preserves ticket deep links", () => {
 	expect(redirectRoute("/config", "?ticket=TASK-1", "#reading")).toBe("/settings?ticket=TASK-1&view=git#reading");
 	expect(redirectRoute("/config", "?provider=new", "")).toBe("/settings?provider=new");
 	expect(redirectRoute("/agents", "?view=costs&range=-1hr&ticket=TASK-1", "#reading")).toBe(
-		"/settings?view=costs&range=-1hr&ticket=TASK-1#reading",
+		"/costs?range=-1hr&ticket=TASK-1#reading",
 	);
-	expect(redirectRoute("/costs", "?ticket=TASK-1", "")).toBe("/settings?ticket=TASK-1&view=costs");
+	expect(redirectRoute("/settings", "?view=costs", "")).toBe("/costs");
+	expect(redirectRoute("/settings", "?view=costs&provider=example&range=-12hr", "#reading")).toBe(
+		"/costs?provider=example&range=-12hr#reading",
+	);
+	expect(redirectRoute("/settings", "?view=costs&range=-12hr&ticket=TASK-1&tab=cost", "#reading")).toBe(
+		"/costs?range=-12hr&ticket=TASK-1&tab=cost#reading",
+	);
+	expect(redirectRoute("/settings", "?view=agents&ticket=TASK-1", "")).toBeUndefined();
+	expect(redirectRoute("/settings", "", "")).toBeUndefined();
+	expect(redirectRoute("/settings", "?view=providers", "")).toBeUndefined();
+	expect(redirectRoute("/costs", "?ticket=TASK-1", "")).toBeUndefined();
+	expect(redirectRoute("/costs", "?range=-12hr&ticket=TASK-1&tab=cost", "#reading")).toBeUndefined();
 	expect(redirectRoute("/repos/repository/code", "?file=docs%2fmy%20file", "#reading")).toBe(
 		"/projects/repository/code?file=docs%2fmy%20file#reading",
 	);
@@ -69,11 +81,18 @@ test("classifies ticket workspaces for home, notifications, and project boards",
 		expect(isTicketWorkspace(resolveRoute(`/projects/repository/${section}`))).toBe(true);
 	expect(isTicketWorkspace(resolveRoute("/projects"))).toBe(false);
 	expect(isTicketWorkspace(resolveRoute("/settings"))).toBe(false);
+	expect(isTicketWorkspace(resolveRoute("/costs"))).toBe(false);
 	expect(isTicketWorkspace(resolveRoute("/missing"))).toBe(false);
 	expect(isTicketWorkspace(resolveRoute("/projects/repository/code"))).toBe(false);
 });
 
 test("unknown paths and nested non-chat routes show not found", () => {
-	for (const path of ["/missing", "/projects/repository/cost", "/projects/repository/code/chat", "/settings/extra"])
+	for (const path of [
+		"/missing",
+		"/costs/extra",
+		"/projects/repository/cost",
+		"/projects/repository/code/chat",
+		"/settings/extra",
+	])
 		expect(resolveRoute(path), path).toEqual({ page: "not-found" });
 });

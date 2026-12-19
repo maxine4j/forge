@@ -422,7 +422,6 @@ test("Settings tabs save their own fields and preserve drafts across tab changes
 	await expect(tabs.getByRole("tab")).toHaveText([
 		"Model providers",
 		"Agents",
-		"Costs",
 		"Git",
 		"CI providers",
 		"Disk usage",
@@ -443,7 +442,9 @@ test("Settings tabs save their own fields and preserve drafts across tab changes
 	await expect(page.getByLabel("Planning instructions")).toHaveValue("Check migrations.");
 	await page.getByRole("button", { name: "Save settings" }).click();
 	await expect(page.getByText("Settings saved.", { exact: true })).toBeVisible();
-	await tabs.getByRole("tab", { name: "Costs", exact: true }).click();
+	await page.getByRole("link", { name: "Costs", exact: true }).click();
+	await expect(page).toHaveURL("/costs");
+	await expect(page.getByRole("link", { name: "Costs", exact: true })).toHaveAttribute("aria-current", "page");
 	await page.getByRole("button", { name: "Cost settings", exact: true }).click();
 	const costSettings = page.getByRole("dialog", { name: "Cost settings", exact: true });
 	await chooseDropdown(costSettings.getByRole("combobox", { name: "Local currency" }), "EUR");
@@ -459,6 +460,7 @@ test("Settings tabs save their own fields and preserve drafts across tab changes
 		planningInstructions: "Check migrations.",
 		implementationInstructions: "Run tests.",
 	});
+	await page.getByRole("link", { name: "Settings", exact: true }).click();
 	await tabs.getByRole("tab", { name: "Git", exact: true }).click();
 	await page.reload();
 	await expect(page).toHaveURL("/settings?view=git");

@@ -485,3 +485,48 @@ test("dark project tabs hide infrastructure and keep model account setup in Sett
 	await page.goto(`/projects/missing/code`);
 	await expect(page.getByRole("heading", { name: "Project unavailable" })).toBeVisible();
 });
+
+test("the global header orders the bell, Costs and settings as equal squares and retains project drafts through Costs", async ({
+	page,
+}) => {
+	await mockApiRoutes(page);
+	const nav = page.getByRole("banner").getByRole("navigation", { name: "Forge", exact: true });
+	const costsLink = page.getByRole("link", { name: "Costs", exact: true });
+	await page.goto("/projects/forge/code");
+	await page.getByRole("button", { name: "README.md", exact: true }).click();
+	const editor = page.getByRole("textbox", { name: "File editor" });
+	await expect(editor).toBeVisible();
+	await editor.fill("retained draft");
+	await expect(page.getByRole("tab", { name: "README.md*", exact: true })).toBeVisible();
+	for (const size of [
+		{ width: 1280, height: 900 },
+		{ width: 390, height: 844 },
+	]) {
+		await page.setViewportSize(size);
+		const labels = await nav
+			.locator("a.global-icon")
+			.evaluateAll((links) =>
+				links.map((link) => link.getAttribute("aria-label")?.replace(/\s*\(\d+\)$/u, "") ?? ""),
+			);
+		expect(labels).toEqual(["Notifications", "Costs", "Settings"]);
+		const boxes = await nav.locator("a.global-icon").evaluateAll((links) =>
+			links.map((link) => {
+				const bounds = link.getBoundingClientRect();
+				return { width: bounds.width, height: bounds.height };
+			}),
+		);
+		expect(boxes).toHaveLength(3);
+		for (const bounds of boxes) expect(bounds.width).toBe(bounds.height);
+		expect(boxes.map((bounds) => bounds.width)).toEqual(Array(3).fill(boxes[0]!.width));
+		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+	}
+	await expect(costsLink).not.toHaveAttribute("aria-current");
+	await costsLink.focus();
+	await page.keyboard.press("Enter");
+	await expect(page).toHaveURL("/costs");
+	await expect(costsLink).toHaveAttribute("aria-current", "page");
+	await expect(page.getByRole("heading", { name: "Costs", exact: true })).toBeVisible();
+	await page.goBack();
+	await expect(page).toHaveURL(/\/projects\/forge\/code/);
+	await expect(editor).toContainText("retained draft");
+});

@@ -640,8 +640,13 @@ live ChatGPT inference remains a separate manual check.
 
 ### Cost and usage
 
-The Settings Costs tab at `/settings?view=costs` reads `GET /api/costs` through the owner-only
-API. Both cost endpoints accept `?range=-7d` and default to that range when
+The Costs page at `/costs` opens from the global header's square `$` control,
+between the notification bell and the Settings cog, and reads `GET /api/costs`
+through the owner-only API. Legacy Settings Costs links such as
+`/settings?view=costs` replace-redirect to the canonical `/costs`, preserving
+other query parameters and the fragment. See the
+[navigation contract](foundation.md#navigation). Both cost endpoints accept
+`?range=-7d` and default to that range when
 omitted. Use a positive whole number with `d` or `hr`; duplicate and malformed
 values return 400. Days are rolling 24-hour periods. The page offers `-28d`,
 `-7d`, `-1d`, `-12hr`, `-1hr`, and custom input in the top-right selector.

@@ -421,7 +421,7 @@ repository remains because the linked credential lacks the `delete_repo` scope.
 
 ## Cost settings
 
-The owner-only Costs tab and `GET/PUT /api/settings` persist `localCurrency` and
+The owner-only Costs page (`/costs`) and `GET/PUT /api/settings` persist `localCurrency` and
 `monthlyPlanLocal`, defaulting to AUD and A$30. The currency must be one of the
 supported billing currencies and price must be finite and nonnegative. Changes
 apply to future turns. AUD-specific billing environment settings are removed.

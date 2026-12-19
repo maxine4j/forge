@@ -315,7 +315,7 @@ omits the Project selector.
 
 The project Board toolbar shows the account-wide OpenAI weekly allowance remaining
 to the left of Board settings. The bar shrinks as usage increases and refills when
-OpenAI reports a reset. It uses the same [weekly window as Settings Costs](agents.md#cost-and-usage),
+OpenAI reports a reset. It uses the same [weekly window as the Costs page](agents.md#cost-and-usage),
 refreshes every five minutes while visible and on return to the tab, and shows
 Unavailable when quota data cannot be read.
 
@@ -1231,7 +1231,7 @@ ticket and phase at dispatch, including rebase turns on an implementation thread
 and historical review turns. The ticket's Cost tab shows its recorded input with
 the cached percentage, output and total tokens, and three metrics: estimated API cost
 in USD, estimated weekly limit spent, and estimated effective USD cost. Token counts
-include OpenAI and Ollama. The ticket and Settings Costs views share the provider
+include OpenAI and Ollama. The ticket and Costs views share the provider
 cards for input, cached percentage, output and estimated cost. The phase table
 shows aggregate tokens and turns. Its Estimated API cost column shows the OpenAI
 cost or Ollama's OpenAI-equivalent estimate based on recorded usage. If recorded
@@ -1246,7 +1246,7 @@ to `-7d`. The Cost tab uses the range from the page URL. Archived tickets, ticke
 without repositories, and zero-usage tickets remain queryable. Invalid IDs return
 400 and missing tickets return 404.
 
-Costs links to `/settings?view=costs&ticket=:ticketId`, opening over Costs. Backlog
+Costs links to `/costs?ticket=:ticketId`, opening over Costs. Backlog
 links use `/projects/:projectId/backlog?ticket=:ticketId`. The details surface loads the
 ticket by ID independently of the active board, including archived tickets.
 Closing returns to the original page URL; reload and Back/Forward restore selection.

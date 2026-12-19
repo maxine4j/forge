@@ -767,7 +767,6 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await expect(tabs).toHaveText([
 		"Model providers",
 		"Agents",
-		"Costs",
 		"Git",
 		"CI providers",
 		"Disk usage",

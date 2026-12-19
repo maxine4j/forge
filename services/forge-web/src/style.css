@@ -2814,7 +2814,7 @@ body:has(.shell-constrained) {
 .shell-constrained > header {
 	flex-shrink: 0;
 }
-main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden]), > .settings-view) {
+main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden]), > .settings-view, > .costs-view) {
 	width: 100%;
 	margin: 0 auto;
 	padding: 16px 32px;
@@ -2848,7 +2848,7 @@ main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden]), > .settings
 	}
 }
 @media (max-width: 700px) {
-	main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden]), > .settings-view) {
+	main:has(> .project-view:not([hidden]), > .tasks-view:not([hidden]), > .settings-view, > .costs-view) {
 		padding: 8px;
 	}
 	.section-tabs-toolbar {
@@ -2985,6 +2985,7 @@ header {
 	min-width: 0;
 }
 .project-navigation-name {
+	min-width: 0;
 	overflow: hidden;
 	white-space: nowrap;
 	text-overflow: ellipsis;
@@ -3009,6 +3010,13 @@ header {
 .global-nav > a[aria-current] {
 	color: #f0f6fc;
 	background: #21262d;
+}
+.global-nav .global-notifications,
+.global-nav .global-icon {
+	width: 36px;
+	height: 36px;
+	padding: 0;
+	justify-content: center;
 }
 @media (max-width: 600px) {
 	header:has(.global-nav) {

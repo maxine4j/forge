@@ -10,6 +10,7 @@ import {
 	nextModal,
 	retainsModal,
 } from "./controller.tsx";
+import { redirectRoute } from "./routes.ts";
 
 const location = (search = "", state: unknown = null): Location => ({
 	pathname: "/tasks",
@@ -186,6 +187,40 @@ describe("modal history", () => {
 		expect(directModalParent(restored)).toBeUndefined();
 		expect(directModalParent(location())).toBeUndefined();
 		expect(directModalParent(location("?epic=EPIC-1"))?.search).toBe("");
+	});
+	it("closes a legacy Settings Costs ticket link over the canonical Costs page", async () => {
+		const legacy = {
+			...location("?view=costs&range=-12hr&ticket=TASK-1&tab=cost"),
+			pathname: "/settings",
+			hash: "#reading",
+		};
+		const canonical = redirectRoute(legacy.pathname, legacy.search, legacy.hash)!;
+		expect(canonical).toBe("/costs?range=-12hr&ticket=TASK-1&tab=cost#reading");
+		const target = new URL(canonical, "http://forge.test");
+		const parent = directModalParent({
+			...location(target.search),
+			pathname: target.pathname,
+			hash: target.hash,
+		})!;
+		expect(parent).toMatchObject({ pathname: "/costs", search: "?range=-12hr", hash: "#reading" });
+		const parentUrl = parent.pathname + parent.search + parent.hash;
+		const linkedUrl = target.pathname + target.search + target.hash;
+		const state = nextModal(parent, "ticket");
+		const router = createMemoryRouter([{ path: "*", element: null }], {
+			initialEntries: [parentUrl, { pathname: target.pathname, search: target.search, hash: target.hash, state }],
+			initialIndex: 1,
+		});
+		const navigation = createModalNavigation(() => router.state.location, router.navigate);
+		navigation.select(linkedUrl);
+		navigation.dismissOwner("ticket");
+		expect(router.state.location.pathname + router.state.location.search + router.state.location.hash).toBe(
+			parentUrl,
+		);
+		await router.navigate(1);
+		expect(router.state.location.pathname + router.state.location.search + router.state.location.hash).toBe(
+			linkedUrl,
+		);
+		router.dispose();
 	});
 
 	it("cancelled Back retains the entry and completing it traverses exactly once", async () => {
