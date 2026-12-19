@@ -13,17 +13,9 @@ import { ticketLabels as labels } from "./ticket-details.tsx";
 import { TicketIndicator } from "./ticket-indicator.tsx";
 import { compareTicketPriority, ticketPriorityLabels } from "./ticket-labels.ts";
 import { TicketPriorityIcon } from "./ticket-priority.tsx";
+import { useRecentDoneTickets } from "./use-recent-done-tickets.ts";
 type Drop = MoveTicket;
 type Drag = { ticket: Ticket; x: number; y: number; drop?: Drop };
-const doneWindow = 604_800_000;
-const completionTime = (ticket: Ticket) => Date.parse(ticket.completedAt ?? "");
-const doneColumn = (tickets: Ticket[], now: number) =>
-	tickets
-		.filter((ticket) => ticket.status === "done")
-		.map((ticket) => ({ ticket, completedAt: completionTime(ticket) }))
-		.filter(({ completedAt }) => now - doneWindow < completedAt && completedAt <= now)
-		.sort((a, b) => b.completedAt - a.completedAt)
-		.map(({ ticket }) => ticket);
 export type TaskViewProps = {
 	tickets: Ticket[];
 	busy: boolean;
@@ -74,19 +66,7 @@ export const TaskBoard = ({
 	const [drag, setDrag] = useState<Drag>();
 	const dragging = useRef<Drag | undefined>(undefined);
 	const board = useRef<HTMLDivElement>(null);
-	const [now, setNow] = useState(Date.now);
-	useEffect(() => {
-		let next = Number.POSITIVE_INFINITY;
-		for (const ticket of tickets) {
-			if (ticket.status !== "done") continue;
-			const completedAt = completionTime(ticket);
-			const boundary = completedAt > now ? completedAt : completedAt + doneWindow;
-			if (boundary > now) next = Math.min(next, boundary);
-		}
-		if (!Number.isFinite(next)) return;
-		const timer = setTimeout(() => setNow(Date.now()), Math.min(Math.max(1, next - Date.now()), 2_147_483_647));
-		return () => clearTimeout(timer);
-	}, [now, tickets]);
+	const doneTickets = useRecentDoneTickets(tickets);
 	useEffect(() => {
 		const container = board.current;
 		if (!container || !selectedId) return;
@@ -216,9 +196,7 @@ export const TaskBoard = ({
 			<div ref={board} className='kanban-columns' aria-label='Ticket board' aria-busy={busy || loading}>
 				{ticketStatuses.map((status) => {
 					const values =
-						status === "done"
-							? doneColumn(tickets, now)
-							: tickets.filter((ticket) => ticket.status === status);
+						status === "done" ? doneTickets : tickets.filter((ticket) => ticket.status === status);
 					if (globalBoard && status === "todo") values.sort(compareTicketPriority);
 					const drop = drag?.drop?.status === status ? drag.drop : undefined;
 					// The end of a Ready priority group can be above cards of lower priority.

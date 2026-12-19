@@ -6285,9 +6285,12 @@ for (const width of [1440, 2000]) {
 test("home groups active work by status across projects and keeps the ready queue in scheduler order", async ({
 	page,
 }) => {
+	const now = Date.parse(createdAt);
+	await page.clock.install({ time: now });
 	const live = await mockLiveUpdates(page);
 	const fixture = await setup(page);
 	const otherProjectId = "123e4567-e89b-42d3-a456-426614174001";
+	const completedDaysAgo = (days: number) => new Date(now - days * 86_400_000).toISOString();
 	fixture.epics.push(
 		{ id: "EPIC-1", projectId, title: "Shared epic", description: "", createdAt },
 		{ id: "EPIC-2", projectId: otherProjectId, title: "Other epic", description: "", createdAt },
@@ -6325,20 +6328,137 @@ test("home groups active work by status across projects and keeps the ready queu
 			createdAt,
 			archivedAt: createdAt,
 		},
+		{
+			id: "TASK-10",
+			projectId: projectId,
+			title: "Completed now",
+			description: "",
+			status: "done",
+			createdAt,
+			completedAt: createdAt,
+		},
+		{
+			id: "TASK-11",
+			projectId: otherProjectId,
+			title: "Completed yesterday",
+			description: "",
+			status: "done",
+			createdAt,
+			completedAt: completedDaysAgo(1),
+		},
+		{
+			id: "TASK-12",
+			projectId: projectId,
+			title: "Simultaneous first",
+			description: "",
+			status: "done",
+			createdAt,
+			completedAt: completedDaysAgo(2),
+		},
+		{
+			id: "TASK-13",
+			projectId: projectId,
+			title: "Simultaneous second",
+			description: "",
+			status: "done",
+			createdAt,
+			completedAt: completedDaysAgo(2),
+		},
+		{
+			id: "TASK-14",
+			projectId: projectId,
+			title: "Exact cutoff",
+			description: "",
+			status: "done",
+			createdAt,
+			completedAt: completedDaysAgo(7),
+		},
+		{
+			id: "TASK-16",
+			projectId: projectId,
+			title: "Future completion",
+			description: "",
+			status: "done",
+			createdAt,
+			completedAt: new Date(now + 86_400_000).toISOString(),
+		},
+		{
+			id: "TASK-17",
+			projectId: projectId,
+			title: "Expired completion",
+			description: "",
+			status: "done",
+			createdAt,
+			completedAt: completedDaysAgo(8),
+		},
+		{
+			id: "TASK-18",
+			projectId: projectId,
+			title: "Archived completion",
+			description: "",
+			status: "done",
+			createdAt,
+			completedAt: completedDaysAgo(1),
+			archivedAt: createdAt,
+		},
 	);
 	await page.goto("/");
 	await live("board");
 	const inProgress = page.getByRole("region", { name: "In progress", exact: true });
 	const ready = page.getByRole("region", { name: "Ready for development", exact: true });
+	const done = page.getByRole("region", { name: "Done", exact: true });
 	const active = page.getByRole("region", { name: "Active tasks", exact: true });
-	await expect(active.getByRole("heading")).toHaveText(["In progress", "Ready for development"]);
-	await expect(active.getByRole("table")).toHaveCount(2);
+	await expect(active.getByRole("heading")).toHaveText(["In progress", "Ready for development", "Done"]);
+	await expect(active.getByRole("table")).toHaveCount(3);
 	await expect(inProgress.getByRole("table", { name: "In progress", exact: true })).toBeVisible();
 	await expect(ready.getByRole("table", { name: "Ready for development", exact: true })).toBeVisible();
+	await expect(done.getByRole("table", { name: "Done", exact: true })).toBeVisible();
 	expect(await rowLabels(inProgress)).toEqual(["TASK-1 First task", "TASK-3 Unassigned work", "TASK-2 Second task"]);
 	expect(await rowLabels(ready)).toEqual(["TASK-4 A1 ready", "TASK-5 B1 ready", "TASK-6 A2 ready"]);
-	for (const id of ["TASK-7", "TASK-8", "TASK-9"])
+	// Done spans projects, lists newest completions first and retains saved order for equal times.
+	expect(await rowLabels(done)).toEqual([
+		"TASK-10 Completed now",
+		"TASK-11 Completed yesterday",
+		"TASK-12 Simultaneous first",
+		"TASK-13 Simultaneous second",
+	]);
+	for (const id of ["TASK-7", "TASK-8", "TASK-9", "TASK-14", "TASK-16", "TASK-17", "TASK-18"])
 		await expect(page.locator("button.backlog-open", { hasText: id })).toHaveCount(0);
+});
+
+test("the home Done section ages a completion out without a reload and keeps its open details", async ({ page }) => {
+	const now = Date.parse(createdAt);
+	await page.clock.install({ time: now });
+	const live = await mockLiveUpdates(page);
+	const fixture = await setup(page);
+	const tickets = fixture.tickets();
+	Object.assign(tickets[0]!, { status: "in-progress" });
+	let reads = 0;
+	page.on("request", (request) => {
+		if (new URL(request.url()).pathname === "/api/tickets") reads++;
+	});
+	await page.goto("/");
+	const done = page.getByRole("region", { name: "Done", exact: true });
+	await expect(done.getByRole("table")).toHaveCount(0);
+	await expect(done.locator(".kanban-empty")).toHaveText("No tickets completed in the past 7 days.");
+	// Forge records the completion and publishes the board update.
+	Object.assign(tickets[0]!, {
+		status: "done",
+		completedAt: new Date(now - 604_800_000 + 60_000).toISOString(),
+	});
+	await live("board");
+	await expect(done.getByRole("button", { name: "TASK-1 First task", exact: true })).toBeVisible();
+	await expect(done.locator(".kanban-empty")).toHaveCount(0);
+	await done.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await expect(dialog).toBeVisible();
+	const before = reads;
+	// The completion reaches exactly seven days old while Overview stays open.
+	await page.clock.fastForward(60_000);
+	await expect(done.getByRole("table")).toHaveCount(0);
+	await expect(done.locator(".kanban-empty")).toHaveText("No tickets completed in the past 7 days.");
+	await expect(dialog).toBeVisible();
+	expect(reads).toBe(before);
 });
 
 test("home Board reorders the global Ready queue across projects within a priority", async ({ page }) => {

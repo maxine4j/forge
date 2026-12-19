@@ -236,10 +236,21 @@ presentation. See [site-wide navigation](foundation.md#navigation).
 ## Global active tasks home
 
 The Forge brand and the Projects navigation name open the global home at `/`.
-The **Overview** tab lists unarchived in-progress and Ready tickets across all projects in two
-sections in a fixed order: **In progress**, then **Ready for development**.
-Each section has its own empty state. Backlog, Done and archived tickets never
+The **Overview** tab lists unarchived tickets across all projects in three
+sections in a fixed order: **In progress**, **Ready for development** and
+**Done**. Each section has its own empty state. Backlog and archived tickets never
 appear in Overview.
+
+Done lists unarchived Done tickets from every project in the past seven elapsed
+24-hour days, newest completion first, under the Board's
+[Done completion window](#board-columns-and-the-done-window): a completion at the
+current time is listed and a completion exactly seven days old is excluded, and
+missing, invalid and future `completedAt` values keep a ticket out of the section
+just as they do on the Board. Rows keep completion order, and a row that expires
+while Overview stays open disappears without a reload, leaving its open details
+panel in place. The section reads “No tickets completed in the past 7 days.” when
+the list loads successfully with no eligible ticket; loading and error states
+suppress that message.
 
 The **Board** tab at `/board` uses the project Board columns and move controls
 across all projects, with the project name on each card. Its Ready column follows
@@ -471,6 +482,8 @@ their chat workflow. Inline editing, search, table reordering, bulk
 actions, sprints and assignees are deferred. Priorities follow the rules in
 [ticket priority and P0 preemption](#ticket-priority-and-p0-preemption).
 
+### Board columns and the Done window
+
 See [epics and grouped backlog](#epics-and-grouped-backlog) for grouping and
 membership. The board has four columns: Backlog, Ready for development, In progress and
 Done. The corresponding API statuses are `backlog`, `todo`, `in-progress` and
@@ -484,7 +497,8 @@ same completion time retain their saved order. A missing, invalid or future
 `completedAt` makes a ticket invisible in Done, so it stays discoverable in
 Backlog with **Show done**. A local timer reevaluates visibility at the next
 completion or expiry boundary. An expired card keeps
-its open details panel and backlog entry. Forge derives `completedAt` from the
+its open details panel and backlog entry. The home **Overview** tab shares this
+window in its Done section; see [the global active tasks home](#global-active-tasks-home). Forge derives `completedAt` from the
 recorded Done transition or the legacy completion record; see
 [epics and grouped backlog](#epics-and-grouped-backlog). The other columns support
 pointer and touch reordering, edge scrolling and cancellation. Status transitions use

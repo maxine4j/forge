@@ -1,6 +1,7 @@
 import type { TaskViewProps } from "./task-board.tsx";
 import { compareTicketPriority } from "./ticket-labels.ts";
 import { TicketTable } from "./ticket-table.tsx";
+import { useRecentDoneTickets } from "./use-recent-done-tickets.ts";
 
 const ActiveTaskRegion = ({
 	title,
@@ -31,6 +32,7 @@ const ActiveTaskRegion = ({
 
 export const ActiveTasks = ({ tickets, busy, loading, error, open }: TaskViewProps) => {
 	const active = tickets.filter((ticket) => !ticket.archivedAt);
+	const done = useRecentDoneTickets(active);
 	return (
 		<div className='task-backlog active-tasks'>
 			<div
@@ -57,6 +59,17 @@ export const ActiveTasks = ({ tickets, busy, loading, error, open }: TaskViewPro
 					tickets={active.filter((ticket) => ticket.status === "todo").sort(compareTicketPriority)}
 					order='input'
 					emptyMessage='No tickets ready for development.'
+					busy={busy}
+					loading={loading}
+					error={error}
+					open={open}
+				/>
+				<ActiveTaskRegion
+					title='Done'
+					titleId='active-tasks-done'
+					tickets={done}
+					order='input'
+					emptyMessage='No tickets completed in the past 7 days.'
 					busy={busy}
 					loading={loading}
 					error={error}
