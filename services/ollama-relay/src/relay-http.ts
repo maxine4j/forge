@@ -183,7 +183,8 @@ export class RelayHttp {
 			const health = { workerId: id, status, receivedAt };
 			if (route === "health") return json(response, status === "ready" ? 200 : 503, health);
 			if (!report) return json(response, 503, health);
-			const { ready, contextWindow, hostMemory, loadedModels, gpus, macos, clientCommit } = report.sample;
+			const { ready, contextWindow, hostMemory, loadedModels, gpus, gpuDataSource, macos, clientCommit } =
+				report.sample;
 			const freshness = status === "offline" || status === "stale" ? status : "fresh";
 			return json(response, 200, {
 				...health,
@@ -193,6 +194,7 @@ export class RelayHttp {
 				hostMemory,
 				loadedModels,
 				gpus,
+				...(gpuDataSource === undefined ? {} : { gpuDataSource }),
 				...(clientCommit === undefined ? {} : { clientCommit }),
 				...(macos === undefined ? {} : { macos }),
 			});

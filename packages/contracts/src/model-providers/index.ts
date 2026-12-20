@@ -67,11 +67,16 @@ export const modelProviderHealthSchema = z.object({
 	status: z.enum(["healthy", "unhealthy", "usage-limits-reached"]),
 });
 export const modelProviderHealthListSchema = z.array(modelProviderHealthSchema);
+export const relayGpuMemorySchema = z
+	.object({ used: z.int().nonnegative(), total: z.int().positive() })
+	.refine(({ used, total }) => used <= total);
 export const relayMetricsListSchema = z.array(
 	z.object({
 		providerId: z.uuid(),
 		freshness: z.enum(["fresh", "stale", "offline", "unavailable"]),
 		receivedAt: z.string().nullable(),
+		gpuDataSource: z.enum(["nvtop", "powermetrics", "nvidia-smi", "unavailable"]).optional().catch(undefined),
+		gpuMemory: relayGpuMemorySchema.optional().catch(undefined),
 		clientCommit: z
 			.string()
 			.regex(/^[0-9a-f]{40}$/u)

@@ -12,14 +12,19 @@ import { WebSocket } from "ws";
 
 import { workerConfig } from "./config.ts";
 import { createMacosCollector } from "./macos-telemetry.ts";
+import { startNvtopCollector } from "./nvtop-telemetry.ts";
 import { OllamaClient } from "./ollama-client.ts";
+import type { WorkerDashboard } from "./worker-dashboard.ts";
 import { WorkerSession, type IOllamaClient } from "./worker-session.ts";
-import { collectTelemetry, parseNvidiaMetrics } from "./worker-telemetry.ts";
+import { collectTelemetry, createResourceCollector, parseNvidiaMetrics } from "./worker-telemetry.ts";
 
-const logger = createLogger("ollama-relay-worker");
-
-export const startWorker = async (signal: AbortSignal, clientCommit?: string): Promise<void> => {
-	const config = workerConfig(process.env, process.argv.slice(2));
+export const startWorker = async (
+	signal: AbortSignal,
+	clientCommit?: string,
+	config = workerConfig(process.env, process.argv.slice(2)),
+	dashboard?: WorkerDashboard,
+): Promise<void> => {
+	const logger = createLogger("ollama-relay-worker", dashboard?.destination);
 	const parallelism = Number(config.parallel);
 	await requireFreePort();
 	signal.throwIfAborted();
@@ -58,6 +63,23 @@ export const startWorker = async (signal: AbortSignal, clientCommit?: string): P
 		return message;
 	});
 	const local = new OllamaClient(`http://${config.ollamaAddress}`, fetch);
+	const now = () => performance.now();
+	const nvtop =
+		process.platform === "darwin"
+			? startNvtopCollector(
+					() =>
+						spawn("nvtop", ["--loop", "-d", "10"], {
+							env,
+							stdio: ["ignore", "pipe", "ignore"],
+						}),
+					now,
+					sleep,
+				)
+			: undefined;
+	const stopNvtop = () => {
+		void nvtop?.stop();
+	};
+	lifetime.signal.addEventListener("abort", stopNvtop, { once: true });
 	const macos = createMacosCollector(
 		async (command, args, probeSignal) => {
 			const { stdout } = await promisify(execFile)(command, args, {
@@ -70,23 +92,16 @@ export const startWorker = async (signal: AbortSignal, clientCommit?: string): P
 			return stdout;
 		},
 		(probeSignal) => local.version(probeSignal),
-		process.env["OLLAMA_RELAY_MACOS_POWERMETRICS"] === "1",
+		config.powerProbe,
+		now,
 	);
-	try {
-		await waitForModel(local, lifetime.signal);
-		await pair(
-			config,
-			local,
-			(signal) =>
-				collectTelemetry(
-					Number(config.context),
-					{
-						hasLocalModel: (signal) => local.hasLocalModel(signal),
-						loadedModels: (signal) => local.loadedModels(signal),
-						hostMemory: () => ({ total: totalmem(), free: freemem() }),
-						...(process.platform === "darwin" ? { macos } : {}),
-						gpus: async (signal) => {
-							if (process.platform === "darwin") return [];
+	const resources = createResourceCollector(
+		{
+			hostMemory: () => ({ total: totalmem(), free: freemem() }),
+			...(nvtop
+				? { nvtop: nvtop.snapshot, macos }
+				: {
+						nvidia: async (signal) => {
 							const { stdout } = await promisify(execFile)(
 								"nvidia-smi",
 								[
@@ -97,12 +112,32 @@ export const startWorker = async (signal: AbortSignal, clientCommit?: string): P
 							);
 							return parseNvidiaMetrics(stdout);
 						},
+					}),
+		},
+		lifetime.signal,
+		now,
+	);
+	try {
+		dashboard?.watch(resources);
+		await waitForModel(local, lifetime.signal);
+		await pair(
+			config,
+			local,
+			(signal) =>
+				collectTelemetry(
+					Number(config.context),
+					{
+						hasLocalModel: (signal) => local.hasLocalModel(signal),
+						loadedModels: (signal) => local.loadedModels(signal),
+						resources,
 					},
 					signal,
 					parallelism,
 					clientCommit,
 				),
 			lifetime.signal,
+			logger,
+			dashboard,
 		);
 		if (childStopped && !signal.aborted) throw new Error(await stopped);
 	} catch (error) {
@@ -110,6 +145,7 @@ export const startWorker = async (signal: AbortSignal, clientCommit?: string): P
 		if (!signal.aborted) throw error;
 	} finally {
 		lifetime.abort();
+		lifetime.signal.removeEventListener("abort", stopNvtop);
 		signal.removeEventListener("abort", stop);
 		if (!childStopped) {
 			ollama.kill("SIGTERM");
@@ -119,6 +155,7 @@ export const startWorker = async (signal: AbortSignal, clientCommit?: string): P
 			if (!childStopped) ollama.kill("SIGKILL");
 		}
 		await stopped;
+		await nvtop?.stop();
 	}
 };
 
@@ -154,6 +191,8 @@ const pair = async (
 	ollama: IOllamaClient,
 	sample: (signal: AbortSignal) => Promise<TelemetryFrame>,
 	signal: AbortSignal,
+	logger: ReturnType<typeof createLogger>,
+	dashboard?: WorkerDashboard,
 ): Promise<void> => {
 	let delay = 500;
 	while (!signal.aborted) {
@@ -178,9 +217,10 @@ const pair = async (
 					heartbeat = new AbortController();
 					void sleep(45_000, heartbeat.signal).then(stop, () => {});
 				};
-				const worker = new WorkerSession(socket, ollama);
+				const worker = new WorkerSession(socket, ollama, dashboard?.setInference);
 				socket.once("open", () => {
 					opened = true;
+					dashboard?.setRelay("paired");
 					logger.info({ workerId }, "Paired with Ollama relay");
 					resetHeartbeat();
 					void (async () => {
@@ -201,6 +241,7 @@ const pair = async (
 					stop();
 				});
 				socket.once("close", () => {
+					if (!signal.aborted) dashboard?.setRelay("retrying");
 					heartbeat.abort();
 					telemetry.abort();
 					void worker.settle().then(() => resolve(status));

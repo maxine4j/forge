@@ -685,9 +685,15 @@ fresh queue and no report.
 
 macOS workers can include allowlisted hardware identity, operating system and
 Ollama versions, battery state, and combined CPU/GPU/ANE power in the private
-snapshot. GPU and power sampling is opt-in and requires passwordless privileges
-for the exact command described in the [worker guide](../services/ollama-client/README.md).
-Deploy Forge and the relay before upgrading workers that send the optional metadata. Forge reads matching workers on demand through the private relay listener; see [provider metrics](foundation.md#relay-provider-metrics) and [worker setup](../services/ollama-client/README.md).
+snapshot. Workers prefer nvtop for macOS GPU utilization and device memory.
+The optional powermetrics probe requires passwordless privileges for the exact
+command in the [worker guide](../services/ollama-client/README.md).
+Optional `gpuDataSource` describes the current GPU readings and accepts `nvtop`,
+`powermetrics`, `nvidia-smi`, or `unavailable`. Receivers omit unknown values and
+retain otherwise valid telemetry. Older workers can omit the field, and older
+relays can ignore it. The worker and relay can upgrade in either order. Forge
+reads matching workers on demand through the private relay listener. See
+[owner-only provider metrics](foundation.md#relay-provider-metrics).
 See also [model providers](foundation.md#model-providers).
 
 Readiness requires the worker to get a valid response from its local Ollama
@@ -754,6 +760,38 @@ nvm use
 docker buildx build --platform linux/amd64 -f services/ollama-relay/Dockerfile -t forge-ollama-relay:dev --load .
 pnpm test:relay-image
 ```
+
+### Ollama worker bundle verification
+
+Rebuild from the repository root using the [worker guide](../services/ollama-client/README.md#rebuild-the-bundle).
+Copy only `forge-ollama-client.cjs` into an empty directory outside the checkout.
+Use Node.js 24 with `NODE_PATH` unset, a stub `ollama serve` on loopback, and a local
+TLS relay with a test token and a trusted test certificate. Run the copy in
+a pseudo-terminal with `TERM=xterm-256color`. Verify resource bars and history,
+the memory series label, context window, relay status, and log visibility.
+Forward a request and check the active and idle states. Drop the pairing
+and check reconnection. Resize the terminal and verify the layout remains
+usable. Check cursor and screen restoration on Ctrl-C, SIGTERM, and fatal
+startup or runtime errors. Repeat with `--plain` in the pseudo-terminal and
+with redirected output, and check that each produces structured logs without
+terminal escape sequences. Check all output for the test token and a unique
+marker from the request body.
+
+The Linux fixture run with Node.js 24.22.0 covered both memory labels using
+an `nvidia-smi` stub and its absence. The copied bundle passed resize, relay
+reconnect, inference success, failure and cancellation, and terminal restoration
+on signals and fatal errors. Dashboard and structured logs excluded the test
+credentials and request marker.
+
+For image packaging, run `pnpm image` and `pnpm test:image`, the
+[relay image smoke](#ollama-relay), and the
+[local and image relay discovery smoke checks](#ollama-relay-discovery).
+
+On a non-production Mac, compare idle and in-flight dashboard readings to
+`nvtop --loop -d 10` and repeat with nvtop absent from the worker's `PATH`.
+Record macOS and nvtop versions, the fallback source, and readings the hardware
+does not report. Real macOS readings and fallback comparison are pending a
+non-production Mac.
 
 ## Named-provider upgrades
 

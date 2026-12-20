@@ -1,5 +1,7 @@
 import type { MacosTelemetry, TelemetryFrame } from "@forge/backend-infrastructure/ollama/telemetry";
 
+import { throttleGpuProbe } from "./worker-telemetry.ts";
+
 type Runner = (command: string, args: string[], signal: AbortSignal) => Promise<string>;
 const text = (value: unknown): string | null =>
 	typeof value === "string" && value.trim().length > 0 && value.trim().length <= 256 ? value.trim() : null;
@@ -43,10 +45,22 @@ export const createMacosCollector = (
 	run: Runner,
 	version: (signal: AbortSignal) => Promise<string | null>,
 	powerEnabled: boolean,
+	now: () => number,
 ) => {
 	let chipName: string | null = null;
 	let deviceModel: string | null = null;
 	let macosVersion: string | null = null;
+	const probePower = throttleGpuProbe(
+		async (signal) =>
+			parsePower(
+				await run(
+					"/usr/bin/sudo",
+					["-n", "/usr/bin/powermetrics", "-n", "1", "-i", "500", "--samplers", "cpu_power,gpu_power"],
+					signal,
+				).catch(() => ""),
+			),
+		now,
+	);
 	return async (signal: AbortSignal): Promise<{ macos: MacosTelemetry; gpus: TelemetryFrame["gpus"] }> => {
 		const [hardware, os, battery, power, ollamaVersion] = await Promise.all([
 			chipName && deviceModel
@@ -56,13 +70,7 @@ export const createMacosCollector = (
 				? Promise.resolve(null)
 				: run("/usr/bin/sw_vers", ["-productVersion"], signal).catch(() => null),
 			run("/usr/bin/pmset", ["-g", "batt"], signal).catch(() => ""),
-			powerEnabled
-				? run(
-						"/usr/bin/sudo",
-						["-n", "/usr/bin/powermetrics", "-n", "1", "-i", "500", "--samplers", "cpu_power,gpu_power"],
-						signal,
-					).catch(() => "")
-				: Promise.resolve(""),
+			powerEnabled ? probePower(signal) : { utilization: null, powerWatts: null },
 			version(signal).catch(() => null),
 		]);
 		if (hardware) {
@@ -71,7 +79,6 @@ export const createMacosCollector = (
 			deviceModel ??= parsed.deviceModel;
 		}
 		macosVersion ??= text(os);
-		const reading = parsePower(power);
 		return {
 			macos: {
 				chipName,
@@ -79,12 +86,12 @@ export const createMacosCollector = (
 				macosVersion,
 				ollamaVersion: text(ollamaVersion),
 				...parseBattery(battery),
-				powerWatts: reading.powerWatts,
+				powerWatts: power.powerWatts,
 			},
 			gpus:
-				reading.utilization === null
+				power.utilization === null
 					? []
-					: [{ utilization: reading.utilization, memoryUsed: null, memoryTotal: null }],
+					: [{ utilization: power.utilization, memoryUsed: null, memoryTotal: null }],
 		};
 	};
 };

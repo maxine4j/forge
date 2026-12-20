@@ -29,7 +29,18 @@ test("isolates workers, validates metadata and matches the configured relay exac
 				powerSource: "ac",
 				serial: "secret",
 			},
-			gpus: [{ utilization: 0 }],
+			gpuDataSource: "nvtop",
+			gpus: [
+				{ utilization: 0, memoryUsed: 0 },
+				{ memoryUsed: 1, memoryTotal: 0 },
+				{ memoryUsed: 2, memoryTotal: 1 },
+				{ memoryUsed: -1, memoryTotal: 8 },
+				{ memoryUsed: 0.5, memoryTotal: 8 },
+				{ memoryUsed: 0, memoryTotal: Number.MAX_SAFE_INTEGER + 1 },
+				{ memoryUsed: "0", memoryTotal: 8 },
+				{ memoryUsed: 0, memoryTotal: 8 },
+				{ memoryUsed: 3, memoryTotal: 16 },
+			],
 			hostMemory: { total: 8, free: 3 },
 		});
 	});
@@ -43,6 +54,8 @@ test("isolates workers, validates metadata and matches the configured relay exac
 			providerId: "mac",
 			freshness: "fresh",
 			receivedAt: "2026-01-01T00:00:00.000Z",
+			gpuDataSource: "nvtop",
+			gpuMemory: { used: 0, total: 8 },
 			macos: {
 				chipName: "M4",
 				deviceModel: "Mac",
@@ -59,4 +72,34 @@ test("isolates workers, validates metadata and matches the configured relay exac
 	]);
 	expect(fetcher).toHaveBeenCalledTimes(2);
 	expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ redirect: "error" });
+});
+
+test.each([
+	{
+		fields: { freshness: "fresh", gpus: [{ memoryUsed: null, memoryTotal: 8 }] },
+		expected: {},
+	},
+	{
+		fields: { freshness: "stale", gpuDataSource: "nvidia-smi", gpus: [{ memoryUsed: 8, memoryTotal: 8 }] },
+		expected: { gpuDataSource: "nvidia-smi", gpuMemory: { used: 8, total: 8 } },
+	},
+	{
+		fields: { freshness: "stale", gpuDataSource: "future-collector", gpus: [{ memoryUsed: 1, memoryTotal: 8 }] },
+		expected: { gpuMemory: { used: 1, total: 8 } },
+	},
+])("preserves valid $fields.freshness telemetry when reading $fields.gpuDataSource", async ({ fields, expected }) => {
+	const provider: ModelProvider = {
+		id: "worker",
+		name: "worker",
+		endpoint: "http://relay/worker/openai/v1",
+		kind: "ollama",
+		retired: false,
+		maxConcurrentAgents: 1,
+		maxHandoffs: defaultMaxHandoffs,
+	};
+	const receivedAt = "2026-01-01T00:00:00.000Z";
+	const rows = await readRelayMetrics("http://relay", [provider], async () =>
+		Response.json({ workerId: provider.name, receivedAt, ...fields }),
+	);
+	expect(rows).toStrictEqual([{ providerId: provider.id, freshness: fields.freshness, receivedAt, ...expected }]);
 });

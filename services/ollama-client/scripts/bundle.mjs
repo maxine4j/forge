@@ -1,15 +1,54 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isBuiltin } from "node:module";
+import { dirname, join } from "node:path";
 
 import { build } from "esbuild";
 
 const outfile = "dist/forge-ollama-client.cjs";
+const terminalKit = {
+	name: "terminal-kit-standalone",
+	setup(build) {
+		build.onLoad({ filter: new RegExp("/terminal-kit/lib/termkit\\.js$") }, async ({ path }) => {
+			const source = await readFile(path, "utf8");
+			// Keep Terminal Kit's getters lazy while making each dependency visible to esbuild.
+			const contents = source
+				.replace(/const path = require\( 'path' \) ;[\s\S]*?(?=const termkit =)/u, "")
+				.replace("require( 'lazyness' )( require )", "require('lazyness')")
+				.replace(
+					"lazy.requireProperty( termkit , 'tty' , './tty.js' )",
+					"lazy.property(termkit, 'tty', () => require('./tty.js'))",
+				)
+				// The worker uses the core terminal and palette APIs. Widgets and image loaders
+				// are outside this entry's dependency graph.
+				.replace(
+					/lazy\.requireProperties\( termkit , \{[\s\S]*?\}\s*\)/u,
+					"lazy.properties(termkit, { Palette: () => require('./Palette.js'), chroma: () => require('chroma-js') })",
+				);
+			if (contents.includes("lazy.requirePropert")) throw new Error("Unbundled Terminal Kit lazy require");
+			return { contents, resolveDir: dirname(path) };
+		});
+		build.onLoad({ filter: new RegExp("/terminal-kit/lib/Terminal\\.js$") }, async ({ path }) => {
+			const source = await readFile(path, "utf8");
+			// The literal suffix limits esbuild's generated path map to JavaScript profiles.
+			const contents = source.replaceAll(
+				"require( './termconfig/' + term.termconfigFile )",
+				"require('./termconfig/' + term.termconfigFile.slice(0, -3) + '.js')",
+			);
+			return { contents, resolveDir: dirname(path) };
+		});
+	},
+};
 const result = await build({
 	entryPoints: ["src/worker-main.ts"],
 	bundle: true,
 	platform: "node",
 	target: "node24",
 	format: "cjs",
+	plugins: [terminalKit],
+	define: {
+		"process.env.WS_NO_BUFFER_UTIL": "true",
+		"process.env.WS_NO_UTF_8_VALIDATE": "true",
+	},
 	minify: true,
 	lineLimit: 120,
 	legalComments: "eof",
@@ -19,8 +58,19 @@ const result = await build({
 	write: false,
 });
 
+const output = result.metafile.outputs[outfile];
+for (const dependency of output.imports) {
+	if (!isBuiltin(dependency.path)) throw new Error(`Unbundled runtime package: ${dependency.path}`);
+}
+// esbuild resolves Terminal Kit's relative computed requires to a bundled path map.
+for (const profile of ["xterm.generic.js", "xterm.js"]) {
+	if (!Object.keys(output.inputs).some((input) => input.endsWith(`/terminal-kit/lib/termconfig/${profile}`))) {
+		throw new Error(`Missing bundled terminal profile: ${profile}`);
+	}
+}
+
 const packages = new Map();
-for (const input of Object.keys(result.metafile.outputs[outfile].inputs)) {
+for (const input of Object.keys(output.inputs)) {
 	const match = /^(.*\/node_modules\/((?:@[^/]+\/)?[^/]+))\//u.exec(input);
 	if (match) packages.set(match[1], match[2]);
 }

@@ -1,5 +1,7 @@
 import { Buffer } from "node:buffer";
 
+export type GpuDataSource = "nvtop" | "powermetrics" | "nvidia-smi" | "unavailable";
+
 export interface MacosTelemetry {
 	chipName: string | null;
 	deviceModel: string | null;
@@ -19,6 +21,7 @@ export interface TelemetryFrame {
 	hostMemory: { total: number; free: number } | null;
 	loadedModels: { count: number; size: number; sizeVram: number } | null;
 	gpus: { utilization: number | null; memoryUsed: number | null; memoryTotal: number | null }[];
+	gpuDataSource?: GpuDataSource;
 	macos?: MacosTelemetry;
 }
 
@@ -30,6 +33,11 @@ const record = (value: unknown): value is Record<string, unknown> =>
 
 export const isClientCommit = (value: unknown): value is string =>
 	typeof value === "string" && /^[0-9a-f]{40}$/u.test(value);
+
+export const readGpuDataSource = (value: unknown): GpuDataSource | undefined =>
+	value === "nvtop" || value === "powermetrics" || value === "nvidia-smi" || value === "unavailable"
+		? value
+		: undefined;
 
 /** Validate and allowlist macOS metadata before it crosses a service boundary. */
 export const readMacosTelemetry = (value: unknown): MacosTelemetry => {
@@ -99,6 +107,7 @@ export const readTelemetry = (data: Buffer): TelemetryFrame => {
 		)
 	)
 		throw new Error("Invalid telemetry frame");
+	const gpuDataSource = readGpuDataSource(value["gpuDataSource"]);
 	// Construct a fresh object so unrecognized input cannot enter stored snapshots.
 	return {
 		type: "telemetry",
@@ -126,6 +135,7 @@ export const readTelemetry = (data: Buffer): TelemetryFrame => {
 			memoryUsed,
 			memoryTotal,
 		})),
+		...(gpuDataSource === undefined ? {} : { gpuDataSource }),
 		...(value["macos"] === undefined ? {} : { macos: readMacosTelemetry(value["macos"]) }),
 	};
 };

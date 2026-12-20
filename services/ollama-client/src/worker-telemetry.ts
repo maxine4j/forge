@@ -46,27 +46,66 @@ export const parseNvidiaMetrics = (output: string): TelemetryFrame["gpus"] => {
 		});
 };
 
+export const throttleGpuProbe = <T>(probe: (signal: AbortSignal) => Promise<T>, now: () => number) => {
+	let nextProbe = -Infinity;
+	let result: Promise<T> | undefined;
+	return (signal: AbortSignal): Promise<T> => {
+		if (!result || now() >= nextProbe) {
+			nextProbe = now() + 5_000;
+			result = probe(signal);
+		}
+		return result;
+	};
+};
+
+export type ResourceSnapshot = Pick<TelemetryFrame, "hostMemory" | "gpus" | "macos">
+	& Required<Pick<TelemetryFrame, "gpuDataSource">>;
+
+export const createResourceCollector = (
+	sources: {
+		hostMemory(): TelemetryFrame["hostMemory"];
+		nvtop?(): TelemetryFrame["gpus"] | undefined;
+		nvidia?(signal: AbortSignal): Promise<TelemetryFrame["gpus"]>;
+		macos?(
+			signal: AbortSignal,
+		): Promise<{ macos: NonNullable<TelemetryFrame["macos"]>; gpus: TelemetryFrame["gpus"] }>;
+	},
+	lifetime: AbortSignal,
+	now: () => number,
+) => {
+	const { nvidia } = sources;
+	const probeNvidia = nvidia ? throttleGpuProbe((signal) => nvidia(signal).catch(() => []), now) : undefined;
+	return async (): Promise<ResourceSnapshot> => {
+		const signal = AbortSignal.any([lifetime, AbortSignal.timeout(2_000)]);
+		const [macos, nvidia] = await Promise.all([
+			sources.macos?.(signal).catch(() => undefined),
+			probeNvidia?.(signal),
+		]);
+		const resources = { hostMemory: sources.hostMemory(), ...(macos ? { macos: macos.macos } : {}) };
+		const nvtop = sources.nvtop?.();
+		if (nvtop?.length) return { ...resources, gpus: nvtop, gpuDataSource: "nvtop" };
+		if (macos?.gpus.length) return { ...resources, gpus: macos.gpus, gpuDataSource: "powermetrics" };
+		if (nvidia?.length) return { ...resources, gpus: nvidia, gpuDataSource: "nvidia-smi" };
+		return { ...resources, gpus: [], gpuDataSource: "unavailable" };
+	};
+};
+
 export const collectTelemetry = async (
 	contextWindow: number,
 	sources: {
 		hasLocalModel(signal: AbortSignal): Promise<boolean>;
 		loadedModels(signal: AbortSignal): Promise<TelemetryFrame["loadedModels"]>;
-		hostMemory(): TelemetryFrame["hostMemory"];
-		gpus(signal: AbortSignal): Promise<TelemetryFrame["gpus"]>;
-		macos?(
-			signal: AbortSignal,
-		): Promise<{ macos: NonNullable<TelemetryFrame["macos"]>; gpus: TelemetryFrame["gpus"] }>;
+		resources(): Promise<ResourceSnapshot>;
 	},
 	lifetime: AbortSignal,
 	concurrency = 1,
 	clientCommit?: string,
 ): Promise<TelemetryFrame> => {
 	const signal = AbortSignal.any([lifetime, AbortSignal.timeout(2_000)]);
-	const [ready, loadedModels, gpus, macos] = await Promise.all([
+	const [ready, loadedModels, resources] = await Promise.all([
 		sources.hasLocalModel(signal).catch(() => false),
 		sources.loadedModels(signal).catch(() => null),
-		sources.gpus(signal).catch(() => []),
-		sources.macos?.(signal).catch(() => undefined),
+		sources.resources(),
 	]);
 	return {
 		type: "telemetry",
@@ -74,9 +113,7 @@ export const collectTelemetry = async (
 		contextWindow,
 		concurrency,
 		...(clientCommit === undefined ? {} : { clientCommit }),
-		hostMemory: sources.hostMemory(),
+		...resources,
 		loadedModels,
-		gpus: macos?.gpus ?? gpus,
-		...(macos ? { macos: macos.macos } : {}),
 	};
 };

@@ -1,17 +1,8 @@
-import { isClientCommit, readMacosTelemetry } from "@forge/backend-infrastructure/ollama/telemetry";
+import { isClientCommit, readGpuDataSource, readMacosTelemetry } from "@forge/backend-infrastructure/ollama/telemetry";
 import { isWorkerId } from "@forge/backend-infrastructure/ollama/types";
-import type { ModelProvider } from "@forge/contracts/model-providers";
+import { relayGpuMemorySchema, type ModelProvider, type RelayMetrics } from "@forge/contracts/model-providers";
 
-export interface RelayMetrics {
-	providerId: string;
-	freshness: "fresh" | "stale" | "offline" | "unavailable";
-	receivedAt: string | null;
-	clientCommit?: string;
-	macos?: ReturnType<typeof readMacosTelemetry> & {
-		gpuUtilization: number | null;
-		memory: { total: number; free: number } | null;
-	};
-}
+export type { RelayMetrics } from "@forge/contracts/model-providers";
 
 /** Read only snapshots belonging to the exact configured relay provider. */
 export async function readRelayMetrics(
@@ -57,9 +48,23 @@ export async function readRelayMetrics(
 					receivedAt: row["receivedAt"],
 				};
 				if (isClientCommit(row["clientCommit"])) result.clientCommit = row["clientCommit"];
+				const gpuDataSource = readGpuDataSource(row["gpuDataSource"]);
+				if (gpuDataSource !== undefined) result.gpuDataSource = gpuDataSource;
+				const gpus = row["gpus"];
+				if (Array.isArray(gpus) && gpus.length <= 32) {
+					for (const device of gpus) {
+						const memory = relayGpuMemorySchema.safeParse({
+							used: device?.memoryUsed,
+							total: device?.memoryTotal,
+						});
+						if (memory.success) {
+							result.gpuMemory = memory.data;
+							break;
+						}
+					}
+				}
 				if (row["macos"] !== undefined) {
 					const macos = readMacosTelemetry(row["macos"]);
-					const gpus = row["gpus"];
 					if (!Array.isArray(gpus) || gpus.length > 32) throw new Error("Invalid GPUs");
 					const gpu = gpus[0]?.utilization ?? null;
 					if (gpu !== null && (typeof gpu !== "number" || !Number.isFinite(gpu) || gpu < 0 || gpu > 100))

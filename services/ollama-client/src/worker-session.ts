@@ -24,6 +24,7 @@ export class WorkerSession {
 	constructor(
 		private readonly socket: WebSocket,
 		private readonly ollama: IOllamaClient,
+		private readonly onInference?: (active: boolean) => void,
 	) {
 		socket.on("close", () => this.active?.lifetime.abort());
 		socket.on("error", () => socket.terminate());
@@ -82,7 +83,12 @@ export class WorkerSession {
 		} = request;
 		let terminal: "end" | "failed" | "cancelled" = "end";
 		let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+		const clearActivity = () => this.onInference?.(false);
 		try {
+			if (body) {
+				signal.addEventListener("abort", clearActivity, { once: true });
+				this.onInference?.(true);
+			}
 			const upstream = body ? await this.ollama.infer(body, signal) : await this.ollama.listModels(signal);
 			reader = upstream.body?.getReader();
 			signal.throwIfAborted();
@@ -103,6 +109,10 @@ export class WorkerSession {
 		} catch {
 			terminal = "failed";
 		} finally {
+			if (body) {
+				signal.removeEventListener("abort", clearActivity);
+				if (!signal.aborted) clearActivity();
+			}
 			if (reader && (signal.aborted || terminal === "failed")) await reader.cancel().catch(() => {});
 			reader?.releaseLock();
 			this.active = undefined;

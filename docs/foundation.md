@@ -575,4 +575,8 @@ after a limit reduction. See [ticket scheduler metrics](tickets.md#agent-schedul
 
 # Relay provider metrics
 
-The owner-only `GET /api/model-providers/relay-metrics` returns current relay snapshots for matching named Ollama providers with `Cache-Control: no-store`. Readings are not saved with provider settings. Provider cards show sample freshness, the worker client commit when reported, and available macOS readings below recent usage. See [relay telemetry and retention](development.md#ollama-relay) and the [worker setup](../services/ollama-client/README.md).
+The owner-only `GET /api/model-providers/relay-metrics` returns current relay snapshots for matching named Ollama providers with `Cache-Control: no-store`. Readings are not saved with provider settings. Provider cards show sample freshness, the worker client commit when reported, and available macOS readings below recent usage. Optional `gpuDataSource` identifies the sample’s GPU collector (`nvtop`, `powermetrics`, `nvidia-smi`, or `unavailable`). Optional `gpuMemory` reports used and total bytes from the first device with a valid pair and appears separately from system memory on the matching card. See [relay telemetry and retention](development.md#ollama-relay) and the [worker setup](../services/ollama-client/README.md).
+
+Legacy snapshots can omit `gpuDataSource`. Forge also omits unrecognized values
+while retaining the remaining readings. System memory describes the host's RAM,
+and remains available independently of device memory and GPU source.

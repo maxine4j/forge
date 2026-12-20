@@ -282,6 +282,8 @@ test("routes named workers independently and resets telemetry on reconnect", asy
 		first.send(
 			JSON.stringify({
 				...report,
+				gpuDataSource: "nvtop",
+				gpus: [{ utilization: 0, memoryUsed: 0, memoryTotal: 100 }],
 				macos: {
 					chipName: "Apple M4",
 					deviceModel: "MacBook Pro",
@@ -294,21 +296,29 @@ test("routes named workers independently and resets telemetry on reconnect", asy
 				},
 			}),
 		);
-		second.send(JSON.stringify({ ...report, ready: false, concurrency: 2 }));
+		second.send(JSON.stringify({ ...report, ready: false, concurrency: 2, gpuDataSource: "future-collector" }));
 		await vi.waitFor(async () => expect((await get("/first/health")).status).toBe(200));
 		await vi.waitFor(async () =>
 			expect(await (await get("/second/health")).json()).toMatchObject({ status: "unhealthy" }),
 		);
-		expect(await (await get("/first/metrics")).json()).toMatchObject({
+		const firstResponse = await get("/first/metrics");
+		expect(firstResponse.status).toBe(200);
+		const firstMetrics = await firstResponse.json();
+		expect(firstMetrics).toMatchObject({
 			workerId: "first",
 			receivedAt: new Date(now).toISOString(),
 			freshness: "fresh",
 			contextWindow: 32000,
+			gpuDataSource: "nvtop",
+			gpus: [{ utilization: 0, memoryUsed: 0, memoryTotal: 100 }],
 			macos: { chipName: "Apple M4", batteryPercent: 0, powerWatts: 1.5 },
 		});
-		const firstMetrics = await (await get("/first/metrics")).json();
 		expect(firstMetrics.macos).not.toHaveProperty("serialNumber");
-		expect(await (await get("/second/metrics")).json()).not.toHaveProperty("macos");
+		const secondResponse = await get("/second/metrics");
+		expect(secondResponse.status).toBe(200);
+		const secondMetrics = await secondResponse.json();
+		expect(secondMetrics).not.toHaveProperty("macos");
+		expect(secondMetrics).not.toHaveProperty("gpuDataSource");
 		expect((await fetch(`http://127.0.0.1:${pairing}/first/metrics`)).status).toBe(404);
 		expect(await (await get("/providers")).json()).toEqual({
 			providers: [

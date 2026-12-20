@@ -11,6 +11,7 @@ export const workerConfig = (env: NodeJS.ProcessEnv, args: string[]) => {
 			"relay-base-url": { type: "string" },
 			"context-window": { type: "string", default: "164000" },
 			"num-parallel": { type: "string", default: "1" },
+			plain: { type: "boolean", default: false },
 		},
 	});
 	const workerId = values["worker-id"];
@@ -33,5 +34,14 @@ export const workerConfig = (env: NodeJS.ProcessEnv, args: string[]) => {
 	const parallel = values["num-parallel"];
 	if (!/^[1-9][0-9]*$/u.test(parallel) || /\D/u.test(parallel) || !Number.isSafeInteger(Number(parallel)))
 		throw new Error("--num-parallel must be a positive integer");
-	return { url, workerId, token: readToken(env), context, parallel, ollamaAddress: "127.0.0.1:11434" };
+	return {
+		url,
+		workerId,
+		token: readToken(env),
+		context,
+		parallel,
+		ollamaAddress: "127.0.0.1:11434",
+		plain: values.plain,
+		powerProbe: env["OLLAMA_RELAY_MACOS_POWERMETRICS"] === "1",
+	};
 };

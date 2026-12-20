@@ -3,7 +3,12 @@ import { expect, test } from "vitest";
 import { workerConfig } from "./config.ts";
 import { createMacosCollector, parseBattery, parseHardware, parsePower } from "./macos-telemetry.ts";
 import { OllamaClient } from "./ollama-client.ts";
-import { collectTelemetry, loadedModelMemory, parseNvidiaMetrics } from "./worker-telemetry.ts";
+import {
+	collectTelemetry,
+	createResourceCollector,
+	loadedModelMemory,
+	parseNvidiaMetrics,
+} from "./worker-telemetry.ts";
 
 test("reads the running Ollama version from loopback and handles invalid responses", async () => {
 	const requests: { url: string; init?: RequestInit }[] = [];
@@ -62,6 +67,7 @@ test("caches successful identity probes and isolates unavailable power", async (
 		},
 		async () => "0.5.0",
 		true,
+		() => 0,
 	);
 	const signal = new AbortController().signal;
 	const first = await collector(signal);
@@ -80,7 +86,7 @@ test("caches successful identity probes and isolates unavailable power", async (
 	await collector(signal);
 	expect(calls.filter((command) => command.endsWith("system_profiler"))).toHaveLength(1);
 	expect(calls.filter((command) => command.endsWith("sw_vers"))).toHaveLength(1);
-	expect(calls.filter((command) => command.endsWith("sudo"))).toHaveLength(2);
+	expect(calls.filter((command) => command.endsWith("sudo"))).toHaveLength(1);
 });
 
 test("does not invoke the power probe when disabled", async () => {
@@ -94,6 +100,7 @@ test("does not invoke the power probe when disabled", async () => {
 		},
 		async () => null,
 		false,
+		() => 0,
 	);
 	const result = await collector(new AbortController().signal);
 	expect(commands).not.toContain("/usr/bin/sudo");
@@ -119,6 +126,7 @@ test("keeps independent macOS readings when probes fail and retries identity", a
 			throw new Error("unavailable");
 		},
 		true,
+		() => 0,
 	);
 	const signal = new AbortController().signal;
 	const first = await collector(signal);
@@ -143,7 +151,12 @@ test("passes cancellation to every macOS probe", async () => {
 			signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }),
 		);
 	};
-	const collector = createMacosCollector((_command, _args, signal) => waitForAbort(signal), waitForAbort, true);
+	const collector = createMacosCollector(
+		(_command, _args, signal) => waitForAbort(signal),
+		waitForAbort,
+		true,
+		() => 0,
+	);
 	const result = collector(controller.signal);
 	controller.abort();
 	expect((await result).macos).toMatchObject({ chipName: null, powerWatts: null, ollamaVersion: null });
@@ -203,9 +216,12 @@ test("aggregates model memory and tolerates incomplete device probes", async () 
 			32000,
 			{
 				hasLocalModel: async () => true,
-				hostMemory: () => ({ total: 1024, free: 512 }),
 				loadedModels: unavailable,
-				gpus: unavailable,
+				resources: createResourceCollector(
+					{ hostMemory: () => ({ total: 1024, free: 512 }), nvidia: unavailable },
+					new AbortController().signal,
+					() => 0,
+				),
 			},
 			new AbortController().signal,
 		),
@@ -217,18 +233,88 @@ test("aggregates model memory and tolerates incomplete device probes", async () 
 		hostMemory: { total: 1024, free: 512 },
 		loadedModels: null,
 		gpus: [],
+		gpuDataSource: "unavailable",
 	});
 	const configured = workerConfig(env, [...options, "--context-window", "48000"]);
 	const telemetry = await collectTelemetry(
 		Number(configured.context),
 		{
 			hasLocalModel: async () => true,
-			hostMemory: () => null,
 			loadedModels: async () => null,
-			gpus: async () => [],
+			resources: async () => ({ hostMemory: null, gpus: [], gpuDataSource: "unavailable" }),
 		},
 		new AbortController().signal,
 		3,
 	);
 	expect(telemetry).toMatchObject({ contextWindow: 48000, concurrency: 3 });
+});
+
+test("shares nvtop and cached powermetrics readings while preserving host memory and macOS power", async () => {
+	let now = 0;
+	let powerCalls = 0;
+	const nvtop = [{ utilization: 0, memoryUsed: 0, memoryTotal: 1024 }];
+	let current: typeof nvtop | undefined = nvtop;
+	const collector = createResourceCollector(
+		{
+			hostMemory: () => ({ total: 4096, free: 2048 }),
+			nvtop: () => current,
+			macos: createMacosCollector(
+				async (command) => {
+					if (!command.endsWith("sudo")) return "";
+					powerCalls++;
+					return now < 5000 ? "GPU HW active residency: 0%\nCombined Power (CPU + GPU + ANE): 1500 mW" : "";
+				},
+				async () => null,
+				true,
+				() => now,
+			),
+		},
+		new AbortController().signal,
+		() => now,
+	);
+	expect(await collector()).toMatchObject({
+		gpuDataSource: "nvtop",
+		gpus: nvtop,
+		macos: { powerWatts: 1.5 },
+		hostMemory: { total: 4096, free: 2048 },
+	});
+	current = undefined;
+	now = 4999;
+	const results = await Promise.all([collector(), collector()]);
+	expect(results[0]).toEqual(results[1]);
+	expect(results[0]).toMatchObject({
+		gpuDataSource: "powermetrics",
+		gpus: [{ utilization: 0, memoryUsed: null, memoryTotal: null }],
+	});
+	expect(powerCalls).toBe(1);
+	now++;
+	expect(await collector()).toMatchObject({ gpuDataSource: "unavailable", gpus: [], macos: { powerWatts: null } });
+	expect(powerCalls).toBe(2);
+});
+
+test("throttles concurrent nvidia-smi probes and reports their provenance", async () => {
+	let now = 0;
+	let calls = 0;
+	const gpus = parseNvidiaMetrics("0, 0, 10");
+	const collector = createResourceCollector(
+		{
+			hostMemory: () => null,
+			nvidia: async () => {
+				calls++;
+				return gpus;
+			},
+		},
+		new AbortController().signal,
+		() => now,
+	);
+	expect(await Promise.all([collector(), collector()])).toEqual([
+		{ gpus, gpuDataSource: "nvidia-smi", hostMemory: null },
+		{ gpus, gpuDataSource: "nvidia-smi", hostMemory: null },
+	]);
+	now = 4999;
+	await collector();
+	expect(calls).toBe(1);
+	now++;
+	await collector();
+	expect(calls).toBe(2);
 });

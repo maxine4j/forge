@@ -148,6 +148,7 @@ export function ProviderMetrics({
 				const scheduler = metrics.scheduler.value?.providers.find((row) => row.providerId === provider.id);
 				const usage = metrics.usage.value?.providers.find((row) => row.id === provider.id);
 				const relay = metrics.relay.value?.find((row) => row.providerId === provider.id);
+				const gpuMemory = relay?.gpuMemory;
 				const mac = relay?.macos;
 				const memory = mac?.memory;
 				const memoryUsed = memory ? memory.total - memory.free : 0;
@@ -258,6 +259,32 @@ export function ProviderMetrics({
 											</>
 										)}
 									</dd>
+									{relay.gpuDataSource && (
+										<>
+											<dt>GPU data source</dt>
+											<dd>
+												{relay.gpuDataSource === "unavailable"
+													? "Unavailable"
+													: relay.gpuDataSource}
+											</dd>
+										</>
+									)}
+									{gpuMemory && (
+										<>
+											<dt>GPU memory</dt>
+											<dd>
+												<span>
+													{(gpuMemory.used / gibibyte).toFixed(1)} /{" "}
+													{(gpuMemory.total / gibibyte).toFixed(1)} GiB
+												</span>
+												<progress
+													aria-label='GPU memory usage'
+													value={gpuMemory.used}
+													max={gpuMemory.total}
+												/>
+											</dd>
+										</>
+									)}
 									{relay.clientCommit && (
 										<>
 											<dt>Worker client commit</dt>

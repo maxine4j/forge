@@ -605,6 +605,8 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	let sparse = false;
 	let ollamaOptionsFail = false;
 	let relayState: "fresh" | "stale" | "offline" | "unavailable" = "fresh";
+	let gpuDataSource: string | undefined = "nvtop";
+	let gpuMemory: { used: number; total: number } | undefined = { used: 0, total: 4 * 1024 ** 3 };
 	const costs = costsSchema.parse(new MockApi().read(new URL("http://localhost/api/costs?range=-7d")));
 	Object.assign(costs.providers.at(0)!, { id: openai, input: 1_250_000, cached: 1_000_000, output: 47_232 });
 	Object.assign(costs.providers.at(1)!, { id: ollama, input: 0, cached: 0, incompleteTokens: 1 });
@@ -626,6 +628,8 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 								? {}
 								: {
 										clientCommit,
+										gpuDataSource,
+										gpuMemory,
 										macos: {
 											chipName: "Apple M4",
 											deviceModel: "MacBook Pro",
@@ -821,22 +825,56 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await expect(health).not.toContainText("Token usage is incomplete");
 	await expect(health).toContainText("No recorded usage");
 	const gpu = localCard.getByRole("progressbar", { name: "GPU usage" });
+	const gpuMemoryBar = localCard.getByRole("progressbar", { name: "GPU memory usage" });
+	const gpuSource = localCard.locator("dt", { hasText: /^GPU data source$/ }).locator("+ dd");
 	const memory = localCard.getByRole("progressbar", { name: "System memory usage" });
 	await expect(gpu).toHaveAttribute("value", "0");
 	await expect(gpu).toHaveAttribute("max", "100");
+	await expect(gpuSource).toHaveText("nvtop");
+	await expect(gpuMemoryBar).toHaveAttribute("value", "0");
+	await expect(gpuMemoryBar).toHaveAttribute("max", String(4 * 1024 ** 3));
+	await expect(localCard.locator("dt", { hasText: /^GPU memory$/ }).locator("+ dd")).toHaveText("0.0 / 4.0 GiB");
+	const otherCards = health
+		.getByRole("article")
+		.filter({ hasNot: page.getByRole("heading", { name: "Local", exact: true }) });
+	await expect(otherCards.getByText("GPU data source", { exact: true })).toHaveCount(0);
+	await expect(otherCards.getByText("GPU memory", { exact: true })).toHaveCount(0);
 	await expect(memory).toHaveAttribute("value", String(8 * 1024 ** 3));
 	await expect(memory).toHaveAttribute("max", String(16 * 1024 ** 3));
-	await expect(localCard.getByText("8.0 / 16.0 GiB", { exact: true })).toBeVisible();
+	await expect(localCard.locator("dt", { hasText: /^System memory$/ }).locator("+ dd")).toHaveText("8.0 / 16.0 GiB");
 	await expect(localCard.locator("dt", { hasText: /^Battery$/ }).locator("+ dd")).toHaveText("0%");
 	await expect(localCard.getByText("2.5 W", { exact: true })).toBeVisible();
 	await expect(localCard.getByTitle("2026-11-03T00:00:00.000Z")).toHaveText("2 hours ago");
 	await expect(localCard).toContainText("Apple M4");
 	await expect(localCard.getByTitle(clientCommit)).toHaveText(clientCommit.slice(0, 12));
 	workerReady = true;
-	for (const state of ["stale", "offline", "unavailable"] as const) {
+	const relayStatus = localCard.locator("dt", { hasText: /^Relay metrics$/ }).locator("+ dd");
+	relayState = "stale";
+	for (const [source, label] of [
+		["powermetrics", "powermetrics"],
+		["nvidia-smi", "nvidia-smi"],
+		["unavailable", "Unavailable"],
+	] as const) {
+		gpuDataSource = source;
+		await page.clock.fastForward(15_000);
+		await expect(gpuSource).toHaveText(label);
+		await expect(relayStatus).toContainText("stale");
+		await expect(gpuMemoryBar).toHaveAttribute("value", "0");
+	}
+	gpuDataSource = "future-collector";
+	gpuMemory = { used: 2 * 1024 ** 3, total: 4 * 1024 ** 3 };
+	await page.clock.fastForward(15_000);
+	await expect(gpuMemoryBar).toHaveAttribute("value", String(2 * 1024 ** 3));
+	await expect(gpuSource).toHaveCount(0);
+	await expect(relayStatus).toContainText("stale");
+	gpuDataSource = undefined;
+	gpuMemory = undefined;
+	for (const state of ["offline", "unavailable"] as const) {
 		relayState = state;
 		await page.clock.fastForward(15_000);
-		await expect(localCard.locator("dt", { hasText: /^Relay metrics$/ }).locator("+ dd")).toContainText(state);
+		await expect(relayStatus).toContainText(state);
+		await expect(gpuSource).toHaveCount(0);
+		await expect(gpuMemoryBar).toHaveCount(0);
 	}
 	await expect(localCard.getByText("Healthy", { exact: true })).toBeVisible();
 	await expect(localCard).not.toContainText("Apple M4");

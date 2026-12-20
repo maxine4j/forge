@@ -19,6 +19,20 @@ describe("telemetry frames", () => {
 		const clientCommit = "0123456789abcdef".repeat(2) + "01234567";
 		expect(readTelemetry(encode({ ...sample, clientCommit }))).toEqual({ ...sample, clientCommit });
 	});
+	it.each(["nvtop", "powermetrics", "nvidia-smi", "unavailable"])(
+		"retains the GPU data source %s",
+		(gpuDataSource) => {
+			const report = { ...sample, gpuDataSource };
+			expect(readTelemetry(encode(report))).toEqual(report);
+		},
+	);
+	it("omits absent or unrecognized GPU data sources while retaining the sample", () => {
+		for (const gpuDataSource of [undefined, "future-collector", null, 0, ["nvtop"]]) {
+			const report = readTelemetry(encode({ ...sample, gpuDataSource }));
+			expect(report).not.toHaveProperty("gpuDataSource");
+			expect(report).toEqual(sample);
+		}
+	});
 	it("rejects malformed and unbounded reports", () => {
 		for (const value of [
 			{ ...sample, contextWindow: 0 },
