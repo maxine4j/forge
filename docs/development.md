@@ -215,6 +215,14 @@ test-only handler and reports median request-to-parsed-listing time plus Git
 subprocess counts for the baseline, cold enrichment, and warm repeat visits.
 Automated assertions use subprocess counts and request ordering; elapsed time is
 reported, not gated.
+The opt-in measurement
+`FORGE_BENCH_TICKET_SCHEDULER=1 pnpm test:integration tests/integration/ticket-workflow.test.ts -t "ticket scheduler blocked queue benchmark"`
+seeds 900 dependency-gated Ready tickets across two projects in a local SQLite
+store and reports median and p95 tick duration, admission-lock entry delay,
+critical-section duration, and `IDatabase` call counts for 10 warm-up and 50
+measured ticks. Run it on the base and implementation revisions of the same
+machine to compare before-and-after scheduler read costs; the counts are asserted
+only by the unit tests, and elapsed time is reported, not gated.
 Epic coverage includes grouped unfinished rows, empty/completed sections, dialog
 editing and child navigation, membership selectors, polling, keyboard disclosure,
 storage recovery and mobile layouts. See [the epic contract](tickets.md#epics-and-grouped-backlog).

@@ -760,7 +760,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			};
 			const preempted = (await this.store.preemption())?.ticketId;
 			// Reconcile and advance existing work first; then scan the global Ready queue by priority.
-			for (const job of await this.store.list())
+			for (const job of await this.store.listExistingActive())
 				await this.processJob(actor, job, quotaExhausted, healthy, false, preempted);
 			for (const job of await this.store.readyList())
 				await this.processJob(actor, job, quotaExhausted, healthy, true, preempted);
@@ -1074,7 +1074,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			.finally(() => this.cleaning.delete(ticketId));
 	}
 	private async processResets(actor: Actor, ticketId?: string): Promise<void> {
-		const jobs = ticketId ? [await this.record(ticketId)] : await this.store.list();
+		const jobs = ticketId ? [await this.record(ticketId)] : await this.store.listResetting();
 		for (const job of jobs) {
 			if (job.state !== "resetting") continue;
 			const pending = this.reset(actor, job);
@@ -1274,7 +1274,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		if ((await this.tickets.countInProgress()) !== this.boardConcurrency.limit()) return;
 		const victims = await this.store.preemptible();
 		if (!victims.length) return;
-		for (const job of await this.store.readyList()) {
+		// Read the current P0 queue so admissions and merge reconciliation earlier in this tick count.
+		for (const job of await this.store.readyList(true)) {
 			const ticket = await this.tickets.get(job.ticketId);
 			if (!ticket || ticket.archivedAt || ticket.status !== "todo" || ticket.priority !== "P0") continue;
 			if (!(await this.dependenciesSatisfied(ticket))) continue;

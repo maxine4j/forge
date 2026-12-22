@@ -2190,6 +2190,21 @@ test.each(["ordinary", "emergency"] as const)("a direct %s handoff preserves unc
 	expect(f.merges.candidate).not.toHaveBeenCalled();
 	expect(f.merges.merge).not.toHaveBeenCalled();
 });
+/** Persisted job states the scheduler still acts on, mirroring the store's SQL predicate. */
+function actionableState(job: TicketWorkflowRecord): boolean {
+	return (
+		["queued", "running", "dispatching", "uncertain", "merge-queued"].includes(job.state)
+		|| (job.state === "failed"
+			&& job.mergeCheck?.state === "blocked"
+			&& job.mergeRetryEligible === true
+			&& !!job.checkPolicy)
+	);
+}
+/** Running first, merge-queued second, then ticket number, mirroring the store's read order. */
+function existingActiveOrder(job: TicketWorkflowRecord): number {
+	const rank = job.state === "running" ? 0 : job.state === "merge-queued" ? 1 : 2;
+	return rank * 1e9 + Number(job.ticketId.split("-")[1]);
+}
 const fixture = (
 	dispatchMode: () => "running" | "paused" | "stopped" = () => "running",
 	providers?: IModelProviderService,
@@ -2288,12 +2303,37 @@ const fixture = (
 					: job.planningProviderSnapshot?.agentId === id;
 			}).length,
 		get: async (id: string) => structuredClone(jobs.get(id)),
-		list: async () => [...jobs.values()].map((job) => structuredClone(job)),
-		readyList: async () =>
+		list: vi.fn(async () => [...jobs.values()].map((job) => structuredClone(job))),
+		listExistingActive: vi.fn(async () =>
 			[...jobs.values()]
 				.filter((job) => {
 					const ticket = tickets.get(job.ticketId);
-					return ticket && !ticket.archivedAt && ticket.status === "todo" && job.state === "queued";
+					return (
+						ticket
+						&& !ticket.archivedAt
+						&& (!!job.manualMergeSha || (ticket.status === "in-progress" && actionableState(job)))
+					);
+				})
+				.sort((left, right) => existingActiveOrder(left) - existingActiveOrder(right))
+				.map((job) => structuredClone(job)),
+		),
+		listResetting: vi.fn(async () =>
+			[...jobs.values()]
+				.filter((job) => job.state === "resetting" && !tickets.get(job.ticketId)?.archivedAt)
+				.sort((left, right) => Number(left.ticketId.split("-")[1]) - Number(right.ticketId.split("-")[1]))
+				.map((job) => structuredClone(job)),
+		),
+		readyList: vi.fn(async (p0Only = false) =>
+			[...jobs.values()]
+				.filter((job) => {
+					const ticket = tickets.get(job.ticketId);
+					return (
+						ticket
+						&& !ticket.archivedAt
+						&& ticket.status === "todo"
+						&& job.state === "queued"
+						&& (!p0Only || ticket.priority === "P0")
+					);
 				})
 				.sort((left, right) => {
 					const priority = (tickets.get(left.ticketId)!.priority ?? "P3").localeCompare(
@@ -2302,6 +2342,7 @@ const fixture = (
 					return priority || Number(left.ticketId.split("-")[1]) - Number(right.ticketId.split("-")[1]);
 				})
 				.map((job) => structuredClone(job)),
+		),
 		preemption: async () => (intent ? structuredClone(intent) : undefined),
 		setPreemption: vi.fn(async (preemption: TicketPreemption | null) => {
 			intent = preemption ? structuredClone(preemption) : undefined;
@@ -4715,6 +4756,81 @@ test("ready admissions scan the global queue in priority order across projects",
 	]);
 });
 
+test("a normal tick reads the targeted scheduler queries once and never the broad listing", async () => {
+	const f = namedFixture();
+	const planner = await f.addAgent("Planner", undefined, 3);
+	await f.providers.update(actor, f.planner.id, { maxConcurrentAgents: 3 });
+	const standard = f.create("TASK-1");
+	standard.priority = "P3";
+	await f.ready(standard, planner);
+	f.store.list.mockClear();
+	f.store.listExistingActive.mockClear();
+	f.store.listResetting.mockClear();
+	f.store.readyList.mockClear();
+	await f.service.tick(actor);
+	// The tick reads the resetting queue, the in-place work pass and one ordered Ready pass.
+	expect(f.store.listResetting).toHaveBeenCalledTimes(1);
+	expect(f.store.listExistingActive).toHaveBeenCalledTimes(1);
+	expect(f.store.readyList).toHaveBeenCalledTimes(1);
+	// Ordinary admission reads the whole Ready queue; only preemption narrows it, and preemption stayed dormant.
+	expect(f.store.readyList.mock.calls).toEqual([[]]);
+	expect(f.store.list).not.toHaveBeenCalled();
+	expect(f.tickets.get(standard.id)?.status).toBe("in-progress");
+});
+
+test("existing In progress work is reconciled before a Ready admission opens a new thread", async () => {
+	const f = namedFixture();
+	const planner = await f.addAgent("Planner", undefined, 3);
+	await f.providers.update(actor, f.planner.id, { maxConcurrentAgents: 3 });
+	const order: string[] = [];
+	const observe = f.agents.get.getMockImplementation()!;
+	f.agents.get.mockImplementation(async (...args) => {
+		order.push(`observe:${String(args[1])}`);
+		return observe(...args);
+	});
+	const createThread = f.agents.createTicketThread.getMockImplementation()!;
+	f.agents.createTicketThread.mockImplementation(async (...args) => {
+		order.push(`thread:${String(args[2])}`);
+		return createThread(...args);
+	});
+	const running = f.create("TASK-1");
+	running.status = "in-progress";
+	running.executionSettings = { plannerAgentId: planner.id, workflowPreset: "one-shot" };
+	f.jobs.set(running.id, {
+		ticketId: running.id,
+		phase: "planning",
+		state: "running",
+		mergeAttempts: 0,
+		plannerId: planner.id,
+		turnId: "turn-1",
+	});
+	f.views.set("thread-0", {
+		thread: {
+			id: "thread-0",
+			projectId: f.projectId,
+			title: "TASK-1 planning",
+			workspaceId: "workspace-0",
+			createdAt: "2026-11-03T00:00:00.000Z",
+			status: "running",
+			turnId: "turn-1",
+		},
+		items: [],
+		requests: [],
+		truncated: false,
+	});
+	const ready = f.create("TASK-2");
+	ready.priority = "P0";
+	await f.ready(ready, planner);
+	order.length = 0;
+	await f.service.tick(actor);
+	// The existing job is observed first, so the Ready admission opens its thread afterwards.
+	expect(order[0]).toBe(`observe:${planner.id}`);
+	expect(order[1]).toBe("thread:TASK-2 planning");
+	expect(order.filter((entry) => entry.startsWith("thread:"))).toEqual(["thread:TASK-2 planning"]);
+	expect(f.tickets.get(running.id)?.status).toBe("in-progress");
+	expect(f.tickets.get(ready.id)?.status).toBe("in-progress");
+});
+
 test("a blocked higher-priority candidate leaves other dispatchable tickets eligible", async () => {
 	const f = namedFixture();
 	const planner = await f.addAgent("Planner");
@@ -4733,6 +4849,41 @@ test("a blocked higher-priority candidate leaves other dispatchable tickets elig
 	expect(f.jobs.get(critical.id)?.reservation).toBeUndefined();
 	expect(f.tickets.get(standard.id)?.status).toBe("in-progress");
 	expect(f.agents.createTicketThread.mock.calls.map((call) => call[2])).toEqual(["TASK-2 planning"]);
+});
+
+test("a dependency-blocked P0 claims no capacity ahead of eligible lower-priority work", async () => {
+	const f = namedFixture();
+	const planner = await f.addAgent("Planner", undefined, 3);
+	await f.providers.update(actor, f.planner.id, { maxConcurrentAgents: 3 });
+	const service = f.makeService(undefined, new BoardConcurrencyService(f.ticketStore, () => 1));
+	const blocked = f.create("TASK-1");
+	blocked.priority = "P0";
+	blocked.dependencyIds = ["TASK-2"];
+	await service.settings(actor, blocked, { plannerAgentId: planner.id, implementerAgentId: planner.id });
+	await service.move(actor, blocked, { status: "todo" });
+	const standard = f.create("TASK-2");
+	standard.priority = "P3";
+	await service.settings(actor, standard, { implementerAgentId: planner.id, workflowPreset: "one-shot" });
+	await service.move(actor, standard, { status: "todo" });
+	await service.tick(actor);
+	// The P0 keeps its position and reserves nothing while the eligible P3 takes the only slot.
+	expect(blocked.status).toBe("todo");
+	expect(f.jobs.get(blocked.id)).toMatchObject({ state: "queued" });
+	expect(f.jobs.get(blocked.id)?.reservation).toBeUndefined();
+	expect(f.jobs.get(blocked.id)?.workspaceId).toBeUndefined();
+	expect(f.agents.createTicketThread.mock.calls.map((call) => call[2])).toEqual(["TASK-2 implementation"]);
+	expect(f.tickets.get(standard.id)?.status).toBe("in-progress");
+	// Completing the dependency unblocks the dependent on a later pass, ahead of no other work.
+	f.complete(f.jobs.get(standard.id)!.implementerId!);
+	await service.tick(actor);
+	await service.tick(actor);
+	expect(f.tickets.get(standard.id)?.status).toBe("done");
+	await service.tick(actor);
+	expect(blocked.status).toBe("in-progress");
+	expect(f.agents.createTicketThread.mock.calls.map((call) => call[2])).toEqual([
+		"TASK-2 implementation",
+		"TASK-1 planning",
+	]);
 });
 
 test("the agent ticket limit keeps later equal-priority candidates queued without setup failure", async () => {
@@ -4790,6 +4941,30 @@ test("a Ready P0 displaces the lowest-priority feasible victim when the board is
 	limit = 2;
 	await service.tick(actor);
 	expect(f.tickets.get(critical.id)?.status).toBe("in-progress");
+});
+
+test("a P0 admitted earlier in the tick is absent from the later preemption query", async () => {
+	const f = namedFixture();
+	const service = f.makeService(undefined, new BoardConcurrencyService(f.ticketStore, () => 2));
+	const agent = await f.addAgent("Worker", [{ providerId: f.implementer.id, model: "local" }], 3);
+	await f.providers.update(actor, f.implementer.id, { maxConcurrentAgents: 3 });
+	const victim = f.create("TASK-1");
+	victim.priority = "P4";
+	victim.status = "in-progress";
+	victim.executionSettings = { implementerAgentId: agent.id, workflowPreset: "one-shot" };
+	f.jobs.set(victim.id, { ticketId: victim.id, phase: "implementation", state: "queued", mergeAttempts: 0 });
+	const critical = f.create("TASK-2");
+	critical.priority = "P0";
+	await f.ready(critical, agent, agent, true);
+	f.store.readyList.mockClear();
+	await service.tick(actor);
+	// Ordinary admission reads every Ready job; the preemption guard reads only the current P0 queue.
+	expect(f.store.readyList.mock.calls).toEqual([[], [true]]);
+	// The admitted P0 already left the Ready queue, so no displacement was planned and the victim keeps its slot.
+	expect(f.tickets.get(critical.id)?.status).toBe("in-progress");
+	expect(f.tickets.get(victim.id)?.status).toBe("in-progress");
+	expect(await f.store.preemption()).toBeUndefined();
+	expect(f.agents.preemptTicket).not.toHaveBeenCalled();
 });
 
 test("an unsettled preemption holds the victim, blocks owner mutations, and settles after restart", async () => {

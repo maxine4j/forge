@@ -2109,3 +2109,279 @@ test("dependency gating holds the first-position Ready ticket until every prereq
 		await files.rm(root, { recursive: true, force: true });
 	}
 }, 15_000);
+
+/**
+ * Opt-in local benchmark for the scheduler's repeated reads. Seed 900 Ready tickets across two projects,
+ * each blocked on an unfinished prerequisite, then measure tick duration, admission-lock entry delay and
+ * database calls for 10 warm-up and 50 measured ticks. Run with FORGE_BENCH_TICKET_SCHEDULER=1 on the
+ * base and implementation revisions to compare.
+ */
+const benchmark = process.env["FORGE_BENCH_TICKET_SCHEDULER"] === "1" ? test : test.skip;
+benchmark(
+	"ticket scheduler blocked queue benchmark (opt-in)",
+	async () => {
+		const queued = 900;
+		const root = await files.mkdtemp(join(tmpdir(), "forge-scheduler-benchmark-"));
+		const db = new SqliteDatabase(join(root, "forge.sqlite"));
+		await db.initialize();
+		const owner = { username: "owner" };
+		const access = new AccessService({ owner: owner.username, origin: "https://forge.example" });
+		try {
+			const projects = new ProjectStore(db);
+			await projects.initialize();
+			const createdAt = new Date().toISOString();
+			const main = { id: randomUUID(), name: "Main", status: "ready" as const, createdAt };
+			const other = { id: randomUUID(), name: "Other", status: "ready" as const, createdAt };
+			await projects.insert(main);
+			await projects.insert(other);
+			const ticketStore = new TicketStore(db);
+			await ticketStore.initialize();
+			const jobs = new TicketWorkflowStore(db);
+			await jobs.initialize();
+			const providerStore = new ModelProviderStore(db);
+			await providerStore.initialize();
+			const providers = new ModelProviderService(
+				providerStore,
+				access,
+				randomUUID,
+				async () => ({
+					models: [
+						{
+							id: "local",
+							name: "Local",
+							isDefault: true,
+							supportedReasoningEfforts: [{ reasoningEffort: "high", description: "High" }],
+						},
+					],
+					skills: [],
+				}),
+				undefined,
+				undefined,
+				async () => "healthy",
+			);
+			const provider = await providers.create(owner, {
+				kind: "ollama",
+				name: "Local",
+				endpoint: "http://ollama.example/v1",
+				maxConcurrentAgents: 5,
+			});
+			const taskAgentStore = new TaskAgentStore(db);
+			await taskAgentStore.initialize();
+			const taskAgents = new TaskAgentService(taskAgentStore, providers, access, randomUUID, () => 0);
+			const agent = await taskAgents.save(owner, {
+				name: "Developer",
+				models: [{ providerId: provider.id, model: "local" }],
+				maxConcurrentTickets: 5,
+			});
+			const views = new Map<string, AgentView>();
+			const agents: ITicketAgents = {
+				stopTicket: async () => true,
+				preemptTicket: async () => true,
+				assertRepositoryReady: async () => {},
+				catalogOptions: async () => ({
+					models: [
+						{
+							id: "local",
+							name: "Local",
+							isDefault: true,
+							supportedReasoningEfforts: [{ reasoningEffort: "high", description: "High" }],
+						},
+					],
+					skills: [],
+				}),
+				steer: async (_actor, id) => structuredClone(views.get(id)!),
+				createTicketThread: async (_actor, projectId, title, workspaceId) => {
+					const id = randomUUID();
+					const view: AgentView = {
+						thread: {
+							id,
+							projectId,
+							title,
+							workspaceId: workspaceId ?? randomUUID(),
+							createdAt,
+							status: "idle",
+						},
+						items: [],
+						requests: [],
+						truncated: false,
+					};
+					views.set(id, view);
+					return structuredClone(view);
+				},
+				dispatch: async (_actor, id) => {
+					const view = views.get(id)!;
+					view.thread.status = "running";
+					view.thread.turnId = `turn-${views.size}`;
+					return structuredClone(view);
+				},
+				plan: async () => undefined,
+				finalAnswer: async () => '{"status":"complete"}',
+				contextSample: async () => ({ used: 1000, peak: 1000, max: 128000, crossed: false }),
+				get: async (_actor, id) => structuredClone(views.get(id)!),
+				resume: async (_actor, id) => structuredClone(views.get(id)!),
+			};
+			const workflow = new TicketWorkflowService(
+				jobs,
+				ticketStore,
+				agents,
+				{
+					isMerged: async () => false,
+					candidate: async () => "b".repeat(40),
+					merge: async () => ({ status: "merged" as const }),
+					base: async () => "a".repeat(40),
+				},
+				{ cleanupMerged: async () => {} },
+				new TicketPrompts(),
+				access,
+				() => {},
+				() => "running",
+				{ cleanupAbandoned: async () => {} },
+				providers,
+				taskAgents,
+				async () => false,
+				undefined,
+				undefined,
+				undefined,
+				{ limit: () => 8, mayAdmitTicket: async () => true },
+			);
+			const tickets = new TicketService(
+				ticketStore,
+				projects,
+				access,
+				() => new Date(),
+				workflow,
+				new EpicStore(db),
+			);
+			// Two unfinished prerequisites keep the whole Ready queue dependency-gated without reaching preemption.
+			const prerequisites = await Promise.all(
+				[main.id, other.id].map((projectId) =>
+					tickets.create(owner, {
+						projectId,
+						title: "Prerequisite",
+						description: "Unfinished prerequisite for the benchmark queue",
+						executionSettings: { implementerAgentId: agent.id, workflowPreset: "one-shot" as const },
+					}),
+				),
+			);
+			const setupStarted = performance.now();
+			for (let index = 0; index < queued; index++) {
+				const ticket = await tickets.create(owner, {
+					projectId: index % 2 === 0 ? main.id : other.id,
+					title: `Blocked ${index}`,
+					description: "Dependency-gated benchmark work",
+					executionSettings: { implementerAgentId: agent.id, workflowPreset: "one-shot" as const },
+					dependencyIds: [prerequisites[Math.floor(index % 2)]!.id],
+				});
+				await tickets.move(owner, ticket.id, { status: "todo" });
+			}
+			const critical = await tickets.create(owner, {
+				projectId: main.id,
+				title: "Critical",
+				description: "Dependency-gated P0 in the blocked queue",
+				executionSettings: { implementerAgentId: agent.id, workflowPreset: "one-shot" as const },
+				dependencyIds: [prerequisites[0]!.id],
+			});
+			await tickets.setPriority(owner, critical.id, "P0");
+			await tickets.move(owner, critical.id, { status: "todo" });
+			const setupMs = performance.now() - setupStarted;
+			// Instrumentation lives in the harness so both revisions are measured identically.
+			const calls = { all: 0, run: 0, transaction: 0, inLock: 0 };
+			let inLock = false;
+			let tickStarted = 0;
+			let lockWaitMs = 0;
+			let criticalMs = 0;
+			const count = (key: "all" | "run" | "transaction") => {
+				calls[key] += 1;
+				if (inLock) calls.inLock += 1;
+			};
+			const countedAll = db.all.bind(db);
+			const countedRun = db.run.bind(db);
+			const countedTransaction = db.transaction.bind(db);
+			db.all = async (sql, parameters) => {
+				count("all");
+				return countedAll(sql, parameters);
+			};
+			db.run = async (sql, parameters) => {
+				count("run");
+				return countedRun(sql, parameters);
+			};
+			db.transaction = async (statements) => {
+				count("transaction");
+				return countedTransaction(statements);
+			};
+			// The first read inside the admission callback marks lock entry; a probe enqueued there marks its exit.
+			const readPreemption = jobs.preemption.bind(jobs);
+			let armed = false;
+			jobs.preemption = async () => {
+				if (armed) {
+					armed = false;
+					inLock = true;
+					const entered = performance.now();
+					lockWaitMs = entered - tickStarted;
+					void workflow
+						.serialize(async () => {})
+						.then(() => {
+							inLock = false;
+							criticalMs = performance.now() - entered;
+						});
+				}
+				return readPreemption();
+			};
+			const median = (values: number[]): number => {
+				const sorted = [...values].sort((left, right) => left - right);
+				const middle = Math.floor(sorted.length / 2);
+				return sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!;
+			};
+			const percentile = (values: number[], fraction: number): number => {
+				const sorted = [...values].sort((left, right) => left - right);
+				return sorted[Math.min(sorted.length - 1, Math.ceil(fraction * sorted.length) - 1)]!;
+			};
+			const samples = { tick: [] as number[], lockWait: [] as number[], critical: [] as number[] };
+			const round = (value: number): number => Math.round(value * 1000) / 1000;
+			for (let index = 0; index < 10 + 50; index++) {
+				tickStarted = performance.now();
+				armed = true;
+				await workflow.tick(owner);
+				const tickMs = performance.now() - tickStarted;
+				// Let the admission-exit probe drain before sampling the tick's measurements.
+				await sleep(0);
+				if (index >= 10) {
+					samples.tick.push(tickMs);
+					samples.lockWait.push(lockWaitMs);
+					samples.critical.push(criticalMs);
+				}
+			}
+			await sleep(50);
+			const summary = {
+				dataset: {
+					queuedReady: queued,
+					projects: 2,
+					unfinishedPrerequisites: prerequisites.length,
+					priorityZero: 1,
+					boardLimit: 8,
+					warmUpTicks: 10,
+					measuredTicks: samples.tick.length,
+					node: process.version,
+				},
+				setupMs: round(setupMs),
+				tickMs: { median: round(median(samples.tick)), p95: round(percentile(samples.tick, 0.95)) },
+				lockWaitMs: { median: round(median(samples.lockWait)), p95: round(percentile(samples.lockWait, 0.95)) },
+				criticalMs: { median: round(median(samples.critical)), p95: round(percentile(samples.critical, 0.95)) },
+				databaseCalls: {
+					all: calls.all,
+					run: calls.run,
+					transaction: calls.transaction,
+					total: calls.all + calls.run + calls.transaction,
+					inAdmissionCriticalSection: calls.inLock,
+					perTick: round((calls.all + calls.run + calls.transaction) / samples.tick.length),
+				},
+			};
+			console.info(`FORGE_BENCH_TICKET_SCHEDULER ${JSON.stringify(summary)}`);
+			expect(samples.tick.length).toBe(50);
+		} finally {
+			await db.close();
+			await files.rm(root, { recursive: true, force: true });
+		}
+	},
+	300_000,
+);

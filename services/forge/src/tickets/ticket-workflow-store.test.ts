@@ -9,7 +9,7 @@ import { ProjectStore } from "../projects/project-store.ts";
 import { AgentQueueStore } from "./agent-queue-store.ts";
 import { TicketStore } from "./ticket-store.ts";
 import { TicketWorkflowStore } from "./ticket-workflow-store.ts";
-import { ticketWorkflowSummary } from "./types.ts";
+import { ticketWorkflowSummary, type TicketWorkflowRecord } from "./types.ts";
 
 test("queue duration survives dispatch deferral and preserves the final provider and retry cause", async () => {
 	const database = new SqliteDatabase(":memory:");
@@ -592,6 +592,232 @@ test("preemption candidates rank by priority, position, and key with exclusions,
 		expect(await tickets.firstReady()).toBe(waiting.id);
 		await tickets.archive(waiting.id, createdAt);
 		expect(await tickets.firstReady()).toBe(low.id);
+	} finally {
+		await db.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("targeted scheduler reads select in-place work and pending resets, excluding archived and Ready rows", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-targeted-scheduler-reads-"));
+	let db = new SqliteDatabase(join(root, "db.sqlite"));
+	try {
+		await db.initialize();
+		const projects = new ProjectStore(db);
+		await projects.initialize();
+		const firstProjectId = "123e4567-e89b-42d3-a456-426614174000";
+		const secondProjectId = "123e4567-e89b-42d3-a456-426614174001";
+		const createdAt = "2026-12-01T00:00:00.000Z";
+		await projects.insert({ id: firstProjectId, name: "First", status: "ready", createdAt });
+		await projects.insert({ id: secondProjectId, name: "Second", status: "ready", createdAt });
+		const tickets = new TicketStore(db);
+		await tickets.initialize();
+		let jobs = new TicketWorkflowStore(db);
+		await jobs.initialize();
+		const checkPolicy = {
+			projectId: firstProjectId,
+			commit: "b".repeat(40),
+			workflowPath: ".github/workflows/ci.yml",
+			repository: null,
+			revision: "main",
+		};
+		const add = async (
+			title: string,
+			options: {
+				state: TicketWorkflowRecord["state"];
+				status?: "todo" | "in-progress" | "done";
+				overrides?: Record<string, unknown>;
+				projectId?: string;
+			},
+		) => {
+			const ticket = await tickets.insert(
+				{ projectId: options.projectId ?? firstProjectId, title, description: "" },
+				createdAt,
+			);
+			await jobs.save(
+				{
+					ticketId: ticket.id,
+					phase: "planning",
+					state: options.state,
+					mergeAttempts: 0,
+					...options.overrides,
+				},
+				options.status ? { status: options.status } : undefined,
+			);
+			return ticket;
+		};
+		const queuedInPlace = await add("Queued", { state: "queued", status: "in-progress" });
+		const runningInPlace = await add("Running", { state: "running", status: "in-progress" });
+		const mergingInPlace = await add("Merge queued", { state: "merge-queued", status: "in-progress" });
+		const retryable = await add("Retryable merge", {
+			state: "failed",
+			status: "in-progress",
+			overrides: { mergeCheck: { state: "blocked" }, mergeRetryEligible: true, checkPolicy },
+		});
+		const unretryable = await add("Unretryable failure", { state: "failed", status: "in-progress" });
+		const idleInPlace = await add("Idle", { state: "idle", status: "in-progress" });
+		const resettingInPlace = await add("Resetting", { state: "resetting", status: "in-progress" });
+		const archivedInPlace = await add("Archived", { state: "running", status: "in-progress" });
+		await tickets.archive(archivedInPlace.id, createdAt);
+		const ready = await add("Ready", { state: "queued", status: "todo" });
+		const backlog = await add("Backlog", { state: "queued" });
+		const manualBacklog = await add("Manual backlog", {
+			state: "queued",
+			overrides: { manualMergeSha: "c".repeat(40) },
+			projectId: secondProjectId,
+		});
+		const manualDone = await add("Manual done", {
+			state: "failed",
+			status: "done",
+			overrides: { manualMergeSha: "d".repeat(40) },
+		});
+		const resettingReady = await add("Resetting ready", {
+			state: "resetting",
+			status: "todo",
+			projectId: secondProjectId,
+		});
+		const resettingBacklog = await add("Resetting backlog", {
+			state: "resetting",
+			projectId: secondProjectId,
+		});
+		const resettingArchived = await add("Resetting archived", {
+			state: "resetting",
+			status: "in-progress",
+			projectId: secondProjectId,
+		});
+		await tickets.archive(resettingArchived.id, createdAt);
+		const position = async (id: string, value: number) => {
+			await db.run("UPDATE tickets SET position=? WHERE id=?", [value, id]);
+		};
+		await position(queuedInPlace.id, 10);
+		await position(retryable.id, 20);
+		await position(runningInPlace.id, 30);
+		await position(mergingInPlace.id, 40);
+		await position(manualBacklog.id, 50);
+		await position(manualDone.id, 60);
+		await position(resettingBacklog.id, 1);
+		await position(resettingReady.id, 2);
+		await position(resettingInPlace.id, 3);
+		const ordered = async () => (await jobs.listExistingActive()).map((job) => job.ticketId);
+		// Running leads, merge-queued follows, then board position order across projects. Ready, Backlog,
+		// Done, idle, unretryable, resetting and archived rows stay out of the in-place pass.
+		expect(await ordered()).not.toContain(unretryable.id);
+		expect(await ordered()).not.toContain(idleInPlace.id);
+		expect(await ordered()).toEqual([
+			runningInPlace.id,
+			mergingInPlace.id,
+			queuedInPlace.id,
+			retryable.id,
+			manualBacklog.id,
+			manualDone.id,
+		]);
+		// Position still ranks the remaining group, so a later move reorders the pass.
+		await position(manualBacklog.id, 4);
+		await position(manualDone.id, 5);
+		expect(await ordered()).toEqual([
+			runningInPlace.id,
+			mergingInPlace.id,
+			manualBacklog.id,
+			manualDone.id,
+			queuedInPlace.id,
+			retryable.id,
+		]);
+		// The reset read is non-archived only and follows the same board position order.
+		expect((await jobs.listResetting()).map((job) => job.ticketId)).toEqual([
+			resettingBacklog.id,
+			resettingReady.id,
+			resettingInPlace.id,
+		]);
+		// The broader recovery read stays a superset of both targeted reads.
+		const broad = (await jobs.list()).map((job) => job.ticketId);
+		expect(broad).toEqual(
+			expect.arrayContaining([
+				queuedInPlace.id,
+				runningInPlace.id,
+				mergingInPlace.id,
+				retryable.id,
+				manualBacklog.id,
+				manualDone.id,
+				ready.id,
+				resettingBacklog.id,
+				resettingReady.id,
+				resettingInPlace.id,
+			]),
+		);
+		expect(broad).not.toContain(archivedInPlace.id);
+		expect(broad).not.toContain(resettingArchived.id);
+		expect(broad).not.toContain(backlog.id);
+		// Both targeted reads are query-time state and survive a Forge restart.
+		await db.close();
+		db = new SqliteDatabase(join(root, "db.sqlite"));
+		await db.initialize();
+		jobs = new TicketWorkflowStore(db);
+		expect(await ordered()).toEqual([
+			runningInPlace.id,
+			mergingInPlace.id,
+			manualBacklog.id,
+			manualDone.id,
+			queuedInPlace.id,
+			retryable.id,
+		]);
+		expect((await jobs.listResetting()).map((job) => job.ticketId)).toEqual([
+			resettingBacklog.id,
+			resettingReady.id,
+			resettingInPlace.id,
+		]);
+	} finally {
+		await db.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("ready and P0 reads span the 500-row page boundary in priority order across projects", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-ready-pagination-"));
+	let db = new SqliteDatabase(join(root, "db.sqlite"));
+	try {
+		await db.initialize();
+		const projects = new ProjectStore(db);
+		await projects.initialize();
+		const firstProjectId = "123e4567-e89b-42d3-a456-426614174000";
+		const secondProjectId = "123e4567-e89b-42d3-a456-426614174001";
+		const createdAt = "2026-12-01T00:00:00.000Z";
+		await projects.insert({ id: firstProjectId, name: "First", status: "ready", createdAt });
+		await projects.insert({ id: secondProjectId, name: "Second", status: "ready", createdAt });
+		const tickets = new TicketStore(db);
+		await tickets.initialize();
+		const jobs = new TicketWorkflowStore(db);
+		await jobs.initialize();
+		const critical = new Set(["TASK-11", "TASK-401", "TASK-402"]);
+		const created: string[] = [];
+		for (let index = 0; index < 501; index++) {
+			const ticket = await tickets.insert(
+				{
+					projectId: index % 2 ? secondProjectId : firstProjectId,
+					title: `Ready ${index}`,
+					description: "",
+				},
+				createdAt,
+			);
+			created.push(ticket.id);
+			await jobs.save(
+				{ ticketId: ticket.id, phase: "planning", state: "queued", mergeAttempts: 0 },
+				{ status: "todo" },
+			);
+		}
+		for (const id of critical) await db.run("UPDATE tickets SET priority='P0' WHERE id=?", [id]);
+		const ordered = await jobs.readyList();
+		// Both pages are read and normalized: 501 Ready jobs cross the boundary with no gaps or repeats.
+		expect(ordered).toHaveLength(501);
+		expect(new Set(ordered.map((job) => job.ticketId)).size).toBe(501);
+		// Priority leads across projects, then position and numeric key within each priority.
+		expect(ordered.map((job) => job.ticketId)).toEqual([
+			"TASK-11",
+			"TASK-401",
+			"TASK-402",
+			...created.filter((id) => !critical.has(id)),
+		]);
+		// The P0 read reads only the current P0 queue, in the same board order.
+		expect((await jobs.readyList(true)).map((job) => job.ticketId)).toEqual(["TASK-11", "TASK-401", "TASK-402"]);
 	} finally {
 		await db.close();
 		await rm(root, { recursive: true, force: true });

@@ -28,6 +28,14 @@ const providerReservations = `FROM ticket_workflows w JOIN tickets t ON t.id=w.t
 	WHERE (t.archivedAt IS NULL OR json_array_length(w.record,'$.manualCleanupThreads')>0)
 	AND json_extract(w.record,'$.reservation')=?`;
 
+/**
+ * Persisted job states the scheduler still has to act on, plus the retryable blocked merge.
+ * Shared by the active-job and Ready reads so their eligibility stays identical.
+ */
+const actionableStatePredicate = `(w.record->>'$.state' IN ('queued','running','dispatching','uncertain','merge-queued')
+   OR (w.record->>'$.state'='failed' AND w.record->>'$.mergeCheck.state'='blocked'
+       AND w.record->>'$.mergeRetryEligible'=1 AND json_type(w.record,'$.checkPolicy')='object'))`;
+
 /** Pending internal Docker resets. Done is terminal, so the ticket key is the reset key. */
 export const dockerResetQueueTable: SqlStatement = {
 	sql: "CREATE TABLE IF NOT EXISTS docker_reset_queue (ticketId TEXT PRIMARY KEY, queuedAt TEXT NOT NULL)",
@@ -58,8 +66,18 @@ export interface ITicketWorkflowStore {
 	getMany(ids: readonly string[]): Promise<TicketWorkflowRecord[]>;
 	/** Active jobs in board position order, globally paginated across the board. Idle/failed jobs are read by ID. */
 	list(): Promise<TicketWorkflowRecord[]>;
-	/** Dispatchable Ready jobs across every project, in priority, then position, then ticket-number order. */
-	readyList(): Promise<TicketWorkflowRecord[]>;
+	/**
+	 * Jobs the scheduler must advance in place: actionable In progress jobs and jobs carrying a manual
+	 * merge intent at any board status, in running-first, merge-queued-second, position, number order.
+	 */
+	listExistingActive(): Promise<TicketWorkflowRecord[]>;
+	/** Non-archived jobs in persisted state `resetting`, in board position order, globally paginated. */
+	listResetting(): Promise<TicketWorkflowRecord[]>;
+	/**
+	 * Dispatchable Ready jobs across every project, in priority, then position, then ticket-number order.
+	 * p0Only narrows the read to the current P0 queue.
+	 */
+	readyList(p0Only?: boolean): Promise<TicketWorkflowRecord[]>;
 	/** Done tickets with a recorded merge candidate and worktree, including archived tickets. */
 	pendingCleanup(manualOnly?: boolean): Promise<TicketWorkflowRecord[]>;
 	boardSummary(): Promise<TicketWorkflowRecord[]>;
@@ -160,11 +178,7 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 				`SELECT w.record FROM ticket_workflows w JOIN tickets t ON t.id=w.ticketId
 				 WHERE t.archivedAt IS NULL AND (w.record->>'$.state'='resetting'
 				   OR json_type(w.record,'$.manualMergeSha')='text'
-				   OR (t.status NOT IN ('backlog','done') AND (
-				     w.record->>'$.state' IN ('queued','running','dispatching','uncertain','merge-queued')
-				     OR (w.record->>'$.state'='failed' AND w.record->>'$.mergeCheck.state'='blocked'
-				         AND w.record->>'$.mergeRetryEligible'=1 AND json_type(w.record,'$.checkPolicy')='object')
-				   )))
+				   OR (t.status NOT IN ('backlog','done') AND ${actionableStatePredicate}))
 				 ORDER BY CASE w.record->>'$.state' WHEN 'running' THEN 0 WHEN 'merge-queued' THEN 1 ELSE 2 END,
 				 t.position,t.number LIMIT 500 OFFSET ?`,
 				[String(offset)],
@@ -173,15 +187,42 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 			if (page.length < 500) return jobs;
 		}
 	}
-	async readyList(): Promise<TicketWorkflowRecord[]> {
+	async listExistingActive(): Promise<TicketWorkflowRecord[]> {
+		const jobs: TicketWorkflowRecord[] = [];
+		for (let offset = 0; ; offset += 500) {
+			// Ready jobs are read by readyList, so limit this pass to work the scheduler advances in place.
+			const page = await this.read(
+				`SELECT w.record FROM ticket_workflows w JOIN tickets t ON t.id=w.ticketId
+				 WHERE t.archivedAt IS NULL AND (json_type(w.record,'$.manualMergeSha')='text'
+				   OR (t.status='in-progress' AND ${actionableStatePredicate}))
+				 ORDER BY CASE w.record->>'$.state' WHEN 'running' THEN 0 WHEN 'merge-queued' THEN 1 ELSE 2 END,
+				 t.position,t.number LIMIT 500 OFFSET ?`,
+				[String(offset)],
+			);
+			jobs.push(...page);
+			if (page.length < 500) return jobs;
+		}
+	}
+	async listResetting(): Promise<TicketWorkflowRecord[]> {
+		const jobs: TicketWorkflowRecord[] = [];
+		for (let offset = 0; ; offset += 500) {
+			const page = await this.read(
+				`SELECT w.record FROM ticket_workflows w JOIN tickets t ON t.id=w.ticketId
+				 WHERE t.archivedAt IS NULL AND w.record->>'$.state'='resetting'
+				 ORDER BY t.position,t.number LIMIT 500 OFFSET ?`,
+				[String(offset)],
+			);
+			jobs.push(...page);
+			if (page.length < 500) return jobs;
+		}
+	}
+	async readyList(p0Only = false): Promise<TicketWorkflowRecord[]> {
 		const jobs: TicketWorkflowRecord[] = [];
 		for (let offset = 0; ; offset += 500) {
 			const page = await this.read(
 				`SELECT w.record FROM ticket_workflows w JOIN tickets t ON t.id=w.ticketId
 				 WHERE t.archivedAt IS NULL AND t.status='todo'
-				   AND (w.record->>'$.state' IN ('queued','running','dispatching','uncertain','merge-queued')
-				     OR (w.record->>'$.state'='failed' AND w.record->>'$.mergeCheck.state'='blocked'
-				         AND w.record->>'$.mergeRetryEligible'=1 AND json_type(w.record,'$.checkPolicy')='object'))
+				   ${p0Only ? "AND t.priority='P0'" : ""} AND ${actionableStatePredicate}
 				 ORDER BY t.priority,t.position,t.number LIMIT 500 OFFSET ?`,
 				[String(offset)],
 			);

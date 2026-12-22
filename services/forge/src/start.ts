@@ -668,7 +668,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	const startupRecovery = (async () => {
 		await upstreamRecovery.recover(actor);
 		const resetting = new Set(
-			(await workflowStore.list()).flatMap((job) =>
+			(await workflowStore.listResetting()).flatMap((job) =>
 				job.state === "resetting"
 					? [job.abandonment?.plannerId, job.abandonment?.implementerId].filter((id): id is string => !!id)
 					: [],
