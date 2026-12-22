@@ -8,11 +8,13 @@ import {
 	repositoryBranchesSchema,
 	repositoryCommitSchema,
 	repositoryTreeSchema,
+	repositoryTreeMetadataSchema,
 	repositoryCommitInputSchema,
 	type RepositoryCommitInput,
 	treePathSchema,
 	type RepositoryBranch,
 	type RepositoryTree,
+	type RepositoryTreeMetadata,
 	type RepositoryFile,
 	type RepositoryHistory,
 	type RepositoryCommit,
@@ -32,10 +34,20 @@ export interface IRepositoryBrowserClient {
 	/** Bounded read operations. Throws WorkspaceError with safe invalid-request, file-not-found, file-unsupported or workspace-unavailable codes. */
 	branches(id: string): Promise<RepositoryBranch[]>;
 	tree(id: string, branch: string, path: string): Promise<RepositoryTree>;
+	/** Last-commit enrichment for one committed directory. Safe errors for invalid requests, missing objects or directories, and Git failures. */
+	treeMetadata(id: string, head: string, path: string): Promise<RepositoryTreeMetadata>;
 	file(id: string, branch: string, path: string): Promise<RepositoryFile>;
 	history(id: string, branch: string, offset: number, limit: number): Promise<RepositoryHistory>;
 }
 export class RepositoryBrowserClient implements IRepositoryBrowserClient {
+	/** Process-local LRU of completed path-scoped last-commit lookups shared by every request. */
+	private static readonly lastCommitCacheLimit = 4096;
+	/** Bounds concurrent path-scoped Git log subprocesses across all concurrent metadata requests. */
+	private static readonly logConcurrencyLimit = 8;
+	private readonly lastCommits = new Map<string, RepositoryCommit | null>();
+	private readonly pendingLastCommits = new Map<string, Promise<RepositoryCommit | null>>();
+	private readonly logWaiters: (() => void)[] = [];
+	private activeLogs = 0;
 	async commitDetail(id: string, sha: string): Promise<CommitDetail> {
 		return this.boundary(async () => {
 			await this.verify(id);
@@ -122,29 +134,37 @@ export class RepositoryBrowserClient implements IRepositoryBrowserClient {
 		return this.boundary(async () => {
 			if (!treePathSchema.safeParse(path).success) throw new WorkspaceError("invalid-request");
 			const head = await this.head(id, branch);
-			const entries = (await this.entries(id, head, path)).filter(
-				(e) => e.mode === "040000" || e.mode === "100644" || e.mode === "100755",
-			);
-			const values: RepositoryTree["entries"] = [];
-			// Bound both the response and concurrent Git subprocesses.
-			for (let index = 0; index < Math.min(entries.length, 1000); index += 8) {
-				values.push(
-					...(await Promise.all(
-						entries.slice(index, Math.min(index + 8, 1000)).map(async (entry) => {
-							const relative = path ? `${path}/${entry.name}` : entry.name;
-							const lastCommit = (await this.log(id, head, 0, 1, relative)).at(0);
-							return {
-								name: entry.name,
-								path: relative,
-								kind: entry.mode === "040000" ? ("directory" as const) : ("file" as const),
-								lastCommit,
-							};
-						}),
-					)),
-				);
+			const { entries, truncated } = await this.selectEntries(id, head, path);
+			return repositoryTreeSchema.parse({
+				path,
+				head,
+				entries: entries.map((entry) => ({
+					name: entry.name,
+					path: path ? `${path}/${entry.name}` : entry.name,
+					kind: entry.mode === "040000" ? ("directory" as const) : ("file" as const),
+				})),
+				truncated,
+			});
+		});
+	}
+	async treeMetadata(id: string, head: string, path: string): Promise<RepositoryTreeMetadata> {
+		return this.boundary(async () => {
+			if (!gitShaSchema.safeParse(head).success || !treePathSchema.safeParse(path).success)
+				throw new WorkspaceError("invalid-request");
+			await this.verify(id);
+			try {
+				await this.run(id, ["rev-parse", "--verify", `${head}^{commit}`]);
+			} catch (cause) {
+				throw new WorkspaceError("file-not-found", { cause });
 			}
-			values.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "directory" ? -1 : 1));
-			return repositoryTreeSchema.parse({ path, head, entries: values, truncated: entries.length > 1000 });
+			const { entries } = await this.selectEntries(id, head, path);
+			const values = await Promise.all(
+				entries.map(async (entry) => ({
+					path: path ? `${path}/${entry.name}` : entry.name,
+					lastCommit: await this.lastCommitFor(id, head, path ? `${path}/${entry.name}` : entry.name),
+				})),
+			);
+			return repositoryTreeMetadataSchema.parse({ head, path, entries: values });
 		});
 	}
 	async file(id: string, branch: string, path: string): Promise<RepositoryFile> {
@@ -237,6 +257,71 @@ export class RepositoryBrowserClient implements IRepositoryBrowserClient {
 	private async verify(id: string): Promise<void> {
 		if (!projectIdSchema.safeParse(id).success) throw new WorkspaceError("invalid-request");
 		await this.repositories.verify(id);
+	}
+	/** Shared directory selection: bounded mode filter, truncation from the eligible count, then directories first and names within each kind. */
+	private async selectEntries(
+		id: string,
+		head: string,
+		path: string,
+	): Promise<{ entries: { name: string; mode: string; sha: string }[]; truncated: boolean }> {
+		const eligible = (await this.entries(id, head, path)).filter(
+			(e) => e.mode === "040000" || e.mode === "100644" || e.mode === "100755",
+		);
+		const truncated = eligible.length > 1000;
+		const entries = eligible.slice(0, 1000);
+		entries.sort((a, b) =>
+			(a.mode === "040000") === (b.mode === "040000")
+				? a.name.localeCompare(b.name)
+				: a.mode === "040000"
+					? -1
+					: 1,
+		);
+		return { entries, truncated };
+	}
+	private async lastCommitFor(id: string, head: string, path: string): Promise<RepositoryCommit | null> {
+		const key = `${id}\u0000${head}\u0000${path}`;
+		const cached = this.lastCommits.get(key);
+		if (cached !== undefined) {
+			this.lastCommits.delete(key);
+			this.lastCommits.set(key, cached);
+			return cached;
+		}
+		const pending = this.pendingLastCommits.get(key);
+		if (pending) return pending;
+		const request = this.withLogSlot(() => this.log(id, head, 0, 1, path))
+			.then((commits) => commits.at(0) ?? null)
+			.then((value) => {
+				this.cacheLastCommit(key, value);
+				return value;
+			});
+		this.pendingLastCommits.set(key, request);
+		try {
+			return await request;
+		} finally {
+			this.pendingLastCommits.delete(key);
+		}
+	}
+	private cacheLastCommit(key: string, value: RepositoryCommit | null): void {
+		this.lastCommits.delete(key);
+		while (this.lastCommits.size >= RepositoryBrowserClient.lastCommitCacheLimit) {
+			const oldest = this.lastCommits.keys().next().value;
+			if (oldest === undefined) break;
+			this.lastCommits.delete(oldest);
+		}
+		this.lastCommits.set(key, value);
+	}
+	private async withLogSlot<T>(action: () => Promise<T>): Promise<T> {
+		if (this.activeLogs >= RepositoryBrowserClient.logConcurrencyLimit)
+			await new Promise<void>((resolve) => {
+				this.logWaiters.push(resolve);
+			});
+		this.activeLogs++;
+		try {
+			return await action();
+		} finally {
+			this.activeLogs--;
+			this.logWaiters.shift()?.();
+		}
 	}
 	private async head(id: string, branch: string): Promise<string> {
 		if (!branchNameSchema.safeParse(branch).success) throw new WorkspaceError("invalid-request");

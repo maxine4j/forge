@@ -25,6 +25,10 @@ test("browsing rechecks owner authorization and ready project state before Git a
 		tree: async () => {
 			throw new Error("unused");
 		},
+		treeMetadata: async () => {
+			reads++;
+			return { head: "a".repeat(40), path: "", entries: [] };
+		},
 		file: async () => {
 			throw new Error("unused");
 		},
@@ -42,7 +46,20 @@ test("browsing rechecks owner authorization and ready project state before Git a
 	await expect(service.branches({ username: "intruder" }, id)).rejects.toThrow("Access denied");
 	await expect(service.branches({ username: "owner" }, id)).rejects.toThrow(ProjectUnavailableError);
 	expect(reads).toBe(0);
+	await expect(service.treeMetadata({ username: "intruder" }, id, "a".repeat(40), "")).rejects.toThrow(
+		"Access denied",
+	);
+	await expect(service.treeMetadata({ username: "owner" }, id, "a".repeat(40), "")).rejects.toThrow(
+		ProjectUnavailableError,
+	);
+	expect(reads).toBe(0);
 	status = "ready";
 	expect(await service.branches({ username: "owner" }, id)).toEqual([]);
 	expect(reads).toBe(1);
+	expect(await service.treeMetadata({ username: "owner" }, id, "a".repeat(40), "")).toEqual({
+		head: "a".repeat(40),
+		path: "",
+		entries: [],
+	});
+	expect(reads).toBe(2);
 });

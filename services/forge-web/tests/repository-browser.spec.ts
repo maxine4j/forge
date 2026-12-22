@@ -67,6 +67,19 @@ test.beforeEach(async ({ page }) => {
 				});
 			if (path.endsWith("/upstream-sync")) return json({ state: "ready", branch: "main", ahead: 0, behind: 0 });
 			if (path.endsWith("/upstream-sync/recovery")) return json(null);
+			if (path.endsWith("/tree-metadata")) {
+				const dir = url.searchParams.get("path") ?? "";
+				const values = dir === "src" ? [{ path: "src/index.ts", kind: "file" }] : entries;
+				return json(
+					path.includes("/repository/")
+						? {
+								head,
+								path: dir,
+								entries: values.map(({ path }) => ({ path, lastCommit: commit })),
+							}
+						: json({ error: "not-found" }),
+				);
+			}
 			if (path.endsWith("/tree")) {
 				const dir = url.searchParams.get("path") ?? "";
 				const values = dir
@@ -76,7 +89,6 @@ test.beforeEach(async ({ page }) => {
 								path: "src/index.ts",
 								kind: "file",
 								lastChangedAt: date,
-								lastCommit: commit,
 							},
 						]
 					: entries;
@@ -85,12 +97,7 @@ test.beforeEach(async ({ page }) => {
 						? {
 								head,
 								path: dir,
-								entries: values.map(({ name, path, kind, lastCommit }) => ({
-									name,
-									path,
-									kind,
-									lastCommit,
-								})),
+								entries: values.map(({ name, path, kind }) => ({ name, path, kind })),
 								truncated: false,
 							}
 						: {
@@ -607,7 +614,9 @@ test("sync from another branch identifies and refreshes the resolved target", as
 	const sync = page.getByRole("button", { name: /Sync/ });
 	await expect(sync.getByLabel("Target branch")).toHaveText("feature/navigation");
 	await sync.click();
-	await expect(page.getByRole("status")).toContainText("feature/navigation synced with upstream.");
+	await expect(
+		page.getByRole("status").filter({ hasText: "feature/navigation synced with upstream." }),
+	).toBeVisible();
 	await expectDropdownValue(page.getByRole("combobox", { name: "Branch" }), "main");
 	await selectBranch(page, "feature/navigation");
 	await expect(page.getByRole("textbox", { name: "File editor" })).toHaveText("feature/navigation: updated");
@@ -1013,4 +1022,110 @@ test("a delayed sidebar read stays scoped to its original branch", async ({ page
 	await expect(page.getByRole("textbox", { name: "File editor" })).toContainText("export const next = true;");
 	await selectBranch(page, "feature");
 	await expect(page.getByRole("textbox", { name: "File editor" })).toContainText("export const value = 1;");
+});
+
+test("last-commit enrichment renders after the listing without blocking rows or navigation", async ({ page }) => {
+	const list = page.getByRole("table", { name: "Repository files" });
+	const { promise: pendingMetadata, resolve: release } = Promise.withResolvers<void>();
+	let held = false;
+	await page.route(
+		(url) => url.pathname.endsWith("/repository/tree-metadata") && url.searchParams.get("path") === "",
+		async (route) => {
+			held = true;
+			await pendingMetadata;
+			await route.fulfill({
+				json: { head, path: "", entries: entries.map(({ path }) => ({ path, lastCommit: commit })) },
+			});
+		},
+	);
+	await page.reload();
+	// The committed listing renders immediately while the enrichment request stays open.
+	await expect(list.getByRole("row")).toHaveCount(15);
+	expect(held).toBe(true);
+	await expect(list.locator("td.file-commit")).toHaveCount(14);
+	await expect(list.locator("td.file-commit").first()).toHaveText("…");
+	await expect(list.locator("time")).toHaveCount(0);
+	// Navigation stays usable while enrichment is pending.
+	await list.getByRole("button", { name: "src", exact: true }).click();
+	await expect(list.getByRole("button", { name: "index.ts", exact: true })).toBeVisible();
+	await list.getByRole("button", { name: "..", exact: true }).click();
+	await expect(list.locator("td.file-commit").first()).toHaveText("…");
+	release();
+	await expect(list.locator("time")).toHaveCount(14);
+	await expect(list.locator("td.file-commit").first()).toHaveText("Add documentation");
+});
+
+test("failed enrichment keeps names and navigation working with a status notice", async ({ page }) => {
+	await page.route(
+		(url) => url.pathname.endsWith("/repository/tree-metadata"),
+		(route) => route.fulfill({ status: 500, json: { error: "unavailable" } }),
+	);
+	await page.reload();
+	const list = page.getByRole("table", { name: "Repository files" });
+	await expect(list.getByRole("row")).toHaveCount(15);
+	await expect(
+		page
+			.getByRole("status")
+			.filter({ hasText: "Last commit details are unavailable. Names and navigation still work." }),
+	).toBeVisible();
+	await list.getByRole("button", { name: "src", exact: true }).click();
+	await expect(list.getByRole("button", { name: "index.ts", exact: true })).toBeVisible();
+	await expect(list.getByRole("button", { name: "..", exact: true })).toBeVisible();
+});
+
+test("a late enrichment response never populates another directory", async ({ page }) => {
+	const list = page.getByRole("table", { name: "Repository files" });
+	const { promise: pendingMetadata, resolve: release } = Promise.withResolvers<void>();
+	await page.route(
+		(url) => url.pathname.endsWith("/repository/tree-metadata") && url.searchParams.get("path") === "",
+		async (route) => {
+			await pendingMetadata;
+			await route.fulfill({
+				json: { head, path: "", entries: entries.map(({ path }) => ({ path, lastCommit: commit })) },
+			});
+		},
+	);
+	await page.reload();
+	await expect(list.getByRole("row")).toHaveCount(15);
+	await list.getByRole("button", { name: "src", exact: true }).click();
+	await expect(list.getByRole("button", { name: "index.ts", exact: true })).toBeVisible();
+	release();
+	// The released root response must not leak into the src listing.
+	await expect(list.getByRole("button", { name: "README.md", exact: true })).toHaveCount(0);
+	await expect(list.locator("time")).toHaveCount(1);
+});
+
+test("sidebar expansion uses only the listing endpoint and never requests enrichment", async ({ page }) => {
+	const metadataPaths: string[] = [];
+	await page.route(
+		(url) => url.pathname.endsWith("/repository/tree-metadata"),
+		(route) => {
+			metadataPaths.push(new URL(route.request().url()).searchParams.get("path") ?? "");
+			return route.fallback();
+		},
+	);
+	await page
+		.getByRole("table", { name: "Repository files" })
+		.getByRole("button", { name: "file-0.ts", exact: true })
+		.click();
+	const tree = page.getByRole("complementary", { name: "File tree" });
+	// Wait for the requests triggered by opening the file to settle, then hold the count steady.
+	await expect(page.getByRole("textbox", { name: "File editor" })).toBeVisible();
+	await expect
+		.poll(async () => {
+			const settled = metadataPaths.length;
+			await page.waitForTimeout(250);
+			return metadataPaths.length === settled;
+		})
+		.toBe(true);
+	const settledRequests = metadataPaths.length;
+	await tree.getByRole("button", { name: "Open src", exact: true }).click();
+	await expect(tree.getByRole("button", { name: "Open src", exact: true })).toHaveAttribute("aria-expanded", "true");
+	// Expanding a folder loads only its listing; the expansion itself never enriches.
+	expect(metadataPaths).toHaveLength(settledRequests);
+	await tree.getByRole("button", { name: "Open index.ts", exact: true }).click();
+	await expect(page.getByRole("textbox", { name: "File editor" })).toContainText("export const value = 1;");
+	// Opening a sidebar file navigates the main listing to src, which may enrich that
+	// directory; no other directory may be enriched by sidebar activity.
+	for (const metadataPath of metadataPaths) expect(["", "src"]).toContain(metadataPath);
 });

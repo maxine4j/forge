@@ -1158,6 +1158,7 @@ export class MockApi implements IMockApi {
 				{ name: "feature/navigation", sha: baseSha },
 			]);
 			this.routes.set(`${repositoryRoot}/tree`, (url) => this.tree(url, true));
+			this.routes.set(`${repositoryRoot}/tree-metadata`, (url) => this.treeMetadata(url));
 			this.routes.set(`${repositoryRoot}/file`, (url) => this.file(url, true));
 			this.routes.set(`${repositoryRoot}/history`, (url) =>
 				this.validBranch(url)
@@ -1309,12 +1310,18 @@ export class MockApi implements IMockApi {
 		return {
 			path,
 			...(committed ? { head } : {}),
-			entries: entries.map((entry) => ({
-				...entry,
-				...(committed ? { lastCommit: commit } : { lastChangedAt: date }),
-			})),
+			entries: committed ? entries : entries.map((entry) => ({ ...entry, lastChangedAt: date })),
 			truncated: false,
 		};
+	}
+
+	private treeMetadata(url: URL): unknown {
+		if (!this.validBranch(url)) return undefined;
+		if (url.searchParams.get("head") !== head) return undefined;
+		const path = url.searchParams.get("path") ?? "";
+		if (path !== "" && path !== "src") return undefined;
+		const entries = path === "" ? ["README.md", "package.json", "src"] : ["src/index.ts", "src/style.css"];
+		return { head, path, entries: entries.map((entry) => ({ path: entry, lastCommit: commit })) };
 	}
 
 	private file(url: URL, committed: boolean): unknown {

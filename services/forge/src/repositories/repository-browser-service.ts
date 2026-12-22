@@ -2,6 +2,7 @@ import type {
 	Project,
 	RepositoryBranch,
 	RepositoryTree,
+	RepositoryTreeMetadata,
 	RepositoryFile,
 	RepositoryHistory,
 	RepositoryCommitInput,
@@ -22,6 +23,7 @@ export interface IRepositoryBrowserService {
 	commit(actor: Actor, id: string, input: RepositoryCommitInput): Promise<{ head: string }>;
 	branches(actor: Actor, id: string): Promise<RepositoryBranch[]>;
 	tree(actor: Actor, id: string, branch: string, path: string): Promise<RepositoryTree>;
+	treeMetadata(actor: Actor, id: string, head: string, path: string): Promise<RepositoryTreeMetadata>;
 	file(actor: Actor, id: string, branch: string, path: string): Promise<RepositoryFile>;
 	history(actor: Actor, id: string, branch: string, offset: number): Promise<RepositoryHistory>;
 }
@@ -56,6 +58,10 @@ export class RepositoryBrowserService implements IRepositoryBrowserService {
 	async tree(actor: Actor, id: string, branch: string, path: string): Promise<RepositoryTree> {
 		await this.authorize(actor, id);
 		return this.client.tree(id, branch, path);
+	}
+	async treeMetadata(actor: Actor, id: string, head: string, path: string): Promise<RepositoryTreeMetadata> {
+		await this.authorize(actor, id);
+		return this.client.treeMetadata(id, head, path);
 	}
 	async file(actor: Actor, id: string, branch: string, path: string): Promise<RepositoryFile> {
 		await this.authorize(actor, id);

@@ -435,13 +435,33 @@ history views. It opens the selected branch's commits, thirty at a time.
 Pagination rejects a changed branch head rather than mixing histories.
 
 Repository read APIs are under `/api/projects/:id/repository`: `branches`,
-`tree?branch=&path=`, `file?branch=&path=`, and `history?branch=&offset=`. They
+`tree?branch=&path=`, `tree-metadata?head=&path=`, `file?branch=&path=`, and
+`history?branch=&offset=`. They
 validate owner/project readiness, exact branch names and safe paths. Git reads
 resolve the branch to a commit before reading content. They use bounded system
 Git commands, at most 1,000 branches/entries, at most eight concurrent per-entry
 log reads, and the existing 256 KiB text-file bound. Symlinks, submodules, binary
 content and restricted metadata cannot be opened as code. Errors reuse the safe
 workspace/file error contract. Repository HTML is displayed as text, never executed.
+
+Committed directory browsing splits the listing from the last-commit columns.
+`tree?branch=&path=` resolves the branch and returns `{ path, head, entries,
+truncated }` using exactly three Git subprocesses — repository verification,
+branch resolution, and the listing — with zero per-entry logs, so committed names,
+kinds, and navigation render before enrichment begins. The listing keeps the first
+1,000 eligible entries in Git order and reports `truncated` from the eligible
+count. `tree-metadata?head=&path=` requires a full SHA identifying a commit in
+that repository and a valid directory path; it re-enumerates the bounded
+directory at that SHA and returns `{ head, path, entries: [{ path, lastCommit }] }`
+where `lastCommit` is a commit object or `null` for an empty log. The browser
+merges metadata by full path only while the response head and directory match
+the visible listing, and discards late results on navigation, branch switch,
+refresh, or unmount. Cache misses use the existing literal-path `git log` lookup
+at the supplied SHA; completed values live in a process-local LRU of 4,096 entries
+keyed by repository ID, commit SHA, and full entry path, including empty results,
+with shared in-flight lookups and at most eight concurrent log subprocesses
+across requests. A failed lookup reports a nonblocking status while names and
+navigation keep working and the lookup can retry on a later visit.
 
 History subjects and short SHAs link to `/projects/:id/code?branch=…&view=commit&sha=…`,
 retaining `path` and `file` for return navigation. Commit pages preserve mounted

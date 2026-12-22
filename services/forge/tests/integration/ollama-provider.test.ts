@@ -235,8 +235,7 @@ test("relay health follows local Ollama while an inference stream holds the work
 				{
 					hasLocalModel: (signal) => local.hasLocalModel(signal),
 					loadedModels: async () => null,
-					hostMemory: () => null,
-					gpus: async () => [],
+					resources: async () => ({ hostMemory: null, gpus: [], gpuDataSource: "unavailable" }),
 				},
 				turn.signal,
 			);

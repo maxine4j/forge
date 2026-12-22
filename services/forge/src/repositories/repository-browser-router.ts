@@ -3,6 +3,7 @@ import {
 	repositoryFileSchema,
 	repositoryHistorySchema,
 	repositoryTreeSchema,
+	repositoryTreeMetadataSchema,
 	repositoryCommitInputSchema,
 	repositoryCommitResultSchema,
 	commitDetailSchema,
@@ -56,6 +57,18 @@ export class RepositoryBrowserRouter implements IHttpRouter {
 					ctx.state.actor,
 					ctx.params["id"]!,
 					this.query(ctx.query["branch"]),
+					this.query(ctx.query["path"], ""),
+				),
+			);
+		});
+		router.get("/tree-metadata", async (ctx) => {
+			if (!gitShaSchema.safeParse(this.query(ctx.query["head"])).success)
+				throw new WorkspaceError("invalid-request");
+			ctx.body = repositoryTreeMetadataSchema.parse(
+				await this.browser.treeMetadata(
+					ctx.state.actor,
+					ctx.params["id"]!,
+					this.query(ctx.query["head"]),
 					this.query(ctx.query["path"], ""),
 				),
 			);

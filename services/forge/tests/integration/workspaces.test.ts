@@ -407,7 +407,8 @@ test("repository HTTP serves branch-specific trees, files and history behind own
 	}
 	expect((await request(`commits/${"f".repeat(40)}`)).status).toBe(404);
 	expect((await request(`${commitUrl}/diff?path=missing`)).status).toBe(404);
-	expect(tree.entries.at(0)).toMatchObject({ name: "README.md", lastCommit: { subject: "Documentation" } });
+	expect(tree.entries.at(0)).toMatchObject({ name: "README.md", kind: "file" });
+	expect(tree.truncated).toBe(false);
 	expect((await (await request("tree?branch=main&path=")).json()).entries).toEqual([]);
 	expect(await (await request(`file?branch=${branch}&path=README.md`)).json()).toEqual({
 		path: "README.md",
@@ -1014,3 +1015,415 @@ test("the settings Docker reset endpoint enforces origin and owner, validates pa
 	expect(unsupported.status).toBe(503);
 	expect(await unsupported.json()).toEqual({ error: "docker-unavailable" });
 });
+
+/** Every authorized repository request adds exactly two project-authorization probes: the
+ * bare-repository check and the remote list issued while resolving project readiness. */
+const authorizationProbesPerRequest = 2;
+/** Shadows GitTransport.run on the instance to count subprocesses without faking Git output. */
+type CountedGit = { run: (arguments_: string[], input?: string, signal?: AbortSignal) => Promise<string> };
+const countGit = (git: CountedGit) => {
+	const counter = { runs: 0, logs: 0 };
+	const realRun = git.run.bind(git) as CountedGit["run"];
+	git.run = async (arguments_: string[], input?: string, signal?: AbortSignal) => {
+		counter.runs++;
+		if (arguments_.includes("log")) counter.logs++;
+		return realRun(arguments_, input, signal);
+	};
+	return counter;
+};
+const serveRepository = async (
+	browser: RepositoryBrowserService,
+	projects: ProjectService,
+	access: AccessService,
+): Promise<string> => {
+	const server = createServer(
+		new HttpApplication(new ProjectRouter(projects), access)
+			.create([new RepositoryBrowserRouter(browser)])
+			.callback(),
+	);
+	cleanup.push(
+		() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+	);
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("No listener");
+	return `http://127.0.0.1:${address.port}`;
+};
+
+test("repository tree-metadata HTTP returns last-commit enrichment behind owner authorization and readiness", async () => {
+	const { service, project, projects, access, root, db, git } = await setup();
+	const counter = countGit(git);
+	const workspace = await service.create(owner, project.id, { name: "Browser" });
+	await files.mkdir(join((await service.resolve(owner, workspace.id)).path, "docs"));
+	const readme = await service.createFile(owner, workspace.id, { path: "README.md", content: "# Browser\n" });
+	await service.createFile(owner, workspace.id, { path: "docs/guide.md", content: "# Guide\n" });
+	await service.stage(owner, workspace.id, { paths: ["README.md", "docs/guide.md"] });
+	const committed = await service.commit(owner, workspace.id, {
+		message: "Documentation",
+		expectedHead: workspace.head!,
+	});
+	const client = new RepositoryBrowserClient(root, git, new RepositoryClient(root, [], files, git));
+	const base = await serveRepository(new RepositoryBrowserService(client, projects, access), projects, access);
+	const url = `${base}/api/projects/${project.id}/repository/`;
+	const request = (path: string, user = "owner") => fetch(url + path, { headers: { "x-webauth-user": user } });
+	// Authorization runs before any Git access, including when a warm cache could serve the request.
+	const runsBefore = counter.runs;
+	expect((await request(`tree-metadata?head=${committed.head}&path=`, "intruder")).status).toBe(403);
+	expect((await request(`tree?branch=main&path=`, "intruder")).status).toBe(403);
+	expect(counter.runs).toBe(runsBefore);
+	// Malformed heads are rejected before Git access; unknown complete SHAs and missing directories are 404.
+	expect((await request("tree-metadata?head=nope&path=")).status).toBe(400);
+	expect((await request("tree-metadata?head=&path=")).status).toBe(400);
+	expect((await request(`tree-metadata?head=${"f".repeat(40)}&path=`)).status).toBe(404);
+	expect((await request(`tree-metadata?head=${committed.head}&path=${encodeURIComponent("../secret")}`)).status).toBe(
+		400,
+	);
+	expect((await request(`tree-metadata?head=${committed.head}&path=${encodeURIComponent("missing")}`)).status).toBe(
+		404,
+	);
+	// Successful enrichment matches the literal-path Git log command for files and directories.
+	const repository = join(root, "repositories", `${project.id}.git`);
+	const directLog = async (path: string) => {
+		const output = await git.run([
+			"--literal-pathspecs",
+			"-C",
+			repository,
+			"log",
+			"--no-show-signature",
+			"--skip=0",
+			"--max-count=1",
+			"--format=%H%x00%s%x00%an%x00%cI%x00",
+			committed.head!,
+			"--",
+			path,
+		]);
+		const parts = output.split("\u0000");
+		return {
+			sha: parts.at(0)!.trim(),
+			subject: parts.at(1),
+			author: parts.at(2),
+			date: parts.at(3),
+		};
+	};
+	const cold = await request(`tree-metadata?head=${committed.head}&path=`);
+	expect(cold.status).toBe(200);
+	const metadata = (await cold.json()) as {
+		head: string;
+		path: string;
+		entries: { path: string; lastCommit: { sha: string; subject: string; author: string; date: string } | null }[];
+	};
+	expect(metadata.head).toBe(committed.head);
+	expect(metadata.path).toBe("");
+	expect(metadata.entries).toHaveLength(2);
+	const enriched = new Map(metadata.entries.map((entry) => [entry.path, entry.lastCommit]));
+	for (const path of ["README.md", "docs"]) expect(enriched.get(path)).toMatchObject(await directLog(path));
+	// A repeat at the same head issues zero path-scoped logs.
+	const logsBefore = counter.logs;
+	const runsBeforeRepeat = counter.runs;
+	expect(await (await request(`tree-metadata?head=${committed.head}&path=`)).json()).toEqual(metadata);
+	expect(counter.logs).toBe(logsBefore);
+	expect(counter.runs - runsBeforeRepeat - authorizationProbesPerRequest).toBe(3);
+	// Advancing the branch keeps the original head's metadata stable while the new listing resolves fresh.
+	await service.saveFile(owner, workspace.id, { ...readme, content: "# Browser v2\n" });
+	await service.stage(owner, workspace.id, { paths: ["README.md"] });
+	const advanced = await service.commit(owner, workspace.id, {
+		message: "Revise documentation",
+		expectedHead: committed.head!,
+	});
+	const stale = (await (await request(`tree-metadata?head=${committed.head}&path=`)).json()) as typeof metadata;
+	expect(stale.entries.find((entry) => entry.path === "README.md")?.lastCommit?.subject).toBe("Documentation");
+	const listing = (await (await request(`tree?branch=${encodeURIComponent(workspace.branch)}&path=`)).json()) as {
+		head: string;
+		entries: { name: string }[];
+	};
+	expect(listing.head).toBe(advanced.head);
+	expect(listing.entries.map((entry) => entry.name)).toEqual(["docs", "README.md"]);
+	const fresh = (await (await request(`tree-metadata?head=${advanced.head}&path=`)).json()) as typeof metadata;
+	expect(fresh.entries.find((entry) => entry.path === "README.md")?.lastCommit?.subject).toBe("Revise documentation");
+	// Readiness is enforced on both endpoints even when metadata is warm.
+	await new ProjectStore(db).setStatus(project.id, "failed");
+	expect((await request(`tree-metadata?head=${advanced.head}&path=`)).status).toBe(503);
+	expect((await request(`tree?branch=${encodeURIComponent(workspace.branch)}&path=`)).status).toBe(503);
+});
+
+test("repository HTTP bounds a 1,001-entry directory and counts cold and repeated subprocesses", async () => {
+	const { service, project, projects, access, root, git } = await setup();
+	const counter = countGit(git);
+	const workspace = await service.create(owner, project.id, { name: "Bounded" });
+	const { path } = await service.resolve(owner, workspace.id);
+	for (let index = 0; index < 1001; index++)
+		await files.writeFile(join(path, `entry-${String(index).padStart(4, "0")}.txt`), "x\n");
+	await git.run(["-C", path, "add", "."]);
+	await git.run([
+		"-C",
+		path,
+		"-c",
+		"user.name=Test",
+		"-c",
+		"user.email=test@example.com",
+		"commit",
+		"-m",
+		"Bounded directory",
+	]);
+	const client = new RepositoryBrowserClient(root, git, new RepositoryClient(root, [], files, git));
+	const base = await serveRepository(new RepositoryBrowserService(client, projects, access), projects, access);
+	const url = `${base}/api/projects/${project.id}/repository/`;
+	counter.runs = 0;
+	counter.logs = 0;
+	const listing = (await (
+		await fetch(url + `tree?branch=${encodeURIComponent(workspace.branch)}&path=`, {
+			headers: { "x-webauth-user": owner.username },
+		})
+	).json()) as { head: string; entries: { name: string; kind: string }[]; truncated: boolean };
+	// The listing keeps the first 1,000 eligible entries in Git order and issues no logs.
+	expect(listing.entries).toHaveLength(1000);
+	expect(listing.truncated).toBe(true);
+	expect(listing.entries.map((entry) => entry.name)).toEqual(
+		Array.from({ length: 1000 }, (_, index) => `entry-${String(index).padStart(4, "0")}.txt`),
+	);
+	expect(counter.runs - authorizationProbesPerRequest).toBe(3);
+	expect(counter.logs).toBe(0);
+	// Cold enrichment runs exactly 1,000 path-scoped logs; counting both endpoints, that is 1,006 subprocesses.
+	const runsBeforeCold = counter.runs;
+	const cold = (await (
+		await fetch(url + `tree-metadata?head=${listing.head}&path=`, { headers: { "x-webauth-user": owner.username } })
+	).json()) as { entries: { path: string }[] };
+	expect(cold.entries).toHaveLength(1000);
+	expect(counter.runs - runsBeforeCold - authorizationProbesPerRequest).toBe(1003);
+	expect(counter.logs).toBe(1000);
+	expect(counter.runs - 2 * authorizationProbesPerRequest).toBe(1006);
+	// An immediate repeat at the same head runs zero path-scoped logs; both endpoints together cost six runs.
+	const runsBeforeRepeat = counter.runs;
+	const logsBeforeRepeat = counter.logs;
+	const repeat = (await (
+		await fetch(url + `tree-metadata?head=${listing.head}&path=`, {
+			headers: { "x-webauth-user": owner.username },
+		})
+	).json()) as typeof cold;
+	expect(repeat).toEqual(cold);
+	expect(counter.runs - runsBeforeRepeat - authorizationProbesPerRequest).toBe(3);
+	expect(counter.logs).toBe(logsBeforeRepeat);
+	const runsBeforeListingRepeat = counter.runs;
+	await fetch(url + `tree?branch=${encodeURIComponent(workspace.branch)}&path=`, {
+		headers: { "x-webauth-user": owner.username },
+	});
+	expect(counter.runs - runsBeforeListingRepeat - authorizationProbesPerRequest).toBe(3);
+	// Both endpoints counted: 1,006 subprocesses cold, six on the repeated visit.
+	expect(counter.runs - 4 * authorizationProbesPerRequest).toBe(1012);
+	expect(counter.logs).toBe(1000);
+}, 180_000);
+
+const listingHeadOf = async (projectUrl: string, branch: string): Promise<string> => {
+	const listing = (await (
+		await fetch(projectUrl + `tree?branch=${encodeURIComponent(branch)}&path=`, {
+			headers: { "x-webauth-user": "owner" },
+		})
+	).json()) as { head: string };
+	return listing.head;
+};
+const benchmark = process.env["FORGE_BENCH_REPOSITORY_TREE"] === "1" ? test : test.skip;
+benchmark(
+	"repository directory listing benchmark (opt-in) compares the blocking listing with the split flow",
+	async () => {
+		const { service, project, projects, access, root, git } = await setup();
+		const counter = countGit(git);
+		const commands: string[] = [];
+		// Record command order without double-counting: countGit already wraps the transport once.
+		const countedRun = git.run.bind(git) as (
+			arguments_: string[],
+			input?: string,
+			signal?: AbortSignal,
+		) => Promise<string>;
+		git.run = async (arguments_: string[], input?: string, signal?: AbortSignal) => {
+			commands.push(arguments_.join(" "));
+			return countedRun(arguments_, input, signal);
+		};
+		const workspace = await service.create(owner, project.id, { name: "Benchmark" });
+		const { path } = await service.resolve(owner, workspace.id);
+		// 29-entry directory: the fixture shape behind the historical 205.1 ms / 1.6 ms medians.
+		for (let index = 0; index < 29; index++)
+			await files.writeFile(join(path, `entry-${String(index).padStart(2, "0")}.txt`), "x\n");
+		await git.run(["-C", path, "add", "."]);
+		await git.run([
+			"-C",
+			path,
+			"-c",
+			"user.name=Bench",
+			"-c",
+			"user.email=bench@example.com",
+			"commit",
+			"-m",
+			"Benchmark directory",
+		]);
+		const client = new RepositoryBrowserClient(root, git, new RepositoryClient(root, [], files, git));
+		const base = await serveRepository(new RepositoryBrowserService(client, projects, access), projects, access);
+		const url = `${base}/api/projects/${project.id}/repository/`;
+		// Test-only baseline reproducing the former blocking listing: repository verification, branch resolution,
+		// listing, then one literal-path log per entry in batches of eight.
+		const repository = join(root, "repositories", `${project.id}.git`);
+		const blockingListing = async (): Promise<string> => {
+			const bare = await git.run(["--literal-pathspecs", "-C", repository, "rev-parse", "--is-bare-repository"]);
+			expect(bare.trim()).toBe("true");
+			const branches = (
+				await git.run([
+					"--literal-pathspecs",
+					"-C",
+					repository,
+					"for-each-ref",
+					"--count=1001",
+					"--format=%(refname:strip=2)%00%(objectname)",
+					"refs/heads/",
+				])
+			)
+				.trim()
+				.split("\n")
+				.filter(Boolean);
+			const head = branches.map((line) => line.split("\u0000")).find(([name]) => name === workspace.branch)![1]!;
+			const listing = (await git.run(["--literal-pathspecs", "-C", repository, "ls-tree", "-z", head]))
+				.split("\0")
+				.filter(Boolean)
+				.map((line) => /^(\d{6}) (?:blob|tree|commit) ([a-f0-9]{40})\t([\s\S]+)$/u.exec(line)!)
+				.filter((match) => match.at(1) === "100644" || match.at(1) === "100755" || match.at(1) === "040000");
+			const values: { name: string; subject: string }[] = [];
+			for (let index = 0; index < Math.min(listing.length, 1000); index += 8)
+				values.push(
+					...(await Promise.all(
+						listing.slice(index, Math.min(index + 8, 1000)).map(async (match) => {
+							const output = await git.run([
+								"--literal-pathspecs",
+								"-C",
+								repository,
+								"log",
+								"--no-show-signature",
+								"--skip=0",
+								"--max-count=1",
+								"--format=%H%x00%s%x00%an%x00%cI%x00",
+								head,
+								"--",
+								match.at(3)!,
+							]);
+							return { name: match.at(3)!, subject: output.split("\u0000").at(1)! };
+						}),
+					)),
+				);
+			return JSON.stringify({ head, entries: values });
+		};
+		const baselineServer = createServer((_request, response) => {
+			void blockingListing().then(
+				(body) => {
+					response.writeHead(200, { "content-type": "application/json" });
+					response.end(body);
+				},
+				() => {
+					response.writeHead(500);
+					response.end();
+				},
+			);
+		});
+		cleanup.push(
+			() =>
+				new Promise<void>((resolve, reject) =>
+					baselineServer.close((error) => (error ? reject(error) : resolve())),
+				),
+		);
+		baselineServer.listen(0, "127.0.0.1");
+		await once(baselineServer, "listening");
+		const baselineAddress = baselineServer.address();
+		if (!baselineAddress || typeof baselineAddress === "string") throw new Error("No listener");
+		const baselineUrl = `http://127.0.0.1:${baselineAddress.port}/`;
+		const median = (values: number[]): number => {
+			const sorted = [...values].sort((a, b) => a - b);
+			const middle = Math.floor(sorted.length / 2);
+			return sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!;
+		};
+		const measure = async (target: string): Promise<number> => {
+			const started = performance.now();
+			const response = await fetch(target, { headers: { "x-webauth-user": owner.username } });
+			await response.json();
+			return performance.now() - started;
+		};
+		const runsPerCase = 7;
+		const sample = async (target: string, probes = 0) => {
+			counter.runs = 0;
+			counter.logs = 0;
+			commands.length = 0;
+			const elapsed = await measure(target);
+			return { elapsed, runs: counter.runs - probes, logs: counter.logs, commands: [...commands] };
+		};
+		const baselineTimes: number[] = [];
+		const baselineFlows: { runs: number; logs: number }[] = [];
+		for (let index = 0; index < runsPerCase; index++) {
+			const flow = await sample(baselineUrl);
+			baselineTimes.push(flow.elapsed);
+			baselineFlows.push({ runs: flow.runs, logs: flow.logs });
+		}
+		// Every baseline request pays one verification, one branch resolution, one listing and 29 logs.
+		expect(baselineFlows.every((flow) => flow.runs === 32 && flow.logs === 29)).toBe(true);
+		const coldListingTimes: number[] = [];
+		const coldEnrichmentTimes: number[] = [];
+		const coldFlows: { runs: number; logs: number }[] = [];
+		for (let index = 0; index < runsPerCase; index++) {
+			// A fresh client per run reproduces a cold process-local cache for the enrichment case.
+			const fresh = new RepositoryBrowserClient(root, git, new RepositoryClient(root, [], files, git));
+			const freshBase = await serveRepository(
+				new RepositoryBrowserService(fresh, projects, access),
+				projects,
+				access,
+			);
+			const freshUrl = `${freshBase}/api/projects/${project.id}/repository/`;
+			const listing = await sample(freshUrl + `tree?branch=${encodeURIComponent(workspace.branch)}&path=`);
+			coldListingTimes.push(listing.elapsed);
+			coldFlows.push({ runs: listing.runs - authorizationProbesPerRequest, logs: listing.logs });
+			const head = await listingHeadOf(freshUrl, workspace.branch);
+			const metadata = await sample(freshUrl + `tree-metadata?head=${head}&path=`);
+			coldEnrichmentTimes.push(metadata.elapsed);
+			coldFlows.push({ runs: metadata.runs - authorizationProbesPerRequest, logs: metadata.logs });
+		}
+		// Prime the shared client's cache so every sampled warm request is a repeat visit.
+		await fetch(url + `tree-metadata?head=${await listingHeadOf(url, workspace.branch)}&path=`, {
+			headers: { "x-webauth-user": owner.username },
+		});
+		const warmListingTimes: number[] = [];
+		const warmEnrichmentTimes: number[] = [];
+		const warmFlows: { runs: number; logs: number }[] = [];
+		for (let index = 0; index < runsPerCase; index++) {
+			const listing = await sample(url + `tree?branch=${encodeURIComponent(workspace.branch)}&path=`);
+			warmListingTimes.push(listing.elapsed);
+			warmFlows.push({ runs: listing.runs - authorizationProbesPerRequest, logs: listing.logs });
+			const metadata = await sample(
+				url + `tree-metadata?head=${await listingHeadOf(url, workspace.branch)}&path=`,
+			);
+			warmEnrichmentTimes.push(metadata.elapsed);
+			warmFlows.push({ runs: metadata.runs - authorizationProbesPerRequest, logs: metadata.logs });
+		}
+		const report = {
+			runsPerCase,
+			baseline: {
+				medianMs: median(baselineTimes),
+				runs: [...new Set(baselineFlows.map((flow) => flow.runs))],
+				logs: [...new Set(baselineFlows.map((flow) => flow.logs))],
+			},
+			cold: {
+				medianListingMs: median(coldListingTimes),
+				medianEnrichmentMs: median(coldEnrichmentTimes),
+				runs: [...new Set(coldFlows.map((flow) => flow.runs))],
+				logs: [...new Set(coldFlows.map((flow) => flow.logs))],
+			},
+			warm: {
+				medianListingMs: median(warmListingTimes),
+				medianEnrichmentMs: median(warmEnrichmentTimes),
+				runs: [...new Set(warmFlows.map((flow) => flow.runs))],
+				logs: [...new Set(warmFlows.map((flow) => flow.logs))],
+			},
+		};
+		console.info("repository directory listing benchmark", JSON.stringify(report, null, 2));
+		// Subprocess counts and request ordering drive the automated assertions; elapsed time stays out of CI gates.
+		expect(coldFlows.every((flow) => flow.runs === 3 || flow.runs === 32)).toBe(true);
+		expect(coldFlows.filter((flow) => flow.logs === 29).length).toBe(runsPerCase);
+		expect(warmFlows.every((flow) => flow.runs === 3 && flow.logs === 0)).toBe(true);
+		expect(median(coldListingTimes)).toBeLessThan(median(baselineTimes));
+		expect(median(warmListingTimes)).toBeLessThan(median(baselineTimes));
+	},
+	300_000,
+);

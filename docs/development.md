@@ -206,6 +206,15 @@ account setup states and project recovery controls. They do not claim production
 ingress authentication or live login. Install the repository's pinned Chromium
 with `pnpm --filter @forge/forge-web exec playwright install chromium` if
 needed. Screenshots/diagnostics live under ignored `artifacts/forge*/`.
+The opt-in measurement
+`FORGE_BENCH_REPOSITORY_TREE=1 pnpm test:integration tests/integration/workspaces.test.ts -t "repository directory listing benchmark"`
+compares the former blocking committed listing with the split listing and
+last-commit enrichment flow using disposable local repositories, loopback HTTP,
+and a counting Git transport. It reproduces the blocking baseline in a
+test-only handler and reports median request-to-parsed-listing time plus Git
+subprocess counts for the baseline, cold enrichment, and warm repeat visits.
+Automated assertions use subprocess counts and request ordering; elapsed time is
+reported, not gated.
 Epic coverage includes grouped unfinished rows, empty/completed sections, dialog
 editing and child navigation, membership selectors, polling, keyboard disclosure,
 storage recovery and mobile layouts. See [the epic contract](tickets.md#epics-and-grouped-backlog).

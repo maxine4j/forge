@@ -4,6 +4,7 @@ import {
 	upstreamRecoveryStatusSchema,
 	repositoryBranchesSchema,
 	repositoryTreeSchema,
+	repositoryTreeMetadataSchema,
 	repositoryFileSchema,
 	repositoryHistorySchema,
 	repositoryCommitResultSchema,
@@ -11,6 +12,7 @@ import {
 	type UpstreamRecoveryStatus,
 	type RepositoryBranch,
 	type RepositoryTree,
+	type RepositoryCommit,
 	type RepositoryFile,
 	type RepositoryHistory,
 } from "@forge/contracts";
@@ -117,6 +119,12 @@ const BranchBrowser = ({
 	};
 	const editorId = useId();
 	const [tree, setTree] = useState<RepositoryTree>();
+	const [lastCommits, setLastCommits] = useState<{
+		head: string;
+		path: string;
+		values: Map<string, RepositoryCommit | null>;
+	}>();
+	const [lastCommitsFailed, setLastCommitsFailed] = useState<{ head: string; path: string } | undefined>(undefined);
 	const [baseHead, setBaseHead] = useState("");
 	const [drafts, setDrafts] = useState<Record<string, Draft>>({});
 	const [readmeResult, setReadmeResult] = useState<{ key: string; file?: RepositoryFile; error?: string }>();
@@ -179,6 +187,13 @@ const BranchBrowser = ({
 	const readme = readmeResult?.key === readmeKey ? readmeResult.file : undefined;
 	const readmeError = readmeResult?.key === readmeKey ? readmeResult.error : undefined;
 	const loadingFiles = loading && !tree;
+	// Enrichment stays optional: rows, navigation, README and history never wait on it.
+	const commitFor = (entryPath: string): RepositoryCommit | null | undefined =>
+		lastCommits && tree && lastCommits.head === tree.head && lastCommits.path === tree.path
+			? lastCommits.values.get(entryPath)
+			: undefined;
+	const enrichmentFailed =
+		!!lastCommitsFailed && !!tree && lastCommitsFailed.head === tree.head && lastCommitsFailed.path === tree.path;
 	const loadingReadme = !readme && !readmeError && (loadingFiles || !!readmePath);
 	useFailureToast(readmeError);
 	const loadTree = useCallback(
@@ -279,6 +294,34 @@ const BranchBrowser = ({
 			cancelled = true;
 		};
 	}, [loadTree, path, revision, reportError]);
+	useEffect(() => {
+		if (!tree || !tree.entries.length || showingHistory) return;
+		const controller = new AbortController();
+		void api
+			.read(
+				`${root}/tree-metadata?head=${tree.head}&path=${encodeURIComponent(tree.path)}`,
+				repositoryTreeMetadataSchema,
+				"GET",
+				undefined,
+				controller.signal,
+			)
+			.then((value) => {
+				if (controller.signal.aborted) return;
+				// Merge by full path only when the response matches the current listing.
+				if (value.head !== tree.head || value.path !== tree.path) return;
+				setLastCommits({
+					head: value.head,
+					path: value.path,
+					values: new Map(value.entries.map((entry) => [entry.path, entry.lastCommit])),
+				});
+			})
+			.catch(() => {
+				if (!controller.signal.aborted) setLastCommitsFailed({ head: tree.head, path: tree.path });
+			});
+		return () => {
+			controller.abort();
+		};
+	}, [api, root, tree, showingHistory]);
 	useEffect(() => {
 		let cancelled = false;
 		if (readmePath)
@@ -818,35 +861,53 @@ const BranchBrowser = ({
 													<td />
 												</tr>
 											)}
-											{entries.map((entry) => (
-												<tr key={entry.path}>
-													<td>
-														<button
-															aria-label={entry.name}
-															disabled={disabled}
-															onClick={() =>
-																entry.kind === "directory"
-																	? browse(entry.path)
-																	: void run(() => open(entry.path))
-															}
-														>
-															<FileIcon
-																name={entry.name}
-																directory={entry.kind === "directory"}
-															/>
-															<span>{entry.name}</span>
-														</button>
-													</td>
-													<td className='file-commit'>{entry.lastCommit?.subject ?? "—"}</td>
-													<td>
-														<ChangedAt date={entry.lastCommit?.date} />
-													</td>
-												</tr>
-											))}
+											{entries.map((entry) => {
+												const commit = commitFor(entry.path);
+												return (
+													<tr key={entry.path}>
+														<td>
+															<button
+																aria-label={entry.name}
+																disabled={disabled}
+																onClick={() =>
+																	entry.kind === "directory"
+																		? browse(entry.path)
+																		: void run(() => open(entry.path))
+																}
+															>
+																<FileIcon
+																	name={entry.name}
+																	directory={entry.kind === "directory"}
+																/>
+																<span>{entry.name}</span>
+															</button>
+														</td>
+														<td className='file-commit'>
+															{commit === undefined ? (
+																<span aria-hidden>…</span>
+															) : (
+																(commit?.subject ?? "—")
+															)}
+														</td>
+														<td>
+															{commit === undefined ? (
+																<span aria-hidden>…</span>
+															) : (
+																<ChangedAt date={commit?.date} />
+															)}
+														</td>
+													</tr>
+												);
+											})}
 										</tbody>
 									</table>
 									{!entries.length && !loading && (
 										<p className='repository-empty'>This directory is empty.</p>
+									)}
+									{enrichmentFailed && !loading && (
+										<p className='notice' role='status'>
+											Last commit details are unavailable. Names and navigation still work.
+										</p>
 									)}
 									{tree?.truncated && (
 										<p className='notice'>

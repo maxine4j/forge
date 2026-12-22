@@ -36,11 +36,15 @@ export const repositoryTreeSchema = z.strictObject({
 				name: z.string(),
 				path: filePathSchema,
 				kind: z.enum(["file", "directory"]),
-				lastCommit: repositoryCommitSchema.optional(),
 			}),
 		)
 		.max(1000),
 	truncated: z.boolean(),
+});
+export const repositoryTreeMetadataSchema = z.strictObject({
+	head: gitShaSchema,
+	path: treePathSchema,
+	entries: z.array(z.strictObject({ path: filePathSchema, lastCommit: repositoryCommitSchema.nullable() })).max(1000),
 });
 export const repositoryHistorySchema = z.strictObject({
 	head: gitShaSchema,
@@ -192,5 +196,6 @@ export type UpstreamSyncStatus = z.infer<typeof upstreamSyncStatusSchema>;
 export type RepositoryCommit = z.infer<typeof repositoryCommitSchema>;
 export type RepositoryBranch = z.infer<typeof repositoryBranchesSchema>[number];
 export type RepositoryTree = z.infer<typeof repositoryTreeSchema>;
+export type RepositoryTreeMetadata = z.infer<typeof repositoryTreeMetadataSchema>;
 export type RepositoryHistory = z.infer<typeof repositoryHistorySchema>;
 export type RepositoryFile = z.infer<typeof repositoryFileSchema>;
