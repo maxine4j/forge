@@ -965,10 +965,14 @@ actions can wrap. Epic-detail child tables share the single-line row layout and
 responsive progress. The title opens the epic and the adjacent
 chevron collapses or expands its table. Disclosures have `aria-expanded`
 and `aria-controls`; collapsed IDs use browser storage key
-`forge.epics.collapsed.v1`, tolerating malformed or unavailable storage. Live
-updates and mutations refresh tickets and epic summaries together, preserving
-collapse state and unsaved dialog edits. Backlog list errors clear after a
-successful refresh. Errors remain retryable in open dialogs.
+`forge.epics.collapsed.v1`, tolerating malformed or unavailable storage. Backlog
+groups the supplied tickets into one bucket per section in a single pass and reads
+those buckets in section order, so a collapsed epic renders no rows. Its table stays
+mounted and hidden as the stable `aria-controls` target while its sort and row
+construction are skipped; only expanded sections build ticket rows under the sorting
+contract above. Live updates and mutations refresh tickets and epic summaries
+together, preserving collapse state and unsaved dialog edits. Backlog list errors
+clear after a successful refresh. Errors remain retryable in open dialogs.
 
 Create epic opens an editable dialog; when creation starts from a home toolbar it
 includes the required Project selector after Description, and epic creation from

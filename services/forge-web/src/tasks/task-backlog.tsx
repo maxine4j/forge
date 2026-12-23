@@ -1,4 +1,4 @@
-import type { EpicSummary } from "@forge/contracts/tickets";
+import type { EpicSummary, Ticket } from "@forge/contracts/tickets";
 import type { ReactNode } from "react";
 
 import { MultiSelect } from "../dropdown.tsx";
@@ -55,6 +55,14 @@ export const TaskBacklog = ({
 	createUnassigned: () => void;
 	footer?: ReactNode;
 }) => {
+	const grouped = new Map<string | undefined, Ticket[]>();
+	for (const ticket of tickets) {
+		const key = ticket.epicId ?? undefined;
+		const bucket = grouped.get(key);
+		if (bucket) bucket.push(ticket);
+		else grouped.set(key, [ticket]);
+	}
+	const collapsedIds = new Set(collapsed);
 	return (
 		<div className='task-backlog'>
 			<div
@@ -65,8 +73,8 @@ export const TaskBacklog = ({
 				aria-busy={busy || loading}
 			>
 				{[undefined, ...epics].map((epic) => {
-					const rows = tickets.filter((ticket) => (ticket.epicId ?? undefined) === epic?.id);
-					const expanded = !epic || !collapsed.includes(epic.id);
+					const rows = grouped.get(epic?.id) ?? [];
+					const expanded = !epic || !collapsedIds.has(epic.id);
 					const titleId = `backlog-title-${epic?.id ?? "no-epic"}`;
 					const childrenId = `children-${epic?.id ?? "no-epic"}`;
 					return (

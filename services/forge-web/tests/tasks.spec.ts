@@ -2678,7 +2678,18 @@ test("epic groups include empty and completed sections, preserve collapse throug
 	const expand = page.getByRole("button", { name: "Expand EPIC-1", exact: true });
 	await expect(expand).toHaveAttribute("aria-expanded", "false");
 	await expect(expand).toHaveAttribute("aria-controls", "children-EPIC-1");
+	await expect(expand).toBeFocused();
+	const controlled = page.locator("#children-EPIC-1");
+	await expect(controlled).toBeHidden();
+	await expect(controlled.locator("tbody")).toHaveCount(0);
+	await expect(page.getByRole("progressbar", { name: "1 / 2 done", exact: true })).toBeVisible();
 	await expect(page.getByRole("button", { name: "TASK-1 First task", exact: true })).toBeHidden();
+	const epic1 = page
+		.locator(".backlog-section")
+		.filter({ has: page.getByRole("heading", { name: "EPIC-1 · Epic 1", exact: true }) });
+	await epic1.getByRole("button", { name: "Create ticket", exact: true }).focus();
+	await page.keyboard.press("Tab");
+	await expect(page.getByRole("button", { name: "Collapse EPIC-2", exact: true })).toBeFocused();
 	f.tickets()[0]!.title = "Polled title";
 	await page.clock.fastForward(21_000);
 	await expect(expand).toHaveAttribute("aria-expanded", "false");
@@ -2692,6 +2703,13 @@ test("epic groups include empty and completed sections, preserve collapse throug
 	await expand.focus();
 	await expand.press("Space");
 	await expect(page.getByRole("button", { name: "TASK-1 Polled title", exact: true })).toBeVisible();
+	await expect(collapse).toBeFocused();
+	await expect(collapse).toHaveAttribute("aria-expanded", "true");
+	await page.getByRole("button", { name: "TASK-1 Polled title", exact: true }).click();
+	const ticketDialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await expect(ticketDialog).toBeVisible();
+	await ticketDialog.getByRole("button", { name: "Close ticket" }).click();
+	await expect(page.getByRole("button", { name: "TASK-1 Polled title", exact: true })).toBeFocused();
 	await page.evaluate(() => localStorage.setItem("forge.epics.collapsed.v1", "malformed"));
 	await page.reload();
 	await expect(page.getByRole("button", { name: "Collapse EPIC-1", exact: true })).toBeVisible();

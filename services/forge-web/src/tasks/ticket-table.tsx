@@ -89,51 +89,56 @@ export const TicketTable = ({
 	className?: string;
 	/** Render rows in the given order instead of the default backlog sorting. */
 	order?: "backlog" | "input";
-}) => (
-	<table
-		className={`backlog-table${className ? ` ${className}` : ""}`}
-		id={id}
-		aria-labelledby={labelId}
-		hidden={hidden}
-	>
-		<colgroup>
-			<col className='backlog-key-column' />
-			<col />
-			<col className='backlog-status-column' />
-		</colgroup>
-		<tbody>
-			{(order === "input" ? tickets : tickets.toSorted(compareBacklogTickets)).map((ticket) => (
-				<TicketListRow
-					key={ticket.id}
-					needsAttention={ticket.needsAttention}
-					title={ticket.title}
-					indicator={<TicketIndicator ticket={ticket} />}
-					statusText={ticket.archivedAt ? "Archived" : ticketLabels[ticket.status]}
-					statusClassName={`ticket-status-${ticket.archivedAt ? "archived" : ticket.status}`}
-					leading={
-						<button
-							className='backlog-open'
-							disabled={busy}
-							aria-label={`${ticket.id} ${ticket.title}`}
+}) => {
+	const rows = hidden ? [] : order === "input" ? tickets : tickets.toSorted(compareBacklogTickets);
+	return (
+		<table
+			className={`backlog-table${className ? ` ${className}` : ""}`}
+			id={id}
+			aria-labelledby={labelId}
+			hidden={hidden}
+		>
+			<colgroup>
+				<col className='backlog-key-column' />
+				<col />
+				<col className='backlog-status-column' />
+			</colgroup>
+			{hidden ? null : (
+				<tbody>
+					{rows.map((ticket) => (
+						<TicketListRow
+							key={ticket.id}
+							needsAttention={ticket.needsAttention}
 							title={ticket.title}
-							onClick={() => open(ticket)}
-						>
-							<span
-								className={`ticket-type ${ticket.status === "done" ? "ticket-complete" : ""}`}
-								aria-hidden='true'
-							>
-								✓
-							</span>
-							{ticket.id}
-						</button>
-					}
-				/>
-			))}
-			{!tickets.length && emptyMessage && (
-				<tr>
-					<td colSpan={3}>{emptyMessage}</td>
-				</tr>
+							indicator={<TicketIndicator ticket={ticket} />}
+							statusText={ticket.archivedAt ? "Archived" : ticketLabels[ticket.status]}
+							statusClassName={`ticket-status-${ticket.archivedAt ? "archived" : ticket.status}`}
+							leading={
+								<button
+									className='backlog-open'
+									disabled={busy}
+									aria-label={`${ticket.id} ${ticket.title}`}
+									title={ticket.title}
+									onClick={() => open(ticket)}
+								>
+									<span
+										className={`ticket-type ${ticket.status === "done" ? "ticket-complete" : ""}`}
+										aria-hidden='true'
+									>
+										✓
+									</span>
+									{ticket.id}
+								</button>
+							}
+						/>
+					))}
+					{!tickets.length && emptyMessage && (
+						<tr>
+							<td colSpan={3}>{emptyMessage}</td>
+						</tr>
+					)}
+				</tbody>
 			)}
-		</tbody>
-	</table>
-);
+		</table>
+	);
+};
