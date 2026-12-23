@@ -14,7 +14,7 @@ import { expect, test } from "@playwright/test";
 import type { Locator, Page, Route, WebSocketRoute } from "@playwright/test";
 
 import { costFixture, phaseFixtures } from "../dev/cost-fixture.ts";
-import { historyFixture } from "../dev/history-fixture.ts";
+import { historyFixture, projectPhases } from "../dev/history-fixture.ts";
 import { chooseDropdown, expectDropdownValue } from "./dropdown-helpers.ts";
 import { expectToastPlacement } from "./toast-placement.ts";
 
@@ -4343,7 +4343,7 @@ test("ticket actions confirm recovery and refresh Done with Chat unavailable", a
 	).toBeVisible();
 });
 
-test("History appends live milestones from earlier visits and preserves reading position", async ({ page }) => {
+test("History groups live worktree cleanup under Done and preserves reading position", async ({ page }) => {
 	const publish = await mockLiveUpdates(page);
 	await setup(page, false, true);
 	const history = historyFixture("TASK-1", "done");
@@ -4351,7 +4351,10 @@ test("History appends live milestones from earlier visits and preserves reading 
 	await page.route("**/api/tickets/TASK-1/history?*", (route) => {
 		reads++;
 		const after = Number(new URL(route.request().url()).searchParams.get("after"));
-		return route.fulfill({ json: { ...history, events: history.events.filter((event) => event.id > after) } });
+		const phaseOutcomes = projectPhases(history.events);
+		return route.fulfill({
+			json: { ...history, phaseOutcomes, events: history.events.filter((event) => event.id > after) },
+		});
 	});
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const modal = page.getByRole("dialog", { name: "TASK-1", exact: true });
@@ -4382,16 +4385,19 @@ test("History appends live milestones from earlier visits and preserves reading 
 	await expect(phases.nth(5)).toContainText("Plan accepted · Revision 2");
 	await expect(phases.nth(5)).toContainText("Implementing subtask · Subtask 1");
 	await expect(phases.nth(5)).toContainText("Implementing subtask · Subtask 2");
-	await phases.nth(6).getByRole("button").click();
-	await expect(phases.nth(6).getByText("No recorded activity.")).toBeVisible();
-	// A late cleanup opens its own continuation group with a live spinner that settles in place.
+	const done = phases.last();
+	await done.getByRole("button").click();
+	await expect(done.getByText("No recorded activity.")).toBeVisible();
+	await done.getByRole("button").click();
+	// Late cleanup appears inside Done and settles there as live updates arrive.
 	const last = history.events.at(-1)!;
 	const inProgress = history.events.find((event) => event.type === "status" && event.status === "in-progress")!;
-	history.events.push({ ...inProgress, id: last.id + 1, type: "cleanup", outcome: "working", phaseId: last.id + 1 });
+	history.events.push({ ...inProgress, id: last.id + 1, type: "cleanup", outcome: "working" });
 	await publish("history");
-	await expect(phases).toHaveCount(8);
-	// The working continuation shows its spinner on both the phase header and the open row.
-	await expect(panel.locator(".history-spinner")).toHaveCount(2);
+	await expect(phases).toHaveCount(7);
+	await expect(done.getByRole("button")).toContainText("Done");
+	await expect(done.getByText("Cleanup", { exact: true })).toBeVisible();
+	await expect(done.locator(".history-spinner")).toHaveCount(2);
 	await page.emulateMedia({ reducedMotion: "reduce" });
 	await expect(panel.locator(".history-spinner").first()).toHaveCSS("animation-name", "none");
 	await panel.evaluate((element) => {
@@ -4406,14 +4412,14 @@ test("History appends live milestones from earlier visits and preserves reading 
 	history.events.push({
 		...inProgress,
 		id: last.id + 2,
-		type: "cleanup",
+		type: "worktree-cleaned-up",
 		outcome: "completed",
-		phaseId: last.id + 1,
 	});
 	await publish("history");
-	await expect(phases).toHaveCount(8);
-	await expect(phases.last()).toContainText("In progress");
-	await expect(phases.last()).toContainText("Completed");
+	await expect(phases).toHaveCount(7);
+	await expect(done.getByRole("button")).toContainText("Done");
+	await expect(done.getByRole("button")).toContainText("Completed");
+	await expect(done.getByText("Worktree cleaned up", { exact: true })).toBeVisible();
 	await expect(panel.locator(".history-spinner")).toHaveCount(0);
 	// Issue both clicks before React commits the first selection.
 	const historyLength = await page.evaluate(() => window.history.length);

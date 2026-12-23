@@ -1,18 +1,19 @@
 import type { TicketHistory, TicketHistoryEvent } from "@forge/contracts/tickets";
 
-/** Mirrors the server's phase projection: contiguous visitId runs keyed by their first event ID. */
+/** Mirrors the server's visit grouping and keeps post-completion activity in Done. */
 export function projectPhases(events: TicketHistoryEvent[]): Record<string, TicketHistoryEvent["outcome"]> {
 	const phaseOutcomes: Record<string, TicketHistoryEvent["outcome"]> = {};
 	const children = new Map<number, TicketHistoryEvent["outcome"]>();
 	const rows = new Map<number, TicketHistoryEvent["outcome"]>();
-	let run: { id: number; visitId: number } | undefined;
+	let run: { id: number; visitId: number; done: boolean } | undefined;
 	for (const event of events) {
-		if (!run || event.visitId !== run.visitId) {
-			run = { id: event.id, visitId: event.visitId };
+		const transition = event.type === "status";
+		if (!run || transition || (!run.done && event.visitId !== run.visitId)) {
+			run = { id: event.id, visitId: event.visitId, done: transition && event.status === "done" };
 			phaseOutcomes[String(run.id)] = "completed";
 		}
 		event.phaseId = run.id;
-		if (event.type === "status") rows.set(run.id, event.outcome);
+		if (transition) rows.set(run.id, event.outcome);
 		else children.set(run.id, event.outcome);
 	}
 	for (const key of Object.keys(phaseOutcomes))

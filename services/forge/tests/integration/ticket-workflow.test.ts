@@ -9,7 +9,12 @@ import { fileURLToPath } from "node:url";
 import * as files from "@forge/backend-infrastructure/file";
 import { sleep } from "@forge/backend-infrastructure/sleep";
 import type { AgentOptions, AgentView } from "@forge/contracts/agents";
-import { ticketCheckpointSchema, ticketManualMergeSchema, ticketWorkflowSchema } from "@forge/contracts/tickets";
+import {
+	ticketCheckpointSchema,
+	ticketHistorySchema,
+	ticketManualMergeSchema,
+	ticketWorkflowSchema,
+} from "@forge/contracts/tickets";
 import { expect, test, vi } from "vitest";
 
 import { AccountProcess } from "../../src/accounts/account-process.ts";
@@ -1802,7 +1807,7 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		expect(runtimeUnavailable).not.toHaveBeenCalled();
 		await files.writeFile(join(checkout, "after-merge.txt"), "preserve this\n");
 		await workflow.tick(owner);
-		await vi.waitFor(async () => expect((await jobs.get(manual.id))?.cleanupFailed).toBe(true));
+		await expect.poll(async () => (await jobs.get(manual.id))?.cleanupFailed).toBe(true);
 		expect(await files.readFile(join(checkout, "after-merge.txt"))).toBe("preserve this\n");
 		expect(await files.readFile(join(checkout, "ignored.txt"))).toBe("keep me\n");
 		expect(await (await getDiff("owner")).json()).toMatchObject({
@@ -1818,6 +1823,18 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		expect((await jobs.get(manual.id))?.cleanupFailed).toBeUndefined();
 		expect(await workspaces.get(owner, workspace.id)).toMatchObject({ status: "archived" });
 		expect(await files.readFile(join(checkout, "after-merge.txt"))).toBe("preserve this\n");
+		const historyResponse = await fetch(`http://127.0.0.1:${address.port}/api/tickets/${manual.id}/history`, {
+			headers: { "x-webauth-user": "owner" },
+		});
+		expect(historyResponse.status).toBe(200);
+		const completedHistory = ticketHistorySchema.parse(await historyResponse.json());
+		const done = completedHistory.events.find((event) => event.type === "status" && event.status === "done")!;
+		expect(completedHistory.events.filter(({ id }) => id > done.id)).toMatchObject([
+			{ type: "merged", phaseId: done.id },
+			{ type: "failure", phaseId: done.id },
+			{ type: "cleanup", phaseId: done.id },
+			{ type: "worktree-cleaned-up", phaseId: done.id },
+		]);
 
 		const interrupted = await tickets.create(owner, {
 			projectId: project.id,

@@ -37,6 +37,7 @@ const trackedTypes: ReadonlySet<TicketHistoryEvent["type"]> = new Set([
 interface PhaseRun {
 	id: number;
 	visitId: number;
+	done: boolean;
 	child?: TicketHistoryEvent["outcome"];
 	status?: TicketHistoryEvent["outcome"];
 }
@@ -111,18 +112,19 @@ export class TicketHistoryService implements ITicketHistoryService {
 		}
 	}
 
-	/** Keys each contiguous visitId run by its first event ID; headers follow the latest child. */
+	/** Keys visit runs by their first event ID and keeps post-completion activity in Done. */
 	private projectPhases(timeline: TicketHistoryEvent[]): Map<number, TicketHistoryEvent["outcome"]> {
 		const outcomes = new Map<number, TicketHistoryEvent["outcome"]>();
 		const runs: PhaseRun[] = [];
 		let current: PhaseRun | undefined;
 		for (const event of timeline) {
-			if (!current || event.visitId !== current.visitId) {
-				current = { id: event.id, visitId: event.visitId };
+			const transition = event.type === "status";
+			if (!current || transition || (!current.done && event.visitId !== current.visitId)) {
+				current = { id: event.id, visitId: event.visitId, done: transition && event.status === "done" };
 				runs.push(current);
 			}
 			event.phaseId = current.id;
-			if (event.type === "status") current.status = event.outcome;
+			if (transition) current.status = event.outcome;
 			else current.child = event.outcome;
 		}
 		for (const run of runs) outcomes.set(run.id, run.child ?? run.status ?? "completed");

@@ -1302,10 +1302,12 @@ navigation and remembered selection, between Chat and Cost. The timeline is a
 chronological audit log grouped into top-level phase visits named after the board
 status: Backlog, Ready for development, In progress and Done. Each phase header
 is a keyboard-operable disclosure control showing the outcome of its latest
-child; children form a nested, indented ordered list. A late event for an earlier
-visit renders as a continuation group for that phase at the end of the log, so
-append order stays authoritative. Settled phases (completed or stopped) start
-collapsed while working, failed, queued and action-required phases start
+child; children form a nested, indented ordered list. While the ticket is Done,
+subsequent activity, including Cleanup and Worktree cleaned up, appears inside
+that Done phase even when the workspace was associated with an earlier visit.
+In other statuses, a late event for an earlier visit renders as a continuation
+group for that phase at the end of the log. Settled phases (completed or
+stopped) start collapsed while working, failed, queued and action-required phases start
 expanded; a phase that newly becomes working or failed opens automatically, and
 reader expansion choices survive live updates and pagination. Cancellation
 reads as Stopped, and subtask rows carry their assigned subtask number.
@@ -1374,8 +1376,9 @@ Owner-authorized `GET /api/tickets/:id/history?after=<eventId>` returns
 `{recordedFrom,bootstrapped,events,outcomeUpdates,phaseOutcomes?,nextCursor?}`
 using shared Zod contracts from `@forge/contracts/tickets`. The history service
 projects milestone and status outcomes against the full recording before slicing
-the page. It keys each contiguous status visit as a phase by its first event ID,
-stamps every event with its `phaseId`, and returns `phaseOutcomes` keyed by that
+the page. It keys each contiguous status visit as a phase by its first event ID
+and assigns all activity during Done to that Done phase. It stamps every event
+with its `phaseId` and returns `phaseOutcomes` keyed by that
 ID with the phase’s latest child outcome, falling back to its recorded status
 row. The tab applies the response’s phase outcome to the group header, using the
 latest loaded child only as a compatibility fallback for older responses.

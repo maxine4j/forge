@@ -180,6 +180,33 @@ test("group headers use the latest child even when it arrives after a page bound
 	expect(last.events.at(-1)).toMatchObject({ id: 150, outcome: "failed", phaseId: 1 });
 });
 
+test("post-merge worktree cleanup stays in Done across cursors and live updates", async () => {
+	const done: TicketHistoryEvent = { ...status, id: 100, visitId: 100, status: "done" };
+	const events = [
+		status,
+		...Array.from({ length: 98 }, (_, index) => step(index + 2, "implemented", "completed")),
+		done,
+		step(101, "cleanup", "working"),
+	];
+	const history = historyFor(events);
+	const first = await history.read(status.ticketId, 0);
+	expect(first.nextCursor).toBe(done.id);
+	expect(first.phaseOutcomes).toEqual({ "1": "completed", "100": "working" });
+	const active = await history.read(status.ticketId, done.id);
+	expect(active.events).toEqual([{ ...events[100], phaseId: done.id }]);
+	expect(active.phaseOutcomes).toEqual(first.phaseOutcomes);
+
+	events.push(step(102, "cleanup", "completed"), step(103, "worktree-cleaned-up", "completed"));
+	const settled = await history.read(status.ticketId, 101);
+	expect(settled.events).toEqual(events.slice(-2).map((event) => ({ ...event, phaseId: done.id })));
+	expect(settled.outcomeUpdates).toContainEqual({ id: 101, outcome: "completed" });
+	expect(settled.phaseOutcomes).toEqual({ "1": "completed", "100": "completed" });
+
+	events.push({ ...status, id: 104, visitId: 104, status: "backlog" });
+	const reopened = await history.read(status.ticketId, 103);
+	expect(reopened.events).toMatchObject([{ id: 104, phaseId: 104, status: "backlog" }]);
+});
+
 test("assignment rows show saved names, resolve each ID once, and preserve other reasons", async () => {
 	const planner = "11111111-1111-4111-8111-111111111111";
 	const implementer = "22222222-2222-4222-8222-222222222222";
