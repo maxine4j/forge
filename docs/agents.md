@@ -737,6 +737,15 @@ Forge records the dispatch before starting inference and binds it to the Codex
 turn ID at acknowledgement or the first matching event. SQLite stores cumulative
 turn counters, duration, outcome, and the dispatch billing snapshot. Recoverable
 usage and terminal metadata are replayed from retained Codex rollouts at startup.
+Startup selects both candidate sets in SQLite, in order: recovery first, then
+price backfill, so backfill sees recovery's results. Recovery reads turns missing
+outcome, model or pricing-unavailable flag, duration, aggregate input, or required
+long-context counters. Backfill reads Ollama rows whose benchmark rates are absent
+and whose comparison model resolves through saved benchmark, provider mapping, then
+default, and other rows with no `apiUsd` that either lack saved rates for a catalog
+model or have saved rates with usable aggregate counters. Each set is fully read in
+row-ID order in 500-row pages before its updates are written, and completed, priced
+history stays out of both decoders.
 API costs apply long-context rates when identifiable per-request counts cross the
 model’s threshold. Incomplete request breakdowns use the base rates for unknown
 requests. Existing FX and pricing snapshots are preserved and missing estimates

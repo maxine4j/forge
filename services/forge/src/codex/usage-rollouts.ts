@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type * as files from "@forge/backend-infrastructure/file";
 import { z } from "zod";
 
-import { hasLongContextPricing, recordRequestPricing } from "../cost/api-pricing.ts";
+import { recordRequestPricing } from "../cost/api-pricing.ts";
 import type { TokenCounts, UsageSnapshot, UsageTurn } from "../cost/types.ts";
 
 const count = z.int().nonnegative();
@@ -88,8 +88,9 @@ export class UsageRollouts implements IUsageRollouts {
 }
 
 export interface IUsageRecoveryStore {
-	read(): Promise<{ turns: UsageTurn[] }>;
+	readRecoveryCandidates(): Promise<UsageTurn[]>;
 	readDispatches(): Promise<UsageSnapshot[]>;
+	hasTurn(threadId: string, turnId: string): Promise<boolean>;
 	save(turn: UsageTurn): Promise<void>;
 	clearDispatch(threadId: string, startedAt: string): Promise<void>;
 }
@@ -110,18 +111,12 @@ export class UsageRecovery {
 	) {}
 
 	async recover(): Promise<void> {
-		const [{ turns }, dispatches] = await Promise.all([this.store.read(), this.store.readDispatches()]);
+		const [turns, dispatches] = await Promise.all([
+			this.store.readRecoveryCandidates(),
+			this.store.readDispatches(),
+		]);
 		const byThread = new Map<string, UsageTurn[]>();
 		for (const turn of turns) {
-			if (
-				turn.outcome
-				&& (turn.model || turn.pricingUnavailable || turn.billing.rates)
-				&& turn.durationMs !== undefined
-				&& turn.input !== undefined
-				&& (!hasLongContextPricing(turn.providerKind === "ollama" ? turn.billing.benchmark?.model : turn.model)
-					|| turn.longContext)
-			)
-				continue;
 			const group = byThread.get(turn.threadId) ?? [];
 			group.push(turn);
 			byThread.set(turn.threadId, group);
@@ -148,7 +143,7 @@ export class UsageRecovery {
 			});
 			const match = matches.length === 1 ? matches.at(0) : undefined;
 			if (!match) continue;
-			if (!turns.some((turn) => turn.threadId === threadId && turn.turnId === match.id))
+			if (!(await this.store.hasTurn(threadId, match.id)))
 				await this.reconcile({ ...dispatch, turnId: match.id }, match, true);
 			await this.store.clearDispatch(threadId, dispatch.startedAt);
 		}

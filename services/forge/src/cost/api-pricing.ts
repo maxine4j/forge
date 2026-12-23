@@ -20,9 +20,14 @@ const rates = new Map([
 
 export const defaultOllamaBenchmark = "gpt-6.1-terra";
 export const comparisonModels = (): string[] => [...rates.keys()];
+/** Names `modelRates` accepts, including resolution aliases that stay out of the public comparison list. */
+const aliases = new Map([["gpt-5.6", "gpt-5.6-sol"]]);
+export const pricingModels = (): string[] => [...rates.keys(), ...aliases.keys()];
 export const longContextThreshold = 272_000;
+/** Shared with the parameterized SQLite candidate predicate so both checks agree on membership. */
+export const longContextModels: readonly string[] = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-sol"];
 export const hasLongContextPricing = (model?: string): boolean =>
-	model === "gpt-6.2-sol" || model === "gpt-6.2-astra" || model === "gpt-6-sol";
+	model !== undefined && longContextModels.includes(model);
 
 /** A cumulative jump may include multiple requests. Only classify confirmed individual requests. */
 export function recordRequestPricing(data: UsageSnapshot, delta: TokenCounts, last: TokenCounts): void {
@@ -41,7 +46,7 @@ export function recordRequestPricing(data: UsageSnapshot, delta: TokenCounts, la
 }
 
 export const modelRates = (model?: string): TokenCounts | undefined =>
-	model ? rates.get(model === "gpt-5.6" ? "gpt-5.6-sol" : model) : undefined;
+	model ? rates.get(aliases.get(model) ?? model) : undefined;
 
 export const apiCostUsd = (
 	rate: TokenCounts | undefined,

@@ -1,12 +1,15 @@
 import { z } from "zod";
 
 import type { IDatabase } from "../database/sqlite-database.ts";
+import type { SqlValue } from "../database/types.ts";
 import {
 	apiCostUsd,
 	defaultOllamaBenchmark,
 	hasLongContextPricing,
 	longContextThreshold,
+	longContextModels,
 	modelRates,
+	pricingModels,
 } from "./api-pricing.ts";
 import type { CostWindow, UsageSnapshot, UsageTurn } from "./types.ts";
 
@@ -90,6 +93,9 @@ export interface ICostHistory {
 
 export interface ICostStore extends ICostHistory {
 	save(turn: UsageTurn): Promise<void>;
+	readRecoveryCandidates(): Promise<UsageTurn[]>;
+	readBackfillCandidates(providers: ReadonlyMap<string, string>): Promise<UsageTurn[]>;
+	hasTurn(threadId: string, turnId: string): Promise<boolean>;
 }
 
 export class CostStore implements ICostStore {
@@ -157,6 +163,82 @@ export class CostStore implements ICostStore {
 				dispatches.push(recordSchema.parse(JSON.parse(z.object({ record: z.string() }).parse(row).record)));
 			if (rows.length < 500) return dispatches;
 		}
+	}
+
+	/**
+	 * Selects turns that still need rollout recovery in row-ID order, without request-counter summaries.
+	 * This mirrors the decoder's completeness rule: absent and JSON null fields are equivalent, and zero
+	 * values count as present.
+	 */
+	async readRecoveryCandidates(): Promise<UsageTurn[]> {
+		const effectiveModel = `CASE WHEN COALESCE(record->>'$.providerKind', '') = 'ollama'
+			THEN record->>'$.billing.benchmark.model' ELSE record->>'$.model' END`;
+		const present = (path: string) => `json_extract(record, '${path}') IS NOT NULL`;
+		const complete = `(${present("$.outcome")}
+			AND (COALESCE(record->>'$.model', '') <> ''
+				OR COALESCE(json_extract(record, '$.pricingUnavailable'), 0) = 1
+				OR ${present("$.billing.rates")})
+			AND ${present("$.durationMs")}
+			AND ${present("$.input")}
+			AND (COALESCE(${effectiveModel}, '') NOT IN (${longContextModels.map(() => "?").join(",")})
+				OR ${present("$.longContext")}))`;
+		return this.readCandidates(`NOT ${complete}`, [...longContextModels]);
+	}
+
+	/**
+	 * Selects turns whose startup price backfill can still change something, in row-ID order and without
+	 * request-counter summaries. Ollama rows need missing benchmark rates and a catalog-resolved comparison
+	 * model; other rows need an absent price, available pricing, and either catalog rates that can fill missing
+	 * rates or saved rates that can price present counters with cached input no larger than total input.
+	 */
+	async readBackfillCandidates(providers: ReadonlyMap<string, string>): Promise<UsageTurn[]> {
+		const catalog = pricingModels()
+			.map(() => "?")
+			.join(",");
+		// Provider IDs arrive as data, so quote the JSON path member and escape its delimiters.
+		const mappedModel = `json_extract(?, '$."' || replace(replace(COALESCE(record->>'$.providerId', ''),
+			'\\', '\\\\'), '"', '\\"') || '"')`;
+		const ollama = `COALESCE(record->>'$.providerKind', '') = 'ollama'`;
+		const priced = `json_extract(record, '$.input') IS NOT NULL AND json_extract(record, '$.cached') IS NOT NULL
+			AND json_extract(record, '$.output') IS NOT NULL AND json_extract(record, '$.cached')
+			<= json_extract(record, '$.input')`;
+		return this.readCandidates(
+			`(${ollama} AND json_extract(record, '$.billing.benchmark.rates') IS NULL
+				AND COALESCE(record->>'$.billing.benchmark.model', ${mappedModel}, ?) IN (${catalog}))
+			 OR (NOT ${ollama} AND json_extract(record, '$.apiUsd') IS NULL
+				AND COALESCE(json_extract(record, '$.pricingUnavailable'), 0) = 0
+				AND ((json_extract(record, '$.billing.rates') IS NULL
+					AND COALESCE(record->>'$.model', '') IN (${catalog}))
+					OR (json_extract(record, '$.billing.rates') IS NOT NULL AND ${priced})))`,
+			[
+				JSON.stringify(Object.fromEntries(providers)),
+				defaultOllamaBenchmark,
+				...pricingModels(),
+				...pricingModels(),
+			],
+		);
+	}
+
+	/** Decodes candidate rows a page at a time in row-ID order. */
+	private async readCandidates(where: string, parameters: readonly SqlValue[]): Promise<UsageTurn[]> {
+		const turns: UsageTurn[] = [];
+		for (let offset = 0; ; offset += 500) {
+			const rows = await this.database.all(
+				`SELECT record FROM codex_usage WHERE ${where} ORDER BY rowid LIMIT 500 OFFSET ?`,
+				[...parameters, offset],
+			);
+			for (const row of rows)
+				turns.push(recordSchema.parse(JSON.parse(z.object({ record: z.string() }).parse(row).record)));
+			if (rows.length < 500) return turns;
+		}
+	}
+
+	async hasTurn(threadId: string, turnId: string): Promise<boolean> {
+		const rows = await this.database.all("SELECT 1 FROM codex_usage WHERE threadId=? AND turnId=? LIMIT 1", [
+			threadId,
+			turnId,
+		]);
+		return rows.length > 0;
 	}
 
 	async read(ticketId?: string, window?: CostWindow): Promise<{ since: string; turns: UsageTurn[] }> {
@@ -231,9 +313,13 @@ export class CostStore implements ICostStore {
 		);
 	}
 
-	/** Fills absent snapshots before collection starts. Existing prices and exchange rates are retained. */
+	/**
+	 * Fills absent snapshots before collection starts. The whole candidate set is read before any update is
+	 * written, so backfill writes cannot shift later pages out of the result. Existing prices and exchange
+	 * rates are retained.
+	 */
 	async backfillPrices(providers: ReadonlyMap<string, string>): Promise<void> {
-		for (const turn of (await this.read()).turns) {
+		for (const turn of await this.readBackfillCandidates(providers)) {
 			if (turn.providerKind === "ollama") {
 				if (turn.billing.benchmark?.rates) continue;
 				const model =
