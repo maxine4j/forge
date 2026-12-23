@@ -19,6 +19,7 @@ import { AgentExecutionTracker } from "./agents/agent-execution-tracker.ts";
 import { AgentRouter } from "./agents/agent-router.ts";
 import { AgentService } from "./agents/agent-service.ts";
 import { AgentThreadStore, legacyStandaloneProviderId } from "./agents/agent-thread-store.ts";
+import { ChatViewPresence } from "./agents/chat-view-presence.ts";
 import { AccessService } from "./auth/access-service.ts";
 import { BacklogMcpListener } from "./backlog-mcp/listener.ts";
 import { AgentRuntimeMetrics, AgentRuntimeMetricsStore } from "./codex/agent-runtime-metrics.ts";
@@ -510,6 +511,8 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		(rows) => readRelayMetrics(config.ollamaRelayOrigin, rows, fetch),
 	);
 	const tracker = new AgentExecutionTracker(wakeScheduler);
+	// Active viewing lives only in this process; a restart simply forgets every lease.
+	const chatViewPresence = new ChatViewPresence(() => Date.now());
 	const previews = new (class extends WebPreviewState {
 		override request(chatId: string, url: string): number {
 			const revision = super.request(chatId, url);
@@ -550,6 +553,8 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		},
 		providers,
 		previews,
+		chatViewPresence,
+		notificationStore,
 	);
 	lifecycle.register(() => agents.shutdown());
 	const boardStore = new BoardSettingsStore(database);
@@ -629,7 +634,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	);
 	const tickets = new TicketService(ticketStore, store, access, () => new Date(), workflow, epicStore, wakeScheduler);
 	const epics = new EpicService(epicStore, tickets, access, () => new Date(), store);
-	const notifications = new NotificationService(notificationStore, tickets, epicStore, agentStore, access);
+	const notifications = new NotificationService(notificationStore, tickets, epicStore, store, agentStore, access);
 	await notifications.initialize();
 	const actor = { username: config.owner };
 	const backlog = new BacklogMcpListener({ actor, tickets, epics }, randomUUID);

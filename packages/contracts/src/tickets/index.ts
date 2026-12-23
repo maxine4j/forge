@@ -333,7 +333,21 @@ const chatRequestNotificationSchema = z.strictObject({
 	title: z.string(),
 	request: agentRequestSchema,
 });
-export const ticketNotificationSchema = z.union([ticketWorkflowNotificationSchema, chatRequestNotificationSchema]);
+/** Standalone chat completion. Carries only public labels and the bounded plain-text excerpt. */
+const chatCompletedNotificationSchema = z.strictObject({
+	...notificationIdentity,
+	kind: z.literal("chat-completed"),
+	projectId: z.uuid(),
+	projectName: z.string(),
+	chatId: z.uuid(),
+	title: z.string(),
+	excerpt: z.string().max(240),
+});
+export const ticketNotificationSchema = z.union([
+	ticketWorkflowNotificationSchema,
+	chatRequestNotificationSchema,
+	chatCompletedNotificationSchema,
+]);
 export const ticketNotificationsSchema = z.array(ticketNotificationSchema);
 export type TicketNotification = z.infer<typeof ticketNotificationSchema>;
 /** Shared status-menu and drag eligibility. The server rechecks under workflow serialization. */

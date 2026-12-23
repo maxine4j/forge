@@ -11,6 +11,7 @@ import {
 	agentUpdatesCursorSchema,
 	type AgentSettings,
 	type AgentOptions,
+	type AgentChatViewPresence,
 	type AgentThread,
 	type AgentView,
 	type AgentViewMetadata,
@@ -41,8 +42,13 @@ import type { WebPreviewState } from "../web-preview/preview-state.ts";
 import type { WorkspaceLocation } from "../workspaces/types.ts";
 import type { IAgentExecutionTracker } from "./agent-execution-tracker.ts";
 import type { IAgentThreadStore } from "./agent-thread-store.ts";
+import type { IChatViewPresence } from "./chat-view-presence.ts";
 import { AgentCatalogError, AgentError } from "./errors.ts";
 import type { AgentThreadRecord } from "./types.ts";
+/** Persists one live standalone chat completion decision. An excerpt records delivery; absence records suppression. */
+export interface IChatCompletionRecorder {
+	recordChatCompletion(chatId: string, turnId: string, observedAt: string, excerpt?: string): Promise<void>;
+}
 export interface IAgentWorkspaces {
 	get(actor: Actor, id: string): Promise<Workspace>;
 	create(
@@ -64,6 +70,8 @@ export interface IAgentService {
 	/** Owner-only incremental transcript updates. Stale, expired or wrong-chat cursors fall back to a snapshot. */
 	updates(actor: Actor, id: string, cursor?: string): Promise<AgentUpdates>;
 	assertPreview(actor: Actor, id: string, revision: number): Promise<void>;
+	/** Owner-only. Records or releases one browser viewing lease for a standalone chat. Throws AgentError. */
+	viewPresence(actor: Actor, id: string, input: AgentChatViewPresence): Promise<void>;
 	send(
 		actor: Actor,
 		id: string,
@@ -190,6 +198,8 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		private readonly standaloneAdmission?: IStandaloneAdmission,
 		private readonly chatProviders?: Pick<IModelProviderService, "require" | "options">,
 		private readonly previews?: Pick<WebPreviewState, "view">,
+		private readonly presence?: IChatViewPresence,
+		private readonly chatCompletions?: IChatCompletionRecorder,
 	) {
 		this.unsubscribePerformance = performance?.subscribe((codexId) => {
 			const id = this.identities.get(codexId);
@@ -207,15 +217,22 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				for (const listener of this.listeners.get(id) ?? []) listener();
 			}).catch((err: unknown) => this.log.error({ err }, "Could not persist agent title"));
 		});
-		this.unsubscribe = client.subscribe((codexId, schedulingUpdate) => {
+		this.unsubscribe = client.subscribe((codexId, schedulingUpdate, completion) => {
 			const id = this.identities.get(codexId);
 			if (!id || this.closed) return;
 			const observedAt = this.now().toISOString();
 			// A synchronous hold keeps the view resident while the notification's persistence is queued.
 			const release = client.holdThread?.(codexId) ?? (() => {});
+			// Sample presence at receipt so delivery follows what the owner saw when Forge learned of the turn.
+			const viewed = completion !== undefined && (this.presence?.active(id) ?? false);
 			void this.serialize(id, async () => {
 				if (this.identities.get(codexId) !== id) return;
 				const record = await this.require(id, true);
+				if (completion && !viewed && !record.managed && !record.upstreamRecovery && !record.abandoned) {
+					await this.chatCompletions
+						?.recordChatCompletion(id, completion.turnId, observedAt, completion.answer)
+						.catch((err: unknown) => this.log.error({ err }, "Could not record chat completion"));
+				}
 				await this.persist(record, observedAt);
 				if (schedulingUpdate && record.managed && !record.upstreamRecovery && !record.abandoned)
 					this.wakeScheduler();
@@ -396,6 +413,17 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		const record = await this.require(id);
 		const chatId = this.previewChatId(record);
 		if (!chatId || this.previews?.view(chatId)?.revision !== revision) throw new AgentError("agent-not-found");
+	}
+	async viewPresence(actor: Actor, id: string, input: AgentChatViewPresence): Promise<void> {
+		this.authorize(actor);
+		const presence = this.presence;
+		if (!presence) throw new AgentError("agent-unavailable");
+		await this.serialize(id, async () => {
+			const record = await this.require(id);
+			// Only standalone project chats can be actively viewed.
+			if (record.managed || record.upstreamRecovery) throw new AgentError("agent-not-found");
+			presence.report(input.viewId, id, input.revision, input.active);
+		});
 	}
 	previewChanged(id: string): void {
 		if (!this.closed) for (const listener of this.listeners.get(id) ?? []) listener();

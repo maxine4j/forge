@@ -50,6 +50,12 @@ export interface ReconciliationOptions {
 	onActiveOwner?: (owner: string) => void;
 	report?: (reason: ReconciliationFailure) => void;
 }
+/** Snapshot of one live successful turn, attached to client subscription events at receipt. */
+export interface ChatCompletionSnapshot {
+	turnId: string;
+	/** Marked final answer for the turn, falling back to its terminal assistant message text. */
+	answer?: string;
+}
 
 function displayTitle(value?: string | null): string | undefined {
 	return (
@@ -110,7 +116,9 @@ export interface ICodexAgentClient {
 	interrupt(id: string, turnId: string, owner?: string): Promise<void>;
 	steer(id: string, turnId: string, text: string, path?: string): Promise<void>;
 	reply(id: string, input: AgentReply): void;
-	subscribe(listener: (id: string, schedulingUpdate?: boolean) => void): () => void;
+	subscribe(
+		listener: (id: string, schedulingUpdate?: boolean, completion?: ChatCompletionSnapshot) => void,
+	): () => void;
 	/** Ref-counts protection for a settled or history-only view; returns an idempotent release. */
 	holdThread?(id: string): () => void;
 	/** Receives a normalized title for a chat thread whose view has been evicted. */
@@ -142,7 +150,9 @@ export class CodexAgentClient implements ICodexAgentClient {
 	/** Tags a live view with its chat so journaling only covers installed transcripts. */
 	private readonly liveViews = new WeakMap<AgentRuntimeView, string>();
 	private readonly pending = new Map<string, { threadId: string; turnId: string; rpcId: string | number }>();
-	private readonly listeners = new Set<(id: string, schedulingUpdate?: boolean) => void>();
+	private readonly listeners = new Set<
+		(id: string, schedulingUpdate?: boolean, completion?: ChatCompletionSnapshot) => void
+	>();
 	private readonly revisions = new Map<string, number>();
 	private readonly resuming = new Set<string>();
 	private readonly models = new Map<string, string>();
@@ -877,7 +887,9 @@ export class CodexAgentClient implements ICodexAgentClient {
 		view.status = view.requests.length ? "waiting" : "running";
 		this.emit(id, true);
 	}
-	subscribe(listener: (id: string, schedulingUpdate?: boolean) => void): () => void {
+	subscribe(
+		listener: (id: string, schedulingUpdate?: boolean, completion?: ChatCompletionSnapshot) => void,
+	): () => void {
 		this.listeners.add(listener);
 		return () => {
 			this.listeners.delete(listener);
@@ -1298,6 +1310,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 			return;
 		}
 		if (this.settled.has(id) && method !== "thread/tokenUsage/updated") return;
+		let completion: ChatCompletionSnapshot | undefined;
 		try {
 			if (method === "thread/tokenUsage/updated") {
 				const sample = contextUpdate.safeParse(params);
@@ -1374,6 +1387,12 @@ export class CodexAgentClient implements ICodexAgentClient {
 					this.finishTools(view, view.status);
 					view.requests = [];
 					for (const [key, request] of this.pending) if (request.threadId === id) this.pending.delete(key);
+					if (turn.status === "completed") {
+						const answer =
+							view.finalAnswer
+							?? (view.terminalItem?.turnId === turn.id ? view.terminalItem.text : undefined);
+						completion = answer === undefined ? { turnId: turn.id } : { turnId: turn.id, answer };
+					}
 				}
 			} else if (method === "item/started" || method === "item/completed") {
 				const { item, turnId } = z.object({ item: z.unknown(), turnId: z.string().optional() }).parse(params);
@@ -1404,7 +1423,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 					text: (existing?.text ?? "") + delta.delta,
 				});
 			} else return;
-			this.emit(id, method === "thread/tokenUsage/updated" || method === "serverRequest/resolved");
+			this.emit(id, method === "thread/tokenUsage/updated" || method === "serverRequest/resolved", completion);
 		} catch (err) {
 			this.log.warn({ err }, "Invalid Codex activity");
 			this.runtimeMetrics?.detach(id);
@@ -1509,12 +1528,12 @@ export class CodexAgentClient implements ICodexAgentClient {
 			return false;
 		}
 	}
-	private emit(id: string, schedulingUpdate?: boolean): void {
+	private emit(id: string, schedulingUpdate?: boolean, completion?: ChatCompletionSnapshot): void {
 		this.revisions.set(id, (this.revisions.get(id) ?? 0) + 1);
-		this.notifyListeners(id, schedulingUpdate);
+		this.notifyListeners(id, schedulingUpdate, completion);
 	}
-	private notifyListeners(id: string, schedulingUpdate?: boolean): void {
-		for (const listener of this.listeners) listener(id, schedulingUpdate);
+	private notifyListeners(id: string, schedulingUpdate?: boolean, completion?: ChatCompletionSnapshot): void {
+		for (const listener of this.listeners) listener(id, schedulingUpdate, completion);
 	}
 	private async guard<T>(operation: () => Promise<T>, privateConfig = false): Promise<T> {
 		try {

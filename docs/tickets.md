@@ -104,14 +104,32 @@ draft map and survive tab changes and failed submissions. Notifications
 has no creation or backlog-filter toolbar. See [agent request lifecycle](agents.md#notification-request-lifecycle)
 and [metadata persistence](architecture.md#notification-metadata).
 
+A standalone project chat completion that Forge receives while nobody actively
+views that chat adds a `chat-completed` card carrying the project name, the
+chat display title (falling back to “Forge chat” when blank), the completion
+timestamp and a bounded plain-text excerpt of at most 240 Unicode code points
+including any truncation ellipsis. The excerpt falls back to “Response complete”
+when the turn carries no usable answer. The chat title links to the selected
+project chat; the card has no reply or action form. Suppressed completions
+record an archived decision and never appear. Completion decisions survive
+restarts, duplicate completion signals do not add cards, and a later successful
+turn receives a fresh identity. A chat counts as actively viewed only when a
+focused, visible Forge page has that exact chat selected in the project Chats
+panel; see the [viewing lease rules](agents.md#interactive-agents) and
+[agent completion lifecycle](agents.md#notification-request-lifecycle).
+Verifying this flow locally uses temporary SQLite, controlled clocks, controlled
+Codex events and the injected push sender; see
+[chat completion verification](development.md#chat-completion-verification).
+
 ## Browser push notifications
 
 The settings cog next to the Notifications heading opens the browser push controls.
 
 Every entry `NotificationService.list` returns for the bell feed — plan review,
 implementation review, execution/cleanup recovery, ticket agent requests and
-standalone chat requests — can trigger a browser push notification on each opted-in
-installation, including while no Forge page is open. After startup recovery, Forge
+standalone chat requests and standalone chat completions — can trigger a browser
+push notification on each opted-in installation, including while no Forge page is
+open. After startup recovery, Forge
 reads the bell feed once per second while at least one installation is enrolled and
 sends only for IDs added since the preceding successful snapshot. The first snapshot
 after startup and after each enrollment is a baseline and never replays historical
@@ -135,6 +153,10 @@ notification in Forge.”, so legacy, partial or malformed payloads still produc
 usable alert. Plan text, request descriptions, questions, command and file
 details and raw recovery messages stay in Forge and never appear in system
 previews.
+
+Chat completion alerts use `<project name> — <chat title>` as the title and the
+bounded plain-text excerpt as the body; the excerpt intentionally appears in
+system previews on opted-in installations.
 
 Enrollment is owner-only and per installation. The Notifications page offers
 explicit enable and disable controls for the current installation and reports the

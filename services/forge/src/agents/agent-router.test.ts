@@ -66,6 +66,7 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 	const create = vi.fn<IAgentService["create"]>(async () => view);
 	const archive = vi.fn<IAgentService["archive"]>(async () => {});
 	const send = vi.fn<IAgentService["send"]>(async () => view);
+	const viewPresence = vi.fn<IAgentService["viewPresence"]>(async () => {});
 	const updates = vi.fn<IAgentService["updates"]>(async (_actor, _id, cursor) => {
 		if (cursor !== undefined && !agentUpdatesCursorSchema.safeParse(cursor).success)
 			throw new AgentError("invalid-request");
@@ -127,6 +128,7 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 			throw new AgentError("agent-conflict", { cause: new Error("SECRET") });
 		},
 		reply: vi.fn(async () => view),
+		viewPresence,
 		subscribe: async (_actor, _id, listener) => {
 			changed = listener;
 			return detach;
@@ -258,6 +260,25 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 		const conflict = await request(`agents/${id}/interrupt`, "POST", {});
 		expect(conflict.status).toBe(409);
 		expect(await conflict.json()).toEqual({ error: "agent-conflict" });
+		const presencePath = `agents/${id}/view-presence`;
+		expect((await request(presencePath, "PUT", undefined, "other")).status).toBe(403);
+		expect((await request(presencePath, "PUT", undefined, "owner", "https://evil.example")).status).toBe(403);
+		for (const invalid of [
+			{ viewId: "not-a-uuid", revision: 0, active: true },
+			{ viewId: id, revision: -1, active: true },
+			{ viewId: id, revision: 1.5, active: true },
+			{ viewId: id, revision: 0 },
+			{ viewId: id, revision: 0, active: "yes" },
+			{ viewId: id, revision: 0, active: true, extra: 1 },
+		]) {
+			expect((await request(presencePath, "PUT", invalid)).status).toBe(400);
+		}
+		expect(
+			(await request("agents/not-a-uuid/view-presence", "PUT", { viewId: id, revision: 0, active: true })).status,
+		).toBe(400);
+		const viewId = "123e4567-e89b-42d3-a456-426614174111";
+		expect((await request(presencePath, "PUT", { viewId, revision: 0, active: true })).status).toBe(204);
+		expect(viewPresence).toHaveBeenLastCalledWith({ username: "owner" }, id, { viewId, revision: 0, active: true });
 		const response = await request(`agents/${id}/events`);
 		expect(response.headers.get("content-type")).toContain("text/event-stream");
 		const reader = response.body!.getReader();

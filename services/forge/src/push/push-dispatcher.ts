@@ -13,6 +13,11 @@ const maximumConcurrentSends = 4;
 
 /** Fixed preview copy per feed condition; plan text, requests and recovery messages stay in Forge. */
 const notificationCopy = (notification: TicketNotification): { title: string; body: string } => {
+	if (notification.kind === "chat-completed")
+		return {
+			title: `${notification.projectName.trim() || "Forge"} — ${notification.title}`,
+			body: notification.excerpt,
+		};
 	if (notification.kind === "chat-request") {
 		const title = notification.title.trim();
 		return {

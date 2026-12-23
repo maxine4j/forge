@@ -2,6 +2,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { mkdtemp, rm } from "@forge/backend-infrastructure/file";
+import type { TicketNotification } from "@forge/contracts/tickets";
 import { expect, test } from "vitest";
 
 import { AgentThreadStore } from "../../src/agents/agent-thread-store.ts";
@@ -14,6 +15,13 @@ import { NotificationStore } from "../../src/tickets/notification-store.ts";
 import { TicketStore } from "../../src/tickets/ticket-store.ts";
 import { TicketWorkflowStore } from "../../src/tickets/ticket-workflow-store.ts";
 import { WorkspaceStore } from "../../src/workspaces/workspace-store.ts";
+
+type ChatItem = Extract<TicketNotification, { chatId: string }>;
+type CompletedItem = Extract<TicketNotification, { kind: "chat-completed" }>;
+type RequestItem = Extract<TicketNotification, { ticket: { id: string } }>;
+const chatView = (item: TicketNotification): ChatItem => item as ChatItem;
+const completedView = (item: TicketNotification): CompletedItem => item as CompletedItem;
+const requestView = (item: TicketNotification): RequestItem => item as RequestItem;
 
 test("feed bootstraps once, globally orders requests, counts multiple questions once and excludes abandoned attempts", async () => {
 	const root = await mkdtemp(join(tmpdir(), "forge-notification-feed-"));
@@ -90,6 +98,7 @@ test("feed bootstraps once, globally orders requests, counts multiple questions 
 			metadata,
 			{ listByIds: async (_actor, ids) => (await tickets.list()).filter((ticket) => ids.includes(ticket.id)) },
 			{ listByIds: async () => [] },
+			projects,
 			{ get: async (id) => threads.get(id), pendingStandaloneRequests: () => chats.pendingStandaloneRequests() },
 			new AccessService({ owner: "owner", origin: "https://forge.test" }),
 		);
@@ -101,7 +110,7 @@ test("feed bootstraps once, globally orders requests, counts multiple questions 
 			one.id,
 		]);
 		expect(initial.map((item) => item.kind)).toEqual(["request", "request", "plan"]);
-		expect(initial[0]!.request!.questions).toHaveLength(2);
+		expect(requestView(initial[0]!).request!.questions).toHaveLength(2);
 		await feed.archive(owner, initial[0]!.id);
 		expect(await feed.list(owner)).toEqual(initial.slice(1));
 		expect(agent.requests).toHaveLength(2);
@@ -179,6 +188,144 @@ test("feed bootstraps once, globally orders requests, counts multiple questions 
 		expect(await feed.list(owner)).toEqual([]);
 	} finally {
 		await db.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("chat completions join the shared bell with current labels, order, archive once and survive restarts", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-notification-completions-"));
+	const path = join(root, "db.sqlite");
+	const owner = { username: "owner" };
+	const projectId = "123e4567-e89b-42d3-a456-426614174000";
+	const chatId = "123e4567-e89b-42d3-a456-426614174020";
+	const otherChatId = "123e4567-e89b-42d3-a456-426614174021";
+	const missingChatId = "123e4567-e89b-42d3-a456-426614174022";
+	const build = async (createdAt: string) => {
+		const database = new SqliteDatabase(path);
+		await database.initialize();
+		const metadata = new NotificationStore(database, () => new Date(createdAt));
+		await metadata.initialize();
+		const projects = new ProjectStore(database);
+		await projects.initialize();
+		const existingProject = await projects.get(projectId);
+		if (!existingProject) {
+			await projects.insert({ id: projectId, name: "Alpha project", status: "ready", createdAt });
+			const workspaces = new WorkspaceStore(database);
+			await workspaces.initialize();
+			await workspaces.insert({
+				id: projectId,
+				projectId,
+				name: "Chat workspace",
+				branch: `forge/workspace/${projectId}`,
+				status: "ready",
+				createdAt,
+			});
+		}
+		const chats = new AgentThreadStore(database, metadata);
+		await chats.initialize();
+		const tickets = new TicketStore(database);
+		await tickets.initialize();
+		const jobs = new TicketWorkflowStore(database, () => new Date(createdAt), metadata);
+		await jobs.initialize();
+		const feed = new NotificationService(
+			metadata,
+			{ listByIds: async (_actor, ids) => (await tickets.list()).filter((ticket) => ids.includes(ticket.id)) },
+			{ listByIds: async () => [] },
+			projects,
+			{ get: async (id) => chats.get(id), pendingStandaloneRequests: () => chats.pendingStandaloneRequests() },
+			new AccessService({ owner: "owner", origin: "https://forge.test" }),
+		);
+		await feed.initialize();
+		return { database, metadata, chats, tickets, feed };
+	};
+	let environment = await build("2026-11-14T01:00:00.000Z");
+	try {
+		const { chats, tickets, feed, database, metadata } = environment;
+		await chats.insert({
+			id: chatId,
+			projectId,
+			workspaceId: projectId,
+			title: "Follow-up chat",
+			status: "running",
+			createdAt: "2026-11-14T01:00:00.000Z",
+			requests: [],
+		});
+		await chats.insert({
+			id: otherChatId,
+			projectId,
+			workspaceId: projectId,
+			title: "   ",
+			status: "running",
+			createdAt: "2026-11-14T01:00:00.000Z",
+			requests: [],
+		});
+		const ticket = await tickets.insert(
+			{ title: "Board work", description: "", projectId },
+			"2026-11-14T01:30:00.000Z",
+		);
+		await tickets.move(ticket.id, { status: "in-progress" });
+		// A suppressed decision, one delivered completion, another delivered completion and a
+		// completion for a chat that no longer exists.
+		await metadata.recordChatCompletion(chatId, "turn-1", "2026-11-14T02:00:00.000Z");
+		await metadata.recordChatCompletion(
+			chatId,
+			"turn-2",
+			"2026-11-14T02:00:00.000Z",
+			"  First line\u0000 second   line  ",
+		);
+		await metadata.recordChatCompletion(otherChatId, "turn-1", "2026-11-14T03:00:00.000Z", "Answer");
+		await metadata.recordChatCompletion(missingChatId, "turn-1", "2026-11-14T04:00:00.000Z", "Answer");
+		const listed = await feed.list(owner);
+		expect(listed.map((item) => item.kind)).toEqual(["chat-completed", "chat-completed"]);
+		expect(listed[0]).toEqual({
+			id: expect.any(String),
+			at: "2026-11-14T02:00:00.000Z",
+			kind: "chat-completed",
+			projectId,
+			projectName: "Alpha project",
+			chatId,
+			title: "Follow-up chat",
+			excerpt: "First line second line",
+		});
+		expect(listed[1]).toMatchObject({ at: "2026-11-14T03:00:00.000Z", chatId: otherChatId, title: "Forge chat" });
+		// Archival hides the entry and keeps the row archived; reopening the chat does not revive it.
+		await feed.archive(owner, listed[0]!.id);
+		expect((await feed.list(owner)).map((item) => chatView(item).chatId)).toEqual([otherChatId]);
+		await chats.update({ ...(await chats.get(chatId))!, status: "waiting" });
+		expect((await feed.list(owner)).map((item) => chatView(item).chatId)).toEqual([otherChatId]);
+		await database.close();
+
+		// A restart preserves the archived decision, the delivered excerpt and the stable identity.
+		environment = await build("2026-11-14T05:00:00.000Z");
+		expect((await environment.feed.list(owner)).map((item) => item.id)).toEqual([listed[1]!.id]);
+		// A later successful turn adds a separate entry; the archived one stays hidden.
+		await environment.metadata.recordChatCompletion(chatId, "turn-3", "2026-11-14T06:00:00.000Z", "Third answer");
+		expect(
+			(await environment.feed.list(owner)).map((item) => [
+				completedView(item).kind,
+				completedView(item).chatId,
+				completedView(item).excerpt,
+			]),
+		).toEqual([
+			["chat-completed", otherChatId, "Answer"],
+			["chat-completed", chatId, "Third answer"],
+		]);
+		// Ineligible targets are skipped without loading transcripts.
+		await environment.chats.update({ ...(await environment.chats.get(otherChatId))!, managed: true });
+		expect((await environment.feed.list(owner)).map((item) => chatView(item).chatId)).toEqual([chatId]);
+		await environment.chats.update({
+			...(await environment.chats.get(otherChatId))!,
+			managed: undefined,
+			abandoned: true,
+		});
+		expect((await environment.feed.list(owner)).map((item) => chatView(item).chatId)).toEqual([chatId]);
+		await environment.chats.update({ ...(await environment.chats.get(otherChatId))!, abandoned: undefined });
+		expect((await environment.feed.list(owner)).map((item) => chatView(item).chatId)).toEqual([
+			otherChatId,
+			chatId,
+		]);
+	} finally {
+		await environment.database.close().catch(() => {});
 		await rm(root, { recursive: true, force: true });
 	}
 });

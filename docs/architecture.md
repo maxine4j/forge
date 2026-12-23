@@ -248,6 +248,16 @@ DTOs and excludes archived tickets and abandoned/superseded attempts. See
 [Tasks navigation and resolution](tickets.md#pending-notifications) and
 [agent lifecycle](agents.md#notification-request-lifecycle).
 
+Standalone chat completions add an additive nullable excerpt column to
+`ticket_notifications`. Delivered completions store only the bounded plain-text
+excerpt (at most 240 Unicode code points including any truncation ellipsis);
+suppressed completions store an archived decision so a later signal for the same
+turn cannot deliver. The feed resolves current project and chat labels from
+persisted records at read time and never loads transcript history for the feed.
+See [pending notifications](tickets.md#pending-notifications), the
+[viewing lease rules](agents.md#interactive-agents) that decide delivery and the
+[verification coverage](development.md#chat-completion-verification).
+
 ### Browser push delivery
 
 Browser push is best-effort delivery of the bell feed to opted-in installations,
@@ -291,6 +301,9 @@ and click routing stay pinned to `/notifications` regardless of the payload URL.
 See [browser push notifications](tickets.md#browser-push-notifications) for the
 trigger and controls contract and
 [browser push verification](development.md#browser-push-verification) for tests.
+Chat completion alerts title with `<project name> — <chat title>` and use the
+bounded plain-text excerpt as the body; the excerpt intentionally appears in
+system previews on opted-in installations.
 
 ### Persistent resources
 

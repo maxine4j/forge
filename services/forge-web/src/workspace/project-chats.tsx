@@ -20,6 +20,9 @@ import { ChatPreview } from "./chat-preview.tsx";
 import { ProjectChatRow } from "./chat-row.tsx";
 import { clearPreviewFeedbackDraft, usePreviewFeedbackDraft } from "./preview-feedback.tsx";
 
+// Presence acknowledgements are empty 204 bodies; reports are best-effort and never surface errors.
+const presenceAcknowledged = { parse: () => undefined };
+
 export const ProjectChats = ({
 	project,
 	api,
@@ -54,6 +57,10 @@ export const ProjectChats = ({
 	const [snapshots] = useState(() => new Map<string, AgentView>());
 	const [recoveryNotices] = useState(() => new Map<string, string>());
 	const created = useRef(new Map<string, ProjectChatSummary>());
+	const presence = useRef<{ viewId?: string; revision: number; queue: Promise<void> }>({
+		revision: 0,
+		queue: Promise.resolve(),
+	});
 	const [scrollStates] = useState(() => new Map<string, ConversationScroll>());
 	const list = useRef<ResourcePoller<[ProjectChatSummary[], ProjectChatSummary[]]>>(undefined);
 	const refreshList = useCallback(() => list.current?.refresh(), []);
@@ -85,6 +92,61 @@ export const ProjectChats = ({
 			list.current = undefined;
 		};
 	}, [api, project.id, resource, visible]);
+	// Report active viewing for the selected chat while this page can actually see it, releasing on
+	// blur, hide, page exit, chat switch or unmount. Revisions stay monotonic per view so a delayed
+	// heartbeat cannot undo a release.
+	useEffect(() => {
+		if (!visible || !chatId) return;
+		const presenceState = presence.current;
+		presenceState.viewId ??= crypto.randomUUID();
+		const { viewId } = presenceState;
+		let focused = document.hasFocus();
+		let shown = document.visibilityState === "visible";
+		const send = (active: boolean) => {
+			const revision = presenceState.revision++;
+			presenceState.queue = presenceState.queue
+				.catch(() => undefined)
+				.then(() =>
+					api.read(`agents/${chatId}/view-presence`, presenceAcknowledged, "PUT", {
+						viewId,
+						revision,
+						active,
+					}),
+				)
+				.catch(() => undefined);
+		};
+		const renew = () => {
+			if (focused && shown) send(true);
+		};
+		renew();
+		const timer = window.setInterval(renew, 5000);
+		const onBlur = () => {
+			focused = false;
+			send(false);
+		};
+		const onFocus = () => {
+			focused = true;
+			renew();
+		};
+		const onVisibility = () => {
+			shown = document.visibilityState === "visible";
+			if (shown) renew();
+			else send(false);
+		};
+		const onPageHide = () => send(false);
+		window.addEventListener("blur", onBlur);
+		window.addEventListener("focus", onFocus);
+		document.addEventListener("visibilitychange", onVisibility);
+		window.addEventListener("pagehide", onPageHide);
+		return () => {
+			window.clearInterval(timer);
+			window.removeEventListener("blur", onBlur);
+			window.removeEventListener("focus", onFocus);
+			document.removeEventListener("visibilitychange", onVisibility);
+			window.removeEventListener("pagehide", onPageHide);
+			send(false);
+		};
+	}, [api, chatId, visible]);
 	const selected = [...(chats ?? []), ...archivedChats].find(({ id }) => id === chatId);
 	// The selected chat's in-memory screenshot feedback draft, keyed by its originating chat.
 	const feedbackDraft = usePreviewFeedbackDraft(selected?.id);

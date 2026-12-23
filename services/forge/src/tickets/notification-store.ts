@@ -26,13 +26,29 @@ export interface NotificationMetadata {
 	condition: string;
 	at: string;
 	archivedAt: string | null;
+	/** Only delivered chat-completion occurrences carry a bounded excerpt. */
+	excerpt: string | null;
 }
 export interface INotificationStore {
 	sync(source: string, conditions: string[], observedAt?: string): Promise<void>;
 	syncWorkflow(job: TicketWorkflowRecord, observedAt?: string): Promise<void>;
+	/** Persists one standalone chat completion decision. An excerpt records delivery; absence records suppression. */
+	recordChatCompletion(chatId: string, turnId: string, observedAt: string, excerpt?: string): Promise<void>;
 	read(): Promise<NotificationMetadata[]>;
 	archive(id: string): Promise<void>;
 	workflows(): Promise<TicketWorkflowRecord[]>;
+}
+
+/** Bounds a chat completion excerpt to 240 Unicode code points, including the truncation ellipsis. */
+export function normalizeChatExcerpt(value?: string): string {
+	const text = value
+		?.replace(/[\p{Cc}]+/gu, " ")
+		.replace(/\s+/gu, " ")
+		.trim();
+	if (!text) return "Response complete";
+	const codePoints = Array.from(text);
+	if (codePoints.length <= 240) return text;
+	return `${codePoints.slice(0, 239).join("")}…`;
 }
 
 /** Only identity and first-observed time are durable; content remains authoritative elsewhere. */
@@ -51,6 +67,8 @@ export class NotificationStore implements INotificationStore {
 			.parse(await this.database.all("PRAGMA table_info(ticket_notifications)"));
 		if (!columns.some(({ name }) => name === "archivedAt"))
 			await this.database.run("ALTER TABLE ticket_notifications ADD COLUMN archivedAt TEXT");
+		if (!columns.some(({ name }) => name === "excerpt"))
+			await this.database.run("ALTER TABLE ticket_notifications ADD COLUMN excerpt TEXT");
 	}
 	archive(id: string): Promise<void> {
 		const operation = this.tail.then(async () => {
@@ -79,12 +97,29 @@ export class NotificationStore implements INotificationStore {
 		this.tail = operation.catch(() => {});
 		return operation;
 	}
+	/** Deduplicates on (source, condition); chat-completion rows never pass through sync() cleanup. */
+	recordChatCompletion(chatId: string, turnId: string, observedAt: string, excerpt?: string): Promise<void> {
+		const operation = this.tail.then(async () => {
+			await this.database.run(
+				"INSERT OR IGNORE INTO ticket_notifications(source,condition,at,archivedAt,excerpt) VALUES(?,?,?,?,?)",
+				[
+					`chat-completion:${chatId}`,
+					turnId,
+					observedAt,
+					excerpt === undefined ? observedAt : null,
+					excerpt === undefined ? null : normalizeChatExcerpt(excerpt),
+				],
+			);
+		});
+		this.tail = operation.catch(() => {});
+		return operation;
+	}
 	async read(): Promise<NotificationMetadata[]> {
 		await this.tail;
 		const result: NotificationMetadata[] = [];
 		for (let offset = 0; ; offset += 500) {
 			const rows = await this.database.all(
-				"SELECT CAST(id AS TEXT) AS id,source,condition,at,archivedAt FROM ticket_notifications ORDER BY at,id LIMIT 500 OFFSET ?",
+				"SELECT CAST(id AS TEXT) AS id,source,condition,at,archivedAt,excerpt FROM ticket_notifications ORDER BY at,id LIMIT 500 OFFSET ?",
 				[offset],
 			);
 			result.push(
@@ -96,6 +131,7 @@ export class NotificationStore implements INotificationStore {
 							condition: z.string(),
 							at: z.iso.datetime(),
 							archivedAt: z.iso.datetime().nullable(),
+							excerpt: z.string().nullable(),
 						})
 						.parse(row),
 				),

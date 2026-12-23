@@ -72,7 +72,7 @@ const read = async (path: string) => {
 test("mock notifications reference existing tickets and workflows", async () => {
 	const notifications = ticketNotificationsSchema
 		.parse(await read("/api/tickets/notifications"))
-		.filter((item) => item.kind !== "chat-request");
+		.filter((item) => item.kind !== "chat-request" && item.kind !== "chat-completed");
 	expect(notifications.length).toBeGreaterThan(0);
 	for (const notification of notifications) {
 		expect(await read(`/api/tickets/${notification.ticket.id}`)).toEqual(notification.ticket);

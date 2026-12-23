@@ -520,7 +520,7 @@ test("context usage follows the latest window sample and can decrease after comp
 		});
 	update(32000);
 	expect(client.read(id).contextWindow).toEqual({ used: 32000, max: 128000 });
-	expect(listener).toHaveBeenLastCalledWith(id, true);
+	expect(listener).toHaveBeenLastCalledWith(id, true, undefined);
 	update(64000, "older-turn");
 	expect(client.read(id).contextWindow?.used).toBe(32000);
 	update(4000);
@@ -694,7 +694,7 @@ test("loads a preview, prefers the Codex name, and accepts a name update after s
 	client.subscribe(changed);
 	notify("thread/name/updated", { threadId: id, threadName: "  Updated\n title  " });
 	expect(client.read(id)).toMatchObject({ status: "completed", displayTitle: "Updated  title" });
-	expect(changed).toHaveBeenCalledWith(id, undefined);
+	expect(changed).toHaveBeenCalledWith(id, undefined, undefined);
 });
 
 test("a name update during resume preserves the restored execution state", async () => {
@@ -1468,7 +1468,7 @@ test("externally resolved approval requests disappear and cannot be answered", a
 	client.subscribe(listener);
 	notify("serverRequest/resolved", { threadId: id, requestId: 10 });
 	expect(client.read(id).requests).toEqual([]);
-	expect(listener).toHaveBeenCalledWith(id, true);
+	expect(listener).toHaveBeenCalledWith(id, true, undefined);
 	expect(() => client.reply(id, { requestId, decision: "accept" })).toThrow("agent-conflict");
 });
 
@@ -1929,4 +1929,80 @@ test("a follow-up on an evicted checkout restores provider routing before dispat
 		model: string;
 	};
 	expect(dispatch.model).toBe("local:latest");
+});
+
+test("live successful turns attach completion snapshots and failed or interrupted turns do not", async () => {
+	const { client, notify } = setup();
+	const completions: { turnId: string; answer?: string }[] = [];
+	client.subscribe((_id, _schedulingUpdate, completion) => {
+		if (completion) completions.push(completion);
+	});
+	const path = "/data/worktrees/one";
+	const threadId = await client.start(path);
+	await client.send(threadId, path, "Work", undefined, { projectId: "repo", phase: "chat" });
+	notify("turn/completed", {
+		threadId,
+		turn: {
+			id: "turn-1",
+			status: "completed",
+			items: [{ id: "msg-1", type: "agentMessage", text: "marked answer", phase: "final_answer" }],
+		},
+	});
+	expect(completions).toEqual([{ turnId: "turn-1", answer: "marked answer" }]);
+	// A follow-up turn never inherits the previous answer; its terminal assistant text is the fallback.
+	await client.send(threadId, path, "Follow-up", undefined, { projectId: "repo", phase: "chat" });
+	notify("turn/completed", {
+		threadId,
+		turn: {
+			id: "turn-1",
+			status: "completed",
+			items: [{ id: "msg-2", type: "agentMessage", text: "terminal text" }],
+		},
+	});
+	expect(completions).toEqual([
+		{ turnId: "turn-1", answer: "marked answer" },
+		{ turnId: "turn-1", answer: "terminal text" },
+	]);
+	await client.send(threadId, path, "Retry", undefined, { projectId: "repo", phase: "chat" });
+	notify("turn/completed", {
+		threadId,
+		turn: { id: "turn-1", status: "failed", items: [], error: { codexErrorInfo: "other" } },
+	});
+	await client.send(threadId, path, "Retry", undefined, { projectId: "repo", phase: "chat" });
+	notify("turn/completed", { threadId, turn: { id: "turn-1", status: "interrupted", items: [] } });
+	expect(completions).toHaveLength(2);
+});
+
+test("history loads never attach completion snapshots", async () => {
+	const { client, notify } = setup();
+	const completions: { turnId: string; answer?: string }[] = [];
+	client.subscribe((_id, _schedulingUpdate, completion) => {
+		if (completion) completions.push(completion);
+	});
+	const threadId = await client.start("/data/worktrees/one");
+	await client.loadHistory(threadId);
+	await client.loadHistory(threadId);
+	expect(completions).toEqual([]);
+	// A reopened settled history keeps the stale-event fence: replayed turn events record nothing.
+	notify("turn/started", { threadId, turn: { id: "stale", status: "inProgress", items: [] } });
+	notify("turn/completed", {
+		threadId,
+		turn: {
+			id: "stale",
+			status: "completed",
+			items: [{ id: "msg", type: "agentMessage", text: "answer", phase: "final_answer" }],
+		},
+	});
+	expect(completions).toEqual([]);
+	// A fresh dispatch clears the fence, so live notifications attach completion snapshots again.
+	await client.send(threadId, "/data/worktrees/one", "Work", undefined, { projectId: "repo", phase: "chat" });
+	notify("turn/completed", {
+		threadId,
+		turn: {
+			id: "turn-1",
+			status: "completed",
+			items: [{ id: "msg", type: "agentMessage", text: "answer", phase: "final_answer" }],
+		},
+	});
+	expect(completions).toEqual([{ turnId: "turn-1", answer: "answer" }]);
 });

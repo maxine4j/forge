@@ -340,6 +340,13 @@ export const agentUpdatesSchema = z.discriminatedUnion("kind", [
 export type AgentUpdates = z.infer<typeof agentUpdatesSchema>;
 export type AgentViewMetadata = z.infer<typeof agentViewMetadataSchema>;
 export type AgentItemUpsert = z.infer<typeof agentItemUpsertSchema>;
+/** Owner-only active-viewing report for one standalone chat. Revisions increase per `viewId`. */
+export const agentChatViewPresenceSchema = z.strictObject({
+	viewId: z.uuid(),
+	revision: z.int().nonnegative(),
+	active: z.boolean(),
+});
+export type AgentChatViewPresence = z.infer<typeof agentChatViewPresenceSchema>;
 export type {
 	AgentPerformance,
 	AgentStatus,

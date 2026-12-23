@@ -115,6 +115,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 		notificationStore,
 		service,
 		epics,
+		projects,
 		{ get: async () => undefined, pendingStandaloneRequests: async () => [] },
 		access,
 	);
@@ -1043,6 +1044,7 @@ test("ticket collection exposes compact subtask progress only for planner-subtas
 		notificationStore,
 		service,
 		epics,
+		projects,
 		{ get: async () => undefined, pendingStandaloneRequests: async () => [] },
 		access,
 	);

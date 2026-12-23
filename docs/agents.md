@@ -191,6 +191,15 @@ saved workflow revisions, and feedback rejects a changed or approved revision.
 Opening Chat or Notifications does not acknowledge or dismiss any request.
 See [notification persistence](architecture.md#notification-metadata).
 
+A live successful completion of a standalone project chat notifies the owner only
+when no [active viewing lease](#interactive-agents) covers that exact chat at
+receipt; ticket-managed, upstream-recovery, abandoned, failed and interrupted
+turns never notify, and completions discovered by history loading or downtime
+reconciliation are excluded. Forge saves one decision per public chat ID and
+runtime turn ID, so duplicate signals, reopening and restarts preserve the
+original decision. See
+[pending notifications](tickets.md#pending-notifications) for the feed card.
+
 ## Ticket history recording
 
 The agent service injects a persistence interface at its normalized synchronization
@@ -500,8 +509,16 @@ Browser-safe schemas are exported from `@forge/contracts/agents`:
 | `POST /api/agents/:id/interrupt`      | Requests interruption of the known active turn.                                                                                                                                                                                                                                                                           |
 | `POST /api/agents/:id/replies`        | `{requestId,decision: "accept"/"decline"}` or `{requestId,answers:{questionId:text}}`.                                                                                                                                                                                                                                    |
 | `GET /api/agents/:id/events`          | Authorized SSE invalidations (`data: changed`); read the current view after each notification/reconnect.                                                                                                                                                                                                                  |
+| `PUT /api/agents/:id/view-presence`   | Owner-only active-viewing report for a standalone chat. The strict body is `{viewId,revision,active}` with a UUID `viewId`, nonnegative integer `revision` and boolean `active`; success is 204. Ineligible or unknown chats are `agent-not-found` (404).                                                                 |
 
 Every operation rechecks owner access; HTTP mutations retain exact-origin checks.
+The project Chats panel reports active viewing through `PUT /api/agents/:id/view-presence`:
+each browser tab keeps one UUID `viewId` and increases `revision` per report, renewing
+every 5 seconds while the selected chat's panel is visible and the document is visible
+and focused, and releasing on blur, hide, page exit, chat switch or unmount. Forge keeps
+these leases in process memory only; each lease expires 15 seconds after its last
+renewal, and a restart forgets every lease. Replayed or stale revisions are ignored, so
+a delayed heartbeat cannot undo a release.
 Add `?archived=true` to list archived chats. Older chats without recorded interactions use creation time for ordering. `POST /api/projects/:projectId/chats/:id/archive` hides a chat from the active list without stopping execution or deleting history; it returns `{archived: true}`.
 Errors are `invalid-request` (400), `agent-not-found` (404), `agent-conflict` (409),
 `agent-unavailable` (503), plus existing access/project/workspace failures. A

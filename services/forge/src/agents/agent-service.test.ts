@@ -11,13 +11,21 @@ import type { InferenceProvider } from "@forge/contracts/settings";
 import { expect, test, vi } from "vitest";
 
 import { AccessService } from "../auth/access-service.ts";
-import type { ICodexAgentClient } from "../codex/codex-agent-client.ts";
+import type { ChatCompletionSnapshot, ICodexAgentClient } from "../codex/codex-agent-client.ts";
 import type { IAgentPerformance } from "../codex/performance-telemetry.ts";
 import type { AgentRuntimeView, ExecutionReconciliation } from "../codex/types.ts";
+import { SqliteDatabase } from "../database/sqlite-database.ts";
 import type { IProjectService } from "../projects/project-service.ts";
+import { NotificationStore } from "../tickets/notification-store.ts";
 import { WebPreviewState } from "../web-preview/preview-state.ts";
 import { AgentExecutionTracker } from "./agent-execution-tracker.ts";
-import { AgentService, type IAgentWorkspaces, type IStandaloneAdmission } from "./agent-service.ts";
+import {
+	AgentService,
+	type IAgentWorkspaces,
+	type IChatCompletionRecorder,
+	type IStandaloneAdmission,
+} from "./agent-service.ts";
+import { ChatViewPresence, type IChatViewPresence } from "./chat-view-presence.ts";
 import { AgentError } from "./errors.ts";
 import type { AgentThreadRecord } from "./types.ts";
 
@@ -32,6 +40,8 @@ const setup = (
 	ticketOnly = false,
 	previews?: WebPreviewState,
 	now: () => Date = () => new Date(createdAt),
+	presence?: IChatViewPresence,
+	chatCompletions?: IChatCompletionRecorder,
 ) => {
 	let sequence = 0;
 	const records = new Map<string, AgentThreadRecord>();
@@ -46,7 +56,7 @@ const setup = (
 		if (!journal) throw new Error("No journal for thread");
 		journal.entries.push({ id: itemId, revision: ++journal.revision });
 	};
-	let changed: (id: string, schedulingUpdate?: boolean) => void = () => {};
+	let changed: (id: string, schedulingUpdate?: boolean, completion?: ChatCompletionSnapshot) => void = () => {};
 	let titleHandler: (key: string, title: string) => void = () => {};
 	const wakeScheduler = vi.fn();
 	const id = () => `123e4567-e89b-42d3-a456-${String(++sequence).padStart(12, "0")}`;
@@ -283,9 +293,12 @@ const setup = (
 			options: async () => client.options(undefined, { kind: "openai" }),
 		},
 		previews,
+		presence,
+		chatCompletions,
 	);
 	return {
 		service,
+		presence,
 		client,
 		store,
 		workspaces,
@@ -296,7 +309,8 @@ const setup = (
 		pool,
 		history,
 		wakeScheduler,
-		changed: (key: string, schedulingUpdate?: boolean) => changed(key, schedulingUpdate),
+		changed: (key: string, schedulingUpdate?: boolean, completion?: ChatCompletionSnapshot) =>
+			changed(key, schedulingUpdate, completion),
 		rename: (key: string, title: string) => titleHandler(key, title),
 	};
 };
@@ -483,6 +497,48 @@ test("preview feedback rides the standalone follow-up while managed threads reje
 		"agent-conflict",
 	);
 	await f.service.shutdown();
+});
+
+test("chat view presence accepts standalone leases and rejects ineligible callers and chats", async () => {
+	let currentTime = 0;
+	const presence = new ChatViewPresence(() => currentTime);
+	const f = setup(undefined, undefined, undefined, undefined, false, undefined, undefined, presence);
+	const viewId = "123e4567-e89b-42d3-a456-426614174111";
+	const { thread } = await f.service.create(owner, projectId, "Chat");
+	const report = (revision: number, active: boolean) =>
+		f.service.viewPresence(owner, thread.id, { viewId, revision, active });
+	await report(0, true);
+	expect(presence.active(thread.id)).toBe(true);
+	// A delayed heartbeat cannot undo a newer release.
+	await report(1, false);
+	await report(0, true);
+	expect(presence.active(thread.id)).toBe(false);
+	// A renewed lease stops suppressing once it is fully expired.
+	await report(2, true);
+	currentTime = 14_999;
+	expect(presence.active(thread.id)).toBe(true);
+	currentTime = 15_000;
+	expect(presence.active(thread.id)).toBe(false);
+	await expect(
+		f.service.viewPresence({ username: "other" }, thread.id, { viewId, revision: 3, active: true }),
+	).rejects.toThrow("Access denied");
+	const managed = await f.service.createTicketThread(owner, projectId, "Planner");
+	await expect(
+		f.service.viewPresence(owner, managed.thread.id, { viewId, revision: 0, active: true }),
+	).rejects.toThrow("agent-not-found");
+	const recovery = await f.service.create(owner, projectId, "Recovering");
+	f.records.get(recovery.thread.id)!.upstreamRecovery = true;
+	await expect(
+		f.service.viewPresence(owner, recovery.thread.id, { viewId, revision: 0, active: true }),
+	).rejects.toThrow("agent-not-found");
+	expect(presence.active(thread.id)).toBe(false);
+	await f.service.shutdown();
+	const withoutPresence = setup();
+	const created = await withoutPresence.service.create(owner, projectId, "Chat");
+	await expect(
+		withoutPresence.service.viewPresence(owner, created.thread.id, { viewId, revision: 0, active: true }),
+	).rejects.toThrow("agent-unavailable");
+	await withoutPresence.service.shutdown();
 });
 
 test("archiving hides only the selected standalone chat and preserves its history", async () => {
@@ -1825,3 +1881,95 @@ benchmark(
 	},
 	300_000,
 );
+
+test("live standalone completions record decisions, suppress viewed chats and exclude ineligible chats", async () => {
+	const recordChatCompletion = vi.fn<IChatCompletionRecorder["recordChatCompletion"]>(async () => {});
+	let currentTime = new Date(createdAt).getTime();
+	const presence = new ChatViewPresence(() => currentTime);
+	const f = setup(undefined, undefined, undefined, undefined, false, undefined, undefined, presence, {
+		recordChatCompletion,
+	});
+	try {
+		const { thread } = await f.service.create(owner, projectId, "Standalone");
+		await f.service.send(owner, thread.id, "Work");
+		const codexId = f.records.get(thread.id)!.codexId!;
+		f.changed(codexId, false, { turnId: "turn-9", answer: "All done" });
+		await sleep(0);
+		expect(recordChatCompletion).toHaveBeenCalledWith(thread.id, "turn-9", createdAt, "All done");
+		// A fresh lease for the exact chat suppresses delivery until it expires.
+		presence.report("view-1", thread.id, 1, true);
+		f.changed(codexId, false, { turnId: "turn-10", answer: "Seen live" });
+		await sleep(0);
+		// A viewed completion records nothing at all.
+		expect(recordChatCompletion).toHaveBeenCalledTimes(1);
+		currentTime += 15_001;
+		f.changed(codexId, false, { turnId: "turn-11", answer: "After expiry" });
+		await sleep(0);
+		expect(recordChatCompletion).toHaveBeenLastCalledWith(thread.id, "turn-11", createdAt, "After expiry");
+		// Completion-free updates never record.
+		f.changed(codexId);
+		await sleep(0);
+		expect(recordChatCompletion).toHaveBeenCalledTimes(2);
+		// Managed, abandoned and upstream-recovery chats are excluded.
+		const managed = await f.service.createTicketThread(owner, projectId, "Managed");
+		await f.service.dispatch(owner, managed.thread.id, "Work", { ticketId: "TASK-1", phase: "implementation" });
+		f.changed(f.records.get(managed.thread.id)!.codexId!, false, { turnId: "turn-m", answer: "Managed" });
+		await sleep(0);
+		Object.assign(f.records.get(thread.id)!, { abandoned: true });
+		f.changed(codexId, false, { turnId: "turn-12", answer: "Abandoned" });
+		await sleep(0);
+		Object.assign(f.records.get(thread.id)!, { abandoned: false, upstreamRecovery: true });
+		f.changed(codexId, false, { turnId: "turn-13", answer: "Recovery" });
+		await sleep(0);
+		expect(recordChatCompletion).toHaveBeenCalledTimes(2);
+	} finally {
+		await f.service.shutdown();
+	}
+});
+
+test("chat completion write failures are logged without blocking persistence", async () => {
+	const recordChatCompletion = vi.fn<IChatCompletionRecorder["recordChatCompletion"]>(async () => {
+		throw new Error("store unavailable");
+	});
+	const f = setup(undefined, undefined, undefined, undefined, false, undefined, undefined, undefined, {
+		recordChatCompletion,
+	});
+	try {
+		const { thread } = await f.service.create(owner, projectId, "Standalone");
+		await f.service.send(owner, thread.id, "Work");
+		const codexId = f.records.get(thread.id)!.codexId!;
+		f.views.get(codexId)!.status = "completed";
+		f.changed(codexId, false, { turnId: "turn-1", answer: "Done" });
+		await sleep(0);
+		expect(recordChatCompletion).toHaveBeenCalledTimes(1);
+		expect(f.records.get(thread.id)?.status).toBe("completed");
+		await expect(f.service.get(owner, thread.id)).resolves.toMatchObject({ thread: { status: "completed" } });
+	} finally {
+		await f.service.shutdown();
+	}
+});
+
+test("duplicate completion signals preserve the first decision through the shared store", async () => {
+	const database = new SqliteDatabase(":memory:");
+	await database.initialize();
+	const store = new NotificationStore(database, () => new Date(createdAt));
+	await store.initialize();
+	const f = setup(undefined, undefined, undefined, undefined, false, undefined, undefined, undefined, store);
+	try {
+		const { thread } = await f.service.create(owner, projectId, "Standalone");
+		await f.service.send(owner, thread.id, "Work");
+		const codexId = f.records.get(thread.id)!.codexId!;
+		f.changed(codexId, false, { turnId: "turn-9", answer: "First answer" });
+		await sleep(0);
+		f.changed(codexId, false, { turnId: "turn-9", answer: "Duplicate answer" });
+		await sleep(0);
+		const rows = await database.all(
+			"SELECT condition, excerpt, archivedAt FROM ticket_notifications WHERE source=? ORDER BY id",
+			[`chat-completion:${thread.id}`],
+		);
+		expect(rows).toEqual([{ condition: "turn-9", excerpt: "First answer", archivedAt: null }]);
+	} finally {
+		await f.service.shutdown();
+		await database.close();
+	}
+});

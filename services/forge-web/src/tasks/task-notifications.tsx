@@ -23,6 +23,10 @@ import { TicketIndicator } from "./ticket-indicator.tsx";
 import { ticketLabels } from "./ticket-labels.ts";
 
 const relativeTime = new Intl.RelativeTimeFormat("en");
+/** Standalone chat cards share the project, chat and title context; ticket cards carry the workflow. */
+type ChatNotification = Extract<TicketNotification, { chatId: string }>;
+const isChatNotification = (item: TicketNotification): item is ChatNotification =>
+	item.kind === "chat-request" || item.kind === "chat-completed";
 const formatNotificationAge = (date: Date) => {
 	const minutes = Math.floor((Date.now() - date.getTime()) / 60_000);
 	if (minutes < 1) return "Just now";
@@ -54,13 +58,16 @@ const NotificationCard = ({
 	const [feedback, setFeedback] = useState(() => drafts.get(draftKey) ?? "");
 	const date = new Date(item.at);
 	const plan = item.kind === "plan" ? item.workflow.plan : undefined;
+	const chatCard = isChatNotification(item);
 	const canRetry =
 		item.kind === "recovery"
 		&& !item.action
 		&& item.ticket.status === "in-progress"
 		&& item.workflow.state === "failed"
 		&& Boolean(item.workflow.phase === "planning" ? item.workflow.plannerId : item.workflow.implementerId);
-	const requestAgentId = item.kind === "chat-request" ? item.chatId : item.agentId;
+	const request = "request" in item ? item.request : undefined;
+	const requestAgentId =
+		item.kind === "chat-request" ? item.chatId : item.kind === "chat-completed" ? undefined : item.agentId;
 	const archive = async () => {
 		if (locked.current) return;
 		locked.current = true;
@@ -121,7 +128,7 @@ const NotificationCard = ({
 					</svg>
 				</button>
 				<div className='ticket-details-heading'>
-					{item.kind !== "chat-request" && (
+					{!chatCard && (
 						<nav className='ticket-details-key-row' aria-label='Ticket breadcrumb'>
 							{item.epic && (
 								<>
@@ -168,8 +175,11 @@ const NotificationCard = ({
 					</time>
 				</div>
 				<div className='notification-title'>
-					{item.kind === "chat-request" ? (
+					{chatCard ? (
 						<h3>
+							{item.kind === "chat-completed" && (
+								<span className='notification-project-name'>{item.projectName}</span>
+							)}
 							<Link to={`${projectPath(item.projectId, "chats")}?chat=${item.chatId}`}>{item.title}</Link>
 						</h3>
 					) : (
@@ -180,16 +190,17 @@ const NotificationCard = ({
 					)}
 				</div>
 			</div>
-			{item.request && requestAgentId && (
+			{item.kind === "chat-completed" && <p className='notification-excerpt'>{item.excerpt}</p>}
+			{request && requestAgentId && (
 				<RequestCard
-					request={item.request}
+					request={request}
 					drafts={drafts}
 					draftScope={item.kind === "chat-request" ? `notification:${item.id}` : undefined}
 					busy={busy}
 					reply={(input) => void act(`agents/${requestAgentId}/replies`, input, true)}
 				/>
 			)}
-			{item.kind !== "chat-request" && plan && (
+			{!chatCard && plan && (
 				<>
 					<div className='notification-plan'>
 						<PlanMarkdown text={plan.text} />
@@ -231,8 +242,8 @@ const NotificationCard = ({
 					</form>
 				</>
 			)}
-			{item.kind !== "chat-request" && item.message && <p>{item.message}</p>}
-			{item.kind !== "chat-request" && item.action && (
+			{!chatCard && item.message && <p>{item.message}</p>}
+			{!chatCard && item.action && (
 				<div className='agent-actions notification-actions'>
 					<button disabled={busy} onClick={() => void act(`tickets/${item.ticket.id}/${item.action}`, {})}>
 						{item.action === "merge"

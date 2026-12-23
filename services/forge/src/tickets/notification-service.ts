@@ -1,19 +1,36 @@
 import { ticketNotificationsSchema, type TicketNotification } from "@forge/contracts/tickets";
 
 import type { AgentThreadStore } from "../agents/agent-thread-store.ts";
+import type { AgentThreadRecord } from "../agents/types.ts";
 import type { IAccessService } from "../auth/access-service.ts";
 import type { Actor } from "../auth/types.ts";
 import type { IEpicStore } from "../epics/epic-store.ts";
+import type { IProjectStore } from "../projects/project-store.ts";
 import { TicketError } from "./errors.ts";
-import { workflowNotificationKeys, type INotificationStore } from "./notification-store.ts";
+import { normalizeChatExcerpt, workflowNotificationKeys, type INotificationStore } from "./notification-store.ts";
 import type { ITicketService } from "./ticket-service.ts";
 import { ticketWorkflowSummary } from "./types.ts";
+
+const completionSource = "chat-completion:";
+
+/** Public context for one delivered standalone chat completion. */
+interface ChatCompletion {
+	id: string;
+	at: string;
+	kind: "chat-completed";
+	projectId: string;
+	projectName: string;
+	chatId: string;
+	title: string;
+	excerpt: string;
+}
 
 export class NotificationService {
 	constructor(
 		private readonly store: INotificationStore,
 		private readonly tickets: Pick<ITicketService, "listByIds">,
 		private readonly epics: Pick<IEpicStore, "listByIds">,
+		private readonly projects: Pick<IProjectStore, "get">,
 		private readonly agents: Pick<AgentThreadStore, "get" | "pendingStandaloneRequests">,
 		private readonly access: IAccessService,
 	) {}
@@ -38,10 +55,11 @@ export class NotificationService {
 	}
 	async list(actor: Actor): Promise<TicketNotification[]> {
 		this.access.assertOwner(actor);
-		const [jobs, chats, metadata] = await Promise.all([
+		const [jobs, chats, metadata, completions] = await Promise.all([
 			this.store.workflows(),
 			this.agents.pendingStandaloneRequests(),
 			this.store.read(),
+			this.completedChats(),
 		]);
 		const visible = metadata.filter((item) => !item.archivedAt);
 		// Batch-fetch only the tickets eligible for feed cards, plus their active parent epics.
@@ -106,9 +124,48 @@ export class NotificationService {
 					});
 			}
 		}
+		result.push(...completions);
 		return ticketNotificationsSchema.parse(
 			result.sort((a, b) => a.at.localeCompare(b.at) || Number(a.id) - Number(b.id)),
 		);
+	}
+	/** Reads unarchived completion rows with current public labels; never loads transcripts. */
+	private async completedChats(): Promise<ChatCompletion[]> {
+		const stored = (await this.store.read()).filter(
+			(item) => !item.archivedAt && item.source.startsWith(completionSource),
+		);
+		if (!stored.length) return [];
+		const visible = stored;
+		const chatIds = [...new Set(visible.map((item) => item.source.slice(completionSource.length)))];
+		const records = new Map<string, AgentThreadRecord>();
+		for (const id of chatIds) {
+			const record = await this.agents.get(id);
+			if (record && !record.managed && !record.abandoned && !record.upstreamRecovery) records.set(id, record);
+		}
+		const names = new Map<string, string>();
+		const result: ChatCompletion[] = [];
+		for (const item of visible) {
+			const chat = records.get(item.source.slice(completionSource.length));
+			if (!chat) continue;
+			let projectName = names.get(chat.projectId);
+			if (projectName === undefined) {
+				const project = await this.projects.get(chat.projectId);
+				if (!project) continue;
+				projectName = project.name;
+				names.set(chat.projectId, projectName);
+			}
+			result.push({
+				id: item.id,
+				at: item.at,
+				kind: "chat-completed",
+				projectId: chat.projectId,
+				projectName,
+				chatId: chat.id,
+				title: chat.title.trim() || "Forge chat",
+				excerpt: normalizeChatExcerpt(item.excerpt ?? undefined),
+			});
+		}
+		return result;
 	}
 	async archive(actor: Actor, id: string): Promise<void> {
 		this.access.assertOwner(actor);

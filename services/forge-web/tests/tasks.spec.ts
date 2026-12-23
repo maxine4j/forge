@@ -408,7 +408,7 @@ test("ticket header uses the same running activity icon as the board", async ({ 
 const notificationFixture = (
 	id: string,
 	ticketId = "TASK-1",
-): Exclude<TicketNotification, { kind: "chat-request" }> => ({
+): Exclude<TicketNotification, { kind: "chat-request" | "chat-completed" }> => ({
 	id,
 	at: createdAt,
 	kind: "request",
@@ -456,7 +456,7 @@ const setupNotifications = async (page: Page, initial: TicketNotification[]) => 
 		const body = route.request().postDataJSON();
 		state.posts.push({ path: "replies", body });
 		if (state.failAction) return route.fulfill({ status: 409, json: { error: "agent-conflict" } });
-		state.items = state.items.filter((item) => item.request?.id !== body.requestId);
+		state.items = state.items.filter((item) => !("request" in item) || item.request?.id !== body.requestId);
 		return route.fulfill({
 			json: {
 				thread: {
@@ -552,6 +552,151 @@ test("background chat requests join the bell, link to chat and remain actionable
 		{ path: "chat reply", body: { requestId: request.id, decision: "accept" } },
 		{ path: "chat reply", body: { requestId: request.id, decision: "decline" } },
 	]);
+});
+
+test("completed chat cards show the project, excerpt, open the chat and archive", async ({ page }) => {
+	const state = await setupNotifications(page, []);
+	const chatId = "123e4567-e89b-42d3-a456-426614174092";
+	const title = "Deployment summary";
+	const chatPath = `/projects/forge/chats?chat=${chatId}`;
+	const notification = {
+		id: "103",
+		at: createdAt,
+		kind: "chat-completed" as const,
+		projectId,
+		projectName: "Forge",
+		chatId,
+		title,
+		excerpt: "The rollout finished with no errors.",
+	};
+	const thread = { id: chatId, projectId, title, createdAt };
+	const view = () => ({
+		thread: { ...thread, workspaceId: chatId, status: "running" as const },
+		items: [],
+		truncated: false,
+		requests: [],
+	});
+	await page.route(`**/api/projects/${projectId}/chats`, (route) =>
+		route.fulfill({ json: [{ ...thread, status: "running", working: false, attention: false }] }),
+	);
+	await page.route(`**/api/projects/${projectId}/chats?archived=true`, (route) => route.fulfill({ json: [] }));
+	await page.route(`**/api/agents/${chatId}{,/updates}`, (route) =>
+		route.fulfill({
+			json: new URL(route.request().url()).pathname.endsWith("/updates")
+				? { kind: "snapshot", cursor: null, view: view() }
+				: view(),
+		}),
+	);
+	await page.route("**/api/tickets/notifications/103/archive", (route) => {
+		state.items = [];
+		return route.fulfill({ status: 204 });
+	});
+
+	state.items = [notification];
+	await state.publish("board");
+	await page.getByRole("link", { name: "Notifications (1)" }).click();
+	const card = page.locator('[data-notification="103"]');
+	await expect(card).toBeVisible();
+	await expect(card.locator(".notification-title")).toContainText("Forge");
+	await expect(card.locator(".notification-excerpt")).toHaveText("The rollout finished with no errors.");
+	await expect(card.getByRole("link", { name: title })).toHaveAttribute(
+		"href",
+		`/projects/${projectId}/chats?chat=${chatId}`,
+	);
+	await expect(card.locator("time")).toHaveCount(1);
+	await card.getByRole("link", { name: title }).click();
+	await expect(page).toHaveURL(chatPath);
+	await expect(page.getByRole("button", { name: title })).toBeVisible();
+	await page.getByRole("link", { name: "Notifications (1)" }).click();
+	await card.getByRole("button", { name: "Archive notification" }).click();
+	await expect(page.getByRole("link", { name: "Notifications (0)" })).toBeVisible();
+	await expect(card).toHaveCount(0);
+});
+
+test("project chat presence reports selection, renewal, blur, hide, switching and leaving", async ({ page }) => {
+	const chatId = "123e4567-e89b-42d3-a456-426614174091";
+	const otherId = "123e4567-e89b-42d3-a456-426614174092";
+	const reports: { chatId: string; body: { viewId: string; revision: number; active: boolean } }[] = [];
+	await setup(page);
+	await page.route(`**/api/projects/${projectId}/chats`, (route) =>
+		route.fulfill({
+			json: [chatId, otherId].map((id, index) => ({
+				id,
+				projectId,
+				title: index === 0 ? "First chat" : "Second chat",
+				createdAt,
+				status: "running",
+				providerId: localAgentId,
+				providerName: "Test model",
+				working: false,
+				attention: false,
+			})),
+		}),
+	);
+	await page.route(`**/api/projects/${projectId}/chats?archived=true`, (route) => route.fulfill({ json: [] }));
+	await page.route(`**/api/agents/{${chatId},${otherId}}{,/updates}`, (route) => {
+		const id = new URL(route.request().url()).pathname.split("/")[3];
+		const view = {
+			thread: { id, projectId, workspaceId: id, title: "Chat", createdAt, status: "running" },
+			items: [],
+			requests: [],
+			truncated: false,
+		};
+		return route.fulfill({
+			json: new URL(route.request().url()).pathname.endsWith("/updates")
+				? { kind: "snapshot", cursor: null, view }
+				: view,
+		});
+	});
+	await page.route("**/api/agents/*/view-presence", async (route) => {
+		const body = route.request().postDataJSON();
+		reports.push({ chatId: new URL(route.request().url()).pathname.split("/")[3]!, body });
+		await route.fulfill({ status: 204 });
+	});
+	await page.clock.install();
+	await page.goto(`/projects/forge/chats?chat=${chatId}`);
+	// Dev StrictMode double-mounts, so startup settles as activate, release, activate.
+	await expect.poll(() => reports.length).toBe(3);
+	expect(reports[0]!.body).toEqual({ viewId: expect.any(String), revision: 0, active: true });
+	expect(reports[1]!.body).toEqual({ viewId: expect.any(String), revision: 1, active: false });
+	expect(reports[2]!.body).toEqual({ viewId: expect.any(String), revision: 2, active: true });
+	const viewId = reports[2]!.body.viewId;
+	expect(viewId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+	// The selected chat renews every five seconds while the page stays focused and visible.
+	await page.clock.runFor(5000);
+	await expect.poll(() => reports.length).toBe(4);
+	expect(reports[3]!.body).toEqual({ viewId, revision: 3, active: true });
+	// Losing focus or visibility releases the lease; regaining it renews again.
+	await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+	await expect.poll(() => reports.length).toBe(5);
+	expect(reports[4]!.body).toEqual({ viewId, revision: 4, active: false });
+	await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+	await expect.poll(() => reports.length).toBe(6);
+	expect(reports[5]!.body).toEqual({ viewId, revision: 5, active: true });
+	await page.evaluate(() => {
+		Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+		document.dispatchEvent(new Event("visibilitychange"));
+	});
+	await expect.poll(() => reports.length).toBe(7);
+	expect(reports[6]!.body).toEqual({ viewId, revision: 6, active: false });
+	await page.evaluate(() => {
+		Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+		document.dispatchEvent(new Event("visibilitychange"));
+	});
+	await expect.poll(() => reports.length).toBe(8);
+	expect(reports[7]!.body).toEqual({ viewId, revision: 7, active: true });
+	// Switching chats releases the old chat and leases the new one with one shared view.
+	await page.getByRole("button", { name: "Second chat" }).click();
+	await expect.poll(() => reports.length).toBe(10);
+	expect(reports[8]!.body).toEqual({ viewId, revision: 8, active: false });
+	expect(reports[9]!).toEqual({ chatId: otherId, body: { viewId, revision: 9, active: true } });
+	await expect(page).toHaveURL(`/projects/forge/chats?chat=${otherId}`);
+	// Leaving the Chats panel cleans the lease up.
+	await page.getByRole("tab", { name: /Board/ }).click();
+	await expect.poll(() => reports.length).toBe(11);
+	expect(reports[10]!.body).toEqual({ viewId, revision: 10, active: false });
+	expect(reports.map(({ body }) => body.revision)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+	expect(new Set(reports.map(({ body }) => body.viewId)).size).toBe(1);
 });
 
 test("ticket actions open and dismiss by touch within the phone viewport", async ({ browser, baseURL }) => {
@@ -738,10 +883,11 @@ test("notifications approvals, plan feedback, plan approval and recovery use inl
 			if (path === "messages" && route.request().postDataJSON().text === "Continue with your current task")
 				return item.id === failed.id;
 			if (path === "approve" || path === "messages") return item.kind === "plan";
-			return item.kind !== "chat-request" && item.action === path;
+			return item.kind !== "chat-request" && item.kind !== "chat-completed" && item.action === path;
 		});
 		const [removed] = state.items.splice(index, 1);
-		if (!removed || removed.kind === "chat-request") throw new Error(`Missing notification for ${path}`);
+		if (!removed || removed.kind === "chat-request" || removed.kind === "chat-completed")
+			throw new Error(`Missing notification for ${path}`);
 		return route.fulfill({ json: removed.workflow });
 	});
 	await page.getByRole("link", { name: "Notifications (8)", exact: true }).click();

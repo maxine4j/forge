@@ -5788,6 +5788,15 @@ progress.calculating-bar::-webkit-progress-bar {
 	margin: 0;
 	font-size: 22px;
 }
+.notification-title .notification-project-name {
+	display: block;
+	color: #8b949e;
+	font-size: 14px;
+	font-weight: 400;
+}
+.notification-excerpt {
+	color: #8b949e;
+}
 .notification-header time {
 	margin-inline-start: auto;
 	color: #8b949e;

@@ -12,6 +12,7 @@ import {
 	projectChatSummariesSchema,
 	projectChatCapacitySchema,
 	projectChatRecoverySchema,
+	agentChatViewPresenceSchema,
 	agentPreviewCaptureSchema,
 	agentPreviewClickSchema,
 } from "@forge/contracts/agents";
@@ -95,6 +96,12 @@ export class AgentRouter {
 		router.param("id", (id, _ctx, next) => {
 			if (!z.uuid().safeParse(id).success) throw new AgentError("invalid-request");
 			return next();
+		});
+		router.put("/api/agents/:id/view-presence", async (ctx) => {
+			const input = agentChatViewPresenceSchema.safeParse(ctx.request.body);
+			if (!input.success) throw new AgentError("invalid-request");
+			await this.service.viewPresence(ctx.state.actor, ctx.params["id"]!, input.data);
+			ctx.status = 204;
 		});
 		router.post("/api/agents/:id/messages", async (ctx) => {
 			const input = agentFollowUpSchema.safeParse(ctx.request.body);

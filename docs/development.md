@@ -74,6 +74,34 @@ pnpm test:browser` from the repository root. See
 [browser push delivery](architecture.md#browser-push-delivery) for persistence and
 egress requirements.
 
+### Chat completion verification
+
+Standalone chat completion notifications are verified entirely locally with
+temporary SQLite, controlled clocks and controlled Codex events; no production
+access or live push-provider calls are involved.
+
+Unit tests use a fake clock and controlled Codex events to cover presence lease
+renewal, expiry, replayed revisions, chat switching and unmount releases
+(`chat-view-presence.test.ts`), live completion recording through the agent
+service (`agent-service.test.ts`), excerpt normalization for control characters,
+whitespace and Unicode truncation, and the additive SQLite migration, turn
+deduplication and restart persistence (`notification-store.test.ts`).
+
+Integration tests cover the completion feed over real SQLite and HTTP:
+migration from the existing schema, owner and exact-origin enforcement, stable
+deduplication per chat and turn, archival, bell invalidation, restart
+persistence, and delivery through the existing dispatcher with an injected
+sender (`notifications.test.ts`, `browser-push.test.ts`, `tickets.test.ts`).
+
+Playwright checks cover presence reporting on focus, visibility, chat switching
+and panel exit, plus bell count, `chat-completed` card copy, chat navigation and
+archival (`tasks.spec.ts`). Browser push delivery uses the injected sender and
+the existing service-worker tests. Run everything with
+`nvm use && pnpm check && pnpm test && pnpm test:integration && pnpm build &&
+pnpm test:browser` from the repository root. See
+[pending notifications](tickets.md#pending-notifications) and
+[notification metadata](architecture.md#notification-metadata).
+
 ### TypeScript MCP verification
 
 The production dependency set pins `@modelcontextprotocol/sdk@1.32.2`,

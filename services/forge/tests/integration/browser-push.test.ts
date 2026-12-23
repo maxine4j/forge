@@ -248,6 +248,7 @@ interface DispatchHarness {
 	chats: AgentThreadStore;
 	tickets: TicketStore;
 	jobs: TicketWorkflowStore;
+	metadata: NotificationStore;
 	store: PushStore;
 	feed: NotificationService;
 	sent: { endpoint: string; payload: string }[];
@@ -294,7 +295,8 @@ async function dispatchHarness(options: DispatchHarnessOptions = {}): Promise<Di
 			listByIds: async (_actor, ids) => (await tickets.list(false)).filter((ticket) => ids.includes(ticket.id)),
 		},
 		{ listByIds: async () => [] },
-		{ get: async () => undefined, pendingStandaloneRequests: () => chats.pendingStandaloneRequests() },
+		projects,
+		{ get: async (id) => chats.get(id), pendingStandaloneRequests: () => chats.pendingStandaloneRequests() },
 		new AccessService({ owner: "owner", origin: "https://forge.example" }),
 	);
 	await feed.initialize();
@@ -336,6 +338,7 @@ async function dispatchHarness(options: DispatchHarnessOptions = {}): Promise<Di
 		chats,
 		tickets,
 		jobs,
+		metadata,
 		store,
 		feed,
 		sent,
@@ -484,6 +487,65 @@ test("drains an in-flight dispatch on shutdown and stops dispatching afterwards"
 		expect(harness.sent).toHaveLength(1);
 	} finally {
 		harness.openGate();
+		await harness.close();
+	}
+});
+
+test("dispatches one push per installation for each delivered chat completion and never for suppressed ones", async () => {
+	const harness = await dispatchHarness();
+	try {
+		await harness.store.subscribe("owner", { endpoint: endpointOne, keys: subscriptionKeys() });
+		await harness.store.subscribe("owner", { endpoint: endpointTwo, keys: subscriptionKeys() });
+		await harness.tick();
+		// The startup baseline never replays historical IDs.
+		expect(harness.sent).toHaveLength(0);
+		await harness.chats.insert(chatRecord("running", []));
+		// A suppressed decision records no excerpt and stays out of the bell and push.
+		await harness.metadata.recordChatCompletion(chatId, "turn-1", "2026-12-12T00:00:00.000Z");
+		await harness.tick();
+		expect(harness.sent).toHaveLength(0);
+		expect(await harness.feed.list({ username: "owner" })).toEqual([]);
+		await harness.metadata.recordChatCompletion(
+			chatId,
+			"turn-2",
+			"2026-12-12T01:00:00.000Z",
+			"Migration finished with no warnings.",
+		);
+		await harness.tick();
+		await vi.waitFor(() => expect(harness.sent).toHaveLength(2));
+		const migration = (await harness.feed.list({ username: "owner" })).find(
+			(item) => item.kind === "chat-completed",
+		)!;
+		expect(migration).toMatchObject({ projectId, chatId, projectName: "Project", title: "Background chat" });
+		for (const send of harness.sent)
+			expect(JSON.parse(send.payload)).toEqual({
+				tag: migration.id,
+				title: `Project — ${migration.title}`,
+				body: migration.excerpt,
+				url: "/notifications",
+			});
+		// A duplicate signal for the same turn keeps the original decision.
+		await harness.metadata.recordChatCompletion(chatId, "turn-2", "2026-12-12T02:00:00.000Z", "Duplicate");
+		await harness.tick();
+		expect(harness.sent).toHaveLength(2);
+		// A later successful turn is a separate occurrence.
+		await harness.metadata.recordChatCompletion(
+			chatId,
+			"turn-3",
+			"2026-12-12T03:00:00.000Z",
+			"Follow-up completed.",
+		);
+		await harness.tick();
+		await vi.waitFor(() => expect(harness.sent).toHaveLength(4));
+		const completed = (await harness.feed.list({ username: "owner" })).filter(
+			(item) => item.kind === "chat-completed",
+		);
+		expect(completed).toHaveLength(2);
+		expect(completed.map((item) => item.excerpt)).toEqual([
+			"Migration finished with no warnings.",
+			"Follow-up completed.",
+		]);
+	} finally {
 		await harness.close();
 	}
 });
