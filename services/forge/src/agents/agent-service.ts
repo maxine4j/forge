@@ -30,7 +30,7 @@ import type { IAccessService } from "../auth/access-service.ts";
 import type { Actor } from "../auth/types.ts";
 import type { ICodexAgentClient, ReconciliationFailure, ReconciliationOptions } from "../codex/codex-agent-client.ts";
 import type { IAgentPerformance } from "../codex/performance-telemetry.ts";
-import type { AgentRuntimeMetadata, TurnContextSample } from "../codex/types.ts";
+import type { AgentRuntimeMetadata, AgentRuntimeView, TurnContextSample } from "../codex/types.ts";
 import type { TicketUsageScope } from "../cost/types.ts";
 import { ModelProviderError } from "../model-providers/errors.ts";
 import { inferenceConfiguration, type IModelProviderService } from "../model-providers/model-provider-service.ts";
@@ -108,6 +108,8 @@ export interface ITicketAgents {
 	/** Reads the marked answer or terminal assistant message of this completed managed turn. */
 	finalAnswer?(actor: Actor, id: string, turnId: string): Promise<string | undefined>;
 	contextSample?(actor: Actor, id: string, turnId: string): Promise<TurnContextSample | undefined>;
+	/** Ref-counts protection for a settled managed view while a consumer reads its outcome. Returns an idempotent release. */
+	holdThread?(id: string): () => void;
 	get(actor: Actor, id: string): Promise<AgentView>;
 	resume(actor: Actor, id: string): Promise<AgentView>;
 }
@@ -158,6 +160,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	private readonly log = createLogger(AgentService.name);
 	private readonly queues = new Map<string, Promise<unknown>>();
 	private readonly identities = new Map<string, string>();
+	private readonly threadIds = new Map<string, string>();
 	private readonly abandoning = new Set<string>();
 	private readonly preempting = new Set<string>();
 	private readonly ticketThreads = new Set<string>();
@@ -192,10 +195,24 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			const id = this.identities.get(codexId);
 			if (id && !this.closed) for (const listener of this.listeners.get(id) ?? []) listener();
 		});
+		client.onUnknownTitle?.((codexId, title) => {
+			const id = this.identities.get(codexId);
+			if (!id || this.closed) return;
+			void this.serialize(id, async () => {
+				if (this.identities.get(codexId) !== id) return;
+				const record = await this.require(id, true);
+				if (record.managed || !record.codexId || record.codexId !== codexId) return;
+				if (record.title === title) return;
+				await this.store.update({ ...record, title });
+				for (const listener of this.listeners.get(id) ?? []) listener();
+			}).catch((err: unknown) => this.log.error({ err }, "Could not persist agent title"));
+		});
 		this.unsubscribe = client.subscribe((codexId, schedulingUpdate) => {
 			const id = this.identities.get(codexId);
 			if (!id || this.closed) return;
 			const observedAt = this.now().toISOString();
+			// A synchronous hold keeps the view resident while the notification's persistence is queued.
+			const release = client.holdThread?.(codexId) ?? (() => {});
 			void this.serialize(id, async () => {
 				if (this.identities.get(codexId) !== id) return;
 				const record = await this.require(id, true);
@@ -203,7 +220,9 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				if (schedulingUpdate && record.managed && !record.upstreamRecovery && !record.abandoned)
 					this.wakeScheduler();
 				for (const listener of this.listeners.get(id) ?? []) listener();
-			}).catch((err: unknown) => this.log.error({ err }, "Could not persist agent activity"));
+			})
+				.catch((err: unknown) => this.log.error({ err }, "Could not persist agent activity"))
+				.finally(release);
 		});
 	}
 	async create(actor: Actor, projectId: string, input: CreateProjectChat | string): Promise<AgentView> {
@@ -485,7 +504,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		return this.serialize(id, async () => {
 			const record = await this.require(id);
 			if (!record.managed || !record.codexId) throw new AgentError("agent-conflict");
-			const runtime = this.client.read(record.codexId);
+			const runtime = await this.readRuntime(record.codexId);
 			return runtime.status === "completed" && runtime.turnId === turnId ? runtime.plan : undefined;
 		});
 	}
@@ -494,7 +513,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		return this.serialize(id, async () => {
 			const record = await this.require(id);
 			if (!record.managed || !record.codexId) throw new AgentError("agent-conflict");
-			const runtime = this.client.read(record.codexId);
+			const runtime = await this.readRuntime(record.codexId);
 			if (runtime.status !== "completed" || runtime.turnId !== turnId) return undefined;
 			return runtime.finalAnswer?.trim()
 				? runtime.finalAnswer
@@ -510,6 +529,27 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			if (!record.managed || !record.codexId) throw new AgentError("agent-conflict");
 			return this.client.contextSample?.(record.codexId, turnId);
 		});
+	}
+	/** Ref-counts protection for a settled managed view; the release is idempotent and tolerates an unknown thread. */
+	holdThread(id: string): () => void {
+		const codexId = this.threadIds.get(id);
+		if (!codexId || this.closed) return () => {};
+		return this.client.holdThread?.(codexId) ?? (() => {});
+	}
+	/** Records the Codex-to-record identity pair used to route notifications and holds. */
+	private rememberIdentity(codexId: string, id: string): void {
+		this.identities.set(codexId, id);
+		this.threadIds.set(id, codexId);
+	}
+	/** Reads the live view, reloading bounded persistent history after cache eviction. Propagates failures. */
+	private async readRuntime(codexId: string): Promise<AgentRuntimeView> {
+		try {
+			return this.client.read(codexId);
+		} catch (err) {
+			if (!(err instanceof AgentError) || err.code !== "agent-unavailable") throw err;
+			await this.client.loadHistory(codexId);
+			return this.client.read(codexId);
+		}
 	}
 	private async execute(
 		actor: Actor,
@@ -593,7 +633,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 						record.projectId,
 						this.previewChatId(record),
 					);
-					this.identities.set(record.codexId, id);
+					this.rememberIdentity(record.codexId, id);
 					if (!record.managed) record.title = runtime.displayTitle ?? record.title;
 					if (isActive(runtime.status)) {
 						mayHaveActiveTurn = true;
@@ -611,7 +651,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 						this.previewChatId(record),
 						...(recordOwner ? [recordOwner] : []),
 					);
-					this.identities.set(record.codexId, id);
+					this.rememberIdentity(record.codexId, id);
 					if (!record.managed) record.title = this.client.read(record.codexId).displayTitle ?? record.title;
 				}
 				record.status = "running";
@@ -688,7 +728,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				if (this.recoveryHistoryNeeded.has(id) || !this.identities.has(record.codexId)) {
 					await this.client.loadHistory(record.codexId);
 					this.recoveryHistoryNeeded.delete(id);
-					this.identities.set(record.codexId, id);
+					this.rememberIdentity(record.codexId, id);
 				}
 				return this.view(record);
 			}
@@ -697,7 +737,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				|| (record.managed && (await this.workspaces.get(actor, record.workspaceId)).status === "archived")
 			) {
 				await this.client.loadHistory(record.codexId);
-				this.identities.set(record.codexId, id);
+				this.rememberIdentity(record.codexId, id);
 				return this.view(record);
 			}
 			const location = await this.workspaces.resolve(actor, record.workspaceId);
@@ -708,7 +748,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				record.projectId,
 				this.previewChatId(record),
 			);
-			this.identities.set(record.codexId, id);
+			this.rememberIdentity(record.codexId, id);
 			return this.sync(record);
 		});
 	}
@@ -982,6 +1022,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	private async settleAbandoned(record: AgentThreadRecord): Promise<void> {
 		await this.saveExecution(record, { ...record, status: "interrupted", requests: [] });
 		this.identities.delete(record.codexId ?? "");
+		this.threadIds.delete(record.id);
 		this.tracker.observe(record.id, "interrupted");
 		for (const listener of this.listeners.get(record.id) ?? []) listener();
 	}
@@ -1014,7 +1055,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 						);
 		if (result.state === "unavailable" || (cancellation?.unverifiedLegacy && result.state !== "active"))
 			throw new AgentError("agent-unavailable");
-		if (record.codexId) this.identities.set(record.codexId, record.id);
+		if (record.codexId) this.rememberIdentity(record.codexId, record.id);
 		const updated: AgentThreadRecord = this.turnStart(
 			record,
 			result.state === "active"
@@ -1126,7 +1167,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	private async view(record: AgentThreadRecord, capture?: { cursor?: string | null }): Promise<AgentView> {
 		let runtime;
 		try {
-			if (record.codexId && this.identities.has(record.codexId)) runtime = this.client.read(record.codexId);
+			if (record.codexId && this.identities.has(record.codexId)) runtime = await this.readRuntime(record.codexId);
 		} catch {}
 		// Capture the transcript cursor synchronously so it pairs with the cloned items.
 		if (capture) capture.cursor = this.cursorString(record);
@@ -1213,9 +1254,6 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		if (record.managed || !this.ticketOnly) this.tracker.observe(record.id, runtime.status);
 		return updated;
 	}
-	private async sync(record: AgentThreadRecord, observedAt?: string): Promise<AgentView> {
-		return this.view(await this.persist(record, observedAt));
-	}
 	/** Returns undefined whenever a fresh snapshot is the correct response: missing, stale, expired or wrong-chat cursor. */
 	private async transcriptDelta(record: AgentThreadRecord, cursor: string): Promise<AgentUpdates | undefined> {
 		if (record.upstreamRecovery || !record.codexId || !this.identities.has(record.codexId)) return undefined;
@@ -1251,6 +1289,34 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		} catch {
 			return undefined;
 		}
+	}
+	private async sync(record: AgentThreadRecord, observedAt?: string): Promise<AgentView> {
+		if (record.codexId) {
+			const runtime = await this.readRuntime(record.codexId);
+			const title = record.managed ? record.title : (runtime.displayTitle ?? record.title);
+			// A persisted terminal outcome survives an unloaded runtime/history snapshot.
+			if (["completed", "failed", "interrupted"].includes(record.status) && runtime.status === "uncertain") {
+				const updated = { ...record, title };
+				if (title !== record.title) await this.store.update(updated, observedAt);
+				await this.recordHistory(updated);
+				return this.view(updated);
+			}
+			const updated = this.turnStart(record, {
+				...record,
+				title,
+				status: runtime.status,
+				turnId: runtime.turnId,
+				requests: runtime.requests,
+				contextWindow: runtime.contextWindow ?? record.contextWindow,
+			});
+			await this.recordHistory(updated, runtime.turnFailure);
+			if (JSON.stringify(updated) !== JSON.stringify(record)) {
+				await this.saveExecution(record, updated, observedAt);
+			}
+			if (record.managed || !this.ticketOnly) this.tracker.observe(record.id, runtime.status);
+			return this.view(updated);
+		}
+		return this.view(record);
 	}
 	private async saveExecution(record: AgentThreadRecord, updated: AgentThreadRecord, observedAt?: string) {
 		const released = record.capacityProviderId && !isActive(updated.status);

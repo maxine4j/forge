@@ -231,6 +231,16 @@ refresh and the incremental updates path. It reports UTF-8 response bytes,
 bootstrap cost, item validations and transcript-clone counts for each path, plus
 notification-path clones. The clone and validation counts are asserted; elapsed
 time is reported, not gated.
+The settled-view heap harness
+`node --expose-gc services/forge/tests/settled-view-heap.mjs`
+runs one `CodexAgentClient` per child process against a non-recording local RPC
+fake and unique near-budget payloads, sampling `process.memoryUsage().heapUsed`
+after explicit GC at warmup and after 100, 500 and 1,000 settled threads, with
+and without worktree release, taking the median of three runs per variant. See
+[the cache and history contract](agents.md) for the view bound it verifies; set
+`FORGE_HEAP_SNAPSHOTS=<dir>` to write heap snapshots for investigating continued
+growth. Run it on the base and implementation revisions of the same machine;
+the entry-count bound is enforced independently of heap measurement noise.
 Epic coverage includes grouped unfinished rows, empty/completed sections, dialog
 editing and child navigation, membership selectors, polling, keyboard disclosure,
 storage recovery and mobile layouts. See [the epic contract](tickets.md#epics-and-grouped-backlog).

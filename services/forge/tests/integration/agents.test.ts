@@ -12,6 +12,7 @@ import { CodexConnection } from "../../src/accounts/codex-connection.ts";
 import { AgentExecutionTracker } from "../../src/agents/agent-execution-tracker.ts";
 import { AgentService } from "../../src/agents/agent-service.ts";
 import { AgentThreadStore } from "../../src/agents/agent-thread-store.ts";
+import { AgentError } from "../../src/agents/errors.ts";
 import { AccessService } from "../../src/auth/access-service.ts";
 import { CodexAgentClient } from "../../src/codex/codex-agent-client.ts";
 import { SqliteDatabase } from "../../src/database/sqlite-database.ts";
@@ -166,6 +167,174 @@ test("real Git/SQLite and a stdio peer run concurrent agents only in owned workt
 		await files.rm(root, { recursive: true, force: true });
 	}
 });
+
+test("cache pressure bounds settled views while release, reopening and follow-ups keep persistent history authoritative", async () => {
+	const root = await files.mkdtemp(join(tmpdir(), "forge-agent-pressure-"));
+	const db = new SqliteDatabase(join(root, "forge.sqlite"));
+	const git = new GitTransport();
+	const executable = join(root, "agent-peer");
+	await files.writeFile(
+		executable,
+		`#!${process.execPath}\n${await files.readFile(fileURLToPath(new URL("../fixtures/agent-peer.mjs", import.meta.url)))}`,
+		{ mode: 0o700 },
+	);
+	const connection = new CodexConnection(
+		new AccountProcess(
+			{
+				dataDirectory: root,
+				path: process.env["PATH"] ?? "",
+				codexExecutable: executable,
+				githubExecutable: "gh",
+			},
+			sleep,
+		),
+		sleep,
+	);
+	let agents: AgentService | undefined;
+	try {
+		await db.initialize();
+		const access = new AccessService({ owner: "owner", origin: "https://forge.example" });
+		const owner = { username: "owner" };
+		const projectStore = new ProjectStore(db);
+		await projectStore.initialize();
+		const repositories = new RepositoryClient(root, [], files, git);
+		const projects = new ProjectService(projectStore, repositories, access, randomUUID, () => new Date());
+		const project = await projects.create(owner, { name: "Pressure" });
+		const workspaceStore = new WorkspaceStore(db);
+		await workspaceStore.initialize();
+		let failRelease = false;
+		const client = new CodexAgentClient(connection, files.realpath, randomUUID);
+		const workspaceClient = new WorkspaceClient(root, files, git, repositories, async (path) => {
+			if (failRelease) throw new Error("release blocked for retry");
+			await client.releaseWorktree(path, async () => {});
+		});
+		const workspaces = new WorkspaceService(
+			workspaceStore,
+			workspaceClient,
+			projects,
+			access,
+			randomUUID,
+			() => new Date(),
+			new WorkspaceDiffClient(workspaceClient, git, files, new GitDiffClient(git)),
+		);
+		const store = new AgentThreadStore(db);
+		await store.initialize();
+		agents = new AgentService(
+			store,
+			client,
+			workspaces,
+			projects,
+			access,
+			randomUUID,
+			() => new Date(),
+			new AgentExecutionTracker(),
+		);
+		const resident = (codexId: string) => {
+			try {
+				client.read(codexId);
+				return true;
+			} catch (err) {
+				expect(err).toBeInstanceOf(AgentError);
+				return false;
+			}
+		};
+		const settled = async (views: { thread: { id: string } }[]) =>
+			expect
+				.poll(
+					async () => {
+						const statuses = await Promise.all(
+							views.map(async (view) => (await store.get(view.thread.id))?.status),
+						);
+						return statuses.every((status) => status === "completed");
+					},
+					{ timeout: 30000 },
+				)
+				.toBe(true);
+
+		// Settling more chats than the eligible budget forces least-recent eviction.
+		const count = 40;
+		const chats = [];
+		for (let index = 0; index < count; index++)
+			chats.push(await agents.create(owner, project.id, `Pressure ${index}`));
+		// The connection bounds in-flight RPCs; dispatch in batches so backpressure never rejects a send.
+		for (let start = 0; start < count; start += 8) {
+			await Promise.all(
+				chats
+					.slice(start, start + 8)
+					.map((view, offset) =>
+						agents!.send(owner, view.thread.id, `TASK84_PRESSURE pressure chat ${start + offset}`),
+					),
+			);
+		}
+		await settled(chats);
+		const stats = client.cacheStats();
+		expect(stats.views).toBeLessThanOrEqual(32);
+		expect(stats.eligible).toBeLessThanOrEqual(32);
+		// Settlement persistence drains asynchronously; holds must drain to zero once it settles.
+		await expect.poll(() => client.cacheStats().protected).toBe(0);
+		const codexIds = new Map<string, string>();
+		for (const view of chats) codexIds.set(view.thread.id, (await store.get(view.thread.id))!.codexId!);
+		const evicted = [...codexIds].filter(([, codexId]) => !resident(codexId));
+		expect(evicted.length).toBeGreaterThan(0);
+		expect(evicted.length).toBe(count - stats.views);
+
+		// An evicted chat reopens its bounded history and answers a follow-up through resume.
+		const evictedThread = evicted[0]![0]!;
+		const reopened = await agents.get(owner, evictedThread);
+		expect(reopened.thread.status).toBe("completed");
+		expect(reopened.items).toEqual(
+			expect.arrayContaining([expect.objectContaining({ text: '{"status":"complete"}' })]),
+		);
+		const before = reopened.items.length;
+		await agents.send(owner, evictedThread, "TASK84_PRESSURE follow-up");
+		await expect.poll(async () => (await store.get(evictedThread))?.status).toBe("completed");
+		await expect
+			.poll(async () => (await agents!.get(owner, evictedThread)).items.length, { timeout: 30000 })
+			.toBeGreaterThan(before);
+
+		// Further chat lifecycles keep the bound instead of accumulating resident views.
+		const extra = [];
+		for (let index = 0; index < 8; index++)
+			extra.push(await agents.create(owner, project.id, `Pressure extra ${index}`));
+		for (let start = 0; start < extra.length; start += 4) {
+			await Promise.all(
+				extra
+					.slice(start, start + 4)
+					.map((view, offset) =>
+						agents!.send(owner, view.thread.id, `TASK84_PRESSURE churn ${start + offset}`),
+					),
+			);
+		}
+		await settled(extra);
+		expect(client.cacheStats().views).toBeLessThanOrEqual(32);
+
+		// A failed release preserves the checkout's view for retry; success evicts it.
+		const target = extra.at(-1)!;
+		const targetCodexId = (await store.get(target.thread.id))!.codexId!;
+		expect(resident(targetCodexId)).toBe(true);
+		failRelease = true;
+		await expect(workspaces.cleanupAbandoned(owner, target.thread.workspaceId)).rejects.toThrow();
+		expect(resident(targetCodexId)).toBe(true);
+		expect(client.cacheStats().views).toBeLessThanOrEqual(32);
+		failRelease = false;
+		await workspaces.cleanupAbandoned(owner, target.thread.workspaceId);
+		await expect.poll(() => resident(targetCodexId)).toBe(false);
+		expect(client.cacheStats().views).toBeLessThanOrEqual(32);
+
+		// A removed checkout still reopens read-only history from Codex persistence.
+		const released = await agents.get(owner, target.thread.id);
+		expect(released.thread.status).toBe("completed");
+		expect(released.items).toEqual(
+			expect.arrayContaining([expect.objectContaining({ text: '{"status":"complete"}' })]),
+		);
+	} finally {
+		await agents?.shutdown();
+		await connection.close();
+		await git.close();
+		await db.close();
+		await files.rm(root, { recursive: true, force: true });
+	}
+}, 120_000);
 
 test("pinned Codex starts and resumes a Plan mode turn without an inner sandbox or live credentials", async () => {
 	const root = await files.mkdtemp(join(tmpdir(), "forge-agent-protocol-"));

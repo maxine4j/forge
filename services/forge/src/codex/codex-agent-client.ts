@@ -25,14 +25,12 @@ import { codexFailureCause, type IAgentRuntimeMetrics } from "./agent-runtime-me
 import type { ICodexUsageTracker } from "./codex-usage-client.ts";
 import type {
 	AgentRuntimeMetadata,
-	AgentRuntimeView as RuntimeView,
+	AgentRuntimeView,
 	AgentTranscriptCursor,
 	AgentTranscriptUpdates,
 	ExecutionReconciliation,
 	TurnContextSample,
 } from "./types.ts";
-
-type AgentRuntimeView = RuntimeView & { displayTitle?: string };
 /** Describes numbered screenshot regions as bounded text sent with the marked JPEG. */
 const previewFeedbackText = (feedback: AgentPreviewFeedback): string =>
 	[
@@ -113,8 +111,14 @@ export interface ICodexAgentClient {
 	steer(id: string, turnId: string, text: string, path?: string): Promise<void>;
 	reply(id: string, input: AgentReply): void;
 	subscribe(listener: (id: string, schedulingUpdate?: boolean) => void): () => void;
+	/** Ref-counts protection for a settled or history-only view; returns an idempotent release. */
+	holdThread?(id: string): () => void;
+	/** Receives a normalized title for a chat thread whose view has been evicted. */
+	onUnknownTitle?(handler: (id: string, title: string) => void): void;
 }
 const ollamaProviderId = "forge_ollama";
+/** Maximum eligible settled or history-only views retained per client before LRU eviction. */
+const settledViewBudget = 32;
 const observedTools = new Set([
 	"commandExecution",
 	"fileChange",
@@ -148,6 +152,11 @@ export class CodexAgentClient implements ICodexAgentClient {
 	private readonly settled = new Set<string>();
 	private readonly releasedWorktrees = new Set<string>();
 	private readonly runtimeRequests = new Map<string, Set<Promise<unknown>>>();
+	private readonly eligible = new Map<string, true>();
+	private readonly holds = new Map<string, number>();
+	private readonly evictionPending = new Set<string>();
+	private readonly threadPaths = new Map<string, string>();
+	private unknownTitle?: (id: string, title: string) => void;
 	private readonly initialEpoch: number;
 	constructor(
 		private readonly connection: ICodexAgentConnection,
@@ -191,6 +200,8 @@ export class CodexAgentClient implements ICodexAgentClient {
 			this.rememberRouting(result, provider);
 			this.creations.delete(creation);
 			this.install(result.thread.id, this.hydrate(result.thread));
+			this.threadPaths.set(result.thread.id, path);
+			this.syncEligible(result.thread.id);
 			return result.thread.id;
 		}, projectId !== undefined);
 	}
@@ -246,6 +257,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 				if (result.thread.id !== id || result.thread.cwd !== path)
 					throw new Error("Codex workspace identity mismatch");
 				this.rememberRouting(result, provider);
+				this.threadPaths.set(id, path);
 				thread = result.thread;
 			} catch (error) {
 				// Verified against 0.164.0: `thread not loaded` is NOT missing.
@@ -290,6 +302,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 			view.turnId = turn.id;
 			delete view.turnFailure;
 			this.install(id, view);
+			this.syncEligible(id);
 			return { state: "active", turnId: turn.id };
 		} catch (err) {
 			if (!execution?.report)
@@ -312,6 +325,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		for (const [key, request] of this.pending) if (request.threadId === id) this.pending.delete(key);
 		this.install(id, view);
 		this.settled.add(id);
+		this.syncEligible(id);
 	}
 	async resume(
 		id: string,
@@ -377,6 +391,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 				for (const [key, request] of this.pending) if (request.threadId === id) this.pending.delete(key);
 			} else if (view.requests.length) view.status = "waiting";
 			this.install(id, view);
+			this.syncEligible(id);
 			return this.read(id);
 		}, projectId !== undefined).finally(() => this.resuming.delete(id));
 	}
@@ -398,6 +413,9 @@ export class CodexAgentClient implements ICodexAgentClient {
 			}
 			view.contextWindow = this.views.get(id)?.contextWindow;
 			this.install(id, view);
+			// A reopened settled history restores the stale-event fence until a new dispatch clears it.
+			if (["completed", "failed", "interrupted"].includes(view.status)) this.settled.add(id);
+			this.syncEligible(id);
 			return this.read(id);
 		});
 	}
@@ -425,6 +443,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 	read(id: string): AgentRuntimeView {
 		const view = this.views.get(id);
 		if (!view) throw new AgentError("agent-unavailable");
+		this.touchEligible(id);
 		return structuredClone(view);
 	}
 	readMetadata(id: string): AgentRuntimeMetadata {
@@ -501,6 +520,74 @@ export class CodexAgentClient implements ICodexAgentClient {
 	contextSample(id: string, turnId: string): TurnContextSample | undefined {
 		const sample = this.contextSamples.get(id)?.get(turnId);
 		return sample && { ...sample };
+	}
+	/** Ref-counts protection for one view; the final release rechecks eligibility or performs a marked eviction. */
+	holdThread(id: string): () => void {
+		let held = true;
+		const release = () => {
+			if (!held) return;
+			held = false;
+			const count = (this.holds.get(id) ?? 0) - 1;
+			if (count > 0) {
+				this.holds.set(id, count);
+				return;
+			}
+			this.holds.delete(id);
+			if (this.evictionPending.delete(id)) this.evictThread(id);
+			else this.syncEligible(id);
+		};
+		this.holds.set(id, (this.holds.get(id) ?? 0) + 1);
+		this.eligible.delete(id);
+		return release;
+	}
+	onUnknownTitle(handler: (id: string, title: string) => void): void {
+		this.unknownTitle = handler;
+	}
+	cacheStats(): { views: number; eligible: number; protected: number } {
+		return { views: this.views.size, eligible: this.eligible.size, protected: this.holds.size };
+	}
+	/** Marks an eligible view as recently used so LRU pressure evicts the least recent first. */
+	private touchEligible(id: string): void {
+		if (!this.eligible.has(id)) return;
+		this.eligible.delete(id);
+		this.eligible.set(id, true);
+	}
+	/** Rechecks whether one view may stay in the bounded eligible set, evicting least-recent entries past the budget. */
+	private syncEligible(id: string): void {
+		const view = this.views.get(id);
+		if (view && !this.holds.has(id) && ["completed", "failed", "interrupted", "idle"].includes(view.status)) {
+			// Map insertion order is the LRU order; re-setting moves the entry to the most-recent end.
+			this.eligible.delete(id);
+			this.eligible.set(id, true);
+			while (this.eligible.size > settledViewBudget) {
+				const victim = this.eligible.keys().next().value!;
+				this.eligible.delete(victim);
+				this.evictThread(victim);
+			}
+		} else this.eligible.delete(id);
+	}
+	/** Evicts a released checkout's settled view at once, deferring live or held views until their protection ends. */
+	private evictReleasedThread(id: string): void {
+		if (this.holds.has(id)) {
+			this.evictionPending.add(id);
+			return;
+		}
+		const view = this.views.get(id);
+		if (!view || ["completed", "failed", "interrupted", "idle"].includes(view.status)) this.evictThread(id);
+	}
+	/** Removes one view and every per-view entry keyed to its thread, leaving admission guards untouched. */
+	private evictThread(id: string): void {
+		this.views.delete(id);
+		this.revisions.delete(id);
+		this.settled.delete(id);
+		this.contextSamples.delete(id);
+		this.models.delete(id);
+		this.ollamaThreads.delete(id);
+		this.chatThreads.delete(id);
+		this.eligible.delete(id);
+		this.threadPaths.delete(id);
+		this.evictionPending.delete(id);
+		for (const [key, request] of this.pending) if (request.threadId === id) this.pending.delete(key);
 	}
 	async options(path?: string, provider?: InferenceProvider): Promise<AgentOptions> {
 		return this.guard(async () => {
@@ -600,120 +687,131 @@ export class CodexAgentClient implements ICodexAgentClient {
 		recordOwner?: CodexRequestExecution["recordOwner"],
 		feedbackInput?: AgentPreviewFeedbackInput,
 	): Promise<void> {
-		await this.guard(async () => {
-			const view = this.views.get(id);
-			if (!view || ["running", "waiting", "uncertain"].includes(view.status))
-				throw new AgentError("agent-conflict");
-			let feedback: AgentPreviewFeedback[] = [];
-			if (feedbackInput !== undefined) {
-				const parsed = agentPreviewFeedbackInputSchema.safeParse(feedbackInput);
-				if (!parsed.success) throw new AgentError("invalid-request");
-				feedback = Array.isArray(parsed.data) ? parsed.data : [parsed.data];
-			}
-			const ollama = this.ollamaThreads.has(id);
-			if (
-				ollama
-				&& (settings?.permissions === "approve-for-me"
-					|| settings?.reasoningEffort
-					|| (settings?.model && settings.model !== this.models.get(id)))
-			)
-				throw new AgentError("unsupported-settings");
-			const selectedSkills = /(?:^|\s)\$[\w-]+/.test(text)
-				? (await this.skills(path)).filter((skill) => text.split(/\s+/).includes(`$${skill.name}`))
-				: [];
-			const model = settings?.model ?? this.models.get(id);
-			if (usage?.phase === "chat") this.chatThreads.add(id);
-			if (usage?.phase === "planning" && !model) throw new AgentError("agent-unavailable");
-			view.status = "running";
-			this.settled.delete(id);
-			delete view.turnId;
-			delete view.plan;
-			delete view.finalAnswer;
-			delete view.terminalItem;
-			delete view.turnFailure;
-			const metricsScope =
-				usage
-				&& ({
-					providerId: usage.providerId,
-					phase: usage.phase,
-					providerKind: ollama ? "ollama" : "openai",
-				} as const);
-			if (metricsScope) this.runtimeMetrics?.begin(id, metricsScope);
-			try {
-				if (usage)
-					await this.usageTracker?.track(id, { ...usage, providerKind: ollama ? "ollama" : "openai" }, model);
-				const result = z.object({ turn: turnSchema }).parse(
-					await this.runtimeRequest(
-						path,
-						"turn/start",
-						{
-							threadId: id,
-							cwd: path,
-							...(usage?.phase === "planning"
-								? {
-										collaborationMode: {
-											mode: "plan",
-											settings: {
-												model,
-												...(!ollama
-													? { reasoning_effort: settings?.reasoningEffort ?? null }
-													: {}),
-												developer_instructions: null,
+		// The hold keeps an in-flight dispatch view out of eviction until the response settles.
+		const release = this.holdThread(id);
+		try {
+			await this.guard(async () => {
+				const view = this.views.get(id);
+				if (!view || ["running", "waiting", "uncertain"].includes(view.status))
+					throw new AgentError("agent-conflict");
+				let feedback: AgentPreviewFeedback[] = [];
+				if (feedbackInput !== undefined) {
+					const parsed = agentPreviewFeedbackInputSchema.safeParse(feedbackInput);
+					if (!parsed.success) throw new AgentError("invalid-request");
+					feedback = Array.isArray(parsed.data) ? parsed.data : [parsed.data];
+				}
+				const ollama = this.ollamaThreads.has(id);
+				if (
+					ollama
+					&& (settings?.permissions === "approve-for-me"
+						|| settings?.reasoningEffort
+						|| (settings?.model && settings.model !== this.models.get(id)))
+				)
+					throw new AgentError("unsupported-settings");
+				const selectedSkills = /(?:^|\s)\$[\w-]+/.test(text)
+					? (await this.skills(path)).filter((skill) => text.split(/\s+/).includes(`$${skill.name}`))
+					: [];
+				const model = settings?.model ?? this.models.get(id);
+				if (usage?.phase === "chat") this.chatThreads.add(id);
+				if (usage?.phase === "planning" && !model) throw new AgentError("agent-unavailable");
+				view.status = "running";
+				this.settled.delete(id);
+				delete view.turnId;
+				delete view.plan;
+				delete view.finalAnswer;
+				delete view.terminalItem;
+				delete view.turnFailure;
+				const metricsScope =
+					usage
+					&& ({
+						providerId: usage.providerId,
+						phase: usage.phase,
+						providerKind: ollama ? "ollama" : "openai",
+					} as const);
+				if (metricsScope) this.runtimeMetrics?.begin(id, metricsScope);
+				try {
+					if (usage)
+						await this.usageTracker?.track(
+							id,
+							{ ...usage, providerKind: ollama ? "ollama" : "openai" },
+							model,
+						);
+					const result = z.object({ turn: turnSchema }).parse(
+						await this.runtimeRequest(
+							path,
+							"turn/start",
+							{
+								threadId: id,
+								cwd: path,
+								...(usage?.phase === "planning"
+									? {
+											collaborationMode: {
+												mode: "plan",
+												settings: {
+													model,
+													...(!ollama
+														? { reasoning_effort: settings?.reasoningEffort ?? null }
+														: {}),
+													developer_instructions: null,
+												},
 											},
-										},
-									}
-								: {}),
-							...(settings
-								? {
-										...(model ? { model } : {}),
-										...(!ollama ? { effort: settings.reasoningEffort ?? null } : {}),
-										approvalPolicy: settings.permissions === "full-access" ? "never" : "on-request",
-										approvalsReviewer:
-											settings.permissions === "approve-for-me" ? "auto_review" : "user",
-									}
-								: {}),
-							input: [
-								...(text ? [{ type: "text", text, text_elements: [] }] : []),
-								...selectedSkills.map(({ name, path }) => ({ type: "skill", name, path })),
-								...feedback.flatMap((capture) => [
-									{ type: "text", text: previewFeedbackText(capture), text_elements: [] },
-									{ type: "image", url: `data:image/jpeg;base64,${capture.image}` },
-								]),
-							],
-						},
-						recordOwner && { recordOwner },
-					),
-				);
-				if (usage) await this.usageTracker?.bind?.(id, result.turn.id);
-				// Completion notifications can precede the RPC response. Do not resurrect a finished turn.
-				if (!view.turnId) {
-					view.turnId = result.turn.id;
-					view.status = this.status(result.turn.status);
-					if (view.status === "failed") view.turnFailure = this.turnFailure(result.turn.error);
+										}
+									: {}),
+								...(settings
+									? {
+											...(model ? { model } : {}),
+											...(!ollama ? { effort: settings.reasoningEffort ?? null } : {}),
+											approvalPolicy:
+												settings.permissions === "full-access" ? "never" : "on-request",
+											approvalsReviewer:
+												settings.permissions === "approve-for-me" ? "auto_review" : "user",
+										}
+									: {}),
+								input: [
+									...(text ? [{ type: "text", text, text_elements: [] }] : []),
+									...selectedSkills.map(({ name, path }) => ({ type: "skill", name, path })),
+									...feedback.flatMap((capture) => [
+										{ type: "text", text: previewFeedbackText(capture), text_elements: [] },
+										{ type: "image", url: `data:image/jpeg;base64,${capture.image}` },
+									]),
+								],
+							},
+							recordOwner && { recordOwner },
+						),
+					);
+					if (usage) await this.usageTracker?.bind?.(id, result.turn.id);
+					// Completion notifications can precede the RPC response. Do not resurrect a finished turn.
+					if (!view.turnId) {
+						view.turnId = result.turn.id;
+						view.status = this.status(result.turn.status);
+						if (view.status === "failed") view.turnFailure = this.turnFailure(result.turn.error);
+					}
+					this.recordTerminalMetrics(id, result.turn);
+					if (this.chatThreads.has(id) && !view.displayTitle) void this.refreshChatTitle(id, view);
+				} catch (cause) {
+					if (metricsScope && this.runtimeMetrics && !view.turnId) {
+						const reason =
+							cause instanceof CodexConnectionError
+								? cause.cause instanceof CodexRequestTimeout
+									? "timeout"
+									: "connection"
+								: cause instanceof CodexRpcError
+									? codexFailureCause(
+											z.object({ codexErrorInfo: z.unknown() }).safeParse(cause.data).data
+												?.codexErrorInfo,
+										)
+									: "unknown";
+						this.runtimeMetrics.dispatchFailure(metricsScope, reason);
+						this.runtimeMetrics.detach(id);
+					}
+					view.status = "uncertain";
+					this.emit(id);
+					throw cause;
 				}
-				this.recordTerminalMetrics(id, result.turn);
-				if (this.chatThreads.has(id) && !view.displayTitle) void this.refreshChatTitle(id, view);
-			} catch (cause) {
-				if (metricsScope && this.runtimeMetrics && !view.turnId) {
-					const reason =
-						cause instanceof CodexConnectionError
-							? cause.cause instanceof CodexRequestTimeout
-								? "timeout"
-								: "connection"
-							: cause instanceof CodexRpcError
-								? codexFailureCause(
-										z.object({ codexErrorInfo: z.unknown() }).safeParse(cause.data).data
-											?.codexErrorInfo,
-									)
-								: "unknown";
-					this.runtimeMetrics.dispatchFailure(metricsScope, reason);
-					this.runtimeMetrics.detach(id);
-				}
-				view.status = "uncertain";
-				this.emit(id);
-				throw cause;
-			}
-		});
+			});
+		} finally {
+			release();
+		}
 	}
 	async steer(id: string, turnId: string, text: string, path?: string): Promise<void> {
 		await this.guard(async () => {
@@ -863,6 +961,15 @@ export class CodexAgentClient implements ICodexAgentClient {
 		this.releasedWorktrees.add(path);
 		await Promise.allSettled([...(this.runtimeRequests.get(path) ?? [])]);
 		await release();
+		// A successful release evicts eligible views for that checkout; held views are marked for eviction.
+		let canonical = path;
+		try {
+			canonical = await this.realpath(path);
+		} catch {}
+		for (const [id, viewPath] of [...this.threadPaths]) {
+			if (viewPath !== path && viewPath !== canonical) continue;
+			this.evictReleasedThread(id);
+		}
 	}
 	async withWorktreeReleased(
 		path: string,
@@ -1163,6 +1270,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 					continue;
 				view.status = "uncertain";
 				view.requests = [];
+				this.eligible.delete(id);
 				this.emit(id);
 			}
 			return;
@@ -1171,7 +1279,15 @@ export class CodexAgentClient implements ICodexAgentClient {
 		if (!envelope.success) return;
 		const id = envelope.data.threadId;
 		const view = this.views.get(id);
-		if (!view) return;
+		if (!view) {
+			// Only a normalized title survives eviction; other events cannot recreate a view.
+			if (method === "thread/name/updated") {
+				const name = z.object({ threadName: z.string().nullish() }).safeParse(params);
+				const title = name.success && displayTitle(name.data.threadName);
+				if (title) this.unknownTitle?.(id, title);
+			}
+			return;
+		}
 		if (method === "thread/name/updated") {
 			const name = z.object({ threadName: z.string().nullish() }).safeParse(params);
 			const title = name.success && displayTitle(name.data.threadName);
@@ -1208,6 +1324,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 				this.runtimeMetrics?.detach(id);
 				view.status = "uncertain";
 				view.requests = [];
+				this.eligible.delete(id);
 				for (const [key, request] of this.pending) if (request.threadId === id) this.pending.delete(key);
 			} else if (method === "serverRequest/resolved") {
 				const resolved = z.object({ requestId: z.union([z.string(), z.number()]) }).parse(params);
@@ -1228,6 +1345,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 				else {
 					this.runtimeMetrics?.finish(id, error.turnId, "failed", cause);
 					this.settled.add(id);
+					this.syncEligible(id);
 					view.turnId = error.turnId;
 					view.status = "failed";
 					view.turnFailure = this.turnFailure(error.error);
@@ -1252,6 +1370,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 					this.recordTerminalMetrics(id, turn);
 					if (this.chatThreads.has(id) && !view.displayTitle) void this.refreshChatTitle(id, view);
 					this.settled.add(id);
+					this.syncEligible(id);
 					this.finishTools(view, view.status);
 					view.requests = [];
 					for (const [key, request] of this.pending) if (request.threadId === id) this.pending.delete(key);

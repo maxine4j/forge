@@ -1649,3 +1649,284 @@ test("journal text-bound eviction drops the oldest items past 240,000 characters
 	expect(updates.removed).toEqual(["text-0"]);
 	expect(updates.upserts.map(({ index }) => index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
 });
+
+/** Completes one thread's turn through the fake notification channel with a unique payload. */
+const complete = (
+	notify: (method: string, params: unknown) => void,
+	threadId: string,
+	index: number,
+	text = `Answer ${index}`,
+): void => {
+	notify("turn/completed", {
+		threadId,
+		turn: {
+			id: `turn-${index}`,
+			status: "completed",
+			items: [{ id: `item-${index}`, type: "agentMessage", text }],
+		},
+	});
+};
+
+/** Creates `count` settled chats and returns their Codex thread IDs in creation order. */
+const settledChats = async (
+	setupResult: ReturnType<typeof setup>,
+	count: number,
+	path = "/data/worktrees/one",
+): Promise<string[]> => {
+	const ids: string[] = [];
+	for (let index = 0; index < count; index++) {
+		const id = await setupResult.client.start(path);
+		complete(setupResult.notify, id, index);
+		ids.push(id);
+	}
+	return ids;
+};
+
+test("bounds settled views at the budget and evicts the least recently used threads", async () => {
+	const fixture = setup();
+	const { client, notify } = fixture;
+	// Idle threads compete for the budget as soon as they are created.
+	const idle: string[] = [];
+	for (let index = 0; index < 40; index++) idle.push(await client.start("/data/worktrees/one"));
+	expect(client.cacheStats()).toEqual({ views: 32, eligible: 32, protected: 0 });
+	expect(() => client.read(idle[0]!)).toThrow("agent-unavailable");
+	const ids = await settledChats(fixture, 40 - idle.length + 8);
+	expect(client.cacheStats()).toEqual({ views: 32, eligible: 32, protected: 0 });
+	const newest = ids.at(-1)!;
+	expect(client.read(newest)).toMatchObject({ status: "completed" });
+	notify("thread/tokenUsage/updated", {
+		threadId: idle[0]!,
+		turnId: "turn-0",
+		tokenUsage: { last: { totalTokens: 1024 }, modelContextWindow: 8192 },
+	});
+	// A stale usage sample for an evicted thread recreates neither a view nor a usage sample.
+	expect(client.contextSample(idle[0]!, "turn-0")).toBeUndefined();
+	expect(() => client.read(idle[0]!)).toThrow("agent-unavailable");
+	notify("turn/completed", {
+		threadId: idle[0]!,
+		turn: { id: "stale", status: "completed", items: [{ id: "stale", type: "agentMessage", text: "Stale" }] },
+	});
+	expect(client.cacheStats()).toEqual({ views: 32, eligible: 32, protected: 0 });
+	expect(() => client.read(idle[0]!)).toThrow("agent-unavailable");
+});
+
+test("refreshes recency on successful reads and history loads", async () => {
+	const fixture = setup();
+	const { client, rpc } = fixture;
+	const ids = await settledChats(fixture, 32);
+	expect(client.cacheStats()).toEqual({ views: 32, eligible: 32, protected: 0 });
+	// A successful read makes the oldest resident view the most recent before new pressure arrives.
+	client.read(ids[0]!);
+	await client.start("/data/worktrees/one");
+	expect(client.read(ids[0]!)).toMatchObject({ status: "completed" });
+	expect(() => client.read(ids[1]!)).toThrow("agent-unavailable");
+	// A history load counts as use, so the reopened thread survives the next eviction.
+	const original = rpc.getMockImplementation()!;
+	rpc.mockImplementation(async (method, params) => {
+		if (method === "thread/read")
+			return {
+				thread: {
+					id: (params as { threadId: string }).threadId,
+					cwd: "/data/worktrees/one",
+					historyMode: "paginated",
+					status: { type: "idle" },
+					turns: [],
+				},
+			};
+		if (method === "thread/turns/list")
+			return { data: [{ id: "restored", status: "completed", items: [] }], nextCursor: null };
+		if (method === "thread/items/list") return { data: [], nextCursor: null };
+		return original(method, params);
+	});
+	await client.loadHistory(ids[1]!);
+	await client.start("/data/worktrees/one");
+	expect(client.read(ids[1]!)).toMatchObject({ status: "completed" });
+	expect(() => client.read(ids[2]!)).toThrow("agent-unavailable");
+});
+
+test("keeps running, uncertain and held threads outside the settled budget", async () => {
+	const fixture = setup();
+	const { client, notify } = fixture;
+	const ids = await settledChats(fixture, 10);
+	await Promise.all(ids.map((id) => client.send(id, "/data/worktrees/one", "Work")));
+	expect(client.cacheStats()).toEqual({ views: 10, eligible: 0, protected: 0 });
+	notify("thread/status/changed", { threadId: ids[0]!, status: { type: "notLoaded" } });
+	expect(client.cacheStats()).toEqual({ views: 10, eligible: 0, protected: 0 });
+	const release = client.holdThread(ids[1]!);
+	expect(client.cacheStats()).toEqual({ views: 10, eligible: 0, protected: 1 });
+	release();
+	expect(client.cacheStats()).toEqual({ views: 10, eligible: 0, protected: 0 });
+});
+
+test("evicts a held view only when its last hold ends after a worktree release", async () => {
+	const fixture = setup();
+	const { client } = fixture;
+	const [id] = await settledChats(fixture, 1);
+	const first = client.holdThread(id!);
+	const second = client.holdThread(id!);
+	expect(client.cacheStats()).toEqual({ views: 1, eligible: 0, protected: 1 });
+	await client.releaseWorktree("/data/worktrees/one", async () => {});
+	// The release marks the view, but overlapping protection keeps it resident until the last hold ends.
+	expect(client.read(id!)).toMatchObject({ status: "completed" });
+	first();
+	expect(client.read(id!)).toMatchObject({ status: "completed" });
+	second();
+	expect(() => client.read(id!)).toThrow("agent-unavailable");
+	expect(client.cacheStats()).toEqual({ views: 0, eligible: 0, protected: 0 });
+});
+
+test("worktree release evicts only its own checkout's settled views and preserves them on failure", async () => {
+	const fixture = setup();
+	const { client } = fixture;
+	const [first] = await settledChats(fixture, 1, "/data/worktrees/one");
+	const [second] = await settledChats(fixture, 1, "/data/worktrees/two");
+	await expect(
+		fixture.client.releaseWorktree("/data/worktrees/one", async () => {
+			throw new Error("release failed");
+		}),
+	).rejects.toThrow("release failed");
+	// A failed release keeps the views so a retry can evict them later.
+	expect(client.read(first!)).toMatchObject({ status: "completed" });
+	await client.releaseWorktree("/data/worktrees/one", async () => {});
+	expect(() => client.read(first!)).toThrow("agent-unavailable");
+	expect(client.read(second!)).toMatchObject({ status: "completed" });
+	await expect(client.start("/data/worktrees/one")).rejects.toThrow("agent-unavailable");
+	expect(client.cacheStats()).toEqual({ views: 1, eligible: 1, protected: 0 });
+});
+
+test("completion before the turn response stays settled and stale events cannot restore an evicted view", async () => {
+	const fixture = setup();
+	const { client, rpc, notify } = fixture;
+	const titles: Array<[string, string]> = [];
+	client.onUnknownTitle((id, title) => titles.push([id, title]));
+	const id = await client.start("/data/worktrees/one");
+	const original = rpc.getMockImplementation()!;
+	rpc.mockImplementation(async (method, params) => {
+		if (method === "turn/start")
+			notify("turn/completed", {
+				threadId: id,
+				turn: {
+					id: "turn-1",
+					status: "completed",
+					items: [{ id: "answer", type: "agentMessage", phase: "final_answer", text: "Early" }],
+				},
+			});
+		return original(method, params);
+	});
+	await client.send(id, "/data/worktrees/one", "Work");
+	expect(client.read(id)).toMatchObject({ status: "completed", finalAnswer: "Early" });
+	rpc.mockImplementation(original);
+	const ids = await settledChats(fixture, 33);
+	expect(ids).not.toContain(id);
+	expect(() => client.read(id)).toThrow("agent-unavailable");
+	notify("thread/name/updated", { threadId: id, threadName: "Renamed chat" });
+	expect(titles).toEqual([[id, "Renamed chat"]]);
+	expect(client.cacheStats()).toEqual({ views: 32, eligible: 32, protected: 0 });
+});
+
+test("reopens an evicted chat through read-only history and keeps the stale-event fence", async () => {
+	const fixture = setup();
+	const { client, rpc, notify } = fixture;
+	const original = rpc.getMockImplementation()!;
+	rpc.mockImplementation(async (method, params) => {
+		if (method === "thread/read")
+			return {
+				thread: {
+					id: (params as { threadId: string }).threadId,
+					cwd: "/data/worktrees/one",
+					historyMode: "paginated",
+					status: { type: "idle" },
+					turns: [],
+				},
+			};
+		if (method === "thread/turns/list")
+			return {
+				data: [{ id: "restored", status: "completed", items: [] }],
+				nextCursor: null,
+			};
+		if (method === "thread/items/list")
+			return {
+				data: [
+					{
+						turnId: "restored",
+						item: { id: "answer", type: "agentMessage", phase: "final_answer", text: "Persisted answer" },
+					},
+				],
+				nextCursor: null,
+			};
+		return original(method, params);
+	});
+	const ids = await settledChats(fixture, 40);
+	expect(() => client.read(ids[0]!)).toThrow("agent-unavailable");
+	const view = await client.loadHistory(ids[0]!);
+	expect(view).toMatchObject({ status: "completed", finalAnswer: "Persisted answer" });
+	expect(client.cacheStats()).toEqual({ views: 32, eligible: 32, protected: 0 });
+	// The reopened view keeps the persisted settled outcome: stale turn events cannot revive execution.
+	notify("turn/started", { threadId: ids[0]!, turn: { id: "stale", status: "inProgress", items: [] } });
+	notify("thread/status/changed", { threadId: ids[0]!, status: { type: "notLoaded" } });
+	expect(client.read(ids[0]!)).toMatchObject({ status: "completed" });
+});
+
+test("a failed history read leaves no partial view behind an explicit miss", async () => {
+	const fixture = setup();
+	const { client, rpc } = fixture;
+	rpc.mockResolvedValueOnce({
+		thread: {
+			id: "other",
+			cwd: "/data/worktrees/one",
+			historyMode: "paginated",
+			status: { type: "idle" },
+			turns: [],
+		},
+	});
+	await expect(client.loadHistory("codex-1")).rejects.toThrow("agent-unavailable");
+	expect(() => client.read("codex-1")).toThrow("agent-unavailable");
+	expect(client.cacheStats()).toEqual({ views: 0, eligible: 0, protected: 0 });
+});
+
+test("a follow-up on an evicted checkout restores provider routing before dispatch", async () => {
+	const fixture = setup();
+	const { client, rpc } = fixture;
+	const path = "/data/worktrees/one";
+	const provider = {
+		kind: "ollama",
+		endpoint: "http://ollama.internal/v1",
+		model: "local:latest",
+		compactionThresholdTokens: 8000,
+	} as const;
+	const result = {
+		thread: {
+			id: "codex-local",
+			cwd: path,
+			historyMode: "paginated",
+			status: { type: "idle" },
+			turns: [],
+			modelProvider: "forge_ollama",
+		},
+		model: "local:latest",
+		modelProvider: "forge_ollama",
+	};
+	rpc.mockResolvedValueOnce(result);
+	const id = await client.start(path, provider);
+	await settledChats(fixture, 32);
+	expect(() => client.read(id)).toThrow("agent-unavailable");
+	rpc.mockResolvedValueOnce(result);
+	await client.resume(id, path, provider);
+	// Restored routing lets a planning follow-up resolve the pinned model after eviction.
+	await client.send(
+		id,
+		path,
+		"Plan",
+		{ permissions: "full-access" },
+		{
+			projectId: "repo",
+			providerId: "ollama",
+			ticketId: "TASK-1",
+			phase: "planning",
+		},
+	);
+	const dispatch = rpc.mock.calls.filter(([method]) => method === "turn/start").at(-1)![1] as {
+		model: string;
+	};
+	expect(dispatch.model).toBe("local:latest");
+});

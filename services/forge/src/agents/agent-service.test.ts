@@ -47,6 +47,7 @@ const setup = (
 		journal.entries.push({ id: itemId, revision: ++journal.revision });
 	};
 	let changed: (id: string, schedulingUpdate?: boolean) => void = () => {};
+	let titleHandler: (key: string, title: string) => void = () => {};
 	const wakeScheduler = vi.fn();
 	const id = () => `123e4567-e89b-42d3-a456-${String(++sequence).padStart(12, "0")}`;
 	const projects: IProjectService = {
@@ -143,7 +144,6 @@ const setup = (
 			journals.set(key, { generation: 1, revision: 0, entries: [] });
 			return key;
 		}),
-		read: (key: string) => structuredClone(views.get(key)!),
 		readMetadata: (key: string) => {
 			const view = views.get(key)!;
 			if (!view) throw new AgentError("agent-unavailable");
@@ -192,6 +192,16 @@ const setup = (
 			upserts.sort((left, right) => left.index - right.index);
 			return { revision: journal.revision, removed, upserts };
 		},
+		// Mirrors the resident-view contract: an evicted thread is an explicit miss, not an empty view.
+		read: (key: string) => {
+			const view = views.get(key);
+			if (!view) throw new AgentError("agent-unavailable");
+			return structuredClone(view);
+		},
+		holdThread: vi.fn<(key: string) => () => void>(() => () => {}),
+		onUnknownTitle: vi.fn<(handler: (key: string, title: string) => void) => void>((handler) => {
+			titleHandler = handler;
+		}),
 		loadHistory: vi.fn(async (key: string): Promise<AgentRuntimeView> => {
 			const view: AgentRuntimeView = {
 				status: "completed",
@@ -287,6 +297,7 @@ const setup = (
 		history,
 		wakeScheduler,
 		changed: (key: string, schedulingUpdate?: boolean) => changed(key, schedulingUpdate),
+		rename: (key: string, title: string) => titleHandler(key, title),
 	};
 };
 
@@ -1518,6 +1529,51 @@ test("preemption interrupts the victim turn, keeps the record usable, and blocks
 	);
 	await f.service.shutdown();
 });
+test("cache pressure reloads a settled chat and its managed outcome from persistent history", async () => {
+	const f = setup();
+	const { thread } = await f.service.createTicketThread(owner, projectId, "Implementer");
+	await f.service.dispatch(owner, thread.id, "Report");
+	const codexId = f.records.get(thread.id)!.codexId!;
+	Object.assign(f.views.get(codexId)!, { status: "completed", finalAnswer: "Report body" });
+	// Eviction removes the resident view; the service reloads bounded history instead of failing.
+	f.client.loadHistory.mockImplementationOnce(async (key: string) => {
+		const view: AgentRuntimeView = {
+			status: "completed",
+			turnId: "turn",
+			finalAnswer: "Report body",
+			items: [],
+			requests: [],
+			truncated: false,
+		};
+		f.views.set(key, view);
+		return view;
+	});
+	f.views.delete(codexId);
+	await expect(f.service.finalAnswer(owner, thread.id, "turn")).resolves.toBe("Report body");
+	expect(f.client.loadHistory).toHaveBeenCalledWith(codexId);
+	// A failed history read surfaces the miss instead of inventing an outcome or a view.
+	f.views.delete(codexId);
+	f.client.loadHistory.mockRejectedValueOnce(new AgentError("agent-unavailable"));
+	await expect(f.service.finalAnswer(owner, thread.id, "turn")).rejects.toThrow("agent-unavailable");
+	expect(f.views.has(codexId)).toBe(false);
+	await f.service.shutdown();
+});
+
+test("a late title for an evicted chat persists without recreating a runtime view", async () => {
+	const f = setup();
+	const { thread } = await f.service.create(owner, projectId, "Chat");
+	await f.service.send(owner, thread.id, "Work");
+	const codexId = f.records.get(thread.id)!.codexId!;
+	expect(f.views.has(codexId)).toBe(true);
+	f.rename(codexId, "Renamed chat");
+	await vi.waitFor(() => expect(f.records.get(thread.id)?.title).toBe("Renamed chat"));
+	// A title for an unknown thread cannot recreate a view or a record.
+	f.rename("codex-unknown", "Stranger");
+	await expect(f.service.get(owner, thread.id)).resolves.toMatchObject({ thread: { title: "Renamed chat" } });
+	expect([...f.views.keys()]).toEqual([codexId]);
+	await f.service.shutdown();
+});
+
 test("preemption stays unsettled while ownership is unverified or the turn remains active", async () => {
 	const f = setup();
 	const { thread } = await f.service.createTicketThread(owner, projectId, "Victim");

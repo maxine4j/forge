@@ -19,6 +19,8 @@ export interface TurnContextSample {
 
 export interface AgentRuntimeView {
 	status: AgentStatus;
+	/** The Codex chat title shown to the user, when the runtime has reported one. */
+	displayTitle?: string;
 	turnId?: string;
 	plan?: string;
 	finalAnswer?: string;

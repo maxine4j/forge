@@ -355,6 +355,33 @@ All working files, branches and thread records are retained.
 SQLite stores thread identity/title, project/workspace links, Codex thread/turn
 IDs, execution status and pending normalized requests. Codex's persistent home
 owns conversation history; Forge's bounded in-memory activity view is a cache.
+The client keeps at most 32 settled or history-only views per process, using
+least-recently-used eviction. Running, waiting, uncertain and recovering threads
+stay outside the budget, and an idle thread becomes eligible only once no dispatch
+is in progress. Eviction is a single operation that removes the view and its
+associated revision, routing, settlement, context-sample and canonical-worktree
+entries, so an evicted thread ID never leaves orphaned per-view state. Consumers
+protect a view with reference-counted holds across in-flight dispatch,
+reconciliation, history merge, title lookup and queued settlement persistence;
+`AgentService` takes its notification hold synchronously before queuing
+`sync` and releases it in `finally`, rechecking eligibility when the last hold
+ends. `TicketWorkflowService` keeps managed execution protected until it has
+recorded the outcome that consumes the plan, completion report or context
+sample; a terminal notification, interrupt acknowledgment or failed history read
+alone never releases protection. A successful `releaseWorktree` drains runtime
+requests, completes the Codex release callback, then evicts eligible entries for
+the matching canonical path; a failed release preserves views for retry.
+A cache miss is explicit: reopening an evicted chat reloads bounded history
+through read-only `thread/read` pagination without recreating a running state,
+and a same-thread follow-up on an existing checkout uses `resume` to restore the
+provider and model routing before dispatch. The stale-event fence comes from the
+persisted settled outcome, so stale turn, approval and usage events cannot
+restore a view or reactivate execution. Late `thread/name/updated` events for
+evicted but known chats persist the normalized title without recreating the
+activity view. Current-turn usage and title events stay available to protected
+settlement consumers, including when completion precedes the `turn/start`
+response. See [the settled-view heap benchmark](development.md#commands) for
+the repeatable measurement harness.
 Persist intent before thread/turn dispatch. On restart, existing execution becomes
 `uncertain` and pending request handles are invalidated. Never replay a standalone
 turn or approval automatically; a ticket execution interrupted by a restart is

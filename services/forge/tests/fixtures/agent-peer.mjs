@@ -221,7 +221,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 					|| prompt.includes("TASK118_REQUIRED_CHECK")
 					|| prompt.startsWith("The required GitHub Actions workflow failed for commit ")
 					|| (thread.completionScenario && prompt === "Finish the integration")
-					|| prompt.includes("TASK84_CONTROLLED")))
+					|| prompt.includes("TASK84_CONTROLLED")
+					|| prompt.includes("TASK84_PRESSURE")))
 		) {
 			if (planning) {
 				if (thread.turns.length > 1 && !prompt.startsWith("Include filtering\n\n"))

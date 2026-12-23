@@ -1408,16 +1408,22 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			}
 			if (!job.baseSha && job.workspaceId) job.baseSha = await this.merges.base(actor, job.workspaceId);
 			if (finalizing) {
-				const sourceTurn = job.reportRetrySourceTurnId ?? job.context?.workTurn;
-				const sample = sourceTurn && (await this.agents.contextSample?.(actor, id, sourceTurn));
-				const headroom = sample && sample.max !== undefined ? sample.max - sample.used : undefined;
-				if (headroom === undefined ? emergencyReport : headroom < 4096) {
-					await this.store.save({
-						...job,
-						state: "failed",
-						contextFailure: headroom === undefined ? "telemetry" : "headroom",
-					});
-					return;
+				// Hold the source thread's view while its context sample still protects report recovery.
+				const release = this.agents.holdThread?.(id) ?? (() => {});
+				try {
+					const sourceTurn = job.reportRetrySourceTurnId ?? job.context?.workTurn;
+					const sample = sourceTurn && (await this.agents.contextSample?.(actor, id, sourceTurn));
+					const headroom = sample && sample.max !== undefined ? sample.max - sample.used : undefined;
+					if (headroom === undefined ? emergencyReport : headroom < 4096) {
+						await this.store.save({
+							...job,
+							state: "failed",
+							contextFailure: headroom === undefined ? "telemetry" : "headroom",
+						});
+						return;
+					}
+				} finally {
+					release();
 				}
 			}
 			const currentThread = (await this.agents.get(actor, id)).thread;
@@ -1534,6 +1540,18 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			: "planning";
 	}
 	private async observe(actor: Actor, job: TicketWorkflowRecord): Promise<void> {
+		const id = job.phase === "planning" ? job.plannerId : job.implementerId;
+		if (!id) return;
+		// Protect the settled view while this consumer reads its outcome; a terminal
+		// notification alone does not release evidence the workflow still needs.
+		const release = this.agents.holdThread?.(id) ?? (() => {});
+		try {
+			await this.observeThread(actor, job);
+		} finally {
+			release();
+		}
+	}
+	private async observeThread(actor: Actor, job: TicketWorkflowRecord): Promise<void> {
 		const id = job.phase === "planning" ? job.plannerId : job.implementerId;
 		if (!id) return;
 		const work = job.phase === "implementation" || job.phase === "rebase";
