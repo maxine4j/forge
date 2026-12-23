@@ -23,7 +23,14 @@ import type { UsageScope } from "../cost/types.ts";
 import type { PrivateMcpOptions } from "../mcp/private-http-listener.ts";
 import { codexFailureCause, type IAgentRuntimeMetrics } from "./agent-runtime-metrics.ts";
 import type { ICodexUsageTracker } from "./codex-usage-client.ts";
-import type { AgentRuntimeView as RuntimeView, ExecutionReconciliation, TurnContextSample } from "./types.ts";
+import type {
+	AgentRuntimeMetadata,
+	AgentRuntimeView as RuntimeView,
+	AgentTranscriptCursor,
+	AgentTranscriptUpdates,
+	ExecutionReconciliation,
+	TurnContextSample,
+} from "./types.ts";
 
 type AgentRuntimeView = RuntimeView & { displayTitle?: string };
 /** Describes numbered screenshot regions as bounded text sent with the marked JPEG. */
@@ -84,6 +91,12 @@ export interface ICodexAgentClient {
 	/** Loads stored history without starting or subscribing to a runtime thread. Throws AgentError. */
 	loadHistory(id: string): Promise<AgentRuntimeView>;
 	read(id: string): AgentRuntimeView;
+	/** Non-item runtime fields; never clones transcript items. Throws AgentError. */
+	readMetadata?(id: string): AgentRuntimeMetadata;
+	/** Latest item edits after a transcript cursor revision. Throws AgentError when unavailable or stale. */
+	readUpdates?(id: string, after: AgentTranscriptCursor): AgentTranscriptUpdates;
+	/** Binds a chat to its in-memory transcript generation for incremental reads. */
+	transcriptCursor?(id: string): AgentTranscriptCursor | undefined;
 	contextSample?(id: string, turnId: string): TurnContextSample | undefined;
 	send(
 		id: string,
@@ -117,6 +130,13 @@ export class CodexAgentClient implements ICodexAgentClient {
 	private readonly contextSamples = new Map<string, Map<string, TurnContextSample>>();
 	private readonly log = createLogger(CodexAgentClient.name);
 	private readonly views = new Map<string, AgentRuntimeView>();
+	/** Latest item edits per live transcript, bounded to the most recent 1,024. */
+	private readonly journals = new Map<
+		string,
+		{ generation: number; revision: number; entries: { id: string; revision: number }[] }
+	>();
+	/** Tags a live view with its chat so journaling only covers installed transcripts. */
+	private readonly liveViews = new WeakMap<AgentRuntimeView, string>();
 	private readonly pending = new Map<string, { threadId: string; turnId: string; rpcId: string | number }>();
 	private readonly listeners = new Set<(id: string, schedulingUpdate?: boolean) => void>();
 	private readonly revisions = new Map<string, number>();
@@ -170,7 +190,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 			if (result.thread.cwd !== path) throw new Error("Codex workspace identity mismatch");
 			this.rememberRouting(result, provider);
 			this.creations.delete(creation);
-			this.views.set(result.thread.id, this.hydrate(result.thread));
+			this.install(result.thread.id, this.hydrate(result.thread));
 			return result.thread.id;
 		}, projectId !== undefined);
 	}
@@ -269,7 +289,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 			view.status = view.requests.length ? "waiting" : "running";
 			view.turnId = turn.id;
 			delete view.turnFailure;
-			this.views.set(id, view);
+			this.install(id, view);
 			return { state: "active", turnId: turn.id };
 		} catch (err) {
 			if (!execution?.report)
@@ -290,7 +310,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		delete view.plan;
 		delete view.turnFailure;
 		for (const [key, request] of this.pending) if (request.threadId === id) this.pending.delete(key);
-		this.views.set(id, view);
+		this.install(id, view);
 		this.settled.add(id);
 	}
 	async resume(
@@ -356,7 +376,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 				view.requests = [];
 				for (const [key, request] of this.pending) if (request.threadId === id) this.pending.delete(key);
 			} else if (view.requests.length) view.status = "waiting";
-			this.views.set(id, view);
+			this.install(id, view);
 			return this.read(id);
 		}, projectId !== undefined).finally(() => this.resuming.delete(id));
 	}
@@ -377,7 +397,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 				if (settled.status !== "completed") delete view.plan;
 			}
 			view.contextWindow = this.views.get(id)?.contextWindow;
-			this.views.set(id, view);
+			this.install(id, view);
 			return this.read(id);
 		});
 	}
@@ -406,6 +426,77 @@ export class CodexAgentClient implements ICodexAgentClient {
 		const view = this.views.get(id);
 		if (!view) throw new AgentError("agent-unavailable");
 		return structuredClone(view);
+	}
+	readMetadata(id: string): AgentRuntimeMetadata {
+		const view = this.views.get(id);
+		if (!view) throw new AgentError("agent-unavailable");
+		return {
+			status: view.status,
+			...(view.turnId !== undefined && { turnId: view.turnId }),
+			requests: structuredClone(view.requests),
+			truncated: view.truncated,
+			...(view.contextWindow !== undefined && { contextWindow: view.contextWindow }),
+			...(view.turnFailure !== undefined && { turnFailure: view.turnFailure }),
+			...(view.displayTitle !== undefined && { displayTitle: view.displayTitle }),
+		};
+	}
+	transcriptCursor(id: string): AgentTranscriptCursor | undefined {
+		const journal = this.journals.get(id);
+		return journal ? { generation: journal.generation, revision: journal.revision } : undefined;
+	}
+	readUpdates(id: string, after: AgentTranscriptCursor): AgentTranscriptUpdates {
+		const view = this.views.get(id);
+		const journal = this.journals.get(id);
+		if (!view || !journal) throw new AgentError("agent-unavailable");
+		if (after.generation !== journal.generation || after.revision > journal.revision)
+			throw new AgentError("agent-unavailable");
+		const first = journal.entries[0]!;
+		if (journal.entries.length && after.revision < first.revision - 1) throw new AgentError("agent-unavailable");
+		// Entries carry strictly increasing revisions; find the first one after the cursor.
+		let low = 0;
+		let high = journal.entries.length;
+		while (low < high) {
+			const middle = (low + high) >> 1;
+			if (journal.entries[middle]!.revision <= after.revision) low = middle + 1;
+			else high = middle;
+		}
+		const touched = new Set<string>();
+		for (let index = low; index < journal.entries.length; index++) touched.add(journal.entries[index]!.id);
+		const positions = new Map<string, number>();
+		for (let index = 0; index < view.items.length; index++)
+			if (!positions.has(view.items[index]!.id)) positions.set(view.items[index]!.id, index);
+		const removed: string[] = [];
+		const upserts: { item: AgentItem; index: number }[] = [];
+		for (const itemId of touched) {
+			const index = positions.get(itemId);
+			if (index === undefined) removed.push(itemId);
+			else upserts.push({ item: structuredClone(view.items[index]!), index });
+		}
+		upserts.sort((left, right) => left.index - right.index);
+		return { revision: journal.revision, removed, upserts };
+	}
+	/** Tags a live transcript view and starts a fresh journal generation when the transcript is replaced. */
+	private install(id: string, view: AgentRuntimeView): void {
+		if (this.liveViews.get(view) !== id) {
+			this.liveViews.set(view, id);
+			const journal = this.journals.get(id);
+			if (journal) {
+				journal.generation++;
+				journal.revision = 0;
+				journal.entries.length = 0;
+			} else {
+				this.journals.set(id, { generation: 1, revision: 0, entries: [] });
+			}
+		}
+		this.views.set(id, view);
+	}
+	private recordEdit(view: AgentRuntimeView, itemId: string): void {
+		const id = this.liveViews.get(view);
+		if (id === undefined) return;
+		const journal = this.journals.get(id);
+		if (!journal) return;
+		journal.entries.push({ id: itemId, revision: ++journal.revision });
+		while (journal.entries.length > 1024) journal.entries.shift();
 	}
 	contextSample(id: string, turnId: string): TurnContextSample | undefined {
 		const sample = this.contextSamples.get(id)?.get(turnId);
@@ -919,7 +1010,11 @@ export class CodexAgentClient implements ICodexAgentClient {
 	}
 	private finishTools(view: AgentRuntimeView, status: AgentRuntimeView["status"]): void {
 		if (status !== "completed" && status !== "failed" && status !== "interrupted") return;
-		for (const item of view.items) if (item.status === "running") item.status = status;
+		for (const item of view.items)
+			if (item.status === "running") {
+				item.status = status;
+				this.recordEdit(view, item.id);
+			}
 	}
 	private status(status: string): AgentRuntimeView["status"] {
 		return status === "inProgress"
@@ -1056,6 +1151,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 			view.items.shift();
 			view.truncated = true;
 		}
+		this.recordEdit(view, item.id);
 	}
 	private notification(method: string, params: unknown): void {
 		if (method === "connection/lost") {

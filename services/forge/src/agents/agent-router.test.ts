@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 
 import { sleep } from "@forge/backend-infrastructure/sleep";
+import { agentUpdatesCursorSchema } from "@forge/contracts/agents";
 import Router from "@koa/router";
 import { expect, test, vi } from "vitest";
 
@@ -65,6 +66,20 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 	const create = vi.fn<IAgentService["create"]>(async () => view);
 	const archive = vi.fn<IAgentService["archive"]>(async () => {});
 	const send = vi.fn<IAgentService["send"]>(async () => view);
+	const updates = vi.fn<IAgentService["updates"]>(async (_actor, _id, cursor) => {
+		if (cursor !== undefined && !agentUpdatesCursorSchema.safeParse(cursor).success)
+			throw new AgentError("invalid-request");
+		return cursor === undefined
+			? { kind: "snapshot" as const, cursor: `1:${id}:1:0`, view }
+			: {
+					kind: "delta" as const,
+					base: cursor,
+					cursor: `1:${id}:1:1`,
+					metadata: { thread: view.thread, requests: [], truncated: view.truncated },
+					removed: [],
+					upserts: [],
+				};
+	});
 	const previews = new WebPreviewState();
 	const click = vi.fn(async () => {});
 	const frames = new PreviewFrameStreams(
@@ -103,6 +118,7 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 			},
 		],
 		get: async () => view,
+		updates,
 		assertPreview: async (_actor, chatId, revision) => {
 			if (chatId !== id || previews.view(chatId)?.revision !== revision) throw new AgentError("agent-not-found");
 		},
@@ -150,6 +166,20 @@ test("owner/origin validation, bounded inputs, safe failures and reconnectable S
 		expect((await request(`projects/${id}/chats/${id}/archive`, "POST")).status).toBe(200);
 		expect(archive).toHaveBeenCalledWith(expect.objectContaining({ username: "owner" }), id, id);
 		expect(await (await request(`agents/${id}`)).json()).toEqual(view);
+		const updatesPath = `agents/${id}/updates`;
+		expect((await request(updatesPath, "GET", undefined, "other")).status).toBe(403);
+		expect(await (await request(updatesPath)).json()).toEqual({ kind: "snapshot", cursor: `1:${id}:1:0`, view });
+		expect((await request(`${updatesPath}?cursor=not-a-cursor`)).status).toBe(400);
+		expect(updates).toHaveBeenLastCalledWith({ username: "owner" }, id, "not-a-cursor");
+		expect(await (await request(`${updatesPath}?cursor=1%3A${id}%3A1%3A0`)).json()).toEqual({
+			kind: "delta",
+			base: `1:${id}:1:0`,
+			cursor: `1:${id}:1:1`,
+			metadata: { thread: view.thread, requests: [], truncated: view.truncated },
+			removed: [],
+			upserts: [],
+		});
+		expect(updates).toHaveBeenLastCalledWith({ username: "owner" }, id, `1:${id}:1:0`);
 		view.performance.requestDurationMs = 0;
 		expect((await request(`agents/${id}`)).status).toBe(500);
 		view.performance.requestDurationMs = 5000;

@@ -1,6 +1,8 @@
 import {
+	agentUpdatesSchema,
 	agentViewSchema,
 	type AgentItem,
+	type AgentUpdates,
 	type AgentPreviewFeedbackInput,
 	type AgentView,
 } from "@forge/contracts/agents";
@@ -29,6 +31,16 @@ export type ConversationScroll = {
 	activity?: Map<string, string>;
 };
 type EarlierThread = { id: string; planText?: string; planMarkdown?: string };
+
+/** Applies one incremental transcript update: drop removed/replaced ids, then insert upserts by final index. */
+const withDelta = (items: AgentItem[], updates: Extract<AgentUpdates, { kind: "delta" }>): AgentItem[] => {
+	const dropped = new Set(updates.removed);
+	for (const upsert of updates.upserts) dropped.add(upsert.item.id);
+	const merged = items.filter((item) => !dropped.has(item.id));
+	for (const { item, index } of [...updates.upserts].sort((left, right) => left.index - right.index))
+		merged.splice(Math.min(index, merged.length), 0, item);
+	return merged;
+};
 
 export const ChatSkeleton = ({ label }: { label: string }) => (
 	<LoadingSkeleton label={label}>
@@ -220,6 +232,7 @@ export const Conversation = ({
 	const [busy, setBusy] = useState(false);
 	const [reconnecting, setReconnecting] = useState(false);
 	const poller = useRef<ResourcePoller<AgentView> | undefined>(undefined);
+	const resetCursor = useRef(() => {});
 	const acting = useRef(false);
 	const [loadingHistory, setLoadingHistory] = useState(true);
 	const [historyFailed, setHistoryFailed] = useState(false);
@@ -229,10 +242,41 @@ export const Conversation = ({
 	useEffect(() => {
 		let events: EventSource | undefined;
 		let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+		let reconnected = false;
+		// The opaque transcript cursor lives only in this effect: switching chats restarts with a snapshot.
+		let cursor: string | undefined;
+		let lastItems: AgentItem[] = [];
+		resetCursor.current = () => {
+			cursor = undefined;
+		};
 		const resource = new ResourcePoller(
 			async (signal) => {
 				if (selection.current && historyNeeded.current) setLoadingHistory(true);
-				const value = await api.read(`agents/${id}`, agentViewSchema, "GET", undefined, signal);
+				const updates = await api.read(
+					cursor === undefined
+						? `agents/${id}/updates`
+						: `agents/${id}/updates?cursor=${encodeURIComponent(cursor)}`,
+					agentUpdatesSchema,
+					"GET",
+					undefined,
+					signal,
+				);
+				let value: AgentView;
+				if (updates.kind === "snapshot") {
+					cursor = updates.cursor ?? undefined;
+					value = updates.view;
+				} else if (updates.base === cursor) {
+					cursor = updates.cursor;
+					value = { ...updates.metadata, items: withDelta(lastItems, updates) };
+				} else {
+					// A rejected patch keeps the last good view while a fresh snapshot is fetched.
+					cursor = undefined;
+					const fresh = await api.read(`agents/${id}/updates`, agentUpdatesSchema, "GET", undefined, signal);
+					if (fresh.kind !== "snapshot") throw new Error("Snapshot expected after rejected patch");
+					cursor = fresh.cursor ?? undefined;
+					value = fresh.view;
+				}
+				lastItems = value.items;
 				if (signal.aborted) return value;
 				if (!selection.current || recoveryBlocked.current) return value;
 				const status = value.thread.status;
@@ -244,10 +288,13 @@ export const Conversation = ({
 					const recovered = await api.read(`agents/${id}/resume`, agentViewSchema, "POST", {}, signal);
 					if (recovered.thread.status === "uncertain") throw new Error("History recovery incomplete");
 					if (!signal.aborted) {
+						// A history response replaces the live transcript; the next read is a fresh snapshot.
+						cursor = undefined;
 						historyNeeded.current = false;
 						setHistoryFailed(false);
 						setError("");
 					}
+					lastItems = recovered.items;
 					return recovered;
 				} catch {
 					recoveryBlocked.current = true;
@@ -285,6 +332,12 @@ export const Conversation = ({
 			stream.onopen = () => {
 				failures = 0;
 				setReconnecting(false);
+				// A reopened stream may have missed invalidations; rebase on a fresh snapshot.
+				if (reconnected) {
+					cursor = undefined;
+					resource.refresh();
+				}
+				reconnected = false;
 			};
 			stream.onmessage = () => {
 				if (!selection.current || refreshTimer !== undefined) return;
@@ -294,6 +347,7 @@ export const Conversation = ({
 				}, 250);
 			};
 			stream.onerror = () => {
+				reconnected = true;
 				if (failures === 0 && selection.current) resource.refresh();
 				if (++failures === 3) setReconnecting(true);
 				// EventSource retries while connecting. A terminal error needs a new stream.
@@ -307,6 +361,7 @@ export const Conversation = ({
 			clearTimeout(refreshTimer);
 			events?.close();
 			poller.current = undefined;
+			resetCursor.current = () => {};
 		};
 	}, [api, id, snapshots, setError]);
 	useEffect(() => {
@@ -334,6 +389,8 @@ export const Conversation = ({
 						workflowChanged?.(job);
 						value = await api.read(`agents/${id}`, agentViewSchema);
 					} else value = await api.read(`agents/${id}/${suffix}`, agentViewSchema, "POST", payload);
+					// A full mutation response replaces the transcript view; the next poll restarts with a snapshot.
+					resetCursor.current();
 					if (sent) {
 						setDraft("");
 						drafts?.delete(draftKey);

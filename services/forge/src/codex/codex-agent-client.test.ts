@@ -1540,3 +1540,112 @@ test("resume retains newer live completion through subsequent connection loss", 
 	});
 	expect((await client.resume(id, "/data/worktrees/one")).status).toBe("completed");
 });
+
+test("journal resolves steady-state incremental reads and matches full reads", async () => {
+	const { client, notify } = setup();
+	const id = await client.start("/data/worktrees/one");
+	expect(client.transcriptCursor(id)).toEqual({ generation: 1, revision: 0 });
+	// Repeated edits to one growing item record one journal entry per edit and deduplicate upserts.
+	notify("item/agentMessage/delta", { threadId: id, itemId: "msg", delta: "Hel" });
+	notify("item/agentMessage/delta", { threadId: id, itemId: "msg", delta: "lo" });
+	notify("item/agentMessage/delta", { threadId: id, itemId: "msg", delta: "!" });
+	expect(client.transcriptCursor(id)).toEqual({ generation: 1, revision: 3 });
+	let updates = client.readUpdates(id, { generation: 1, revision: 0 });
+	expect(updates).toEqual({
+		revision: 3,
+		removed: [],
+		upserts: [{ item: { id: "msg", role: "assistant", text: "Hello!" }, index: 0 }],
+	});
+	// A read at the latest revision is empty; stale-generation and ahead-of-server cursors throw.
+	expect(client.readUpdates(id, { generation: 1, revision: 3 }).upserts).toEqual([]);
+	expect(() => client.readUpdates(id, { generation: 0, revision: 1 })).toThrow("agent-unavailable");
+	expect(() => client.readUpdates(id, { generation: 2, revision: 0 })).toThrow("agent-unavailable");
+	expect(() => client.readUpdates(id, { generation: 1, revision: 4 })).toThrow("agent-unavailable");
+	// Multiple changed items arrive as upserts in ascending final-index order and match a full read.
+	notify("item/agentMessage/delta", { threadId: id, itemId: "later", delta: "second" });
+	notify("item/agentMessage/delta", { threadId: id, itemId: "msg", delta: "?" });
+	updates = client.readUpdates(id, { generation: 1, revision: 3 });
+	expect(updates.upserts.map(({ item, index }) => ({ id: item.id, index }))).toEqual([
+		{ id: "msg", index: 0 },
+		{ id: "later", index: 1 },
+	]);
+	const full = client.read(id);
+	expect(full.items).toHaveLength(2);
+	for (const { item, index } of updates.upserts) expect(full.items[index]).toEqual(item);
+	// Settled tool items record their terminal status transition through finishTools.
+	notify("turn/started", { threadId: id, turn: { id: "turn-1", status: "inProgress", items: [] } });
+	notify("item/started", {
+		threadId: id,
+		turnId: "turn-1",
+		item: { id: "tool", type: "commandExecution", status: "inProgress" },
+	});
+	notify("turn/completed", { threadId: id, turn: { id: "turn-1", status: "completed", items: [] } });
+	const settled = client.transcriptCursor(id)!;
+	updates = client.readUpdates(id, { generation: 1, revision: 5 });
+	const tool = updates.upserts.find(({ item }) => item.id === "tool");
+	expect(tool && { ...tool.item, status: tool.item.status }).toMatchObject({ id: "tool", status: "completed" });
+	expect(client.read(id).items.find((item) => item.id === "tool")).toEqual(tool!.item);
+	// A settled thread ignores further notifications, so the journal stops growing.
+	notify("item/agentMessage/delta", { threadId: id, itemId: "late", delta: "ignored" });
+	expect(client.transcriptCursor(id)).toEqual(settled);
+});
+
+test("journal bounds retention, reports evictions and expires cursors when the transcript is replaced", async () => {
+	const { client, notify } = setup();
+	const id = await client.start("/data/worktrees/one");
+	notify("item/agentMessage/delta", { threadId: id, itemId: "msg", delta: "first" });
+	notify("item/agentMessage/delta", { threadId: id, itemId: "other", delta: "second" });
+	// Count-based eviction: 502 items exceed the 500-item snapshot bound and drop the two oldest.
+	for (let index = 0; index < 500; index++)
+		notify("item/agentMessage/delta", { threadId: id, itemId: `bulk-${index}`, delta: "x" });
+	expect(client.read(id).items.map((item) => item.id)).toHaveLength(500);
+	expect(client.read(id).truncated).toBe(true);
+	// A current cursor only sees the appended items; only an older cursor exposes the evicted ids.
+	let updates = client.readUpdates(id, { generation: 1, revision: 2 });
+	expect(updates.removed).toEqual([]);
+	expect(updates.upserts).toHaveLength(500);
+	expect(updates.upserts.map(({ index }) => index)).toEqual(updates.upserts.map((_item, position) => position));
+	updates = client.readUpdates(id, { generation: 1, revision: 0 });
+	expect(updates.removed).toEqual(["msg", "other"]);
+	expect(updates.upserts).toHaveLength(500);
+	// An evicted item that streams again is reinserted at the transcript tail, evicting one more item.
+	notify("item/agentMessage/delta", { threadId: id, itemId: "msg", delta: "+" });
+	updates = client.readUpdates(id, { generation: 1, revision: 2 });
+	expect(updates.removed).toEqual(["bulk-0"]);
+	expect(updates.upserts).toHaveLength(500);
+	expect(updates.upserts.at(-1)).toEqual({ item: { id: "msg", role: "assistant", text: "+" }, index: 499 });
+	expect(updates.upserts.map(({ index }) => index)).toEqual([
+		...Array.from({ length: 499 }, (_item, position) => position),
+		499,
+	]);
+	// Journal expiry: after more than 1,024 recorded edits the oldest retained revision expires old cursors.
+	for (let index = 0; index < 1025; index++)
+		notify("item/agentMessage/delta", { threadId: id, itemId: "msg", delta: "g" });
+	const current = client.transcriptCursor(id)!;
+	expect(current.generation).toBe(1);
+	expect(() => client.readUpdates(id, { generation: 1, revision: 1 })).toThrow("agent-unavailable");
+	expect(client.readUpdates(id, { generation: 1, revision: current.revision }).upserts).toEqual([]);
+	expect(client.readUpdates(id, { generation: 1, revision: current.revision - 1 }).upserts).toEqual([
+		{ item: { id: "msg", role: "assistant", text: `${"+"}${"g".repeat(1025)}` }, index: 499 },
+	]);
+	// Replacing the live transcript starts a new generation and resets the journal.
+	await client.loadHistory(id);
+	expect(client.transcriptCursor(id)).toEqual({ generation: 2, revision: 0 });
+	expect(() => client.readUpdates(id, { generation: 1, revision: current.revision })).toThrow("agent-unavailable");
+	expect(client.readUpdates(id, { generation: 2, revision: 0 }).upserts).toEqual([]);
+	expect(client.read(id).items).toEqual([{ id: "a", role: "assistant", text: "Previous answer" }]);
+});
+
+test("journal text-bound eviction drops the oldest items past 240,000 characters", async () => {
+	const { client, notify } = setup();
+	const id = await client.start("/data/worktrees/one");
+	for (let index = 0; index < 9; index++)
+		notify("item/agentMessage/delta", { threadId: id, itemId: `text-${index}`, delta: "x".repeat(30000) });
+	const grown = client.read(id);
+	expect(grown.items).toHaveLength(8);
+	expect(grown.items[0]!.id).toBe("text-1");
+	expect(grown.truncated).toBe(true);
+	const updates = client.readUpdates(id, { generation: 1, revision: 0 });
+	expect(updates.removed).toEqual(["text-0"]);
+	expect(updates.upserts.map(({ index }) => index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+});

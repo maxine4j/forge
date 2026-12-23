@@ -401,15 +401,33 @@ test("Chats renders successive frames directly under the production CSP", async 
 				}
 				if (url.pathname.endsWith("/events"))
 					return route.fulfill({ contentType: "text/event-stream", body: "data: preview\n\n" });
-				const value = mock.read(url) as { thread?: Record<string, unknown> } | undefined;
-				if (url.pathname === `/api/agents/${chatId}`)
+				// The /updates pathname is itself a MockApi route that serves the updates envelope, so
+				// read the plain agent view explicitly when a browser request targets that path.
+				const value =
+					url.pathname === `/api/agents/${chatId}/updates`
+						? (mock.read(new URL(`http://forge.test/api/agents/${chatId}`)) as
+								| { thread?: Record<string, unknown> }
+								| undefined)
+						: (mock.read(url) as { thread?: Record<string, unknown> } | undefined);
+				if (url.pathname === `/api/agents/${chatId}` || url.pathname === `/api/agents/${chatId}/updates`)
 					return route.fulfill({
-						json: {
-							...Object(value),
-							thread: { ...value?.thread, status: "idle" },
-							requests: [],
-							preview: state.view(chatId),
-						},
+						json: url.pathname.endsWith("/updates")
+							? {
+									kind: "snapshot",
+									cursor: null,
+									view: {
+										...Object(value),
+										thread: { ...value?.thread, status: "idle" },
+										requests: [],
+										preview: state.view(chatId),
+									},
+								}
+							: {
+									...Object(value),
+									thread: { ...value?.thread, status: "idle" },
+									requests: [],
+									preview: state.view(chatId),
+								},
 					});
 				return value === undefined ? route.fulfill({ status: 404, json: {} }) : route.fulfill({ json: value });
 			},

@@ -38,6 +38,15 @@ const mockProjectReads = (page: Page, mock: MockApi) =>
 		},
 	);
 
+/** Serves a chat's updates endpoint with a fresh null-cursor snapshot on every read so tests control the transcript. */
+const serveUpdates = (page: Page, chatId: string, getView: () => unknown) =>
+	page.route(`**/api/agents/${chatId}/updates`, (route) => {
+		const view = getView();
+		return view === undefined
+			? route.fulfill({ status: 404, json: {} })
+			: route.fulfill({ json: { kind: "snapshot", cursor: null, view } });
+	});
+
 test("agent creation and archive are available through agent dialogs", async ({ page }) => {
 	await mockProjectReads(page, new MockApi());
 	await page.goto("/settings?view=agents");
@@ -240,6 +249,8 @@ test("standalone preview resizes and replaces its frame image without remounting
 	}));
 	let preview: AgentView["preview"];
 	await page.route(`**${resource}`, (route) => route.fulfill({ json: { ...view, items, preview } }));
+	serveUpdates(page, chatId, () => ({ ...view, items, preview }));
+	serveUpdates(page, unused, () => ({ ...view, thread: { ...view.thread, id: unused }, requests: [], preview }));
 	let abortFrames = false;
 	await page.route(
 		(url) => url.pathname.includes("/preview/") && url.pathname.endsWith("/frames"),
@@ -339,6 +350,12 @@ test("agent ticket references open details without interrupting the project chat
 			json: { ...view, thread: { ...view.thread, status: "running", turnId: "turn" }, items, requests: [] },
 		}),
 	);
+	serveUpdates(page, chatId, () => ({
+		...view,
+		thread: { ...view.thread, status: "running", turnId: "turn" },
+		items,
+		requests: [],
+	}));
 	const mutations: string[] = [];
 	page.on("request", (request) => {
 		if (request.method() === "POST" && new URL(request.url()).pathname.startsWith(resource))
@@ -451,6 +468,7 @@ test("project chats share the composer, preserve drafts and follow background st
 		});
 	});
 	await page.route(`**/api/agents/${savedId}{,/resume}`, (route) => route.fulfill({ json: saved }));
+	serveUpdates(page, savedId, () => saved);
 	await page.route(`**/api/agents/${savedId}/messages`, (route) =>
 		route.fulfill({ status: 409, json: capacityConflict }),
 	);
@@ -1191,6 +1209,13 @@ test("screenshot review annotates a frozen capture and keeps drafts per chat", a
 		requests: firstThreadIdle ? [] : view.requests,
 	});
 	await page.route(`**${resource}`, (route) => route.fulfill({ json: threadView() }));
+	serveUpdates(page, chatId, threadView);
+	serveUpdates(page, unused, () => ({
+		...view,
+		thread: { ...view.thread, id: unused },
+		requests: [],
+		preview: secondPreview,
+	}));
 	const sentBodies: unknown[] = [];
 	let failSend = false;
 	await page.route(`**/api/agents/${chatId}/messages`, (route) => {
@@ -1361,4 +1386,296 @@ test("screenshot review annotates a frozen capture and keeps drafts per chat", a
 		{ revision: 3, regions: [{ x: 100, y: 100, width: 200, height: 150, note: "Align this region" }] },
 	]);
 	await expect(sendButton).toBeDisabled();
+});
+
+test("incremental transcript updates coalesce bursts, apply deltas and recover from a rejected patch", async ({
+	page,
+}) => {
+	test.setTimeout(240_000);
+	const mock = new MockApi();
+	await mockProjectReads(page, mock);
+	const chatId = "123e4567-e89b-42d3-a456-426614174005";
+	const previewChatId = "123e4567-e89b-42d3-a456-426614174120";
+	const base = "/projects/forge/chats";
+	const cursor = (revision: number) => `1:${chatId}:1:${revision}`;
+	const view = {
+		thread: {
+			id: chatId,
+			projectId: "123e4567-e89b-42d3-a456-426614174000",
+			workspaceId: chatId,
+			title: "Review repository navigation",
+			createdAt: "2026-11-02T00:00:00.000Z",
+			status: "running" as const,
+		},
+		items: [
+			{ id: "user", role: "user" as const, text: "Review the navigation." },
+			{
+				id: "activity",
+				role: "activity" as const,
+				text: "",
+				title: "git status",
+				status: "completed" as const,
+			},
+			{ id: "answer", role: "assistant" as const, text: "Working tree clean." },
+		],
+		requests: [],
+		truncated: false,
+	};
+	// The stream stays open: the first connection delivers an invalidation burst, later ones stay silent.
+	let deliveries = 0;
+	let broadcast: (() => void) | undefined;
+	await page.route(`**/api/agents/${chatId}/events`, async (route) => {
+		deliveries += 1;
+		// Only the first connection serves the stream; reconnect attempts fail so the client falls back to polling.
+		if (deliveries > 1) return route.abort("failed");
+		const connection = new (await import("node:stream")).PassThrough();
+		await route.fulfill({
+			status: 200,
+			headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" },
+			body: connection as unknown as Buffer,
+		});
+		connection.on("error", () => {});
+		broadcast = () => connection.write("data: tick\n\n");
+		for (let tick = 0; tick < 40; tick++) broadcast();
+		// Sustained activity keeps invalidating so the coalesced 250 ms reads continue.
+		const ticker = setInterval(() => connection.write("data: tick\n\n"), 500);
+		connection.on("close", () => clearInterval(ticker));
+		// End the stream after a while: the client must survive the disconnect and keep the transcript current.
+		setTimeout(() => connection.end(), 3_000);
+	});
+	const reads: (string | null)[] = [];
+	let revision = 0;
+	let rejectNext = false;
+	// Match by pathname so cursor-bearing query strings still hit this route instead of the mock catch-all.
+	await page.route(
+		(url) => url.pathname === `/api/agents/${chatId}/updates`,
+		(route) => {
+			const request = new URL(route.request().url()).searchParams.get("cursor");
+			reads.push(request);
+			if (request === null) return route.fulfill({ json: { kind: "snapshot", cursor: cursor(revision), view } });
+			if (rejectNext) {
+				rejectNext = false;
+				return route.fulfill({
+					json: {
+						kind: "delta",
+						base: cursor(revision + 100),
+						cursor: cursor(revision),
+						metadata: { thread: view.thread, requests: [], truncated: false },
+						removed: [],
+						upserts: [],
+					},
+				});
+			}
+			// Each appended item lands after the three fixture items, so its final index grows with the revision.
+			const item = { id: `stream-${revision}`, role: "assistant" as const, text: ` streamed ${revision}` };
+			const index = 3 + revision;
+			return route.fulfill({
+				json: {
+					kind: "delta",
+					base: request,
+					cursor: cursor(++revision),
+					metadata: { thread: view.thread, requests: [], truncated: false },
+					removed: [],
+					upserts: [{ item, index }],
+				},
+			});
+		},
+	);
+	const previewReads: (string | null)[] = [];
+	page.on("request", (request) => {
+		if (!new URL(request.url()).pathname.startsWith(`/api/agents/${previewChatId}/updates`)) return;
+		previewReads.push(new URL(request.url()).searchParams.get("cursor"));
+	});
+	await page.goto(`${base}?chat=${chatId}`);
+	const history = page.getByLabel("Conversation history");
+	// Bootstrap uses a snapshot without a cursor; the invalidation burst coalesces into a couple of reads.
+	await expect(history).toContainText("Review the navigation.", { timeout: 20_000 });
+	await expect(history).toContainText("Working tree clean.");
+	await page.waitForTimeout(1_000);
+	expect(reads[0]).toBeNull();
+	expect(reads.length).toBeLessThanOrEqual(6);
+	// Steady-state polling applies one streamed item upsert per coalesced read, in order.
+	await expect.poll(() => history.locator("text=streamed 0").count(), { timeout: 20_000 }).toBeGreaterThan(0);
+	await expect(history).toContainText("Review the navigation.");
+	await expect
+		.poll(
+			async () => {
+				const text = (await history.textContent()) ?? "";
+				const positions = ["streamed 0", "streamed 1", "streamed 2"].map((marker) => text.indexOf(marker));
+				return positions.every(
+					(position, index) => position >= 0 && (index === 0 || position > positions[index - 1]!),
+				);
+			},
+			{ timeout: 30_000 },
+		)
+		.toBe(true);
+	// A rejected patch keeps the last good view and re-bootstraps with a fresh snapshot.
+	rejectNext = true;
+	await expect.poll(() => reads.filter((read) => read === null).length, { timeout: 20_000 }).toBeGreaterThan(1);
+	await expect(history).toContainText("Working tree clean.");
+	// Switching chats clears the cursor: the other chat bootstraps from a snapshot without one.
+	const secondChat = page.getByRole("button", { name: "Review the web preview", exact: true });
+	await secondChat.click();
+	await expect.poll(() => previewReads.length, { timeout: 20_000 }).toBeGreaterThan(0);
+	expect(previewReads[0]).toBeNull();
+	const firstChat = page.getByRole("button", { name: /^Review repository navigation/ });
+	// Capture the null-cursor count before switching back so the switch bootstrap is the new read.
+	const beforeSwitchBack = reads.filter((read) => read === null).length;
+	await firstChat.click();
+	await expect(history).toContainText("Review the navigation.");
+	await expect
+		.poll(() => reads.filter((read) => read === null).length, { timeout: 20_000 })
+		.toBeGreaterThan(beforeSwitchBack);
+	// A disconnect falls back to polling and keeps the transcript current.
+	// role=status does not compute its accessible name from content, so match the text like tasks.spec.ts.
+	await expect(page.getByText("Reconnecting to live updates…", { exact: true })).toBeVisible({
+		timeout: 60_000,
+	});
+});
+
+test("incremental updates keep approval replies and history recovery single-shot", async ({ page }) => {
+	test.setTimeout(240_000);
+	const mock = new MockApi();
+	await mockProjectReads(page, mock);
+	const chatId = "123e4567-e89b-42d3-a456-426614174005";
+	const base = "/projects/forge/chats";
+	const cursor = (revision: number) => `1:${chatId}:1:${revision}`;
+	const thread = {
+		id: chatId,
+		projectId: "123e4567-e89b-42d3-a456-426614174000",
+		workspaceId: chatId,
+		title: "Review repository navigation",
+		createdAt: "2026-11-02T00:00:00.000Z",
+	};
+	const baseItems = () => [
+		{ id: "user", role: "user" as const, text: "Review the navigation." },
+		{ id: "activity", role: "activity" as const, text: "", title: "git status", status: "completed" as const },
+		{ id: "answer", role: "assistant" as const, text: "Working tree clean." },
+	];
+	let status: "waiting" | "uncertain" = "waiting";
+	let requests: unknown[] = [
+		{
+			id: "preview-question",
+			kind: "input" as const,
+			description: "Choose the next step",
+			questions: [
+				{
+					id: "scope",
+					question: "Which scope should I use?",
+					secret: false,
+					options: ["Mobile navigation", "All navigation"],
+				},
+			],
+		},
+	];
+	const reads: (string | null)[] = [];
+	let revision = 0;
+	let appended = 0;
+	// Only the first connection serves the stream; reconnect attempts fail so the client stays on it.
+	let broadcast: (() => void) | undefined;
+	await page.route(`**/api/agents/${chatId}/events`, async (route) => {
+		if (broadcast) return route.abort("failed");
+		const connection = new (await import("node:stream")).PassThrough();
+		await route.fulfill({
+			status: 200,
+			headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" },
+			body: connection as unknown as Buffer,
+		});
+		connection.on("error", () => {});
+		broadcast = () => connection.write("data: tick\n\n");
+	});
+	// Match by pathname so cursor-bearing query strings still hit this route instead of the mock catch-all.
+	await page.route(
+		(url) => url.pathname === `/api/agents/${chatId}/updates`,
+		(route) => {
+			const request = new URL(route.request().url()).searchParams.get("cursor");
+			reads.push(request);
+			const metadata = { thread: { ...thread, status }, requests, truncated: false };
+			if (request === null)
+				return route.fulfill({
+					json: { kind: "snapshot", cursor: cursor(++revision), view: { ...metadata, items: baseItems() } },
+				});
+			const index = 3 + appended;
+			appended += 1;
+			return route.fulfill({
+				json: {
+					kind: "delta",
+					base: request,
+					cursor: cursor(++revision),
+					metadata,
+					removed: [],
+					upserts: [
+						{
+							item: { id: `stream-${index}`, role: "assistant" as const, text: ` streamed ${index}` },
+							index,
+						},
+					],
+				},
+			});
+		},
+	);
+	const replies: unknown[] = [];
+	let slowReply = false;
+	await page.route(`**/api/agents/${chatId}/replies`, async (route) => {
+		replies.push(route.request().postDataJSON());
+		if (slowReply) await page.waitForTimeout(600);
+		requests = [];
+		status = "waiting";
+		return route.fulfill({
+			json: { thread: { ...thread, status }, items: baseItems(), requests: [], truncated: false },
+		});
+	});
+	const resumes: unknown[] = [];
+	await page.route(`**/api/agents/${chatId}/resume`, (route) => {
+		resumes.push(route.request().postDataJSON());
+		status = "waiting";
+		return route.fulfill({
+			json: {
+				thread: { ...thread, status: "waiting" },
+				items: [
+					...baseItems(),
+					{ id: "recovered", role: "assistant" as const, text: "Recovered history marker." },
+				],
+				requests: [],
+				truncated: false,
+			},
+		});
+	});
+	await page.goto(`${base}?chat=${chatId}`);
+	const history = page.getByLabel("Conversation history");
+	// Bootstrap uses a snapshot without a cursor and renders the pending approval request.
+	await expect(history).toContainText("Review the navigation.", { timeout: 20_000 });
+	await expect(history).toContainText("Working tree clean.");
+	const form = page.locator(".agent-request");
+	await expect(form).toContainText("Choose the next step");
+	await form.getByRole("button", { name: "Mobile navigation" }).click();
+	const submit = form.getByRole("button", { name: "Submit answers" });
+	await expect(submit).toBeEnabled();
+	const nullReadsBefore = reads.filter((read) => read === null).length;
+	slowReply = true;
+	await submit.click();
+	// Invalidations arriving while the reply mutation is in flight coalesce instead of racing it.
+	await page.waitForTimeout(200);
+	broadcast?.();
+	await expect(form).toHaveCount(0, { timeout: 20_000 });
+	// The accepted mutation clears the cursor: the next read is a fresh snapshot without one.
+	await expect
+		.poll(() => reads.filter((read) => read === null).length, { timeout: 20_000 })
+		.toBeGreaterThan(nullReadsBefore);
+	await page.waitForTimeout(1_000);
+	broadcast?.();
+	await page.waitForTimeout(1_000);
+	// The approval is submitted exactly once even with invalidations during the in-flight mutation.
+	expect(replies).toHaveLength(1);
+	// An uncertain status recovers history through /resume exactly once, without replaying the approval.
+	status = "uncertain";
+	broadcast?.();
+	await expect.poll(() => resumes.length, { timeout: 20_000 }).toBe(1);
+	await expect(history).toContainText("Recovered history marker.");
+	await page.waitForTimeout(1_000);
+	broadcast?.();
+	await page.waitForTimeout(1_000);
+	expect(resumes).toHaveLength(1);
+	expect(replies).toHaveLength(1);
+	await expect(history).toContainText("Review the navigation.");
 });

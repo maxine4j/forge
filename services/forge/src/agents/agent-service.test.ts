@@ -1,4 +1,11 @@
-import type { AgentOptions, AgentTurnFailure } from "@forge/contracts/agents";
+import { sleep } from "@forge/backend-infrastructure/sleep";
+import {
+	agentUpdatesSchema,
+	agentViewSchema,
+	type AgentItem,
+	type AgentOptions,
+	type AgentTurnFailure,
+} from "@forge/contracts/agents";
 import { defaultMaxHandoffs } from "@forge/contracts/model-providers";
 import type { InferenceProvider } from "@forge/contracts/settings";
 import { expect, test, vi } from "vitest";
@@ -29,6 +36,16 @@ const setup = (
 	let sequence = 0;
 	const records = new Map<string, AgentThreadRecord>();
 	const views = new Map<string, AgentRuntimeView & { displayTitle?: string }>();
+	// Mirrors the production journal so service tests can exercise cursor and delta handling.
+	const journals = new Map<
+		string,
+		{ generation: number; revision: number; entries: { id: string; revision: number }[] }
+	>();
+	const recordEdit = (key: string, itemId: string) => {
+		const journal = journals.get(key);
+		if (!journal) throw new Error("No journal for thread");
+		journal.entries.push({ id: itemId, revision: ++journal.revision });
+	};
 	let changed: (id: string, schedulingUpdate?: boolean) => void = () => {};
 	const wakeScheduler = vi.fn();
 	const id = () => `123e4567-e89b-42d3-a456-${String(++sequence).padStart(12, "0")}`;
@@ -123,9 +140,58 @@ const setup = (
 		start: vi.fn<ICodexAgentClient["start"]>(async () => {
 			const key = `codex-${views.size + 1}`;
 			views.set(key, { status: "idle", items: [], requests: [], truncated: false });
+			journals.set(key, { generation: 1, revision: 0, entries: [] });
 			return key;
 		}),
 		read: (key: string) => structuredClone(views.get(key)!),
+		readMetadata: (key: string) => {
+			const view = views.get(key)!;
+			if (!view) throw new AgentError("agent-unavailable");
+			return {
+				status: view.status,
+				...(view.turnId !== undefined && { turnId: view.turnId }),
+				requests: structuredClone(view.requests),
+				truncated: view.truncated,
+				...(view.contextWindow !== undefined && { contextWindow: view.contextWindow }),
+				...(view.turnFailure !== undefined && { turnFailure: view.turnFailure }),
+				...(view.displayTitle !== undefined && { displayTitle: view.displayTitle }),
+			};
+		},
+		transcriptCursor: (key: string) => {
+			const journal = journals.get(key);
+			return journal && { generation: journal.generation, revision: journal.revision };
+		},
+		readUpdates: (key: string, after: { generation: number; revision: number }) => {
+			const view = views.get(key)!;
+			const journal = journals.get(key)!;
+			if (!view || !journal) throw new AgentError("agent-unavailable");
+			if (after.generation !== journal.generation || after.revision > journal.revision)
+				throw new AgentError("agent-unavailable");
+			const first = journal.entries[0];
+			if (journal.entries.length && after.revision < first!.revision - 1)
+				throw new AgentError("agent-unavailable");
+			let low = 0;
+			let high = journal.entries.length;
+			while (low < high) {
+				const middle = (low + high) >> 1;
+				if (journal.entries[middle]!.revision <= after.revision) low = middle + 1;
+				else high = middle;
+			}
+			const touched = new Set<string>();
+			for (let index = low; index < journal.entries.length; index++) touched.add(journal.entries[index]!.id);
+			const positions = new Map<string, number>();
+			for (let index = 0; index < view.items.length; index++)
+				if (!positions.has(view.items[index]!.id)) positions.set(view.items[index]!.id, index);
+			const removed: string[] = [];
+			const upserts: { item: AgentItem; index: number }[] = [];
+			for (const itemId of touched) {
+				const index = positions.get(itemId);
+				if (index === undefined) removed.push(itemId);
+				else upserts.push({ item: structuredClone(view.items[index]!), index });
+			}
+			upserts.sort((left, right) => left.index - right.index);
+			return { revision: journal.revision, removed, upserts };
+		},
 		loadHistory: vi.fn(async (key: string): Promise<AgentRuntimeView> => {
 			const view: AgentRuntimeView = {
 				status: "completed",
@@ -215,6 +281,8 @@ const setup = (
 		workspaces,
 		records,
 		views,
+		journals,
+		recordEdit,
 		pool,
 		history,
 		wakeScheduler,
@@ -1482,3 +1550,222 @@ test("preemption never targets standalone chats and requires owner authorization
 	await expect(f.service.preemptTicket({ username: "outsider" }, chat.thread.id)).rejects.toThrow("Access denied");
 	await f.service.shutdown();
 });
+test("incremental updates authorize owners, validate cursors and fall back to fresh snapshots", async () => {
+	const f = setup();
+	const { thread } = await f.service.create(owner, projectId, "Chat");
+	await f.service.send(owner, thread.id, "Hello");
+	const view = f.views.get("codex-1")!;
+	view.items.push({ id: "answer", role: "assistant", text: "Hel" });
+	f.recordEdit("codex-1", "answer");
+	await expect(f.service.updates({ username: "outsider" }, thread.id)).rejects.toThrow("Access denied");
+	const bootstrap = await f.service.updates(owner, thread.id);
+	expect(bootstrap.kind).toBe("snapshot");
+	if (bootstrap.kind !== "snapshot") throw new Error("Expected a snapshot");
+	const cursor = bootstrap.cursor!;
+	expect(cursor.split(":")).toHaveLength(4);
+	expect(cursor.split(":")[1]).toBe(thread.id);
+	expect(bootstrap.view.items.map((item) => item.id)).toEqual(["answer"]);
+	expect(bootstrap.view.thread.id).toBe(thread.id);
+	await expect(f.service.updates(owner, thread.id, "not-a-cursor")).rejects.toThrow("invalid-request");
+	await expect(f.service.updates(owner, thread.id, `1:${thread.id}:1`)).rejects.toThrow("invalid-request");
+	await expect(f.service.updates(owner, thread.id, "1:not-a-uuid:1:1")).rejects.toThrow("invalid-request");
+	let fullReads = 0;
+	const read = f.client.read.bind(f.client);
+	f.client.read = (key: string) => {
+		fullReads += 1;
+		return read(key);
+	};
+	// Steady-state streaming sends one item upsert per coalesced read and never clones the transcript.
+	view.items[0] = { id: "answer", role: "assistant", text: "Hello" };
+	f.recordEdit("codex-1", "answer");
+	let updates = await f.service.updates(owner, thread.id, cursor);
+	expect(updates.kind).toBe("delta");
+	expect(fullReads).toBe(0);
+	if (updates.kind !== "delta") throw new Error("Expected a delta");
+	expect(updates.base).toBe(cursor);
+	expect(updates.removed).toEqual([]);
+	expect(updates.upserts).toEqual([{ item: { id: "answer", role: "assistant", text: "Hello" }, index: 0 }]);
+	expect(updates.metadata.requests).toEqual([]);
+	// A merged delta view matches a full read at the same fixture state.
+	const merged = { ...updates.metadata, items: updates.upserts.map(({ item }) => item) };
+	const full = await f.service.get(owner, thread.id);
+	expect(merged).toEqual(full);
+	expect(fullReads).toBe(1);
+	// A metadata-only change sends zero transcript items but replaces non-item fields wholesale.
+	view.requests = [{ id: "request", kind: "input", description: "Proceed?", questions: [] }];
+	view.status = "waiting";
+	f.views.get("codex-1")!.status = "waiting";
+	const metadataOnly = await f.service.updates(owner, thread.id, updates.cursor!);
+	expect(metadataOnly.kind).toBe("delta");
+	if (metadataOnly.kind !== "delta") throw new Error("Expected a delta");
+	expect(metadataOnly.upserts).toEqual([]);
+	expect(metadataOnly.removed).toEqual([]);
+	expect(metadataOnly.metadata.requests).toEqual(view.requests);
+	expect(metadataOnly.metadata.thread.status).toBe("waiting");
+	expect(fullReads).toBe(1);
+	// Notification-driven persistence runs without any full-transcript read.
+	view.status = "completed";
+	f.changed("codex-1");
+	const settled = await f.service.updates(owner, thread.id, metadataOnly.cursor!);
+	expect(settled.kind).toBe("delta");
+	expect(f.records.get(thread.id)!.status).toBe("completed");
+	expect(fullReads).toBe(1);
+	// Wrong-chat, stale-generation and expired-revision cursors all fall back to a snapshot.
+	const other = await f.service.create(owner, projectId, "Other");
+	await f.service.send(owner, other.thread.id, "Hello");
+	const foreign = await f.service.updates(owner, other.thread.id);
+	expect(foreign.kind).toBe("snapshot");
+	if (foreign.kind !== "snapshot") throw new Error("Expected a snapshot");
+	expect(await f.service.updates(owner, thread.id, foreign.cursor!)).toMatchObject({ kind: "snapshot" });
+	const journal = f.journals.get("codex-1")!;
+	f.journals.set("codex-1", { generation: journal.generation + 1, revision: journal.revision, entries: [] });
+	expect(await f.service.updates(owner, thread.id, updates.cursor!)).toMatchObject({ kind: "snapshot" });
+	for (let index = 0; index < 1025; index++) f.recordEdit("codex-1", "answer");
+	const current = await f.service.updates(owner, thread.id, undefined);
+	expect(current.kind).toBe("snapshot");
+	if (current.kind !== "snapshot") throw new Error("Expected a snapshot");
+	expect(await f.service.updates(owner, thread.id, cursor)).toMatchObject({ kind: "snapshot" });
+	await f.service.shutdown();
+});
+test("incremental updates serve snapshot-only views for chats without a live transcript", async () => {
+	const f = setup();
+	const { thread } = await f.service.createTicketThread(owner, projectId, "Victim");
+	const updates = await f.service.updates(owner, thread.id);
+	expect(updates).toMatchObject({ kind: "snapshot", cursor: null });
+	await f.service.shutdown();
+});
+
+/**
+ * Opt-in local sizing measurement for incremental transcript updates. Seed a 500-item chat whose
+ * transcript sits near the 240,000-character text limit, then replay one deterministic activity trace
+ * (one growing assistant item, 240 coalesced refreshes) through both the former full-view refresh and
+ * the incremental updates path. Run with FORGE_BENCH_AGENT_UPDATES=1 on the base and implementation
+ * revisions to compare. Response bytes, item validations and clone counts are asserted; elapsed time is
+ * reported, not gated.
+ */
+const benchmark = process.env["FORGE_BENCH_AGENT_UPDATES"] === "1" ? test : test.skip;
+benchmark(
+	"incremental transcript update sizing benchmark (opt-in)",
+	async () => {
+		const refreshes = 240;
+		const itemCount = 500;
+		// 500 items keep the transcript near the 240,000-character text limit without exceeding the
+		// 32,000-character per-item bound: 499 settled items of 432 characters plus one growing item.
+		const settledText = "x".repeat(432);
+		const growth = 100;
+		const f = setup();
+		const { thread } = await f.service.create(owner, projectId, "Chat");
+		await f.service.send(owner, thread.id, "Hello");
+		const runtime = f.views.get("codex-1")!;
+		runtime.items = [
+			...Array.from({ length: itemCount - 1 }, (_item, index) => ({
+				id: `settled-${index}`,
+				role: "assistant" as const,
+				text: settledText,
+			})),
+			{ id: "growing", role: "assistant" as const, text: "" },
+		];
+		let fullReads = 0;
+		const read = f.client.read.bind(f.client);
+		f.client.read = (key: string) => {
+			fullReads += 1;
+			return read(key);
+		};
+		const utf8 = (value: unknown) => Buffer.byteLength(JSON.stringify(value), "utf8");
+		const measure = {
+			fullView: { bytes: 0, validations: 0, clones: 0, elapsedMs: 0 },
+			updates: { bytes: 0, validations: 0, clones: 0, elapsedMs: 0 },
+			bootstrap: { bytes: 0, validations: 0, clones: 0, elapsedMs: 0 },
+			notifications: { clones: 0, elapsedMs: 0 },
+		};
+		let cursor: string | undefined;
+		const started = performance.now();
+		for (let index = 0; index < refreshes; index++) {
+			// One deterministic activity trace feeds both paths: a single item grows and is journaled once.
+			runtime.items[itemCount - 1] = {
+				id: "growing",
+				role: "assistant",
+				text: `${runtime.items[itemCount - 1]!.text}${"g".repeat(growth)}`,
+			};
+			f.recordEdit("codex-1", "growing");
+			const fullBefore = fullReads;
+			const fullElapsed = performance.now();
+			const full = agentViewSchema.parse(await f.service.get(owner, thread.id));
+			measure.fullView.bytes += utf8(full);
+			measure.fullView.validations += full.items.length;
+			measure.fullView.clones += fullReads - fullBefore;
+			measure.fullView.elapsedMs += performance.now() - fullElapsed;
+			const deltaBefore = fullReads;
+			const deltaElapsed = performance.now();
+			const updates = agentUpdatesSchema.parse(await f.service.updates(owner, thread.id, cursor));
+			const deltaMs = performance.now() - deltaElapsed;
+			if (cursor === undefined) {
+				// The bootstrap snapshot is a full projection and is reported separately from steady state.
+				measure.bootstrap.bytes += utf8(updates);
+				measure.bootstrap.validations +=
+					updates.kind === "delta" ? updates.upserts.length : updates.view.items.length;
+				measure.bootstrap.clones += fullReads - deltaBefore;
+				measure.bootstrap.elapsedMs += deltaMs;
+			} else {
+				measure.updates.clones += fullReads - deltaBefore;
+				measure.updates.bytes += utf8(updates);
+				measure.updates.validations +=
+					updates.kind === "delta" ? updates.upserts.length : updates.view.items.length;
+				measure.updates.elapsedMs += deltaMs;
+			}
+			cursor = updates.kind === "delta" ? updates.cursor : (updates.cursor ?? undefined);
+			// Notification-driven persistence runs between refreshes and must not clone the transcript.
+			const notifyBefore = fullReads;
+			const notifyElapsed = performance.now();
+			f.changed("codex-1");
+			await sleep(0);
+			measure.notifications.clones += fullReads - notifyBefore;
+			measure.notifications.elapsedMs += performance.now() - notifyElapsed;
+		}
+		const round = (value: number): number => Math.round(value * 1000) / 1000;
+		const summary = {
+			dataset: {
+				items: itemCount,
+				settledCharacters: settledText.length,
+				growth,
+				refreshes,
+				node: process.version,
+			},
+			bootstrap: {
+				responseBytes: measure.bootstrap.bytes,
+				itemValidations: measure.bootstrap.validations,
+				transcriptClones: measure.bootstrap.clones,
+				elapsedMs: round(measure.bootstrap.elapsedMs),
+			},
+			fullView: {
+				responseBytes: measure.fullView.bytes,
+				itemValidations: measure.fullView.validations,
+				transcriptClones: measure.fullView.clones,
+				elapsedMs: round(measure.fullView.elapsedMs),
+			},
+			updates: {
+				responseBytes: measure.updates.bytes,
+				itemValidations: measure.updates.validations,
+				transcriptClones: measure.updates.clones,
+				elapsedMs: round(measure.updates.elapsedMs),
+			},
+			notificationPath: {
+				transcriptClones: measure.notifications.clones,
+				elapsedMs: round(measure.notifications.elapsedMs),
+			},
+			responseBytesRatio: round(measure.fullView.bytes / measure.updates.bytes),
+			elapsed: round(performance.now() - started),
+		};
+		console.info(`FORGE_BENCH_AGENT_UPDATES ${JSON.stringify(summary)}`);
+		expect(measure.fullView.validations).toBe(refreshes * itemCount);
+		// The bootstrap snapshot validates the whole transcript once; every later refresh validates one item.
+		expect(measure.bootstrap.validations).toBe(itemCount);
+		expect(measure.updates.validations).toBe(refreshes - 1);
+		expect(measure.fullView.clones).toBe(refreshes);
+		expect(measure.updates.clones).toBe(0);
+		expect(measure.notifications.clones).toBe(0);
+		expect(measure.fullView.bytes).toBeGreaterThan(measure.updates.bytes * 10);
+		await f.service.shutdown();
+	},
+	300_000,
+);

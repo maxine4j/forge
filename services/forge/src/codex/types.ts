@@ -29,3 +29,23 @@ export interface AgentRuntimeView {
 	contextWindow?: AgentContextWindow;
 	turnFailure?: AgentTurnFailure;
 }
+/** Non-item runtime fields; incremental reads never clone the transcript items. */
+export interface AgentRuntimeMetadata {
+	status: AgentStatus;
+	turnId?: string;
+	requests: AgentRequest[];
+	truncated: boolean;
+	contextWindow?: AgentContextWindow;
+	turnFailure?: AgentTurnFailure;
+	displayTitle?: string;
+}
+export interface AgentTranscriptCursor {
+	generation: number;
+	revision: number;
+}
+/** Latest item edits after a transcript cursor revision, resolved against the live view. */
+export interface AgentTranscriptUpdates {
+	revision: number;
+	removed: string[];
+	upserts: { item: AgentItem; index: number }[];
+}

@@ -223,6 +223,14 @@ critical-section duration, and `IDatabase` call counts for 10 warm-up and 50
 measured ticks. Run it on the base and implementation revisions of the same
 machine to compare before-and-after scheduler read costs; the counts are asserted
 only by the unit tests, and elapsed time is reported, not gated.
+The opt-in measurement
+`FORGE_BENCH_AGENT_UPDATES=1 pnpm --filter @forge/forge test src/agents/agent-service.test.ts -t "sizing benchmark"`
+replays one deterministic activity trace (240 coalesced refreshes of a 500-item
+chat with a single growing assistant item) through both the former full-view
+refresh and the incremental updates path. It reports UTF-8 response bytes,
+bootstrap cost, item validations and transcript-clone counts for each path, plus
+notification-path clones. The clone and validation counts are asserted; elapsed
+time is reported, not gated.
 Epic coverage includes grouped unfinished rows, empty/completed sections, dialog
 editing and child navigation, membership selectors, polling, keyboard disclosure,
 storage recovery and mobile layouts. See [the epic contract](tickets.md#epics-and-grouped-backlog).

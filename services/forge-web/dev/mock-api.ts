@@ -356,6 +356,7 @@ export interface IMockApi {
 export class MockApi implements IMockApi {
 	private readonly routes = new Map<string, (url: URL) => unknown>();
 	private readonly boardTickets: Ticket[] = [];
+	private readonly transcripts = new Map<string, { generation: number; revision: number }>();
 
 	constructor(emptyNotifications = false) {
 		const planner = { name: "Planner", avatarColour: "Sky", avatarSymbol: "Robot" } as const;
@@ -665,7 +666,7 @@ export class MockApi implements IMockApi {
 				const runRoute = `${projectRoot}/pipeline-runs/${run.id}`;
 				this.routes.set(runRoute, () => run);
 			}
-			const agent = {
+			const agent: AgentView["thread"] = {
 				id: project.id.replace(/0$/, "5"),
 				projectId: project.id,
 				workspaceId: project.id.replace(/0$/, "6"),
@@ -675,7 +676,7 @@ export class MockApi implements IMockApi {
 				providerId: openaiProvider.id,
 				providerName: openaiProvider.name,
 			};
-			const previewChat = {
+			const previewChat: AgentView["thread"] = {
 				...agent,
 				id: previewChatId,
 				title: "Review the web preview",
@@ -732,21 +733,7 @@ export class MockApi implements IMockApi {
 			this.routes.set(`/api/model-providers/${openaiProvider.id}/model-options`, agentOptions);
 			this.routes.set(`/api/agents/${agent.id}/options`, agentOptions);
 			this.routes.set(`/api/agents/${agent.id}/files`, () => ["src/main.ts"]);
-			if (project === projects[0]) {
-				this.routes.set(`/api/agents/${previewChat.id}/options`, agentOptions);
-				this.routes.set(`/api/agents/${previewChat.id}/files`, () => ["src/main.ts"]);
-				this.routes.set(`/api/agents/${previewChat.id}`, () => ({
-					thread: previewChat,
-					items: [
-						{ id: "user", role: "user", text: "Open the project dashboard in the web preview." },
-						{ id: "answer", role: "assistant", text: "The project dashboard is ready to review." },
-					],
-					requests: [],
-					truncated: false,
-					preview: { revision: 1, status: "streaming" },
-				}));
-			}
-			this.routes.set(`/api/agents/${agent.id}`, () => ({
+			const agentView = (): AgentView => ({
 				thread: agent,
 				items: [
 					{ id: "user", role: "user", text: "Review the navigation and suggest a small improvement." },
@@ -786,7 +773,25 @@ export class MockApi implements IMockApi {
 					},
 				],
 				truncated: false,
-			}));
+			});
+			this.routes.set(`/api/agents/${agent.id}`, agentView);
+			this.updatesRoute(agent.id, agentView);
+			if (project === projects[0]) {
+				this.routes.set(`/api/agents/${previewChat.id}/options`, agentOptions);
+				this.routes.set(`/api/agents/${previewChat.id}/files`, () => ["src/main.ts"]);
+				const previewView = (): AgentView => ({
+					thread: previewChat,
+					items: [
+						{ id: "user", role: "user", text: "Open the project dashboard in the web preview." },
+						{ id: "answer", role: "assistant", text: "The project dashboard is ready to review." },
+					],
+					requests: [],
+					truncated: false,
+					preview: { revision: 1, status: "streaming" },
+				});
+				this.routes.set(`/api/agents/${previewChat.id}`, previewView);
+				this.updatesRoute(previewChat.id, previewView);
+			}
 			const tickets: Ticket[] = [
 				{
 					id: `TASK-${project.id === projects.at(0)!.id ? 11 : 13}`,
@@ -989,6 +994,7 @@ export class MockApi implements IMockApi {
 						contextWindow: { used: 8200, max: 128000 },
 					};
 					this.routes.set(`/api/agents/${plannerId}`, () => conversation);
+					this.updatesRoute(plannerId, () => conversation);
 					this.routes.set(`/api/agents/${plannerId}/options`, agentOptions);
 					this.routes.set(`/api/agents/${plannerId}/files`, () => Object.keys(files));
 				}
@@ -1282,6 +1288,30 @@ export class MockApi implements IMockApi {
 
 	read(url: URL): unknown {
 		return this.routes.get(url.pathname)?.(url);
+	}
+
+	/** Serves both incremental contract variants: a snapshot without a cursor, one-item deltas with one. */
+	private updatesRoute(chatId: string, snapshot: () => AgentView): void {
+		this.routes.set(`/api/agents/${chatId}/updates`, (url) => {
+			const state = this.transcripts.get(chatId) ?? { generation: 1, revision: 0 };
+			this.transcripts.set(chatId, state);
+			const view = snapshot();
+			const last = view.items.at(-1);
+			if (last && last.role === "assistant") last.text = `${last.text ?? ""}…`;
+			else view.items.push({ id: `streamed-${state.revision}`, role: "assistant", text: "streaming…" });
+			const cursor = `1:${chatId}:${state.generation}:${++state.revision}`;
+			const request = url.searchParams.get("cursor");
+			if (request === null) return { kind: "snapshot", cursor, view };
+			const { items: _items, ...metadata } = view;
+			return {
+				kind: "delta",
+				base: request,
+				cursor,
+				metadata,
+				removed: [],
+				upserts: [{ item: view.items.at(-1)!, index: view.items.length - 1 }],
+			};
+		});
 	}
 
 	/** Enforces the owner ticket contract for the priority mutation and ticket creation; other writes stay read-only. */

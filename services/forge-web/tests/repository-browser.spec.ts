@@ -485,23 +485,27 @@ for (const outcome of ["synced", "partial"] as const) {
 				],
 			}),
 		);
-		await page.route(new RegExp(`/api/agents/${threadId}(?:/resume)?$`, "u"), (route) =>
-			route.fulfill({
-				json: {
-					thread: {
-						id: threadId,
-						projectId,
-						workspaceId: id,
-						title: "Resolve upstream conflicts",
-						createdAt: date,
-						status: ["synced", "partial"].includes(phase) ? "completed" : "running",
-					},
-					items: [{ id: "1", role: "assistant", text: transcript }],
-					requests: [],
-					truncated: false,
+		await page.route(new RegExp(`/api/agents/${threadId}(?:/resume|/updates)?$`, "u"), (route) => {
+			const view = {
+				thread: {
+					id: threadId,
+					projectId,
+					workspaceId: id,
+					title: "Resolve upstream conflicts",
+					createdAt: date,
+					status: ["synced", "partial"].includes(phase) ? "completed" : "running",
 				},
-			}),
-		);
+				items: [{ id: "1", role: "assistant", text: transcript }],
+				requests: [],
+				truncated: false,
+			};
+			// The chat reads its transcript from the updates endpoint, which serves a snapshot envelope.
+			return route.fulfill({
+				json: new URL(route.request().url()).pathname.endsWith("/updates")
+					? { kind: "snapshot", cursor: null, view }
+					: view,
+			});
+		});
 		await page.route(`**/api/agents/${threadId}/events`, (route) =>
 			route.fulfill({ contentType: "text/event-stream", body: "retry: 100\ndata: changed\n\n" }),
 		);

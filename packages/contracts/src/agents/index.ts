@@ -308,6 +308,38 @@ export const agentViewSchema = z
 		preview: agentPreviewSchema.optional(),
 	})
 	.refine((v) => !v.performance || v.performance.turnId === v.thread.turnId);
+/** Opaque browser cursor: `1:<chat uuid>:<generation>:<revision>`. Malformed syntax is rejected with 400. */
+export const agentUpdatesCursorSchema = z
+	.string()
+	.regex(/^1:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:\d{1,15}:\d{1,15}$/i);
+/** Non-item fields of an AgentView; a delta metadata block replaces them wholesale. */
+export const agentViewMetadataSchema = z
+	.strictObject({
+		thread: agentThreadSchema,
+		requests: z.array(agentRequestSchema).max(32),
+		truncated: z.boolean(),
+		contextWindow: agentContextWindowSchema.optional(),
+		compactionThresholdTokens: z.int().positive().optional(),
+		turnFailure: z.enum(["provider-request", "context-window", "other"]).optional(),
+		performance: agentPerformanceSchema.optional(),
+		preview: agentPreviewSchema.optional(),
+	})
+	.refine((v) => !v.performance || v.performance.turnId === v.thread.turnId);
+export const agentItemUpsertSchema = z.strictObject({ item: agentItemSchema, index: z.int().nonnegative() });
+export const agentUpdatesSchema = z.discriminatedUnion("kind", [
+	z.strictObject({ kind: z.literal("snapshot"), cursor: agentUpdatesCursorSchema.nullable(), view: agentViewSchema }),
+	z.strictObject({
+		kind: z.literal("delta"),
+		base: agentUpdatesCursorSchema,
+		cursor: agentUpdatesCursorSchema,
+		metadata: agentViewMetadataSchema,
+		removed: z.array(z.string().min(1).max(256)).max(500),
+		upserts: z.array(agentItemUpsertSchema).max(500),
+	}),
+]);
+export type AgentUpdates = z.infer<typeof agentUpdatesSchema>;
+export type AgentViewMetadata = z.infer<typeof agentViewMetadataSchema>;
+export type AgentItemUpsert = z.infer<typeof agentItemUpsertSchema>;
 export type {
 	AgentPerformance,
 	AgentStatus,

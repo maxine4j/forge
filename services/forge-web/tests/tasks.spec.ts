@@ -497,7 +497,13 @@ test("background chat requests join the bell, link to chat and remain actionable
 		route.fulfill({ json: [{ ...thread, status: view().thread.status, working: !pending, attention: pending }] }),
 	);
 	await page.route(`**/api/projects/${projectId}/chats?archived=true`, (route) => route.fulfill({ json: [] }));
-	await page.route(`**/api/agents/${chatId}{,/resume}`, (route) => route.fulfill({ json: view() }));
+	await page.route(`**/api/agents/${chatId}{,/resume,/updates}`, (route) =>
+		route.fulfill({
+			json: new URL(route.request().url()).pathname.endsWith("/updates")
+				? { kind: "snapshot", cursor: null, view: view() }
+				: view(),
+		}),
+	);
 	await page.route(`**/api/agents/${chatId}/replies`, async (route) => {
 		const body = route.request().postDataJSON();
 		state.posts.push({ path: "chat reply", body });
@@ -1751,67 +1757,67 @@ const setup = async (
 			if (path.startsWith("/api/agents/")) {
 				if (path.endsWith("/events"))
 					return route.fulfill({ status: 200, contentType: "text/event-stream", body: "data: changed\n\n" });
-				return route.fulfill({
-					json: {
-						thread: {
-							id: threadId,
-							projectId,
-							workspaceId: threadId,
-							title: "Planning",
-							createdAt,
-							status: review ? "waiting" : "completed",
-							...(review || measured ? { turnId: "turn" } : {}),
-							...threadPatch,
-						},
-						items: [
-							...Array.from({ length: 30 }, (_, i) => ({
-								id: `item-${i}`,
-								role: i % 2 ? "user" : "assistant",
-								text: `Planning message ${i}: implement search with tests.`,
-							})),
-							...(conversationPlan
-								? [
-										{
-											id: "conversation-plan",
-											role: "assistant",
-											kind: "plan",
-											text: "## Search plan\n\n1. Add **filtering**.\n\n<script>unsafe</script>",
-										},
-									]
-								: []),
-						],
-						requests: review
+				const agentView = {
+					thread: {
+						id: threadId,
+						projectId,
+						workspaceId: threadId,
+						title: "Planning",
+						createdAt,
+						status: review ? "waiting" : "completed",
+						...(review || measured ? { turnId: "turn" } : {}),
+						...threadPatch,
+					},
+					items: [
+						...Array.from({ length: 30 }, (_, i) => ({
+							id: `item-${i}`,
+							role: i % 2 ? "user" : "assistant",
+							text: `Planning message ${i}: implement search with tests.`,
+						})),
+						...(conversationPlan
 							? [
-									{ id: "approval", kind: "command", description: "Execute", questions: [] },
 									{
-										id: "input",
-										kind: "input",
-										description: "Clarify",
-										questions: [
-											{ id: "scope", question: "Which files?", secret: false, options: [] },
-										],
+										id: "conversation-plan",
+										role: "assistant",
+										kind: "plan",
+										text: "## Search plan\n\n1. Add **filtering**.\n\n<script>unsafe</script>",
 									},
 								]
-							: [],
-						truncated: review,
-						contextWindow,
-						compactionThresholdTokens,
-						...(measured
-							? {
-									performance: {
-										turnId: "turn",
-										inputTokens: 200534,
-										cachedInputTokens: 20053,
-										outputTokens: 100,
-										requestCount: 1,
-										requestDurationMs: 5000,
-										firstTokenLatencyMs: 1000,
-										generationDurationMs: 4000,
-										state: "complete",
-									},
-								}
-							: {}),
-					},
+							: []),
+					],
+					requests: review
+						? [
+								{ id: "approval", kind: "command", description: "Execute", questions: [] },
+								{
+									id: "input",
+									kind: "input",
+									description: "Clarify",
+									questions: [{ id: "scope", question: "Which files?", secret: false, options: [] }],
+								},
+							]
+						: [],
+					truncated: review,
+					contextWindow,
+					compactionThresholdTokens,
+					...(measured
+						? {
+								performance: {
+									turnId: "turn",
+									inputTokens: 200534,
+									cachedInputTokens: 20053,
+									outputTokens: 100,
+									requestCount: 1,
+									requestDurationMs: 5000,
+									firstTokenLatencyMs: 1000,
+									generationDurationMs: 4000,
+									state: "complete",
+								},
+							}
+						: {}),
+				};
+				// The chat reads its transcript from the updates endpoint, which serves a snapshot envelope.
+				return route.fulfill({
+					json: path.endsWith("/updates") ? { kind: "snapshot", cursor: null, view: agentView } : agentView,
 				});
 			}
 			if (path === "/api/projects")
@@ -4991,52 +4997,54 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 			uncertain = false;
 			resumes++;
 		}
-		return route.fulfill({
-			json: {
-				thread: {
-					id: planning ? planner : historical ? previous : implementer,
-					projectId,
-					workspaceId: planner,
-					title: "Ticket",
-					createdAt,
-					status: historical
-						? planning && phase === "planning" && state === "running"
-							? "running"
-							: "completed"
-						: uncertain
-							? "uncertain"
-							: done
-								? "completed"
-								: "running",
-					turnId: historical ? "plan-turn" : "implementation-turn",
-				},
-				items: planning
-					? [
-							...Array.from({ length: 25 }, (_, i) => ({
-								id: `old-${i}`,
-								role: "assistant",
-								text: `Retained planning message ${i}`,
-							})),
-							...(revision === 2 && phase === "planning" ? plans.slice(0, 1) : plans),
-						]
-					: historical
-						? [
-								{ id: "previous", role: "assistant", text: "Previous implementation transcript" },
-								{
-									id: "previous-json",
-									role: "assistant",
-									text: '{"result":{"count":2}}',
-									finalAnswer: true,
-								},
-							]
-						: activity,
-				// A stale planner callback must never acquire live controls in the combined view.
-				requests:
-					historical && phase !== "planning"
-						? [{ id: "historical-request", kind: "command", description: "Old approval", questions: [] }]
-						: [],
-				truncated: historical,
+		const body = {
+			thread: {
+				id: planning ? planner : historical ? previous : implementer,
+				projectId,
+				workspaceId: planner,
+				title: "Ticket",
+				createdAt,
+				status: historical
+					? planning && phase === "planning" && state === "running"
+						? "running"
+						: "completed"
+					: uncertain
+						? "uncertain"
+						: done
+							? "completed"
+							: "running",
+				turnId: historical ? "plan-turn" : "implementation-turn",
 			},
+			items: planning
+				? [
+						...Array.from({ length: 25 }, (_, i) => ({
+							id: `old-${i}`,
+							role: "assistant",
+							text: `Retained planning message ${i}`,
+						})),
+						...(revision === 2 && phase === "planning" ? plans.slice(0, 1) : plans),
+					]
+				: historical
+					? [
+							{ id: "previous", role: "assistant", text: "Previous implementation transcript" },
+							{
+								id: "previous-json",
+								role: "assistant",
+								text: '{"result":{"count":2}}',
+								finalAnswer: true,
+							},
+						]
+					: activity,
+			// A stale planner callback must never acquire live controls in the combined view.
+			requests:
+				historical && phase !== "planning"
+					? [{ id: "historical-request", kind: "command", description: "Old approval", questions: [] }]
+					: [],
+			truncated: historical,
+		};
+		// The chat reads its transcript from the updates endpoint, which serves a snapshot envelope.
+		return route.fulfill({
+			json: path.endsWith("/updates") ? { kind: "snapshot", cursor: null, view: body } : body,
 		});
 	});
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
@@ -6170,25 +6178,47 @@ test("confirmations and their toast host remain above tickets across responsive 
 test("closing a linked ticket restores the source ticket chat", async ({ page }) => {
 	await setup(page, false, true);
 	const threadId = "123e4567-e89b-42d3-a456-426614174010";
-	await page.route(`**/api/agents/${threadId}`, (route) =>
+	await page.route(`**/api/agents/${threadId}{,/updates}`, (route) =>
 		route.fulfill({
-			json: {
-				thread: {
-					id: threadId,
-					projectId,
-					workspaceId: threadId,
-					title: "Planning",
-					createdAt,
-					status: "running",
-				},
-				items: Array.from({ length: 40 }, (_, index) => ({
-					id: `message-${index}`,
-					role: "assistant",
-					text: index === 3 ? "Review TASK-2." : `Planning message ${index}`,
-				})),
-				requests: [],
-				truncated: false,
-			},
+			json: new URL(route.request().url()).pathname.endsWith("/updates")
+				? {
+						kind: "snapshot",
+						cursor: null,
+						view: {
+							thread: {
+								id: threadId,
+								projectId,
+								workspaceId: threadId,
+								title: "Planning",
+								createdAt,
+								status: "running",
+							},
+							items: Array.from({ length: 40 }, (_, index) => ({
+								id: `message-${index}`,
+								role: "assistant",
+								text: index === 3 ? "Review TASK-2." : `Planning message ${index}`,
+							})),
+							requests: [],
+							truncated: false,
+						},
+					}
+				: {
+						thread: {
+							id: threadId,
+							projectId,
+							workspaceId: threadId,
+							title: "Planning",
+							createdAt,
+							status: "running",
+						},
+						items: Array.from({ length: 40 }, (_, index) => ({
+							id: `message-${index}`,
+							role: "assistant",
+							text: index === 3 ? "Review TASK-2." : `Planning message ${index}`,
+						})),
+						requests: [],
+						truncated: false,
+					},
 		}),
 	);
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
@@ -6280,7 +6310,7 @@ test("ticket loading keeps the header controls and aligns chat bubbles with the 
 		await workflowResponse.promise;
 		await route.fallback();
 	});
-	await page.route("**/api/agents/123e4567-e89b-42d3-a456-426614174010", async (route) => {
+	await page.route("**/api/agents/123e4567-e89b-42d3-a456-426614174010{,/updates}", async (route) => {
 		await historyResponse.promise;
 		await route.fallback();
 	});

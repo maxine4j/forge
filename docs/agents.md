@@ -460,18 +460,19 @@ inference, automatic ticket cleanup, or attribution UI.
 
 Browser-safe schemas are exported from `@forge/contracts/agents`:
 
-| Route                                 | Contract                                                                                                                                                                                                   |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/projects/:projectId/chats`  | Project-scoped standalone summaries ordered by interaction. Summaries use stored metadata and include `working` and `attention` flags.                                                                     |
-| `POST /api/projects/:projectId/chats` | First message with `providerId`, `text`, and optional `model`, `reasoningEffort`, and `permissions`. Returns the agent view with status 201.                                                               |
-| `POST /api/agents/:id/messages`       | Sends a standalone follow-up with `text` and optional execution settings and `previewFeedback` screenshots. Managed ticket threads keep their ticket message endpoints.                                    |
-| `GET /api/agents/:id`                 | `{thread,items,requests,truncated}`; no Codex thread IDs or internal workspace paths in metadata.                                                                                                          |
-| `GET /api/agents/:id/options`         | Runtime models `{id,name,isDefault}` and enabled worktree skills `{name,description}`; no internal skill paths.                                                                                            |
-| `GET /api/agents/:id/files?query=…`   | At most 100 relative file paths from the chat's verified worktree. Empty query lists root files through the workspace tree API; nonempty query uses runtime fuzzy search. Query bounded to 500 characters. |
-| `POST /api/agents/:id/resume`         | History loading and reconciliation; never sends input.                                                                                                                                                     |
-| `POST /api/agents/:id/interrupt`      | Requests interruption of the known active turn.                                                                                                                                                            |
-| `POST /api/agents/:id/replies`        | `{requestId,decision: "accept"/"decline"}` or `{requestId,answers:{questionId:text}}`.                                                                                                                     |
-| `GET /api/agents/:id/events`          | Authorized SSE invalidations (`data: changed`); read the current view after each notification/reconnect.                                                                                                   |
+| Route                                 | Contract                                                                                                                                                                                                                                                                                                                  |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/projects/:projectId/chats`  | Project-scoped standalone summaries ordered by interaction. Summaries use stored metadata and include `working` and `attention` flags.                                                                                                                                                                                    |
+| `POST /api/projects/:projectId/chats` | First message with `providerId`, `text`, and optional `model`, `reasoningEffort`, and `permissions`. Returns the agent view with status 201.                                                                                                                                                                              |
+| `POST /api/agents/:id/messages`       | Sends a standalone follow-up with `text` and optional execution settings and `previewFeedback` screenshots. Managed ticket threads keep their ticket message endpoints.                                                                                                                                                   |
+| `GET /api/agents/:id`                 | `{thread,items,requests,truncated}`; no Codex thread IDs or internal workspace paths in metadata.                                                                                                                                                                                                                         |
+| `GET /api/agents/:id/updates`         | Incremental transcript updates. Without `?cursor=` or after a rejected/expired/wrong-chat/stale cursor it returns `{kind:"snapshot",cursor,view}`; with a current cursor it returns `{kind:"snapshot",...}` or `{kind:"delta",base,cursor,metadata,removed,upserts}`. Malformed cursor syntax is `invalid-request` (400). |
+| `GET /api/agents/:id/options`         | Runtime models `{id,name,isDefault}` and enabled worktree skills `{name,description}`; no internal skill paths.                                                                                                                                                                                                           |
+| `GET /api/agents/:id/files?query=…`   | At most 100 relative file paths from the chat's verified worktree. Empty query lists root files through the workspace tree API; nonempty query uses runtime fuzzy search. Query bounded to 500 characters.                                                                                                                |
+| `POST /api/agents/:id/resume`         | History loading and reconciliation; never sends input.                                                                                                                                                                                                                                                                    |
+| `POST /api/agents/:id/interrupt`      | Requests interruption of the known active turn.                                                                                                                                                                                                                                                                           |
+| `POST /api/agents/:id/replies`        | `{requestId,decision: "accept"/"decline"}` or `{requestId,answers:{questionId:text}}`.                                                                                                                                                                                                                                    |
+| `GET /api/agents/:id/events`          | Authorized SSE invalidations (`data: changed`); read the current view after each notification/reconnect.                                                                                                                                                                                                                  |
 
 Every operation rechecks owner access; HTTP mutations retain exact-origin checks.
 Add `?archived=true` to list archived chats. Older chats without recorded interactions use creation time for ordering. `POST /api/projects/:projectId/chats/:id/archive` hides a chat from the active list without stopping execution or deleting history; it returns `{archived: true}`.
@@ -483,6 +484,20 @@ content, not a credential-redaction guarantee.
 
 Messages are limited to 8000 characters. Views retain at most 500 items, 32000
 characters per item and 240000 text characters in total; clipping sets `truncated`.
+`GET /api/agents/:id/updates` serves the same owner-authorized view incrementally
+for selected chats with a live transcript. A snapshot carries a full `AgentView`
+and its opaque cursor `1:<chat id>:<generation>:<revision>`; snapshot-only views
+(upstream recovery) carry a null cursor. A delta replaces every non-item field of
+the view through `metadata`, lists evicted item ids in `removed`, and carries
+complete upserted items with their final zero-based indices. The cursor is opaque
+to the browser: it is bound to the chat, an in-memory transcript generation and an
+item revision, and any missing, expired, ahead-of-server, wrong-chat or
+old-generation value falls back to a snapshot in the same response. The browser
+treats SSE messages only as invalidations, coalesces refreshes within 250 ms and
+applies a delta only when its `base` matches the current cursor; a rejected patch
+keeps the last good view while a fresh snapshot is fetched. Opening a different
+chat, accepting a full mutation or history response, or an SSE reconnect all reset
+to a fresh snapshot.
 Resume loads metadata for the latest 20 turns, then reads items newest first through
 the pinned item pagination API in pages of 20. Stop at the browser snapshot budget
 or 25 item pages, preserving the latest result and marking omitted history explicitly.

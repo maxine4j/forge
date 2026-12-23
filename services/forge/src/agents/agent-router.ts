@@ -7,6 +7,7 @@ import {
 	agentOptionsSchema,
 	agentFilesSchema,
 	agentFollowUpSchema,
+	agentUpdatesSchema,
 	createProjectChatSchema,
 	projectChatSummariesSchema,
 	projectChatCapacitySchema,
@@ -105,6 +106,11 @@ export class AgentRouter {
 		});
 		router.get("/api/agents/:id", async (ctx) => {
 			ctx.body = agentViewSchema.parse(await this.service.get(ctx.state.actor, ctx.params["id"]!));
+		});
+		router.get("/api/agents/:id/updates", async (ctx) => {
+			const cursor = ctx.query["cursor"];
+			if (cursor !== undefined && typeof cursor !== "string") throw new AgentError("invalid-request");
+			ctx.body = agentUpdatesSchema.parse(await this.service.updates(ctx.state.actor, ctx.params["id"]!, cursor));
 		});
 		router.param("revision", (value, ctx, next) => {
 			const revision = Number(value);
