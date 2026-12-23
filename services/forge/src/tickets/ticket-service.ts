@@ -6,6 +6,8 @@ import {
 	ticketPrioritySchema,
 	updateTicketParentSchema,
 	epicIdSchema,
+	archivedTicketPageSchema,
+	type ArchivedTicketPage,
 	type CreateTicket,
 	type MoveTicket,
 	type UpdateTicketParent,
@@ -15,6 +17,7 @@ import {
 
 import type { IAccessService } from "../auth/access-service.ts";
 import type { Actor } from "../auth/types.ts";
+import { emptyEpicChildCounts, summarizeEpic } from "../epics/epic-counts.ts";
 import type { IEpicStore } from "../epics/epic-store.ts";
 import type { IProjectStore } from "../projects/project-store.ts";
 import { TicketError } from "./errors.ts";
@@ -24,6 +27,12 @@ import type { ITicketWorkflowService } from "./ticket-workflow-service.ts";
 export interface ITicketService {
 	/** Existing owner access applies. Invalid input, missing tickets and invalid destinations throw TicketError. */
 	list(actor: Actor, includeArchived?: boolean): Promise<Ticket[]>;
+	/** Batch-fetch enriched tickets by key for feed context; missing keys are skipped. */
+	listByIds(actor: Actor, ids: string[]): Promise<Ticket[]>;
+	/** Enriched tickets of one epic, filtered by epicId in SQL before decoding. */
+	listByEpic(actor: Actor, epicId: string, includeArchived?: boolean): Promise<Ticket[]>;
+	/** Owner-only keyset page of a project's archived tickets, at most 100 per request. */
+	listArchived(actor: Actor, projectId: string, after?: number): Promise<ArchivedTicketPage>;
 	create(actor: Actor, input: CreateTicket): Promise<Ticket>;
 	get(actor: Actor, id: string): Promise<Ticket>;
 	update(actor: Actor, id: string, input: CreateTicket): Promise<Ticket>;
@@ -58,16 +67,43 @@ export class TicketService implements ITicketService {
 		private readonly access: IAccessService,
 		private readonly now: () => Date,
 		private readonly workflow: ITicketWorkflowService,
-		private readonly epics: Pick<IEpicStore, "get" | "archive">,
+		private readonly epics: Pick<IEpicStore, "get" | "archive" | "listByIds" | "childCounts">,
 		private readonly wake: () => void = () => {},
 	) {}
 	async list(actor: Actor, includeArchived = false): Promise<Ticket[]> {
 		this.access.assertOwner(actor);
-		const [tickets, summary] = await Promise.all([
-			this.store.list(includeArchived),
-			this.workflow.boardSummary(actor),
+		return this.enrich(actor, await this.store.list(includeArchived));
+	}
+	async listByIds(actor: Actor, ids: string[]): Promise<Ticket[]> {
+		this.access.assertOwner(actor);
+		return this.enrich(actor, await this.store.listByIds(ids));
+	}
+	async listByEpic(actor: Actor, epicId: string, includeArchived = false): Promise<Ticket[]> {
+		this.access.assertOwner(actor);
+		if (!epicIdSchema.safeParse(epicId).success) throw new TicketError("invalid-request");
+		return this.enrich(actor, await this.store.listByEpic(epicId, includeArchived));
+	}
+	async listArchived(actor: Actor, projectId: string, after?: number) {
+		this.access.assertOwner(actor);
+		const page = await this.store.archivedPage(projectId, after);
+		const [items, parentEpics] = await Promise.all([
+			this.enrich(actor, page.items),
+			this.parentSummaries(page.items.flatMap((ticket) => (ticket.epicId ? [ticket.epicId] : []))),
 		]);
-		const capabilities = await this.workflow.boardCapabilities(actor, tickets);
+		return archivedTicketPageSchema.parse({ items, nextCursor: page.nextCursor ?? null, parentEpics });
+	}
+	private async parentSummaries(epicIds: string[]) {
+		const unique = [...new Set(epicIds)];
+		if (!unique.length) return [];
+		const [epics, counts] = await Promise.all([this.epics.listByIds(unique), this.epics.childCounts()]);
+		return epics.map((epic) => summarizeEpic(epic, counts.get(epic.id) ?? emptyEpicChildCounts()));
+	}
+	private async enrich(actor: Actor, tickets: Ticket[]): Promise<Ticket[]> {
+		if (!tickets.length) return [];
+		const [summary, capabilities] = await Promise.all([
+			this.workflow.boardSummary(actor),
+			this.workflow.boardCapabilities(actor, tickets),
+		]);
 		return tickets.map((ticket) => {
 			const board: Pick<Ticket, "agentStatus" | "needsAttention" | "subtaskProgress"> =
 				ticket.archivedAt || ticket.status === "done" || ticket.status === "backlog"

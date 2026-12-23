@@ -12,8 +12,8 @@ import { ticketWorkflowSummary } from "./types.ts";
 export class NotificationService {
 	constructor(
 		private readonly store: INotificationStore,
-		private readonly tickets: Pick<ITicketService, "list">,
-		private readonly epics: Pick<IEpicStore, "list">,
+		private readonly tickets: Pick<ITicketService, "listByIds">,
+		private readonly epics: Pick<IEpicStore, "listByIds">,
 		private readonly agents: Pick<AgentThreadStore, "get" | "pendingStandaloneRequests">,
 		private readonly access: IAccessService,
 	) {}
@@ -38,14 +38,17 @@ export class NotificationService {
 	}
 	async list(actor: Actor): Promise<TicketNotification[]> {
 		this.access.assertOwner(actor);
-		const [tickets, epics, jobs, chats, metadata] = await Promise.all([
-			this.tickets.list(actor, false),
-			this.epics.list(),
+		const [jobs, chats, metadata] = await Promise.all([
 			this.store.workflows(),
 			this.agents.pendingStandaloneRequests(),
 			this.store.read(),
 		]);
 		const visible = metadata.filter((item) => !item.archivedAt);
+		// Batch-fetch only the tickets eligible for feed cards, plus their active parent epics.
+		const ticketIds = [...new Set(jobs.map((job) => job.ticketId))];
+		const tickets = (await this.tickets.listByIds(actor, ticketIds)).filter((ticket) => !ticket.archivedAt);
+		const epicIds = [...new Set(tickets.flatMap((ticket) => (ticket.epicId ? [ticket.epicId] : [])))];
+		const epics = (await this.epics.listByIds(epicIds)).filter((epic) => !epic.archivedAt);
 		const result: TicketNotification[] = [];
 		for (const job of jobs) {
 			const ticket = tickets.find((ticket) => ticket.id === job.ticketId);

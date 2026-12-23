@@ -465,7 +465,9 @@ only non-archived unfinished tickets appear. Show done includes non-archived Don
 tickets; Show archived adds every archived ticket, including archived Done tickets,
 independently of Show done. Show archived additionally reveals archived epic groups,
 displayed with their archived children even when Show done is off. Both on shows
-all tickets. Counts, region labels and
+all tickets. Enabling Show archived starts bounded archive paging streams described
+in [epic archive reads](#epics-and-grouped-backlog); routine board refreshes never
+request archived collections while the filter is off. Counts, region labels and
 empty states describe visible tickets. Archived rows display a yellow Archived status
 pill; their stored workflow status still determines ordering and the completion icon. Its visible
 count and row ordering follow collection updates. Within each section,
@@ -785,6 +787,8 @@ Browser contracts are exported from `@forge/contracts/tickets`:
 | Route                                                               | Contract                                                                                                                                                                            |
 | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET/POST /api/tickets`                                             | Ordered active tickets with attention flags and optional derived `agentStatus` / create scope with optional `dependencyIds`, and required project ownership.                        |
+| `GET /api/tickets/archived`                                         | Bounded archived page for a project: required `projectId`, optional `after` numeric cursor, `{items, nextCursor, parentEpics}`, at most 100 items.                                  |
+| `GET /api/epics/archived`                                           | Bounded archived epic page for a project with the same cursor query and `{items, nextCursor}` shape.                                                                                |
 | `GET/PATCH /api/tickets/:id`                                        | Read by ticket ID / edit scope, `dependencyIds` and references in Backlog.                                                                                                          |
 | `POST /api/tickets/:id/archive`                                     | Archive an eligible ticket and return it with `archivedAt`. Safe to retry.                                                                                                          |
 | `PATCH /api/tickets/:id/parent`                                     | Add, change or remove a ticket's parent epic at any stage, including archived tickets; requires `{ epicId: string \| null }`. Membership only.                                      |
@@ -872,8 +876,9 @@ by position then ticket number. Done tickets include `completedAt` when Forge ha
 a recorded completion, using the Done transition in [ticket history](#ticket-history)
 or the legacy workflow completion record. Archived tickets receive no workflow indicator
 enrichment. Retained archives may take the collection beyond the 1,000 active-ticket
-capacity. Tasks loads `tickets?includeArchived=true` for immediate local
-filtering without requests on checkbox changes. Epic-detail child lists retain
+capacity. Routine board refreshes load only the active collection; archives load
+through the bounded pages below when the project Backlog displays Show archived.
+Epic-detail child lists retain
 only non-archived children for active epics; archived-epic details retain every
 current child.
 
@@ -889,10 +894,30 @@ and its current children. Mutations require the configured origin. The epic list
 accepts optional `includeArchived=true|false`, defaulting to false, with the same
 400 invalid-request validation as the ticket list. Create and edit
 accept `{title, description?}` and creation also requires `projectId`. Lists return `counts` by ticket status, `total`,
-`done` and derived `complete`; detail responses add non-archived `children` in
-ticket order, including Done children. Empty epics are incomplete; an epic is
+`done` and derived `complete`, computed in SQLite with one grouped count query and
+zero ticket hydration or workflow enrichment; empty groups are zero-filled. Detail
+responses add non-archived `children` in
+ticket order, including Done children, read and enriched for only the selected
+epic's children. Empty epics are incomplete; an epic is
 complete only when all its non-archived children are Done. Archived children
-never contribute. Adding or moving an unfinished draft can change completion.
+never contribute. The selected epic and legacy archived deep links both use the
+keyed `GET /api/epics/:id` read rather than the full list.
+
+The owner-only `GET /api/tickets/archived` and `GET /api/epics/archived` routes
+serve the bounded archive pages behind Show archived. Both require `projectId`
+and accept an optional `after` query holding the last returned numeric key; both
+return `{ items, nextCursor }` with at most 100 records and a nullable cursor
+that is null on the final page. Malformed or repeated query values use the same
+400 invalid-request handling. The ticket page also returns `parentEpics`
+summarizing any archived parents its items reference, so archived children group
+correctly even when their parent epic sits on a later page. Reads are indexed
+keyset scans with a single lookahead row, backed by idempotent partial indexes
+for the active list ordering, active children per epic and status, and the
+per-project archived `(projectId, number)` cursor. Tasks starts both streams
+only for the visible project Backlog with Show archived enabled, merges loaded
+pages by ID, keeps table sorting, revalidates only loaded pages while archives
+are visible, and ignores stale responses after project, filter or generation
+changes. With the filter hidden, no archive request is issued. Adding or moving an unfinished draft can change completion.
 
 `POST /api/epics/:id/archive` archives the epic and every current unarchived child
 ticket in one SQLite transaction, stamping the same `archivedAt` on each. It is

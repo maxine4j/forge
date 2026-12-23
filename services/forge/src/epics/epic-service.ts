@@ -2,23 +2,26 @@ import {
 	createEpicSchema,
 	editEpicSchema,
 	epicIdSchema,
+	archivedEpicPageSchema,
 	type EditEpic,
 	type CreateEpic,
+	type ArchivedEpicPage,
 	type EpicSummary,
 	type EpicDetail,
-	type Epic,
-	type Ticket,
 } from "@forge/contracts/tickets";
 
 import type { IAccessService } from "../auth/access-service.ts";
 import type { Actor } from "../auth/types.ts";
 import type { IProjectStore } from "../projects/project-store.ts";
 import type { ITicketService } from "../tickets/ticket-service.ts";
+import { emptyEpicChildCounts, summarizeEpic } from "./epic-counts.ts";
 import type { IEpicStore } from "./epic-store.ts";
 import { EpicError } from "./errors.ts";
 
 export interface IEpicService {
 	list(actor: Actor, includeArchived?: boolean): Promise<EpicSummary[]>;
+	/** Owner-only keyset page of a project's archived epics, at most 100 per request. */
+	listArchived(actor: Actor, projectId: string, after?: number): Promise<ArchivedEpicPage>;
 	get(actor: Actor, id: string): Promise<EpicDetail>;
 	create(actor: Actor, input: CreateEpic): Promise<EpicDetail>;
 	update(actor: Actor, id: string, input: EditEpic): Promise<EpicDetail>;
@@ -26,34 +29,27 @@ export interface IEpicService {
 	/** Archives the epic and every current unarchived child with one timestamp. Idempotent. */
 	archive(actor: Actor, id: string): Promise<EpicDetail>;
 }
-const summarize = (epic: Epic, children: Ticket[]): EpicSummary => {
-	const counts = { backlog: 0, todo: 0, "in-progress": 0, done: 0 };
-	for (const ticket of children) counts[ticket.status]++;
-	return {
-		...epic,
-		counts,
-		total: children.length,
-		done: counts.done,
-		complete: children.length > 0 && counts.done === children.length,
-	};
-};
 export class EpicService implements IEpicService {
 	constructor(
 		private readonly store: IEpicStore,
-		private readonly tickets: Pick<ITicketService, "list" | "archiveEpic">,
+		private readonly tickets: Pick<ITicketService, "listByEpic" | "archiveEpic">,
 		private readonly access: IAccessService,
 		private readonly now: () => Date,
 		private readonly projects: IProjectStore,
 	) {}
 	async list(actor: Actor, includeArchived = false): Promise<EpicSummary[]> {
 		this.access.assertOwner(actor);
-		const [epics, tickets] = await Promise.all([this.store.list(includeArchived), this.tickets.list(actor)]);
-		return epics.map((epic) =>
-			summarize(
-				epic,
-				tickets.filter((ticket) => !ticket.archivedAt && ticket.epicId === epic.id),
-			),
-		);
+		// One grouped count query replaces full ticket hydration and workflow enrichment.
+		const [epics, counts] = await Promise.all([this.store.list(includeArchived), this.store.childCounts()]);
+		return epics.map((epic) => summarizeEpic(epic, counts.get(epic.id) ?? emptyEpicChildCounts()));
+	}
+	async listArchived(actor: Actor, projectId: string, after?: number): Promise<ArchivedEpicPage> {
+		this.access.assertOwner(actor);
+		const [page, counts] = await Promise.all([this.store.archivedPage(projectId, after), this.store.childCounts()]);
+		return archivedEpicPageSchema.parse({
+			items: page.items.map((epic) => summarizeEpic(epic, counts.get(epic.id) ?? emptyEpicChildCounts())),
+			nextCursor: page.nextCursor ?? null,
+		});
 	}
 	async get(actor: Actor, id: string): Promise<EpicDetail> {
 		this.access.assertOwner(actor);
@@ -61,11 +57,14 @@ export class EpicService implements IEpicService {
 		const epic = await this.store.get(id);
 		if (!epic) throw new EpicError("epic-not-found");
 		// Archived epics retain every current child; summary counts still follow active children only.
-		const children = (await this.tickets.list(actor, !!epic.archivedAt)).filter((ticket) => ticket.epicId === id);
+		const children = await this.tickets.listByEpic(actor, id, !!epic.archivedAt);
 		return {
-			...summarize(
+			...summarizeEpic(
 				epic,
-				children.filter((ticket) => !ticket.archivedAt),
+				children.reduce((counts, ticket) => {
+					if (!ticket.archivedAt) counts[ticket.status]++;
+					return counts;
+				}, emptyEpicChildCounts()),
 			),
 			children,
 		};

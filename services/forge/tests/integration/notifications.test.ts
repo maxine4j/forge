@@ -88,8 +88,8 @@ test("feed bootstraps once, globally orders requests, counts multiple questions 
 		);
 		const feed = new NotificationService(
 			metadata,
-			{ list: () => tickets.list() },
-			{ list: async () => [] },
+			{ listByIds: async (_actor, ids) => (await tickets.list()).filter((ticket) => ids.includes(ticket.id)) },
+			{ listByIds: async () => [] },
 			{ get: async (id) => threads.get(id), pendingStandaloneRequests: () => chats.pendingStandaloneRequests() },
 			new AccessService({ owner: "owner", origin: "https://forge.test" }),
 		);

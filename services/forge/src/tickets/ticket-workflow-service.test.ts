@@ -2421,6 +2421,15 @@ const fixture = (
 			for (const ticket of tickets.values()) if (!ticket.archivedAt && ticket.status === "todo") return ticket.id;
 			return undefined;
 		}),
+		listByIds: vi.fn(async (ids: string[]) =>
+			ids.flatMap((id) => (tickets.get(id) ? [structuredClone(tickets.get(id)!)] : [])),
+		),
+		listByEpic: vi.fn(async (epicId: string, includeArchived = false) =>
+			[...tickets.values()].filter(
+				(ticket) => ticket.epicId === epicId && (includeArchived || !ticket.archivedAt),
+			),
+		),
+		archivedPage: vi.fn(async () => ({ items: [] as Ticket[] })),
 	};
 	const merges = {
 		isMerged: vi.fn(async () => false),

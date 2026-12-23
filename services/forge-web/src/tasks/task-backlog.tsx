@@ -1,4 +1,5 @@
 import type { EpicSummary } from "@forge/contracts/tickets";
+import type { ReactNode } from "react";
 
 import { MultiSelect } from "../dropdown.tsx";
 import { InterfaceIcon } from "../navigation/interface-icon.tsx";
@@ -44,6 +45,7 @@ export const TaskBacklog = ({
 	openEpic,
 	createInEpic,
 	createUnassigned,
+	footer,
 }: TaskViewProps & {
 	epics: EpicSummary[];
 	collapsed: string[];
@@ -51,6 +53,7 @@ export const TaskBacklog = ({
 	openEpic: (id: string) => void;
 	createInEpic: (id: string) => void;
 	createUnassigned: () => void;
+	footer?: ReactNode;
 }) => {
 	return (
 		<div className='task-backlog'>
@@ -126,6 +129,7 @@ export const TaskBacklog = ({
 						No visible tickets. Change filters or create a ticket to get started.
 					</p>
 				)}
+				{footer}
 			</div>
 		</div>
 	);

@@ -16,19 +16,32 @@ const fixture = () => {
 		createdAt: "2026-11-03T00:00:00.000Z",
 	};
 	const children: Ticket[] = [];
+	const countsFor = (): Map<string, import("@forge/contracts/tickets").EpicChildCounts> => {
+		const counts = new Map<string, import("@forge/contracts/tickets").EpicChildCounts>();
+		for (const ticket of children) {
+			if (ticket.archivedAt || !ticket.epicId) continue;
+			const current = counts.get(ticket.epicId) ?? { backlog: 0, todo: 0, "in-progress": 0, done: 0 };
+			current[ticket.status]++;
+			counts.set(ticket.epicId, current);
+		}
+		return counts;
+	};
 	const store = {
 		list: vi.fn(async (includeArchived = false) => [epic].filter((value) => includeArchived || !value.archivedAt)),
 		get: vi.fn(async (id: string) => (id === epic.id ? epic : undefined)),
 		insert: vi.fn(async () => epic),
 		update: vi.fn(),
 		archive: vi.fn(),
+		listByIds: vi.fn(async (ids: string[]) => (ids.includes(epic.id) ? [epic] : [])),
+		childCounts: vi.fn(async () => countsFor()),
+		archivedPage: vi.fn(async () => ({ items: [] as import("@forge/contracts/tickets").Epic[] })),
 	} satisfies IEpicStore;
 	const tickets = {
-		list: vi.fn(async (_actor, includeArchived = false) =>
-			children.filter((ticket) => includeArchived || !ticket.archivedAt),
+		listByEpic: vi.fn(async (_actor, epicId: string, includeArchived = false) =>
+			children.filter((ticket) => ticket.epicId === epicId && (includeArchived || !ticket.archivedAt)),
 		),
 		archiveEpic: vi.fn(),
-	} satisfies Pick<ITicketService, "list" | "archiveEpic">;
+	} satisfies Pick<ITicketService, "listByEpic" | "archiveEpic">;
 	const service = new EpicService(
 		store,
 		tickets,
@@ -103,7 +116,7 @@ test("service validates scope and identity and authorizes every operation before
 	expect(store.get).not.toHaveBeenCalled();
 	expect(store.insert).not.toHaveBeenCalled();
 	expect(store.update).not.toHaveBeenCalled();
-	expect(tickets.list).not.toHaveBeenCalled();
+	expect(tickets.listByEpic).not.toHaveBeenCalled();
 	await expect(service.get(owner, "TASK-1")).rejects.toThrow("invalid-request");
 	await expect(service.get(owner, "EPIC-999")).rejects.toThrow("epic-not-found");
 	await expect(service.create(owner, { projectId, title: " " })).rejects.toThrow("invalid-request");

@@ -2,10 +2,14 @@ import {
 	epicSchema,
 	createEpicSchema,
 	editEpicSchema,
+	epicIdSchema,
+	ticketStatusSchema,
+	type EpicChildCounts,
 	type Epic,
 	type EditEpic,
 	type CreateEpic,
 } from "@forge/contracts/tickets";
+import { z } from "zod";
 
 import type { IDatabase } from "../database/sqlite-database.ts";
 import { EpicError } from "./errors.ts";
@@ -23,6 +27,12 @@ const decode = (row: unknown): Epic => {
 export interface IEpicStore {
 	list(includeArchived?: boolean): Promise<Epic[]>;
 	get(id: string): Promise<Epic | undefined>;
+	/** Batch-fetch epics by key, regardless of archive state; missing keys are skipped. */
+	listByIds(ids: string[]): Promise<Epic[]>;
+	/** Grouped counts of unarchived children per epic from one query. */
+	childCounts(): Promise<Map<string, EpicChildCounts>>;
+	/** Keyset page of a project's archived epics in numeric key order, at most 100 per call. */
+	archivedPage(projectId: string, after?: number): Promise<{ items: Epic[]; nextCursor?: number }>;
 	insert(input: CreateEpic, createdAt: string): Promise<Epic>;
 	update(id: string, input: EditEpic): Promise<void>;
 	archive(id: string, archivedAt: string): Promise<void>;
@@ -39,6 +49,16 @@ export class EpicStore implements IEpicStore {
 			);
 			if (!columns.length) await this.database.run("ALTER TABLE epics ADD COLUMN archivedAt TEXT");
 		});
+		await this.guard(() =>
+			this.database.transaction([
+				{
+					sql: "CREATE INDEX IF NOT EXISTS epics_active_list ON epics(number) WHERE archivedAt IS NULL",
+				},
+				{
+					sql: "CREATE INDEX IF NOT EXISTS epics_archive_project ON epics(projectId,number) WHERE archivedAt IS NOT NULL",
+				},
+			]),
+		);
 	}
 	async list(includeArchived = false): Promise<Epic[]> {
 		return this.guard(async () => {
@@ -57,6 +77,47 @@ export class EpicStore implements IEpicStore {
 		return this.guard(async () => {
 			const rows = await this.database.all(`SELECT ${epicFields} FROM epics WHERE id=?`, [id]);
 			return rows.length ? decode(rows[0]) : undefined;
+		});
+	}
+	async listByIds(ids: string[]): Promise<Epic[]> {
+		const unique = [...new Set(ids)];
+		if (!unique.length) return [];
+		return this.guard(async () =>
+			(
+				await this.database.all(
+					`SELECT ${epicFields} FROM epics WHERE id IN (${unique.map(() => "?").join(",")}) ORDER BY number`,
+					unique,
+				)
+			).map(decode),
+		);
+	}
+	async childCounts(): Promise<Map<string, EpicChildCounts>> {
+		return this.guard(async () => {
+			const rows = await this.database.all(
+				`SELECT epicId,status,COUNT(*) AS count FROM tickets
+				 WHERE archivedAt IS NULL AND epicId IS NOT NULL GROUP BY epicId,status`,
+			);
+			const schema = z.object({ epicId: epicIdSchema, status: ticketStatusSchema, count: z.int().nonnegative() });
+			const counts = new Map<string, EpicChildCounts>();
+			for (const row of rows) {
+				const { epicId, status, count } = schema.parse(row);
+				const current = counts.get(epicId) ?? { backlog: 0, todo: 0, "in-progress": 0, done: 0 };
+				current[status] += count;
+				counts.set(epicId, current);
+			}
+			return counts;
+		});
+	}
+	async archivedPage(projectId: string, after?: number): Promise<{ items: Epic[]; nextCursor?: number }> {
+		return this.guard(async () => {
+			// One lookahead row distinguishes a final page from more remaining rows. The forced index keeps the seek on the archive cursor key.
+			const rows = await this.database.all(
+				`SELECT ${epicFields} FROM epics INDEXED BY epics_archive_project WHERE projectId=? AND archivedAt IS NOT NULL AND number>? ORDER BY number LIMIT 101`,
+				[projectId, after ?? 0],
+			);
+			const items = rows.slice(0, 100).map(decode);
+			const last = items.at(-1);
+			return rows.length > 100 && last ? { items, nextCursor: Number(last.id.slice("EPIC-".length)) } : { items };
 		});
 	}
 	async insert(input: CreateEpic, createdAt: string): Promise<Epic> {

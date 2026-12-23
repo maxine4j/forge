@@ -290,8 +290,10 @@ async function dispatchHarness(options: DispatchHarnessOptions = {}): Promise<Di
 	await jobs.initialize();
 	const feed = new NotificationService(
 		metadata,
-		{ list: async () => tickets.list(false) },
-		{ list: async () => [] },
+		{
+			listByIds: async (_actor, ids) => (await tickets.list(false)).filter((ticket) => ids.includes(ticket.id)),
+		},
+		{ listByIds: async () => [] },
 		{ get: async () => undefined, pendingStandaloneRequests: () => chats.pendingStandaloneRequests() },
 		new AccessService({ owner: "owner", origin: "https://forge.example" }),
 	);

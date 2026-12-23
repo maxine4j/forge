@@ -92,6 +92,12 @@ export interface ITicketStore {
 	insert(input: CreateTicket, createdAt: string): Promise<Ticket>;
 	get(id: string): Promise<Ticket | undefined>;
 	list(includeArchived?: boolean): Promise<Ticket[]>;
+	/** Batch-fetch tickets by key; missing keys are skipped, order follows the board ordering. */
+	listByIds(ids: string[]): Promise<Ticket[]>;
+	/** Tickets of one epic in board order; archived children join only when requested. */
+	listByEpic(epicId: string, includeArchived?: boolean): Promise<Ticket[]>;
+	/** Keyset page of a project's archived tickets in numeric key order, at most 100 per call. */
+	archivedPage(projectId: string, after?: number): Promise<{ items: Ticket[]; nextCursor?: number }>;
 	archive(id: string, archivedAt: string): Promise<void>;
 	update(id: string, input: CreateTicket): Promise<void>;
 	/** Writes only the epic membership; all other ticket fields stay untouched. */
@@ -123,6 +129,12 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 					sql: "CREATE INDEX IF NOT EXISTS tickets_board ON tickets(status,position,number) WHERE archivedAt IS NULL",
 				},
 				{ sql: "CREATE INDEX IF NOT EXISTS tickets_epic ON tickets(epicId)" },
+				{
+					sql: "CREATE INDEX IF NOT EXISTS tickets_active_list ON tickets(position,number) WHERE archivedAt IS NULL",
+				},
+				{
+					sql: "CREATE INDEX IF NOT EXISTS tickets_epic_active ON tickets(epicId,status) WHERE archivedAt IS NULL",
+				},
 				{
 					sql: "CREATE TRIGGER IF NOT EXISTS tickets_capacity BEFORE INSERT ON tickets WHEN (SELECT COUNT(*) FROM tickets WHERE archivedAt IS NULL)>=1000 BEGIN SELECT RAISE(ABORT,'Board capacity reached'); END",
 				},
@@ -172,6 +184,12 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 			if (!columns.length) await this.database.run("ALTER TABLE ticket_history ADD COLUMN handoffNumber INTEGER");
 		});
 		await this.guard(() => migrateTicketProjects(this.database));
+		await this.guard(() =>
+			// Legacy tickets tables lack projectId until the migration above; the archive index needs it.
+			this.database.run(
+				"CREATE INDEX IF NOT EXISTS tickets_archive_project ON tickets(projectId,number) WHERE archivedAt IS NOT NULL",
+			),
+		);
 	}
 	async insert(input: CreateTicket, createdAt: string): Promise<Ticket> {
 		return this.guard(async () => {
@@ -225,6 +243,40 @@ export class TicketStore implements ITicketStore, ITicketBranchLookup {
 				)
 			).map(decode),
 		);
+	}
+	async listByIds(ids: string[]): Promise<Ticket[]> {
+		const unique = [...new Set(ids)];
+		if (!unique.length) return [];
+		return this.guard(async () =>
+			(
+				await this.database.all(
+					`SELECT ${columns} FROM tickets WHERE id IN (${unique.map(() => "?").join(",")}) ORDER BY position,number`,
+					unique,
+				)
+			).map(decode),
+		);
+	}
+	async listByEpic(epicId: string, includeArchived = false): Promise<Ticket[]> {
+		return this.guard(async () =>
+			(
+				await this.database.all(
+					`SELECT ${columns} FROM tickets WHERE epicId=? ${includeArchived ? "" : "AND archivedAt IS NULL"} ORDER BY position,number`,
+					[epicId],
+				)
+			).map(decode),
+		);
+	}
+	async archivedPage(projectId: string, after?: number): Promise<{ items: Ticket[]; nextCursor?: number }> {
+		return this.guard(async () => {
+			// One lookahead row distinguishes a final page from more remaining rows. The forced index keeps the seek on the archive cursor key.
+			const rows = await this.database.all(
+				`SELECT ${columns} FROM tickets INDEXED BY tickets_archive_project WHERE projectId=? AND archivedAt IS NOT NULL AND number>? ORDER BY number LIMIT 101`,
+				[projectId, after ?? 0],
+			);
+			const items = rows.slice(0, 100).map(decode);
+			const last = items.at(-1);
+			return rows.length > 100 && last ? { items, nextCursor: Number(last.id.slice("TASK-".length)) } : { items };
+		});
 	}
 	async listForCost(): Promise<
 		{ id: string; title: string; status: Ticket["status"]; epicId?: string; archivedAt?: string }[]

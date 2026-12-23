@@ -3,13 +3,15 @@ import {
 	createTicketSchema,
 	ticketSchema,
 	epicDetailSchema,
+	archivedTicketPageSchema,
+	archivedEpicPageSchema,
 	type EpicSummary,
 	type CreateTicket,
 	type TicketPriority,
 	type TicketExecutionSettings,
 	type Ticket,
 } from "@forge/contracts/tickets";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation, useSearchParams, useNavigate } from "react-router";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
@@ -36,6 +38,14 @@ import { TicketAgentSettings } from "./ticket-agent-settings.tsx";
 import { useTickets } from "./ticket-controller.tsx";
 import { TicketDependenciesField } from "./ticket-dependencies.tsx";
 import { TicketPrioritySelection } from "./ticket-priority.tsx";
+
+/** Merge archive rows into the visible collection by ID, replacing prior copies. */
+const mergeById = <Item extends { id: string }>(current: Item[], incoming: Item[]): Item[] => {
+	const merged = new Map(current.map((item) => [item.id, item]));
+	for (const item of incoming) merged.set(item.id, item);
+	return [...merged.values()];
+};
+const byEpicNumber = (a: { id: string }, b: { id: string }) => Number(a.id.slice(5)) - Number(b.id.slice(5));
 const TicketEditor = ({
 	api,
 	visible,
@@ -296,25 +306,212 @@ export const Tasks = ({
 		load,
 		mutate,
 		move,
+		epicDetail,
+		archiveTick,
+		bumpArchiveTick,
 	} = useTickets();
 	const showSettings = navigation.modal?.owner === "board-settings";
 	const board = useBoardSettings(api, view === "board" || view === "active");
 	const epics = projectId ? allEpics.filter((epic) => epic.projectId === projectId) : allEpics;
 	const closeTicket = () => navigation.dismiss();
+	const modalEpic =
+		epics.find((epic) => epic.id === epicLink) ?? (epicDetail?.id === epicLink ? epicDetail.epic : undefined);
 	useFailureToast(
-		epicLink && !creatingEpic && !loading && !error && !epics.some((epic) => epic.id === epicLink)
-			? "Epic unavailable."
-			: undefined,
+		epicLink && !creatingEpic && !loading && !error && !modalEpic ? "Epic unavailable." : undefined,
 		epicLink ?? undefined,
 	);
 
+	// Archived collections load only for the visible project Backlog with Show archived on.
+	const archiveVisible = view === "backlog" && !!projectId && filters.showArchived;
+	const [archivedTickets, setArchivedTickets] = useState<Ticket[]>([]);
+	const [archivedEpics, setArchivedEpics] = useState<EpicSummary[]>([]);
+	const [archivedParentEpics, setArchivedParentEpics] = useState<EpicSummary[]>([]);
+	const [ticketArchivedCursor, setTicketArchivedCursor] = useState<number | null>(null);
+	const [epicArchivedCursor, setEpicArchivedCursor] = useState<number | null>(null);
+	const [archivedErrors, setArchivedErrors] = useState<{ tickets?: string; epics?: string }>({});
+	const [archivedBusy, setArchivedBusy] = useState(false);
+	const archiveController = useRef<AbortController | undefined>(undefined);
+	const archiveEpoch = useRef(0);
+	const archiveBusyLock = useRef(false);
+	const ticketArchivedAfter = useRef<number | null>(null);
+	const epicArchivedAfter = useRef<number | null>(null);
+	const loadedTicketPages = useRef(0);
+	const loadedEpicPages = useRef(0);
+	const archiveQuery = useCallback(
+		(after: number | null) => {
+			const query = new URLSearchParams({ projectId: projectId ?? "" });
+			if (after !== null) query.set("after", String(after));
+			return query.toString();
+		},
+		[projectId],
+	);
+	/** Fetch up to `pages` keyset pages for one stream from its current cursor, merging by ID. */
+	const fetchArchivedPages = useCallback(
+		async (kind: "tickets" | "epics", pages: number, epoch: number, signal: AbortSignal): Promise<boolean> => {
+			let after = kind === "tickets" ? ticketArchivedAfter.current : epicArchivedAfter.current;
+			let ok = true;
+			for (let page = 0; page < pages; page++) {
+				try {
+					if (kind === "tickets") {
+						const result = await api.read(
+							`tickets/archived?${archiveQuery(after)}`,
+							archivedTicketPageSchema,
+							"GET",
+							undefined,
+							signal,
+						);
+						if (archiveEpoch.current !== epoch || signal.aborted) return false;
+						setArchivedTickets((current) => mergeById(current, result.items));
+						setArchivedParentEpics((current) => mergeById(current, result.parentEpics));
+						after = result.nextCursor;
+						ticketArchivedAfter.current = after;
+						setTicketArchivedCursor(after);
+						loadedTicketPages.current = page + 1;
+					} else {
+						const result = await api.read(
+							`epics/archived?${archiveQuery(after)}`,
+							archivedEpicPageSchema,
+							"GET",
+							undefined,
+							signal,
+						);
+						if (archiveEpoch.current !== epoch || signal.aborted) return false;
+						setArchivedEpics((current) => mergeById(current, result.items));
+						after = result.nextCursor;
+						epicArchivedAfter.current = after;
+						setEpicArchivedCursor(after);
+						loadedEpicPages.current = page + 1;
+					}
+				} catch {
+					ok = false;
+					break;
+				}
+			}
+			if (archiveEpoch.current === epoch && !signal.aborted)
+				setArchivedErrors((current) => {
+					if (ok && !current[kind]) return current;
+					const next = { ...current };
+					if (ok) delete next[kind];
+					else next[kind] = `Cannot load archived ${kind === "tickets" ? "tickets" : "epics"}.`;
+					return next;
+				});
+			return ok;
+		},
+		[api, archiveQuery],
+	);
+	const resetArchived = () => {
+		setArchivedTickets([]);
+		setArchivedEpics([]);
+		setArchivedParentEpics([]);
+		setTicketArchivedCursor(null);
+		setEpicArchivedCursor(null);
+		setArchivedErrors({});
+		ticketArchivedAfter.current = null;
+		epicArchivedAfter.current = null;
+		loadedTicketPages.current = 0;
+		loadedEpicPages.current = 0;
+	};
+	useEffect(() => {
+		archiveController.current?.abort();
+		archiveEpoch.current += 1;
+		const epoch = archiveEpoch.current;
+		// oxlint-disable-next-line react/set-state-in-effect
+		resetArchived();
+		if (!archiveVisible) {
+			setArchivedBusy(false);
+			return undefined;
+		}
+		const controller = new AbortController();
+		archiveController.current = controller;
+		archiveBusyLock.current = true;
+		setArchivedBusy(true);
+		void (async () => {
+			const [ticketsOk, epicsOk] = await Promise.all([
+				fetchArchivedPages("tickets", 1, epoch, controller.signal),
+				fetchArchivedPages("epics", 1, epoch, controller.signal),
+			]);
+			if (archiveEpoch.current !== epoch || controller.signal.aborted) return;
+			setArchivedBusy(false);
+			archiveBusyLock.current = false;
+			void ticketsOk;
+			void epicsOk;
+		})();
+		return () => controller.abort();
+	}, [archiveVisible, projectId, fetchArchivedPages]);
+	// Archive actions revalidate only the pages that are already loaded.
+	const archiveTickSeen = useRef(archiveTick);
+	useEffect(() => {
+		if (archiveTick === archiveTickSeen.current) return;
+		archiveTickSeen.current = archiveTick;
+		if (!archiveVisible) return;
+		const epoch = archiveEpoch.current;
+		const controller = archiveController.current;
+		if (!controller || controller.signal.aborted) return;
+		archiveBusyLock.current = true;
+		setArchivedBusy(true);
+		void (async () => {
+			await Promise.all([
+				fetchArchivedPages("tickets", loadedTicketPages.current, epoch, controller.signal),
+				fetchArchivedPages("epics", loadedEpicPages.current, epoch, controller.signal),
+			]);
+			if (archiveEpoch.current !== epoch || controller.signal.aborted) return;
+			setArchivedBusy(false);
+			archiveBusyLock.current = false;
+		})();
+	}, [archiveTick, archiveVisible, fetchArchivedPages]);
+	const loadMoreArchived = () => {
+		if (archiveBusyLock.current) return;
+		const controller = archiveController.current;
+		if (!controller || controller.signal.aborted) return;
+		const epoch = archiveEpoch.current;
+		archiveBusyLock.current = true;
+		setArchivedBusy(true);
+		void (async () => {
+			await Promise.all([
+				ticketArchivedAfter.current !== null || archivedErrors.tickets
+					? fetchArchivedPages("tickets", 1, epoch, controller.signal)
+					: Promise.resolve(true),
+				epicArchivedAfter.current !== null || archivedErrors.epics
+					? fetchArchivedPages("epics", 1, epoch, controller.signal)
+					: Promise.resolve(true),
+			]);
+			if (archiveEpoch.current !== epoch || controller.signal.aborted) return;
+			setArchivedBusy(false);
+			archiveBusyLock.current = false;
+		})();
+	};
+	const archivedFooter =
+		archiveVisible
+		&& (ticketArchivedCursor !== null
+			|| epicArchivedCursor !== null
+			|| archivedErrors.tickets
+			|| archivedErrors.epics) ? (
+			<div className='backlog-archive-footer' role='status'>
+				{(archivedErrors.tickets || archivedErrors.epics) && (
+					<p role='alert'>{archivedErrors.tickets ?? archivedErrors.epics}</p>
+				)}
+				{(ticketArchivedCursor !== null || epicArchivedCursor !== null) && (
+					<ToolbarButton type='button' disabled={archivedBusy} onClick={loadMoreArchived}>
+						{archivedBusy ? "Loading…" : "Load more archived"}
+					</ToolbarButton>
+				)}
+			</div>
+		) : undefined;
+
 	const projectTickets = tickets.filter((ticket) => ticket.projectId === projectId);
-	const backlogEpics = epics.filter((epic) => !epic.archivedAt || filters.showArchived);
+	const backlogEpics = mergeById(epics, [...archivedEpics, ...archivedParentEpics])
+		.sort(byEpicNumber)
+		.filter((epic) => !epic.archivedAt || filters.showArchived);
 	const backlogTickets =
 		view === "backlog"
-			? projectTickets.filter((ticket) =>
-					ticket.archivedAt ? filters.showArchived : filters.showDone || ticket.status !== "done",
-				)
+			? [
+					...projectTickets.filter((ticket) =>
+						ticket.archivedAt ? filters.showArchived : filters.showDone || ticket.status !== "done",
+					),
+					...(filters.showArchived
+						? archivedTickets.filter((ticket) => !projectTickets.some((value) => value.id === ticket.id))
+						: []),
+				]
 			: [];
 	const [dragging, setDragging] = useState(false);
 	const actionsBusy = busy || loading || (view === "board" && dragging);
@@ -446,6 +643,7 @@ export const Tasks = ({
 						loading={loading}
 						error={error}
 						open={open}
+						footer={archivedFooter}
 					/>
 				) : (
 					<ActiveTasks tickets={tickets} busy={busy} loading={loading} error={error} open={open} />
@@ -479,7 +677,7 @@ export const Tasks = ({
 				&& !creating
 				&& !linkedId
 				&& (() => {
-					const epic = epics.find((value) => value.id === epicLink);
+					const epic = modalEpic;
 					if (!creatingEpic && !epic)
 						return (
 							<p>
@@ -494,9 +692,15 @@ export const Tasks = ({
 							api={api}
 							initialProject={projectId ?? null}
 							epic={epic}
-							tickets={tickets.filter(
-								(ticket) => ticket.epicId === epic?.id && (!ticket.archivedAt || !!epic?.archivedAt),
-							)}
+							tickets={
+								epicDetail?.epic && epicDetail.epic.id === epic?.id
+									? epicDetail.epic.children
+									: tickets.filter(
+											(ticket) =>
+												ticket.epicId === epic?.id
+												&& (!ticket.archivedAt || !!epic?.archivedAt),
+										)
+							}
 							busy={busy}
 							error={error}
 							close={closeEpic}
@@ -509,6 +713,7 @@ export const Tasks = ({
 											mutate(async () => {
 												await api.read(`epics/${epic.id}/archive`, epicDetailSchema, "POST");
 												setNotice(`${epic.id} archived.`);
+												bumpArchiveTick();
 											})
 									: undefined
 							}

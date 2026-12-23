@@ -9,6 +9,8 @@ import {
 	updateTicketParentSchema,
 	ticketSchema,
 	ticketsSchema,
+	archivedPageQuerySchema,
+	archivedTicketPageSchema,
 	ticketWorkflowSchema,
 	ticketHistoryQuerySchema,
 	ticketHistorySchema,
@@ -42,6 +44,14 @@ export class TicketRouter implements IHttpRouter {
 	) {}
 	create(): Router<{ actor: Actor }> {
 		const router = new Router<{ actor: Actor }>();
+		// Static route stays ahead of the parameterized :id route.
+		router.get("/api/tickets/archived", async (ctx) => {
+			const query = archivedPageQuerySchema.safeParse(ctx.query);
+			if (!query.success) throw new TicketError("invalid-request");
+			ctx.body = archivedTicketPageSchema.parse(
+				await this.service.listArchived(ctx.state.actor, query.data.projectId, query.data.after),
+			);
+		});
 		router.get("/api/tickets/:id/diff", async (ctx) => {
 			ctx.set("Cache-Control", "no-store");
 			const ticket = await this.service.get(ctx.state.actor, ctx.params["id"]!);

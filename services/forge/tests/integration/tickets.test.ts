@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { mkdtemp, rm } from "@forge/backend-infrastructure/file";
-import { ticketAgentMetricsSchema, ticketHistorySchema } from "@forge/contracts/tickets";
+import {
+	archivedEpicPageSchema,
+	archivedTicketPageSchema,
+	ticketAgentMetricsSchema,
+	ticketHistorySchema,
+} from "@forge/contracts/tickets";
 import Router from "@koa/router";
 import { afterEach, expect, test, vi } from "vitest";
 
@@ -1688,4 +1693,181 @@ test("ticket priority and global moves preserve the scheduler's cross-project Re
 	expect(moved.status).toBe(200);
 	expect(await moved.json()).toMatchObject({ projectId: otherProject, priority: "P3", status: "todo" });
 	expect((await workflowStore.readyList()).map(({ ticketId }) => ticketId)).toEqual([urgent.id, second.id, first.id]);
+});
+
+test("bounded archive pages enforce authorization, query validation, project isolation, and keyset ordering", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-archive-pages-"));
+	cleanups.push(() => rm(root, { recursive: true, force: true }));
+	const db = new SqliteDatabase(join(root, "forge.sqlite"));
+	cleanups.push(() => db.close());
+	await db.initialize();
+	const createdAt = "2026-11-03T00:00:00.000Z";
+	const projects = new ProjectStore(db);
+	await projects.initialize();
+	await projects.insert({ id: projectId, name: "Forge", status: "ready", createdAt });
+	const otherProjectId = "223e4567-e89b-42d3-a456-426614174000";
+	const emptyProjectId = "323e4567-e89b-42d3-a456-426614174000";
+	await projects.insert({ id: otherProjectId, name: "Other", status: "ready", createdAt });
+	await projects.insert({ id: emptyProjectId, name: "Empty", status: "ready", createdAt });
+	const store = new TicketStore(db);
+	await store.initialize();
+	const access = new AccessService({ owner: "owner", origin: "https://forge.example.com" });
+	const workflowStore = new TicketWorkflowStore(db);
+	await workflowStore.initialize();
+	const workflow = new TicketWorkflowService(
+		workflowStore,
+		store,
+		{
+			stopTicket: vi.fn(async () => true),
+			preemptTicket: vi.fn(async () => true),
+			assertRepositoryReady: vi.fn(async () => {}),
+			catalogOptions: vi.fn(async () => ({ models: [], skills: [] })),
+			createTicketThread: vi.fn(),
+			dispatch: vi.fn(),
+			steer: vi.fn(),
+			get: vi.fn(),
+			resume: vi.fn(),
+			plan: vi.fn(),
+		},
+		{ isMerged: vi.fn(async () => false), merge: vi.fn(), base: vi.fn(), candidate: vi.fn() },
+		{ cleanupMerged: vi.fn() },
+		new TicketPrompts(),
+		access,
+	);
+	const epics = new EpicStore(db);
+	await epics.initialize();
+	const service = new TicketService(store, projects, access, () => new Date(createdAt), workflow, epics);
+	const epicService = new EpicService(epics, service, access, () => new Date(createdAt), projects);
+	const taskAgents = new TaskAgentStore(db);
+	await taskAgents.initialize();
+	const server = createServer(
+		new HttpApplication(
+			{ create: () => new Router() } as unknown as ConstructorParameters<typeof HttpApplication>[0],
+			access,
+		)
+			.create([
+				new TicketRouter(service, workflow, new TicketHistoryService(new TicketHistoryStore(db), taskAgents)),
+				new EpicRouter(epicService),
+			])
+			.callback(),
+	);
+	cleanups.push(
+		() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+	);
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("No listener");
+	const request = (path: string, headers?: Record<string, string>) =>
+		fetch(`http://127.0.0.1:${address.port}/api/${path}`, {
+			headers: { "x-webauth-user": "owner", origin: "https://forge.example.com", ...headers },
+		});
+
+	// Fixtures: 150 archived tickets and 120 archived epics in Forge, 10 archived tickets elsewhere.
+	const epic = await epics.insert({ projectId, title: "Milestone" }, createdAt);
+	const child = await store.insert({ projectId, title: "Child", description: "" }, createdAt);
+	await store.update(child.id, { projectId, title: "Child", description: "", epicId: epic.id });
+	await store.archive(child.id, createdAt);
+	for (let index = 1; index < 150; index++) {
+		const ticket = await store.insert({ projectId, title: `T${index}`, description: "" }, createdAt);
+		await store.archive(ticket.id, createdAt);
+	}
+	for (let index = 0; index < 10; index++) {
+		const ticket = await store.insert(
+			{ projectId: otherProjectId, title: `O${index}`, description: "" },
+			createdAt,
+		);
+		await store.archive(ticket.id, createdAt);
+	}
+	for (let index = 0; index < 120; index++) {
+		const value = await epics.insert({ projectId, title: `E${index}` }, createdAt);
+		await epics.archive(value.id, createdAt);
+	}
+
+	// Authorization on both owner-only archive collections.
+	const stranger = { "x-webauth-user": "stranger" };
+	for (const path of [`tickets/archived?projectId=${projectId}`, `epics/archived?projectId=${projectId}`]) {
+		expect((await request(path, stranger)).status).toBe(403);
+	}
+
+	// Malformed or repeated query values are rejected through the existing 400 handling.
+	for (const query of [
+		"",
+		"projectId=abc",
+		`projectId=${projectId}&projectId=${projectId}`,
+		`projectId=${projectId}&after=abc`,
+		`projectId=${projectId}&after=-1`,
+		`projectId=${projectId}&after=1.5`,
+		`projectId=${projectId}&after=true`,
+		`projectId=${projectId}&extra=1`,
+	]) {
+		for (const path of ["tickets", "epics"])
+			expect((await request(`${path}/archived${query ? `?${query}` : ""}`)).status).toBe(400);
+	}
+
+	// Ticket archive pages: at most 100 items, keyset ordering, terminating cursor, project isolation.
+	const first = archivedTicketPageSchema.parse(
+		await (await request(`tickets/archived?projectId=${projectId}`)).json(),
+	);
+	expect(first.items).toHaveLength(100);
+	expect(first.nextCursor).toBe(100);
+	const seen = [first.items.map((ticket) => ticket.id)];
+	let cursor: number | null = first.nextCursor;
+	let pages = 1;
+	while (cursor !== null) {
+		const page = archivedTicketPageSchema.parse(
+			await (await request(`tickets/archived?projectId=${projectId}&after=${cursor}`)).json(),
+		);
+		expect(page.items.length).toBeLessThanOrEqual(100);
+		expect(Number(page.items[0]!.id.slice("TASK-".length))).toBeGreaterThan(
+			Number(seen.at(-1)!.at(-1)!.slice("TASK-".length)),
+		);
+		seen.push(page.items.map((ticket) => ticket.id));
+		cursor = page.nextCursor;
+		pages++;
+	}
+	expect(seen.map((ids) => ids.length)).toEqual([100, 50]);
+	expect(new Set(seen.flat()).size).toBe(150);
+	expect(pages).toBe(2);
+	// The archived child keeps its archived parent summary even though the epic page is separate.
+	expect(first.parentEpics.map((value) => value.id)).toContain(epic.id);
+	// Archived epics page through the same keyset contract.
+	const epicPages: number[][] = [];
+	let epicCursor: number | null = null;
+	do {
+		const page = archivedEpicPageSchema.parse(
+			await (
+				await request(
+					`epics/archived?projectId=${projectId}${epicCursor !== null ? `&after=${epicCursor}` : ""}`,
+				)
+			).json(),
+		);
+		expect(page.items.length).toBeLessThanOrEqual(100);
+		epicPages.push(page.items.map((value) => Number(value.id.slice("EPIC-".length))));
+		epicCursor = page.nextCursor;
+	} while (epicCursor !== null);
+	expect(epicPages.map((numbers) => numbers.length)).toEqual([100, 20]);
+	// Project isolation: only the other project's archived tickets appear, and the empty project has none.
+	const other = archivedTicketPageSchema.parse(
+		await (await request(`tickets/archived?projectId=${otherProjectId}`)).json(),
+	);
+	expect(other.items).toHaveLength(10);
+	expect(other.items.every((ticket) => ticket.projectId === otherProjectId)).toBe(true);
+	expect(other.nextCursor).toBeNull();
+	const empty = archivedTicketPageSchema.parse(
+		await (await request(`tickets/archived?projectId=${emptyProjectId}`)).json(),
+	);
+	expect(empty).toEqual({ items: [], nextCursor: null, parentEpics: [] });
+	const emptyEpics = archivedEpicPageSchema.parse(
+		await (await request(`epics/archived?projectId=${emptyProjectId}`)).json(),
+	);
+	expect(emptyEpics).toEqual({ items: [], nextCursor: null });
+	// Compatibility: the existing inclusive list still exposes every archived record.
+	const inclusive = (await (await request(`tickets?includeArchived=true`)).json()) as { id: string }[];
+	expect(inclusive.length).toBeGreaterThanOrEqual(150);
+	// Cursor beyond the last record terminates without a cursor.
+	const beyond = archivedTicketPageSchema.parse(
+		await (await request(`tickets/archived?projectId=${projectId}&after=${Number.MAX_SAFE_INTEGER}`)).json(),
+	);
+	expect(beyond).toEqual({ items: [], nextCursor: null, parentEpics: [] });
 });

@@ -1,4 +1,11 @@
-import { createEpicSchema, editEpicSchema, epicDetailSchema, epicsSchema } from "@forge/contracts/tickets";
+import {
+	createEpicSchema,
+	editEpicSchema,
+	epicDetailSchema,
+	epicsSchema,
+	archivedPageQuerySchema,
+	archivedEpicPageSchema,
+} from "@forge/contracts/tickets";
 import Router from "@koa/router";
 
 import type { Actor } from "../auth/types.ts";
@@ -10,6 +17,14 @@ export class EpicRouter implements IHttpRouter {
 	constructor(private readonly service: IEpicService) {}
 	create(): Router<{ actor: Actor }> {
 		const router = new Router<{ actor: Actor }>();
+		// Static route stays ahead of the parameterized :id route.
+		router.get("/api/epics/archived", async (ctx) => {
+			const query = archivedPageQuerySchema.safeParse(ctx.query);
+			if (!query.success) throw new EpicError("invalid-request");
+			ctx.body = archivedEpicPageSchema.parse(
+				await this.service.listArchived(ctx.state.actor, query.data.projectId, query.data.after),
+			);
+		});
 		router.get("/api/epics", async (ctx) => {
 			const includeArchived = ctx.query["includeArchived"];
 			if (includeArchived !== undefined && includeArchived !== "true" && includeArchived !== "false")

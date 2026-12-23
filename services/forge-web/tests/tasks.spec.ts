@@ -2,6 +2,7 @@ import type { LiveTopic } from "@forge/contracts";
 import type { DockerOverview, DockerOperation } from "@forge/contracts/docker";
 import { defaultForgeSettings } from "@forge/contracts/settings";
 import {
+	archivedPageQuerySchema,
 	createTicketSchema,
 	defaultBoardSettings,
 	ticketPrioritySchema,
@@ -1505,6 +1506,8 @@ const setup = async (
 	const epics: Epic[] = [];
 	let failArchive = false;
 	let failEpicArchives = false;
+	const archiveReads = { tickets: 0, epics: 0 };
+	const failArchivedReads = { tickets: false, epics: false };
 	let failSave = false;
 	let failList = false;
 	let hold: Promise<void> | undefined;
@@ -1533,6 +1536,56 @@ const setup = async (
 			const method = route.request().method();
 			if (path === "/api/settings") return route.fulfill({ json: defaultForgeSettings });
 			if (path === "/api/tickets/notifications") return route.fulfill({ json: [] });
+			if (path === "/api/tickets/archived" || path === "/api/epics/archived") {
+				const stream = path === "/api/tickets/archived" ? "tickets" : "epics";
+				archiveReads[stream]++;
+				if (failArchivedReads[stream])
+					return route.fulfill({ status: 503, json: { error: "archive-unavailable" } });
+				const query = archivedPageQuerySchema.safeParse(
+					Object.fromEntries(new URL(route.request().url()).searchParams),
+				);
+				if (!query.success) return route.fulfill({ status: 400, json: { error: "invalid-request" } });
+				const { projectId: pageProjectId, after } = query.data;
+				const numericId = (id: string) => Number(id.slice(id.indexOf("-") + 1));
+				const summarizeEpic = (value: Epic) => {
+					const children = tickets.filter((ticket) => !ticket.archivedAt && ticket.epicId === value.id);
+					const counts = { backlog: 0, todo: 0, "in-progress": 0, done: 0 };
+					for (const child of children) counts[child.status as keyof typeof counts]++;
+					return {
+						...value,
+						counts,
+						total: children.length,
+						done: counts.done,
+						complete: children.length > 0 && counts.done === children.length,
+					};
+				};
+				const remaining = (
+					path === "/api/tickets/archived"
+						? (tickets as {
+								id: string;
+								projectId: string | null;
+								epicId?: string | null;
+								archivedAt?: string;
+							}[])
+						: (epics as { id: string; projectId: string | null; archivedAt?: string }[])
+				)
+					.filter((record) => record.archivedAt && record.projectId === pageProjectId)
+					.sort((a, b) => numericId(a.id) - numericId(b.id))
+					.filter((record) => after === undefined || numericId(record.id) > after);
+				const items = remaining.slice(0, 100);
+				const nextCursor = remaining.length > items.length ? numericId(items.at(-1)!.id) : null;
+				if (path === "/api/epics/archived")
+					return route.fulfill({
+						json: { items: items.map((value) => summarizeEpic(value as Epic)), nextCursor },
+					});
+				const parentEpics = [
+					...new Set(items.map((ticket) => (ticket as { epicId?: string | null }).epicId).filter(Boolean)),
+				]
+					.map((id) => epics.find((epic) => epic.id === id))
+					.filter((epic): epic is Epic => Boolean(epic))
+					.map(summarizeEpic);
+				return route.fulfill({ json: { items, nextCursor, parentEpics } });
+			}
 			if (path === "/api/epics" || path.startsWith("/api/epics/")) {
 				const summarize = (value: Epic) => {
 					const children = tickets.filter((ticket) => !ticket.archivedAt && ticket.epicId === value.id);
@@ -1948,6 +2001,10 @@ const setup = async (
 		approvals,
 		setArchiveFailure: (value: boolean) => {
 			failArchive = value;
+		},
+		archiveReads: () => ({ ...archiveReads }),
+		failArchivedReads: (stream: "tickets" | "epics", value: boolean) => {
+			failArchivedReads[stream] = value;
 		},
 		failEpicArchives: (value: boolean) => {
 			failEpicArchives = value;
@@ -2863,6 +2920,121 @@ test("archived epic deep links open details while creation selectors exclude arc
 	expect(f.tickets().at(-1)?.epicId ?? undefined).toBeUndefined();
 });
 
+test("hidden archive filters issue zero archive reads while Show archived loads capped keyset pages", async ({
+	page,
+}) => {
+	await page.clock.install();
+	const f = await setup(page);
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.clock.fastForward(42_000);
+	expect(f.archiveReads()).toEqual({ tickets: 0, epics: 0 });
+	f.tickets().push(
+		...Array.from({ length: 150 }, (_, index) => ({
+			...f.tickets()[0]!,
+			id: `TASK-${1000 + index}`,
+			epicId: undefined,
+			status: "backlog",
+			archivedAt: createdAt,
+		})),
+	);
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	const archived = page.getByRole("checkbox", { name: "Show archived", exact: true });
+	await archived.check();
+	await archived.press("Escape");
+	const archivedRows = page.getByRole("button", { name: /^TASK-1\d{3} / });
+	await expect(archivedRows).toHaveCount(100);
+	await expect(page.getByRole("button", { name: "Load more archived", exact: true })).toBeVisible();
+	expect(f.archiveReads()).toEqual({ tickets: 1, epics: 1 });
+	await page.getByRole("button", { name: "Load more archived", exact: true }).click();
+	await expect(archivedRows).toHaveCount(150);
+	await expect(page.getByRole("button", { name: "Load more archived", exact: true })).toHaveCount(0);
+	expect(f.archiveReads()).toEqual({ tickets: 2, epics: 1 });
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	await archived.uncheck();
+	await archived.press("Escape");
+	await page.clock.fastForward(42_000);
+	await expect(archivedRows).toHaveCount(0);
+	expect(f.archiveReads()).toEqual({ tickets: 2, epics: 1 });
+});
+
+test("archive stream failures stay independent while rapid toggles and project switches settle cleanly", async ({
+	page,
+}) => {
+	const f = await setup(page);
+	f.failArchivedReads("tickets", true);
+	f.epics.push({
+		id: "EPIC-9",
+		projectId,
+		title: "Retired epic",
+		description: "",
+		createdAt,
+		archivedAt: createdAt,
+	});
+	f.tickets().push(
+		...Array.from({ length: 3 }, (_, index) => ({
+			...f.tickets()[0]!,
+			id: `TASK-${20 + index}`,
+			epicId: index === 0 ? "EPIC-9" : undefined,
+			status: "backlog",
+			archivedAt: createdAt,
+		})),
+	);
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	const archived = page.getByRole("checkbox", { name: "Show archived", exact: true });
+	await archived.check();
+	await archived.press("Escape");
+	const failure = page.getByRole("alert").filter({ hasText: "Cannot load archived tickets." });
+	await expect(failure).toBeVisible();
+	// The healthy epics stream still groups its archived epic while ticket archive reads fail, and the board stays usable.
+	await expect(page.getByRole("heading", { name: "EPIC-9 · Retired epic" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "TASK-1 First task", exact: true })).toBeVisible();
+	f.failArchivedReads("tickets", false);
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	await archived.uncheck();
+	await archived.press("Escape");
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	await archived.check();
+	await archived.press("Escape");
+	await expect(failure).toHaveCount(0);
+	await expect(page.getByRole("button", { name: /^TASK-2\d / })).toHaveCount(3);
+	// Rapid toggles settle on the final state without stale errors or rows.
+	for (let index = 0; index < 3; index++) {
+		await page.getByRole("button", { name: "Filters", exact: true }).click();
+		await archived.uncheck();
+		await archived.press("Escape");
+		await page.getByRole("button", { name: "Filters", exact: true }).click();
+		await archived.check();
+		await archived.press("Escape");
+	}
+	await expect(page.getByRole("button", { name: /^TASK-2\d / })).toHaveCount(3);
+	await expect(failure).toHaveCount(0);
+	await switchProject(page, "Reference repo");
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await expect(page.getByRole("button", { name: /^TASK-2\d / })).toHaveCount(0);
+	await switchProject(page, "Forge");
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await expect(page.getByRole("button", { name: /^TASK-2\d / })).toHaveCount(3);
+	await expect(failure).toHaveCount(0);
+});
+
+test("legacy and current archived ticket links resolve through keyed reads while archives stay hidden", async ({
+	page,
+}) => {
+	const f = await setup(page);
+	f.tickets()[0]!.archivedAt = createdAt;
+	await page.goto(`${backlogPath}?ticket=TASK-1`);
+	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await expect(dialog).toBeVisible();
+	await expect(dialog).toContainText("Archived");
+	await page.goto("/tasks?ticket=TASK-1");
+	await expect(page).toHaveURL(new RegExp(`${backlogPath}\\?ticket=TASK-1(&tab=[a-z]+)?$`));
+	await expect(dialog).toBeVisible();
+	// Existing modal history behavior: Back dismisses the dialog.
+	await page.goBack();
+	await expect(dialog).toHaveCount(0);
+});
+
 test("Done and archived tickets reparent and detach across reloads without losing completion data", async ({
 	page,
 }) => {
@@ -3230,7 +3402,7 @@ test("backlog recovers from list errors on the next successful poll", async ({ p
 	f.failLists(true);
 	for (let i = 0; i < 3; i++) {
 		const failed = page.waitForResponse(
-			(response) => response.url().includes("/api/tickets?") && response.status() === 503,
+			(response) => new URL(response.url()).pathname === "/api/tickets" && response.status() === 503,
 		);
 		await page.clock.fastForward(21_000);
 		await failed;
@@ -5011,7 +5183,7 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 	done = true;
 	await publish("workflow");
 	await expect(send).toBeDisabled();
-	await page.route("**/api/tickets?includeArchived=true", (route) =>
+	await page.route("**/api/tickets", (route) =>
 		route.fulfill({
 			json: [
 				{

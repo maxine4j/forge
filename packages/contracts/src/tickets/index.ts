@@ -186,25 +186,44 @@ export const ticketSchema = z.strictObject({
 export const ticketsSchema = z.array(ticketSchema);
 export const editEpicSchema = createTicketSchema.pick({ title: true, description: true });
 export const createEpicSchema = editEpicSchema.extend({ projectId: z.uuid() });
+/** Keyset paging for archived collection pages; `after` carries the last returned numeric key. */
+export const archivedPageQuerySchema = z.strictObject({
+	projectId: z.uuid(),
+	after: z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+});
 export const epicSchema = editEpicSchema.extend({
 	id: epicIdSchema,
 	projectId: z.uuid().nullable(),
 	createdAt: z.iso.datetime(),
 	archivedAt: z.iso.datetime().optional(),
 });
+export const epicChildCountsSchema = z.strictObject({
+	backlog: z.number().int().nonnegative(),
+	todo: z.number().int().nonnegative(),
+	"in-progress": z.number().int().nonnegative(),
+	done: z.number().int().nonnegative(),
+});
+export type EpicChildCounts = z.infer<typeof epicChildCountsSchema>;
 export const epicSummarySchema = epicSchema.extend({
-	counts: z.strictObject({
-		backlog: z.number().int().nonnegative(),
-		todo: z.number().int().nonnegative(),
-		"in-progress": z.number().int().nonnegative(),
-		done: z.number().int().nonnegative(),
-	}),
+	counts: epicChildCountsSchema,
 	total: z.number().int().nonnegative(),
 	done: z.number().int().nonnegative(),
 	complete: z.boolean(),
 });
 export const epicsSchema = z.array(epicSummarySchema);
 export const epicDetailSchema = epicSummarySchema.extend({ children: ticketsSchema });
+/** At most 100 archived records per request; `nextCursor` is null on the final page. */
+export const archivedTicketPageSchema = z.strictObject({
+	items: ticketsSchema,
+	nextCursor: z.number().int().positive().nullable(),
+	parentEpics: epicsSchema,
+});
+export const archivedEpicPageSchema = z.strictObject({
+	items: epicsSchema,
+	nextCursor: z.number().int().positive().nullable(),
+});
+export type ArchivedTicketPage = z.infer<typeof archivedTicketPageSchema>;
+export type ArchivedEpicPage = z.infer<typeof archivedEpicPageSchema>;
 export type Epic = z.infer<typeof epicSchema>;
 export type CreateEpic = z.input<typeof createEpicSchema>;
 export type EditEpic = z.input<typeof editEpicSchema>;

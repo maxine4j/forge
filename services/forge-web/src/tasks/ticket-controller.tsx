@@ -2,9 +2,11 @@ import {
 	ticketSchema,
 	ticketsSchema,
 	epicsSchema,
+	epicDetailSchema,
 	ticketNotificationsSchema,
 	type TicketNotification,
 	type EpicSummary,
+	type EpicDetail,
 	type MoveTicket,
 	type Ticket,
 	type TicketPriority,
@@ -26,9 +28,15 @@ import { useTicketPresentation } from "./ticket-presentation.tsx";
 const useController = (api: IWorkspaceApi) => {
 	const location = useLocation();
 	const linkedId = new URLSearchParams(location.search).get("ticket");
+	const epicParam = new URLSearchParams(location.search).get("epic");
 	const [epics, setEpics] = useState<EpicSummary[]>([]);
 	const [linked, setLinked] = useState<{ id: string; ticket?: Ticket; error?: string }>();
 	const [tickets, setTickets] = useState<Ticket[]>([]);
+	const [linkedTick, setLinkedTick] = useState(0);
+	const linkedIdRef = useRef<string | null>(null);
+	useEffect(() => {
+		linkedIdRef.current = linkedId;
+	}, [linkedId]);
 	useEffect(() => {
 		if (!linkedId) return;
 		let current = true;
@@ -43,7 +51,30 @@ const useController = (api: IWorkspaceApi) => {
 		return () => {
 			current = false;
 		};
-	}, [api, linkedId]);
+	}, [api, linkedId, linkedTick]);
+	// Keyed epic detail keeps an archived or deep-linked epic readable outside the active collection.
+	const [epicDetail, setEpicDetail] = useState<{ id: string; epic?: EpicDetail; error?: string } | undefined>();
+	const [epicTick, setEpicTick] = useState(0);
+	const epicParamRef = useRef<string | null>(null);
+	useEffect(() => {
+		epicParamRef.current = epicParam;
+	}, [epicParam]);
+	useEffect(() => {
+		if (!epicParam) return;
+		let current = true;
+		void api.read(`epics/${encodeURIComponent(epicParam)}`, epicDetailSchema).then(
+			(epic) => {
+				if (current) setEpicDetail({ id: epic.id, epic });
+			},
+			() => {
+				if (current) setEpicDetail({ id: epicParam, error: "Epic unavailable." });
+			},
+		);
+		return () => {
+			current = false;
+		};
+	}, [api, epicParam, epicTick]);
+	const reloadEpic = useCallback(() => setEpicTick((value) => value + 1), []);
 	const [loading, setLoading] = useState(true);
 	const [busy, setBusy] = useState(false);
 	useFailureToast(linked?.id === linkedId ? linked.error : undefined, linkedId ?? undefined);
@@ -59,6 +90,7 @@ const useController = (api: IWorkspaceApi) => {
 	const [notificationsLoaded, setNotificationsLoaded] = useState(false);
 	const identities = useRef<Set<string> | undefined>(undefined);
 	const [pulse, setPulse] = useState(0);
+	const [archiveTick, setArchiveTick] = useState(0);
 	useEffect(() => {
 		if (!pulse) return;
 		const timer = setTimeout(() => setPulse(0), 2000);
@@ -74,8 +106,8 @@ const useController = (api: IWorkspaceApi) => {
 	const readCollection = useCallback(
 		async (signal: AbortSignal): Promise<Collection> => {
 			const [tickets, epics, feed] = await Promise.all([
-				api.read("tickets?includeArchived=true", ticketsSchema, "GET", undefined, signal),
-				api.read("epics?includeArchived=true", epicsSchema, "GET", undefined, signal),
+				api.read("tickets", ticketsSchema, "GET", undefined, signal),
+				api.read("epics", epicsSchema, "GET", undefined, signal),
 				api.read("tickets/notifications", ticketNotificationsSchema, "GET", undefined, signal).then(
 					(notifications) => ({ notifications }),
 					(cause: unknown) => ({
@@ -108,6 +140,11 @@ const useController = (api: IWorkspaceApi) => {
 					const ticket = values.find((value) => value.id === current?.id);
 					return ticket ? { id: ticket.id, ticket } : current;
 				});
+				// A selected ticket that leaves the active snapshot is re-read by ID so an
+				// archive action leaves the open ticket current and read-only.
+				if (linkedIdRef.current && !values.some((value) => value.id === linkedIdRef.current))
+					setLinkedTick((tick) => tick + 1);
+				if (epicParamRef.current) setEpicTick((tick) => tick + 1);
 				setError("");
 				setLoading(false);
 			},
@@ -198,6 +235,10 @@ const useController = (api: IWorkspaceApi) => {
 		notificationsLoaded,
 		pulse,
 		setPulse,
+		epicDetail,
+		reloadEpic,
+		archiveTick,
+		bumpArchiveTick: () => setArchiveTick((value) => value + 1),
 		load,
 		mutate,
 		move,
@@ -249,6 +290,7 @@ export const TicketHost = ({ projectRoutes }: { projectRoutes: ProjectRouteIndex
 		setNotice,
 		setParent,
 		setPriority,
+		bumpArchiveTick,
 	} = useTickets();
 	const location = useLocation();
 	const navigate = useNavigate();
@@ -305,6 +347,7 @@ export const TicketHost = ({ projectRoutes }: { projectRoutes: ProjectRouteIndex
 				mutate(async () => {
 					await api.read(`tickets/${linkedId}/archive`, ticketSchema, "POST");
 					setNotice(`${linkedId} archived.`);
+					bumpArchiveTick();
 				})
 			}
 			save={(input) =>

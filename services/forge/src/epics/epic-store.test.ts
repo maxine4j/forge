@@ -180,3 +180,82 @@ test("archive rolls back entirely when a child write fails", async () => {
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("childCounts groups unarchived children in one read and archivedPage keyset-pages each project", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-epics-counts-"));
+	const path = join(root, "forge.sqlite");
+	let opened: SqliteDatabase | undefined;
+	let store!: EpicStore;
+	let tickets!: TicketStore;
+	try {
+		({ db: opened, store, tickets } = await openStore(path));
+		const otherProjectId = "123e4567-e89b-42d3-a456-426614174001";
+		const projects = new ProjectStore(opened);
+		await projects.insert({ id: otherProjectId, name: "Other", status: "ready", createdAt });
+		const first = await store.insert({ projectId, title: "First", description: "" }, createdAt);
+		const empty = await store.insert({ projectId, title: "Empty", description: "" }, createdAt);
+		const archivedEpic = await store.insert({ projectId, title: "Archived", description: "" }, createdAt);
+		const otherEpic = await store.insert({ projectId: otherProjectId, title: "Other", description: "" }, createdAt);
+		const child = async (epicId: string, project = projectId) => {
+			const ticket = await tickets.insert({ projectId: project, title: "Child", description: "" }, createdAt);
+			await tickets.update(ticket.id, { projectId: project, title: "Child", description: "", epicId });
+			return ticket;
+		};
+		await child(first.id);
+		const inProgress = await child(first.id);
+		await tickets.move(inProgress.id, { status: "in-progress" });
+		const done = await child(first.id);
+		await tickets.move(done.id, { status: "done" });
+		await child(otherEpic.id, otherProjectId);
+		const removed = await child(archivedEpic.id);
+		await tickets.archive(removed.id, createdAt);
+		const counts = await store.childCounts();
+		expect(counts.get(first.id)).toEqual({ backlog: 1, todo: 0, "in-progress": 1, done: 1 });
+		expect(counts.get(otherEpic.id)).toEqual({ backlog: 1, todo: 0, "in-progress": 0, done: 0 });
+		// Empty epics and epics whose children are all archived have no group to zero-fill.
+		expect(counts.has(empty.id)).toBe(false);
+		expect(counts.has(archivedEpic.id)).toBe(false);
+
+		// Archived epics page per project in numeric key order with a terminating cursor.
+		for (let index = 0; index < 150; index++) {
+			const epic = await store.insert({ projectId, title: `Bulk ${index}` }, createdAt);
+			await store.archive(epic.id, createdAt);
+		}
+		for (let index = 0; index < 5; index++) {
+			const epic = await store.insert({ projectId: otherProjectId, title: `Other ${index}` }, createdAt);
+			await store.archive(epic.id, createdAt);
+		}
+		const firstPage = await store.archivedPage(projectId);
+		expect(firstPage.items).toHaveLength(100);
+		expect(firstPage.items.map((epic) => epic.id)).toEqual(
+			Array.from({ length: 100 }, (_, index) => `EPIC-${index + 5}`),
+		);
+		expect(firstPage.nextCursor).toBe(104);
+		const secondPage = await store.archivedPage(projectId, firstPage.nextCursor);
+		expect(secondPage.items).toHaveLength(50);
+		expect(secondPage.nextCursor).toBeUndefined();
+		const otherPage = await store.archivedPage(otherProjectId);
+		expect(otherPage.items.map((epic) => epic.id)).toEqual([
+			"EPIC-155",
+			"EPIC-156",
+			"EPIC-157",
+			"EPIC-158",
+			"EPIC-159",
+		]);
+		expect(otherPage.nextCursor).toBeUndefined();
+		expect(await store.archivedPage(projectId, Number.MAX_SAFE_INTEGER)).toEqual({ items: [] });
+		const byKey = await store.listByIds([first.id, "EPIC-404", archivedEpic.id]);
+		expect(byKey.map((epic) => epic.id)).toEqual([first.id, archivedEpic.id]);
+		expect(await store.listByIds([])).toEqual([]);
+		// Legacy-safe indexes exist for the active list and archive cursor reads.
+		const indexes = (await opened.all(
+			"SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='epics'",
+		)) as { name: string }[];
+		expect(indexes.map((row) => row.name)).toEqual(
+			expect.arrayContaining(["epics_active_list", "epics_archive_project"]),
+		);
+	} finally {
+		await opened?.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});

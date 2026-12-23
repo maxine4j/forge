@@ -351,7 +351,9 @@ Project chat archive membership and the latest recorded owner message or reply a
   and an indexed nullable foreign key to an epic. Epic completion is derived from
   non-archived children, never persisted. Epics carry an optional `archivedAt`
   timestamp; startup adds the nullable column to legacy epics tables through an
-  idempotent column check, leaving existing epics active. Epic archive is one
+  idempotent column check, leaving existing epics active. Idempotent partial
+  indexes back the active-list ordering, active children per epic and status, and
+  per-project archived `(projectId, number)` keyset cursors. Epic archive is one
   bounded SQLite transaction that stamps the epic and its current unarchived
   children with the same timestamp; `COALESCE` keeps earlier stamps on retries,
   so the operation is idempotent. A read-only preflight inside the ticket

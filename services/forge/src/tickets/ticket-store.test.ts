@@ -608,3 +608,74 @@ test("legacy databases add the constrained priority column and default every exi
 	expect((await store.list(true)).map(({ priority }) => priority)).toEqual(["P3", "P3", "P0"]);
 	expect((await store.list()).map(({ priority }) => priority)).toEqual(["P3", "P0"]);
 });
+
+test("archived keyset pages, batch id reads, and epic-scoped child reads stay bounded on legacy indexes", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-ticket-archive-page-"));
+	const path = join(root, "forge.sqlite");
+	const db = new SqliteDatabase(path);
+	try {
+		await db.initialize();
+		const projects = new ProjectStore(db);
+		await projects.initialize();
+		await projects.insert({ id: projectId, name: "Project", status: "ready", createdAt });
+		await projects.insert({ id: otherId, name: "Other", status: "ready", createdAt });
+		// A legacy tickets table predates projectId; initialization must migrate and index it.
+		await db.run(
+			"CREATE TABLE tickets (number INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT GENERATED ALWAYS AS ('TASK-' || number) STORED UNIQUE, epicId TEXT, title TEXT NOT NULL, description TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'backlog', position INTEGER NOT NULL, createdAt TEXT NOT NULL, archivedAt TEXT)",
+		);
+		const store = new TicketStore(db);
+		await store.initialize();
+		await store.initialize();
+		const indexes = (await db.all("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='tickets'")) as {
+			name: string;
+		}[];
+		expect(indexes.map((row) => row.name)).toEqual(
+			expect.arrayContaining(["tickets_active_list", "tickets_epic_active", "tickets_archive_project"]),
+		);
+
+		const epic = await new EpicStore(db).insert({ projectId, title: "Milestone" }, createdAt);
+		for (let index = 0; index < 250; index++)
+			await store.insert({ projectId, title: `T${index}`, description: "" }, createdAt);
+		for (let index = 0; index < 10; index++)
+			await store.insert({ projectId: otherId, title: `O${index}`, description: "" }, createdAt);
+		for (const ticket of await store.list()) await store.archive(ticket.id, createdAt);
+
+		// Archived pages cap at 100 and continue by numeric keyset until exhausted.
+		const first = await store.archivedPage(projectId);
+		expect(first.items).toHaveLength(100);
+		expect(first.items.map(({ id }) => id)).toEqual(Array.from({ length: 100 }, (_, index) => `TASK-${index + 1}`));
+		expect(first.nextCursor).toBe(100);
+		const second = await store.archivedPage(projectId, first.nextCursor);
+		expect(second.items.map(({ id }) => id)).toEqual(
+			Array.from({ length: 100 }, (_, index) => `TASK-${index + 101}`),
+		);
+		expect(second.nextCursor).toBe(200);
+		const third = await store.archivedPage(projectId, second.nextCursor);
+		expect(third.items.map(({ id }) => id)).toEqual(
+			Array.from({ length: 50 }, (_, index) => `TASK-${index + 201}`),
+		);
+		expect(third.nextCursor).toBeUndefined();
+		expect(await store.archivedPage(projectId, Number.MAX_SAFE_INTEGER)).toEqual({ items: [] });
+		// Project isolation keeps other archives out of every page.
+		const other = await store.archivedPage(otherId);
+		expect(other.items).toHaveLength(10);
+		expect(other.items.every(({ projectId: project }) => project === otherId)).toBe(true);
+		expect(other.nextCursor).toBeUndefined();
+
+		// Batch id reads return the requested subset in numeric key order.
+		const byKey = await store.listByIds(["TASK-7", "TASK-250", "TASK-100"]);
+		expect(byKey.map(({ id }) => id)).toEqual(["TASK-7", "TASK-100", "TASK-250"]);
+		expect(await store.listByIds([])).toEqual([]);
+
+		// Epic-scoped child reads filter in SQL and honor the archive flag.
+		const child = await store.insert({ projectId, title: "Child", description: "" }, createdAt);
+		await store.update(child.id, { projectId, title: "Child", description: "", epicId: epic.id });
+		await store.archive(child.id, createdAt);
+		expect(await store.listByEpic(epic.id)).toEqual([]);
+		expect((await store.listByEpic(epic.id, true)).map(({ id }) => id)).toEqual([child.id]);
+		expect(await store.listByEpic("EPIC-404")).toEqual([]);
+	} finally {
+		await db.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});

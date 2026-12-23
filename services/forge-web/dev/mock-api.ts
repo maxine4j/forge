@@ -11,10 +11,12 @@ import type { PipelineRun } from "@forge/contracts/pipelines";
 import { defaultForgeSettings } from "@forge/contracts/settings";
 import type { TaskAgent } from "@forge/contracts/task-agents";
 import {
+	archivedPageQuerySchema,
 	createTicketSchema,
 	defaultBoardSettings,
 	ticketPrioritySchema,
 	type EpicDetail,
+	type EpicSummary,
 	type Ticket,
 } from "@forge/contracts/tickets";
 import type { Plugin } from "vite";
@@ -1246,6 +1248,36 @@ export class MockApi implements IMockApi {
 		this.routes.set("/api/epics", (url) =>
 			summaries.filter((epic) => !epic.archivedAt || url.searchParams.get("includeArchived") === "true"),
 		);
+		const summaryById = new Map(summaries.map((epic) => [epic.id, epic] as const));
+		const numericId = (id: string) => Number(id.slice(id.indexOf("-") + 1));
+		/** Mirrors the backend keyset contract: archived records for one project, at most 100 per page. */
+		const archivedPage = <T extends { id: string; projectId: string | null; archivedAt?: string }>(
+			url: URL,
+			records: readonly T[],
+		) => {
+			const query = archivedPageQuerySchema.safeParse(Object.fromEntries(url.searchParams));
+			if (!query.success) return undefined;
+			const { projectId, after } = query.data;
+			const remaining = records
+				.filter((record) => record.archivedAt && record.projectId === projectId)
+				.sort((a, b) => numericId(a.id) - numericId(b.id))
+				.filter((record) => after === undefined || numericId(record.id) > after);
+			const items = remaining.slice(0, 100);
+			const nextCursor = remaining.length > items.length ? numericId(items.at(-1)!.id) : null;
+			return { items, nextCursor };
+		};
+		this.routes.set("/api/tickets/archived", (url) => {
+			const page = archivedPage(url, boardTickets);
+			if (!page) return undefined;
+			const parents = new Map<string, EpicSummary>();
+			for (const ticket of page.items) {
+				if (!ticket.epicId) continue;
+				const summary = summaryById.get(ticket.epicId);
+				if (summary) parents.set(summary.id, summary);
+			}
+			return { ...page, parentEpics: [...parents.values()] };
+		});
+		this.routes.set("/api/epics/archived", (url) => archivedPage(url, epics));
 	}
 
 	read(url: URL): unknown {

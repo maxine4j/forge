@@ -183,15 +183,16 @@ const NotificationLink = ({ selected }: { selected: boolean }) => {
 const LegacyBacklogRedirect = ({ projectRoutes }: { projectRoutes: ProjectRouteIndex }) => {
 	const location = useLocation();
 	const query = new URLSearchParams(location.search);
-	const { linked, epics, loading } = useTickets();
+	const { linked, epics, epicDetail } = useTickets();
 	const legacyTicket = query.get("ticket");
 	const legacyEpic = query.get("epic");
 	const legacyProjectId = legacyTicket
 		? linked?.id === legacyTicket
 			? (linked.ticket?.projectId ?? null)
 			: undefined
-		: legacyEpic && !loading
-			? (epics.find(({ id }) => id === legacyEpic)?.projectId ?? null)
+		: legacyEpic
+			? (epics.find(({ id }) => id === legacyEpic)?.projectId
+				?? (epicDetail?.id === legacyEpic ? (epicDetail.epic?.projectId ?? null) : undefined))
 			: undefined;
 	const slug = legacyProjectId ? (projectRoutes.get(legacyProjectId)?.slug ?? legacyProjectId) : legacyProjectId;
 	const redirect = redirectRoute(location.pathname, location.search, location.hash, slug);
