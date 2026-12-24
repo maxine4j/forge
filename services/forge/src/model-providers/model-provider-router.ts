@@ -33,6 +33,10 @@ export class ModelProviderRouter implements IHttpRouter {
 			await this.service.remove(ctx.state.actor, ctx.params["id"]!);
 			ctx.status = 204;
 		});
+		router.post("/api/model-providers/:id/release-concurrency-locks", async (ctx) => {
+			await this.service.releaseConcurrencyLocks(ctx.state.actor, ctx.params["id"]!);
+			ctx.status = 204;
+		});
 		router.get("/api/model-providers/:id/model-options", async (ctx) => {
 			ctx.body = await this.service.options(ctx.state.actor, ctx.params["id"]!);
 		});

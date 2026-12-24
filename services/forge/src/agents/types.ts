@@ -12,6 +12,7 @@ export interface AgentThreadRecord extends AgentThread {
 	contextWindow?: AgentContextWindow;
 	provider?: InferenceProvider;
 	capacityProviderId?: string;
+	capacityClaimReleased?: true;
 }
 
 export type ChatCompletionDecision = { kind: "deliver"; excerpt?: string } | { kind: "suppress" };

@@ -24,7 +24,7 @@ export function legacyStandaloneProviderId(
 export interface IAgentThreadStore {
 	/** Stores identifiers and normalized execution/approval state, never conversation history. Throws AgentError. */
 	insert(record: AgentThreadRecord): Promise<void>;
-	update(record: AgentThreadRecord, observedAt?: string): Promise<void>;
+	update(record: AgentThreadRecord, observedAt?: string, acquireCapacity?: boolean): Promise<void>;
 	get(id: string): Promise<AgentThreadRecord | undefined>;
 	list(projectId: string): Promise<AgentThreadRecord[]>;
 	archive(id: string): Promise<void>;
@@ -101,13 +101,21 @@ export class AgentThreadStore implements IAgentThreadStore {
 			await this.syncRequests(value);
 		});
 	}
-	async update(record: AgentThreadRecord, observedAt?: string): Promise<void> {
+	async update(record: AgentThreadRecord, observedAt?: string, acquireCapacity = false): Promise<void> {
 		await this.guard(async () => {
 			const value = recordSchema.parse(record);
 			if (
 				(await this.database.run(
-					"UPDATE agent_threads SET record=? WHERE id=? AND projectId=? AND workspaceId=?",
-					[JSON.stringify(value), value.id, value.projectId, value.workspaceId],
+					"UPDATE agent_threads SET record=CASE WHEN ? THEN json_remove(?,'$.capacityClaimReleased') WHEN json_extract(record,'$.capacityClaimReleased')=1 THEN json_set(json_remove(?,'$.capacityProviderId'),'$.capacityClaimReleased',json('true')) ELSE json_remove(?,'$.capacityClaimReleased') END WHERE id=? AND projectId=? AND workspaceId=?",
+					[
+						acquireCapacity ? 1 : 0,
+						JSON.stringify(value),
+						JSON.stringify(value),
+						JSON.stringify(value),
+						value.id,
+						value.projectId,
+						value.workspaceId,
+					],
 				)) !== 1
 			)
 				throw new AgentError("agent-not-found");
@@ -231,4 +239,5 @@ const recordSchema = agentThreadSchema.extend({
 	contextWindow: agentContextWindowSchema.optional(),
 	provider: inferenceProviderSchema.optional(),
 	capacityProviderId: z.uuid().optional(),
+	capacityClaimReleased: z.literal(true).optional(),
 });

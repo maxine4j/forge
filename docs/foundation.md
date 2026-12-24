@@ -399,6 +399,21 @@ New phases skip full providers and skip OpenAI while
 its account reports an exhausted Codex quota window. Existing phases keep
 their pinned provider.
 
+The saved, active OpenAI or Ollama provider editor offers **Release concurrency
+locks** and **Archive provider** in the top-right **Provider actions** menu. The confirmation names the saved provider and warns:
+“Use this only to recover from stuck concurrency locks. Work that is still running
+will continue. Forge may start additional work and overload this provider.” Cancel
+is focused first; Cancel or Escape returns focus to the menu trigger. Confirmation sends
+one request while pending. Success reports the release and keeps the editor and its
+draft open; failure keeps the warning open for an explicit retry. Add and archive
+dialogs do not offer the action.
+
+The owner-only, same-origin `POST /api/model-providers/:id/release-concurrency-locks`
+takes an empty request and returns an empty `204`, including when no locks match.
+Unknown providers return `404` and retired providers return `409`. This break-glass
+action releases capacity accounting without cancelling work; see
+[provider admission](architecture.md#provider-admission).
+
 Provider create, edit and read contracts also include `maxHandoffs`, the number of
 consecutive managed Implementer handoff reports or invalid completion reports allowed
 before progression stops. The

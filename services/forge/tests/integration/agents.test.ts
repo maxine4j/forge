@@ -16,6 +16,7 @@ import { AgentError } from "../../src/agents/errors.ts";
 import { AccessService } from "../../src/auth/access-service.ts";
 import { CodexAgentClient } from "../../src/codex/codex-agent-client.ts";
 import { SqliteDatabase } from "../../src/database/sqlite-database.ts";
+import { releaseProviderConcurrencyLocks } from "../../src/model-providers/provider-concurrency-locks.ts";
 import { ProjectService } from "../../src/projects/project-service.ts";
 import { ProjectStore } from "../../src/projects/project-store.ts";
 import { GitDiffClient } from "../../src/repositories/git-diff-client.ts";
@@ -25,6 +26,88 @@ import { WorkspaceClient } from "../../src/workspaces/workspace-client.ts";
 import { WorkspaceDiffClient } from "../../src/workspaces/workspace-diff-client.ts";
 import { WorkspaceService } from "../../src/workspaces/workspace-service.ts";
 import { WorkspaceStore } from "../../src/workspaces/workspace-store.ts";
+
+test("released chat claims survive stale writes and restart, and can be acquired again", async () => {
+	const root = await files.mkdtemp(join(tmpdir(), "forge-claim-release-"));
+	const path = join(root, "forge.sqlite");
+	let db = new SqliteDatabase(path);
+	await db.initialize();
+	try {
+		await db.run("CREATE TABLE projects (id TEXT PRIMARY KEY)");
+		await db.run("CREATE TABLE workspaces (id TEXT PRIMARY KEY)");
+		await db.run("CREATE TABLE ticket_workflows (record TEXT NOT NULL)");
+		const projectId = randomUUID();
+		const workspaceId = randomUUID();
+		const providerId = randomUUID();
+		await db.run("INSERT INTO projects VALUES (?)", [projectId]);
+		await db.run("INSERT INTO workspaces VALUES (?)", [workspaceId]);
+		let store = new AgentThreadStore(db);
+		await store.initialize();
+		const stale = {
+			id: randomUUID(),
+			projectId,
+			workspaceId,
+			title: "Chat",
+			createdAt: new Date().toISOString(),
+			status: "running" as const,
+			requests: [],
+			capacityProviderId: providerId,
+		};
+		await store.insert(stale);
+		await releaseProviderConcurrencyLocks(db, providerId);
+		await store.update(stale);
+		expect(await store.get(stale.id)).toMatchObject({ status: "running", capacityClaimReleased: true });
+		expect((await store.get(stale.id))?.capacityProviderId).toBeUndefined();
+		await db.close();
+		db = new SqliteDatabase(path);
+		await db.initialize();
+		store = new AgentThreadStore(db);
+		await store.recover();
+		expect(await store.get(stale.id)).toMatchObject({ status: "uncertain", capacityClaimReleased: true });
+		const resolveProvider = vi.fn(async () => providerId);
+		const reconcile = vi.fn(async () => ({ state: "inactive" as const }));
+		const client = { subscribe: () => () => {}, reconcile } as unknown as ConstructorParameters<
+			typeof AgentService
+		>[1];
+		const projects = { list: async () => [{ id: projectId }] } as unknown as ConstructorParameters<
+			typeof AgentService
+		>[3];
+		const service = new AgentService(
+			store,
+			client,
+			{} as ConstructorParameters<typeof AgentService>[2],
+			projects,
+			new AccessService({ owner: "owner", origin: "https://forge.example" }),
+			randomUUID,
+			() => new Date(),
+			new AgentExecutionTracker(),
+			undefined,
+			undefined,
+			undefined,
+			true,
+			undefined,
+			{
+				serialize: async (operation) => operation(),
+				providerId: resolveProvider,
+				check: async () => ({ available: true }),
+			},
+		);
+		await service.seed({ username: "owner" });
+		expect(resolveProvider).not.toHaveBeenCalled();
+		await service.recover({ username: "owner" });
+		expect(reconcile).toHaveBeenCalledOnce();
+		expect(await store.get(stale.id)).toMatchObject({ status: "interrupted", capacityClaimReleased: true });
+		await service.shutdown();
+		await store.update({ ...stale, status: "creating" }, undefined, true);
+		expect(await store.get(stale.id)).toMatchObject({ capacityProviderId: providerId, status: "creating" });
+		expect((await store.get(stale.id))?.capacityClaimReleased).toBeUndefined();
+		await store.update({ ...stale, status: "creating", capacityClaimReleased: true });
+		expect((await store.get(stale.id))?.capacityClaimReleased).toBeUndefined();
+	} finally {
+		await db.close();
+		await files.rm(root, { recursive: true, force: true });
+	}
+});
 
 test("real Git/SQLite and a stdio peer run concurrent agents only in owned worktrees and retain interrupted intent", async () => {
 	const root = await files.mkdtemp(join(tmpdir(), "forge-agent-integration-"));

@@ -672,6 +672,15 @@ When the preferred provider is full, a queued ticket keeps its assigned Agent
 and tries that Agent's next eligible model in priority order. See
 [provider admission](architecture.md#provider-admission).
 
+The provider editor's [Release concurrency locks](foundation.md#model-providers)
+also clears reservations on archived tickets. A released reservation no longer
+counts against the provider or its named Agent; the board-wide In progress cap
+still counts ticket statuses. Execution state, pins, pending cleanup, history,
+plans and worktrees remain intact. Stale writes and startup recovery cannot restore
+the released reservation. A later independently admitted phase can reserve again;
+a queued continuation on an existing thread must reacquire capacity for its pinned
+provider before dispatch.
+
 **Stop all agents** durably stops ticket dispatch until explicitly resumed and
 remains available while dispatch is stopped. `POST /api/board/settings/stop`
 returns `settings`, `requested` (interrupt acknowledgments), `recovered`

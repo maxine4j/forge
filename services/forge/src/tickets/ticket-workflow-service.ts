@@ -1114,13 +1114,17 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 					if (failed) throw new TicketError("ticket-unavailable");
 					return;
 				}
-				const settled = {
-					...job,
-					reservation: undefined,
-					resetStage: "cleanup" as const,
-					resetError: undefined,
-				};
-				await this.serialize(() => this.store.save(settled));
+				const settled = await this.serialize(async () => {
+					const current = await this.record(job.ticketId);
+					const updated = {
+						...current,
+						reservation: undefined,
+						resetStage: "cleanup" as const,
+						resetError: undefined,
+					};
+					await this.store.save(updated);
+					return updated;
+				});
 				job = settled;
 				this.wake();
 			}
@@ -1230,12 +1234,15 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		if (this.taskAgents && !next.reservation) {
 			const phase = next.phase === "planning" ? "planning" : "implementation";
 			const snapshotKey = phase === "planning" ? "planningProviderSnapshot" : "implementationProviderSnapshot";
-			const id = ticketAgentId(ticket.executionSettings, phase);
-			let usable = false;
+			const saved = (phase === "planning" ? next.plannerId : next.implementerId) ? next[snapshotKey] : undefined;
+			const pinned = saved?.providerId ? saved : undefined;
+			const id = pinned?.agentId ?? ticketAgentId(ticket.executionSettings, phase);
+			let usable = !!pinned;
 			let aborted = false;
 			for await (const option of this.taskAgents.candidates(actor, id, ticket.executionSettings?.permissions)) {
+				if (pinned && option.providerId !== pinned.providerId) continue;
 				if (
-					!usable
+					(!usable || !!pinned)
 					&& id
 					&& option.agentLimit !== null
 					&& (await this.store.countAgentReservations(id, excludingTicketId)) >= option.agentLimit
@@ -1248,7 +1255,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				if (option.snapshot.configuration.kind === "openai") {
 					if (await quotaExhausted()) continue;
 				} else if (!(await healthy(option.providerId))) continue;
-				next[snapshotKey] = option.snapshot;
+				next[snapshotKey] = pinned ?? option.snapshot;
 				next.reservation = option.providerId;
 				break;
 			}
@@ -1989,7 +1996,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		job: TicketWorkflowRecord,
 		saveProgress: (changes: Pick<TicketWorkflowRecord, "cleanupFailed" | "workspaceCleaned">) => Promise<void> = (
 			changes,
-		) => this.store.save({ ...job, ...changes }),
+		) => this.record(job.ticketId).then((current) => this.store.save({ ...current, ...changes })),
 	): Promise<void> {
 		if (!job.workspaceId || !job.resultSha || job.workspaceCleaned) return;
 		const { workspaceId, resultSha } = job;

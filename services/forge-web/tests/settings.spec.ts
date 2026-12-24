@@ -554,6 +554,7 @@ test("a replacement OpenAI provider reuses a verified account without starting a
 		expect(f.loginRequests()).toBe(0);
 		if (name === "Original") {
 			await page.getByRole("button", { name: "Edit Original", exact: true }).click();
+			await dialog.getByRole("button", { name: "Provider actions" }).click();
 			await dialog.getByRole("button", { name: "Archive provider", exact: true }).click();
 			await page
 				.getByRole("dialog", { name: "Remove provider", exact: true })
@@ -679,6 +680,72 @@ test("comparison catalog failure blocks saving until retry", async ({ page }) =>
 	await expect(dialog.getByRole("combobox", { name: "Comparison model (optional)" })).toBeEnabled();
 	await expect(dialog.getByRole("button", { name: "Save provider" })).toBeEnabled();
 });
+
+for (const width of [1280, 390]) {
+	test(`release provider locks preserves draft at ${width}px`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 900 });
+		const f = await setup(page);
+		f.providers.push({
+			id: "123e4567-e89b-42d3-a456-426614174001",
+			name: "Custom",
+			kind: "ollama",
+			endpoint: "http://ollama/v1",
+			retired: false,
+			maxConcurrentAgents: 1,
+			maxHandoffs: defaultMaxHandoffs,
+		});
+		let requests = 0;
+		let finishRequest!: () => void;
+		const pendingRequest = new Promise<void>((resolve) => {
+			finishRequest = resolve;
+		});
+		await page.route("**/api/model-providers/*/release-concurrency-locks", async (route) => {
+			requests++;
+			if (requests === 1) await pendingRequest;
+			await route.fulfill(requests === 1 ? { status: 500, body: "failed" } : { status: 204 });
+		});
+		await page.goto("/settings");
+		await page.getByRole("button", { name: "Edit Custom" }).click();
+		const editor = page.getByRole("dialog", { name: "Model provider" });
+		await editor.getByLabel("Name", { exact: true }).fill("Draft");
+		const actions = editor.getByRole("button", { name: "Provider actions" });
+		expect((await actions.boundingBox())!.y).toBeLessThan(
+			(await editor.getByRole("button", { name: "Save provider" }).boundingBox())!.y,
+		);
+		await actions.click();
+		const release = editor.getByRole("button", { name: "Release concurrency locks" });
+		await release.click();
+		const warning = page.getByRole("dialog", { name: "Release concurrency locks for Custom?" });
+		await expect(
+			warning.getByText(
+				"Use this only to recover from stuck concurrency locks. Work that is still running will continue. Forge may start additional work and overload this provider.",
+			),
+		).toBeVisible();
+		await expect(warning.getByRole("button", { name: "Cancel" })).toBeFocused();
+		await warning.getByRole("button", { name: "Cancel" }).click();
+		await expect(actions).toBeFocused();
+		await actions.click();
+		await release.click();
+		await page.keyboard.press("Escape");
+		await expect(actions).toBeFocused();
+		expect(requests).toBe(0);
+		await actions.click();
+		await release.click();
+		await warning.getByRole("button", { name: "Release concurrency locks" }).click();
+		await expect(warning.getByRole("button", { name: "Releasing…" })).toBeDisabled();
+		await expect(warning.getByRole("button", { name: "Cancel" })).toBeDisabled();
+		await page.keyboard.press("Escape");
+		await expect(warning).toBeVisible();
+		expect(requests).toBe(1);
+		finishRequest();
+		await expect(warning.getByRole("alert")).toBeVisible();
+		await warning.getByRole("button", { name: "Release concurrency locks" }).click();
+		await expect(warning).toHaveCount(0);
+		await expect(page.getByText("Concurrency locks released.")).toBeVisible();
+		await expect(editor.getByLabel("Name", { exact: true })).toHaveValue("Draft");
+		expect(requests).toBe(2);
+	});
+}
 
 test("provider slider preserves an existing custom concurrency limit", async ({ page }) => {
 	const f = await setup(page);
@@ -869,6 +936,7 @@ for (const width of [1280, 390]) {
 		await page.getByRole("button", { name: "Edit Renamed", exact: true }).click();
 		await expect(page.getByRole("dialog", { name: "Model provider", exact: true })).toBeVisible();
 		await expect(page.getByRole("slider", { name: "Max handoffs" })).toHaveAttribute("aria-valuetext", "Unlimited");
+		await dialog.getByRole("button", { name: "Provider actions" }).click();
 		const archive = dialog.getByRole("button", { name: "Archive provider", exact: true });
 		const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
 		const save = dialog.getByRole("button", { name: "Save provider", exact: true });

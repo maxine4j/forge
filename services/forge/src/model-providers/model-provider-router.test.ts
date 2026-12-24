@@ -11,6 +11,73 @@ import { HttpApplication } from "../http/http-application.ts";
 import { ModelProviderRouter } from "./model-provider-router.ts";
 import { ModelProviderService } from "./model-provider-service.ts";
 
+test("release route validates access and provider before committing and waking", async () => {
+	const access = new AccessService({ owner: "owner", origin: "https://forge.test" });
+	const provider: ModelProvider = {
+		id: "active",
+		name: "Active",
+		kind: "openai",
+		retired: false,
+		maxConcurrentAgents: 1,
+		maxHandoffs: 3,
+	};
+	const events: string[] = [];
+	let fail = false;
+	const service = new ModelProviderService(
+		{
+			list: async () => [provider],
+			get: async (id) =>
+				id === "active" ? provider : id === "retired" ? { ...provider, id, retired: true } : undefined,
+			save: async () => {},
+		},
+		access,
+		randomUUID,
+		async () => ({ models: [], skills: [] }),
+		undefined,
+		() => {
+			events.push("wake");
+		},
+		undefined,
+		undefined,
+		async (id) => {
+			if (fail) throw new Error("write failed");
+			events.push(`commit:${id}`);
+		},
+	);
+	const server = createServer(
+		new HttpApplication({ create: () => new Router() }, access)
+			.create([new ModelProviderRouter(service)])
+			.callback(),
+	);
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("Missing port");
+	const request = (id: string, user = "owner", origin = "https://forge.test") =>
+		fetch(`http://127.0.0.1:${address.port}/api/model-providers/${id}/release-concurrency-locks`, {
+			method: "POST",
+			headers: { "x-webauth-user": user, origin },
+		});
+	try {
+		expect((await request("active", "other")).status).toBe(403);
+		expect((await request("active", "owner", "https://other.test")).status).toBe(403);
+		expect((await request("missing")).status).toBe(404);
+		expect((await request("retired")).status).toBe(409);
+		fail = true;
+		expect((await request("active")).status).toBe(500);
+		expect(events).toEqual([]);
+		fail = false;
+		for (let i = 0; i < 2; i++) {
+			const response = await request("active");
+			expect(response.status).toBe(204);
+			expect(await response.text()).toBe("");
+		}
+		expect(events).toEqual(["commit:active", "wake", "commit:active", "wake"]);
+	} finally {
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	}
+});
+
 test("provider HTTP routes require owner/origin, expose safe records and return explicit selection errors", async () => {
 	const access = new AccessService({ owner: "owner", origin: "https://forge.test" });
 	const values = new Map<string, ModelProvider>();

@@ -105,6 +105,15 @@ First sends check capacity before catalog lookup
 and recheck before persisting a claim. Catalog lookup and execution RPCs run
 outside the admission lock.
 
+**Release concurrency locks** shares this serialization boundary with admissions.
+It clears all ticket reservations, including archived tickets, and standalone
+claims for the selected provider in one SQLite transaction, then wakes the
+scheduler after commit. A failed transaction releases neither kind of claim.
+Admissions therefore observe the release in order. See the
+[provider editor](foundation.md#model-providers),
+[ticket accounting](tickets.md#agentic-ticket-board), and
+[standalone recovery](agents.md#interactive-agents).
+
 Standalone claims are optional, indexed provider IDs on thread records.
 Startup counts existing claims and restores identifiable legacy active threads
 before accepting work. Recovery never replays a turn. It retains uncertain

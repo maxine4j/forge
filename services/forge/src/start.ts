@@ -58,6 +58,7 @@ import { ModelProviderStore } from "./model-providers/model-provider-store.ts";
 import { ollamaModelReader } from "./model-providers/ollama-model-catalog.ts";
 import { readRelayMetrics } from "./model-providers/ollama-relay-metrics.ts";
 import { pollOllamaRelay } from "./model-providers/ollama-relay-poller.ts";
+import { releaseProviderConcurrencyLocks } from "./model-providers/provider-concurrency-locks.ts";
 import { ActProcess } from "./pipelines/act-process.ts";
 import { GitSnapshotClient } from "./pipelines/git-snapshot-client.ts";
 import { GithubActionsClient } from "./pipelines/github-actions-client.ts";
@@ -510,6 +511,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 			config.ollamaRelayOrigin,
 		),
 		(rows) => readRelayMetrics(config.ollamaRelayOrigin, rows, fetch),
+		(id) => releaseProviderConcurrencyLocks(database, id),
 	);
 	const tracker = new AgentExecutionTracker(wakeScheduler);
 	// Active viewing lives only in this process; a restart simply forgets every lease.

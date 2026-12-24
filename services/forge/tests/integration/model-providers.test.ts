@@ -15,6 +15,7 @@ import { SqliteDatabase } from "../../src/database/sqlite-database.ts";
 import { migrateModelProviders } from "../../src/model-providers/model-provider-migration.ts";
 import { ModelProviderService } from "../../src/model-providers/model-provider-service.ts";
 import { ModelProviderStore } from "../../src/model-providers/model-provider-store.ts";
+import { releaseProviderConcurrencyLocks } from "../../src/model-providers/provider-concurrency-locks.ts";
 import { migrateTaskAgents } from "../../src/task-agents/task-agent-migration.ts";
 import { TaskAgentService } from "../../src/task-agents/task-agent-service.ts";
 import { TaskAgentStore } from "../../src/task-agents/task-agent-store.ts";
@@ -24,6 +25,46 @@ import { TicketWorkflowStore } from "../../src/tickets/ticket-workflow-store.ts"
 const actor = { username: "owner" };
 const access = new AccessService({ owner: "owner", origin: "https://forge.test" });
 const ollama = { name: "Local", kind: "ollama", endpoint: "http://ollama/v1" };
+
+test("releasing provider locks is isolated, idempotent, and rolls back both updates", async () => {
+	const db = new SqliteDatabase(":memory:");
+	await db.initialize();
+	try {
+		await db.run("CREATE TABLE ticket_workflows (record TEXT NOT NULL)");
+		await db.run("CREATE TABLE agent_threads (record TEXT NOT NULL)");
+		await db.run("INSERT INTO ticket_workflows VALUES (?), (?)", [
+			'{"reservation":"one","archived":true}',
+			'{"reservation":"other"}',
+		]);
+		await db.run("INSERT INTO agent_threads VALUES (?), (?)", [
+			'{"capacityProviderId":"one"}',
+			'{"capacityProviderId":"other"}',
+		]);
+		await db.run(
+			"CREATE TRIGGER fail_release BEFORE UPDATE ON agent_threads BEGIN SELECT RAISE(ABORT, 'failure'); END",
+		);
+		await expect(releaseProviderConcurrencyLocks(db, "one")).rejects.toThrow();
+		expect(
+			await db.all("SELECT json_extract(record,'$.reservation') AS id FROM ticket_workflows ORDER BY rowid"),
+		).toEqual([{ id: "one" }, { id: "other" }]);
+		await db.run("DROP TRIGGER fail_release");
+		await releaseProviderConcurrencyLocks(db, "one");
+		await releaseProviderConcurrencyLocks(db, "one");
+		expect(
+			await db.all("SELECT json_extract(record,'$.reservation') AS id FROM ticket_workflows ORDER BY rowid"),
+		).toEqual([{ id: null }, { id: "other" }]);
+		expect(
+			await db.all(
+				"SELECT json_extract(record,'$.capacityProviderId') AS id, json_extract(record,'$.capacityClaimReleased') AS released FROM agent_threads ORDER BY rowid",
+			),
+		).toEqual([
+			{ id: null, released: 1 },
+			{ id: "other", released: null },
+		]);
+	} finally {
+		await db.close();
+	}
+});
 
 test("relay reconciliation preserves owner settings, retirement history, and last known capabilities", async () => {
 	const f = await fixture();

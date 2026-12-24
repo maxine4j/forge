@@ -32,6 +32,7 @@ import { EpicStore } from "../../src/epics/epic-store.ts";
 import { HttpApplication } from "../../src/http/http-application.ts";
 import { ModelProviderService } from "../../src/model-providers/model-provider-service.ts";
 import { ModelProviderStore } from "../../src/model-providers/model-provider-store.ts";
+import { releaseProviderConcurrencyLocks } from "../../src/model-providers/provider-concurrency-locks.ts";
 import { GitSnapshotClient } from "../../src/pipelines/git-snapshot-client.ts";
 import { GithubActionsClient, type IGithubActionsClient } from "../../src/pipelines/github-actions-client.ts";
 import { GithubActionsProvider } from "../../src/pipelines/github-actions-provider.ts";
@@ -105,6 +106,91 @@ const reportCorrection = ticketFinalizationPrompt(completionReportRequirements()
 ]);
 const linkedCI = process.env["FORGE_LINKED_CI_TEST_REPOSITORY"];
 const lifecycleTimeout = linkedCI ? 300_000 : 60_000;
+
+test("provider release clears archived reservations and frees provider and agent counts", async () => {
+	const db = new SqliteDatabase(":memory:");
+	await db.initialize();
+	try {
+		await db.run("CREATE TABLE tickets (id TEXT PRIMARY KEY, archivedAt TEXT, executionSettings TEXT)");
+		await db.run("CREATE TABLE ticket_workflows (ticketId TEXT PRIMARY KEY, record TEXT)");
+		await db.run("CREATE TABLE agent_threads (record TEXT)");
+		const providerId = randomUUID();
+		const agentId = randomUUID();
+		const record = JSON.stringify({
+			phase: "planning",
+			reservation: providerId,
+			planningProviderSnapshot: { agentId },
+			plan: { text: "Keep" },
+		});
+		await db.run("INSERT INTO tickets VALUES ('active',NULL,NULL),('archived','2020-01-01',NULL)");
+		await db.run("INSERT INTO ticket_workflows VALUES ('active',?),('archived',?)", [record, record]);
+		const jobs = new TicketWorkflowStore(db);
+		expect(await jobs.countReservations(providerId)).toBe(1);
+		expect(await jobs.countAgentReservations(agentId)).toBe(1);
+		const otherProvider = randomUUID();
+		const snapshot = { providerId, agentId, configuration: { kind: "openai" as const }, model: "saved" };
+		const taskAgents = {
+			async *candidates() {
+				yield {
+					providerId: otherProvider,
+					limit: 1,
+					agentLimit: null,
+					snapshot: { ...snapshot, providerId: otherProvider, model: "other" },
+				};
+				yield { providerId, limit: 1, agentLimit: 1, snapshot: { ...snapshot, model: "changed" } };
+			},
+		} as unknown as ConstructorParameters<typeof TicketWorkflowService>[11];
+		const workflow = new TicketWorkflowService(
+			jobs,
+			{} as ConstructorParameters<typeof TicketWorkflowService>[1],
+			{} as ConstructorParameters<typeof TicketWorkflowService>[2],
+			{} as ConstructorParameters<typeof TicketWorkflowService>[3],
+			{} as ConstructorParameters<typeof TicketWorkflowService>[4],
+			new TicketPrompts(),
+			new AccessService({ owner: "owner", origin: "https://forge.example" }),
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			taskAgents,
+		);
+		const continuation = {
+			ticketId: "next",
+			phase: "planning",
+			state: "queued",
+			plannerId: randomUUID(),
+			planningProviderSnapshot: snapshot,
+			mergeAttempts: 0,
+		};
+		const evaluate = async () =>
+			Reflect.apply(Reflect.get(workflow, "evaluateAdmission"), workflow, [
+				{ username: "owner" },
+				{ id: "next", status: "todo" },
+				continuation,
+				async () => false,
+				async () => true,
+			]) as Promise<{ next: { reservation?: string; planningProviderSnapshot: unknown }; usable: boolean }>;
+		expect((await workflow.serialize(evaluate)).next.reservation).toBeUndefined();
+		const release = workflow.serialize(() => releaseProviderConcurrencyLocks(db, providerId));
+		const admission = workflow.serialize(evaluate);
+		await release;
+		expect(await jobs.countReservations(providerId)).toBe(0);
+		expect(await jobs.countAgentReservations(agentId)).toBe(0);
+		const admitted = await admission;
+		expect(admitted.next.reservation).toBe(providerId);
+		expect(admitted.next.planningProviderSnapshot).toEqual(snapshot);
+		expect(
+			await db.all(
+				"SELECT json_extract(record,'$.reservation') AS reservation, json_extract(record,'$.plan.text') AS plan FROM ticket_workflows ORDER BY ticketId",
+			),
+		).toEqual([
+			{ reservation: null, plan: "Keep" },
+			{ reservation: null, plan: "Keep" },
+		]);
+	} finally {
+		await db.close();
+	}
+});
 
 test("a verified replacement releases a persisted Backlog reservation before workspace cleanup", async () => {
 	const root = await files.mkdtemp(join(tmpdir(), "forge-abandonment-"));

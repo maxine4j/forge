@@ -10,7 +10,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
-import { Dropdown, DropdownOption } from "../dropdown.tsx";
+import { Dropdown, DropdownOption, DropdownSurface } from "../dropdown.tsx";
 import { PanelSkeleton } from "../loading-skeleton.tsx";
 import {
 	directModalParent,
@@ -171,6 +171,7 @@ function ProviderEditor({
 	const [busy, setBusy] = useState(false);
 	const [persisted, setPersisted] = useState(provider);
 	const [dirty, setDirty] = useState(false);
+	const [confirmRelease, setConfirmRelease] = useState(false);
 	const dialog = useRef<HTMLDialogElement>(null);
 	const navigation = useModalNavigation();
 	const dismissal = useDialogDismissal(busy);
@@ -258,34 +259,42 @@ function ProviderEditor({
 				{!remove && (
 					<div className='ticket-details-actions'>
 						{persisted && (
-							<button
-								type='button'
-								className='task-agent-archive'
-								disabled={busy || dirty}
-								aria-label='Archive provider'
-								title='Archive provider'
-								onClick={() =>
-									navigation.replace(
-										"remove-provider",
-										`${settingsPath}?provider=${persisted.id}&remove=true`,
-									)
-								}
+							<DropdownSurface
+								label='Provider actions'
+								trigger='⋯'
+								showChevron={false}
+								className='ticket-actions-trigger'
 							>
-								<svg
-									width='16'
-									height='16'
-									viewBox='0 0 24 24'
-									fill='none'
-									stroke='currentColor'
-									strokeWidth='2'
-									strokeLinecap='round'
-									strokeLinejoin='round'
-									aria-hidden='true'
-								>
-									<rect x='3' y='3' width='18' height='5' rx='1' />
-									<path d='M5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8m-9 4h4' />
-								</svg>
-							</button>
+								{(closeActions) => (
+									<>
+										<button
+											type='button'
+											className='dropdown-option'
+											disabled={busy}
+											onClick={() => {
+												closeActions(true);
+												setConfirmRelease(true);
+											}}
+										>
+											Release concurrency locks
+										</button>
+										<button
+											type='button'
+											className='dropdown-option'
+											disabled={busy || dirty}
+											onClick={() => {
+												closeActions();
+												navigation.replace(
+													"remove-provider",
+													`${settingsPath}?provider=${persisted.id}&remove=true`,
+												);
+											}}
+										>
+											Archive provider
+										</button>
+									</>
+								)}
+							</DropdownSurface>
 						)}
 					</div>
 				)}
@@ -479,6 +488,73 @@ function ProviderEditor({
 						{busy ? "Saving…" : kind === "openai" && !persisted ? "Continue" : "Save provider"}
 					</button>
 				)}
+			</div>
+			{confirmRelease && persisted && (
+				<ReleaseLocksDialog api={api} provider={persisted} close={() => setConfirmRelease(false)} />
+			)}
+		</dialog>
+	);
+}
+
+function ReleaseLocksDialog({
+	api,
+	provider,
+	close,
+}: {
+	api: IWorkspaceApi;
+	provider: ModelProvider;
+	close: () => void;
+}) {
+	const dialog = useRef<HTMLDialogElement>(null);
+	const pending = useRef(false);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState(false);
+	const { notify } = useToast();
+	useModalDialog(dialog);
+	const submit = async () => {
+		if (pending.current) return;
+		pending.current = true;
+		setBusy(true);
+		setError(false);
+		try {
+			await api.read(
+				`model-providers/${provider.id}/release-concurrency-locks`,
+				{ parse: () => undefined },
+				"POST",
+			);
+			close();
+			notify("Concurrency locks released.", "success");
+		} catch {
+			setError(true);
+		} finally {
+			pending.current = false;
+			setBusy(false);
+		}
+	};
+	return (
+		<dialog
+			ref={dialog}
+			className='ticket-dialog'
+			aria-labelledby='release-locks-title'
+			onCancel={(event) => {
+				event.preventDefault();
+				event.stopPropagation();
+				if (!pending.current) close();
+			}}
+		>
+			<h2 id='release-locks-title'>Release concurrency locks for {provider.name}?</h2>
+			<p>
+				Use this only to recover from stuck concurrency locks. Work that is still running will continue. Forge
+				may start additional work and overload this provider.
+			</p>
+			{error && <p role='alert'>Could not release concurrency locks. Please try again.</p>}
+			<div className='ticket-dialog-actions'>
+				<button type='button' autoFocus disabled={busy} onClick={close}>
+					Cancel
+				</button>
+				<button type='button' className='primary' disabled={busy} onClick={() => void submit()}>
+					{busy ? "Releasing…" : "Release concurrency locks"}
+				</button>
 			</div>
 		</dialog>
 	);

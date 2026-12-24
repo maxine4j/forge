@@ -24,6 +24,7 @@ export interface IModelProviderService {
 	create(actor: Actor, input: unknown): Promise<ModelProvider>;
 	update(actor: Actor, id: string, input: unknown): Promise<ModelProvider>;
 	remove(actor: Actor, id: string): Promise<void>;
+	releaseConcurrencyLocks(actor: Actor, id: string): Promise<void>;
 	require(actor: Actor, id?: string): Promise<ModelProvider>;
 	handoffLimit(actor: Actor, providerId?: string): Promise<number | null>;
 	options(actor: Actor, id: string, model?: string): Promise<AgentOptions>;
@@ -56,6 +57,9 @@ export class ModelProviderService implements IModelProviderService {
 		private readonly checkHealth: (provider: ModelProvider) => Promise<ModelProviderHealth["status"]> = async () =>
 			"unhealthy",
 		private readonly readRelay: (providers: ModelProvider[]) => Promise<RelayMetrics[]> = async () => [],
+		private readonly releaseLocks: (id: string) => Promise<void> = async () => {
+			throw new Error("Concurrency lock release is not configured");
+		},
 	) {}
 	comparisonModels(actor: Actor): { models: string[]; defaultModel: string } {
 		this.access.assertOwner(actor);
@@ -141,6 +145,13 @@ export class ModelProviderService implements IModelProviderService {
 		await this.serialize(async () => {
 			const value = await this.require(actor, id);
 			await this.store.save({ ...value, retired: true });
+			this.wake();
+		});
+	}
+	async releaseConcurrencyLocks(actor: Actor, id: string): Promise<void> {
+		await this.serialize(async () => {
+			await this.require(actor, id);
+			await this.releaseLocks(id);
 			this.wake();
 		});
 	}

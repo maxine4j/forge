@@ -626,8 +626,13 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 					const providerId = await admission.providerId(record);
 					if (!providerId) throw new ModelProviderError("provider-required");
 					await this.assertChatCapacity(actor, admission, providerId);
-					await this.store.update({ ...record, capacityProviderId: providerId, status: "creating" });
+					await this.store.update(
+						{ ...record, capacityProviderId: providerId, status: "creating" },
+						undefined,
+						true,
+					);
 					record.capacityProviderId = providerId;
+					delete record.capacityClaimReleased;
 					record.status = "creating";
 				});
 			}
@@ -1010,7 +1015,13 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			await Promise.all((await this.projects.list(actor)).map((project) => this.store.list(project.id)))
 		).flat();
 		for (const record of records) {
-			if (!record.managed && !record.capacityProviderId && isActive(record.status) && this.standaloneAdmission) {
+			if (
+				!record.managed
+				&& !record.capacityProviderId
+				&& !record.capacityClaimReleased
+				&& isActive(record.status)
+				&& this.standaloneAdmission
+			) {
 				const providerId = await this.standaloneAdmission.providerId(record);
 				if (providerId) await this.store.update({ ...record, capacityProviderId: providerId });
 			}
@@ -1034,7 +1045,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				|| record.abandoned
 				|| resetting.has(record.id)
 				|| record.status !== "uncertain"
-				|| (this.ticketOnly && !record.managed && !record.capacityProviderId)
+				|| (this.ticketOnly && !record.managed && !record.capacityProviderId && !record.capacityClaimReleased)
 			)
 				continue;
 			try {
@@ -1192,6 +1203,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			requests: _requests,
 			contextWindow: _contextWindow,
 			capacityProviderId: _capacityProviderId,
+			capacityClaimReleased: _capacityClaimReleased,
 			...thread
 		} = record;
 		return record.upstreamRecovery ? { ...thread, turnId: undefined } : thread;

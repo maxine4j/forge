@@ -570,6 +570,13 @@ submissions preserve browser drafts for retry. SSE sends 15-second heartbeats,
 disconnects slow consumers and closes on application shutdown. Reconnection reads
 a current snapshot rather than replaying mutations.
 
+[Release concurrency locks](foundation.md#model-providers) clears standalone
+claims for the selected provider without cancelling or replaying runtime work or
+changing chats and provider pins. Stale writes and startup recovery do not restore
+released claims; a later independently admitted turn can claim capacity again under
+the normal limits. The release is atomic with ticket reservation clearing under the
+shared [admission serializer](architecture.md#provider-admission).
+
 A full provider returns HTTP 409 with `{error: "provider-capacity", providerId, blockingTicket?}`.
 The optional blocker contains the ticket's `id` and display `key`. First-message
 capacity rejection happens before Forge allocates a chat or worktree. An error
