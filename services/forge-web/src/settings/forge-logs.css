@@ -1,0 +1,71 @@
+.forge-logs-settings {
+	min-width: 0;
+}
+.forge-log-status {
+	display: flex;
+	gap: 16px;
+	margin-block: 8px;
+	color: #b1bac4;
+}
+.forge-log-list {
+	height: max(240px, calc(var(--forge-viewport-height, 100dvh) - 260px));
+	overflow: auto;
+	border: 1px solid #30363d;
+	border-radius: 8px;
+	background: #0d1117;
+}
+.forge-log-empty {
+	padding-inline: 12px;
+	color: #b1bac4;
+}
+.forge-log-row {
+	--log-ink: #c9d1d9;
+	--log-tint: #1b222b;
+	color: var(--log-ink);
+	background: var(--log-tint);
+	border-bottom: 1px solid #30363d;
+	overflow-wrap: anywhere;
+}
+.forge-log-info {
+	--log-ink: #a6d0ff;
+	--log-tint: #122337;
+}
+.forge-log-warn {
+	--log-ink: #f4ce7a;
+	--log-tint: #302615;
+}
+.forge-log-error,
+.forge-log-fatal {
+	--log-ink: #ffb4ac;
+	--log-tint: #352022;
+}
+.forge-log-debug,
+.forge-log-trace {
+	--log-ink: #d6bdff;
+	--log-tint: #281f39;
+}
+.forge-log-row summary {
+	padding: 6px 12px;
+	cursor: pointer;
+	font:
+		0.85rem/1.5 ui-monospace,
+		monospace;
+	white-space: pre-wrap;
+}
+.forge-log-row summary > * {
+	margin-inline-start: 8px;
+}
+.forge-log-label {
+	font-weight: 650;
+}
+.forge-log-details {
+	padding: 0 12px 8px 24px;
+}
+.forge-log-details pre {
+	margin-block: 8px;
+	padding: 10px;
+	border: 1px solid currentColor;
+	border-radius: 6px;
+	background: var(--log-tint);
+	white-space: pre-wrap;
+}

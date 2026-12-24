@@ -61,6 +61,24 @@ HTTP / WebSocket / Git protocol adapters / background tasks
 - Use `@forge/backend-infrastructure` for filesystem, YAML, timer, and logging
   boundaries.
 
+### Forge log capture
+
+The HTTP application constructs an injectable stdout/stderr tap in `main.ts`.
+Its writers attach on the first subscription and restore on the last
+unsubscribe, dropping any partial lines. The tap frames LF and CRLF per source,
+preserves split UTF-8, and substitutes a notice for each line over 16 KiB.
+Original runtime writes continue with their existing arguments, callbacks and
+backpressure behavior. The tap has no replay buffer or persistent storage and
+only observes writes through the HTTP application's Node.js streams. Output
+written by the supervisor, relay, Codex, terminals and workloads stays with
+those processes.
+
+The Settings router shares one subscription among viewers, redacts credentials
+before SSE fan-out, and omits known private account and CLI diagnostics from
+the streamed records. Disconnects abort the viewer's heartbeat, and shutdown
+closes viewers before waiting for HTTP to drain. See the
+[Settings and API contract](foundation.md#forge-logs).
+
 ## Persistence and recovery
 
 ### Provider admission

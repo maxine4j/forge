@@ -1,7 +1,7 @@
 import { request, type IncomingMessage } from "node:http";
 
 import * as files from "@forge/backend-infrastructure/file";
-import { createLogger } from "@forge/backend-infrastructure/logger";
+import { createLogger, createProcessLogs } from "@forge/backend-infrastructure/logger";
 import { sleep } from "@forge/backend-infrastructure/sleep";
 
 import { DOCKER_SOCKET } from "./docker/docker-command.ts";
@@ -96,12 +96,13 @@ const answerResetRequest = (child: SupervisedProcess, supervisor: DockerSupervis
 		);
 };
 const launch = async () => {
-	if (!process.argv.includes("--supervise-docker"))
+	if (!process.argv.includes("--supervise-docker")) {
+		const applicationOptions = { ...options, processLogs: createProcessLogs(process) };
 		return start(
 			lifecycle,
 			typeof process.send === "function"
 				? {
-						...options,
+						...applicationOptions,
 						containerLifetime: options.containerGitConfig
 							? process.env["FORGE_SUPERVISED_CONTAINER_LIFETIME"]
 							: undefined,
@@ -128,8 +129,9 @@ const launch = async () => {
 							},
 						),
 					}
-				: options,
+				: applicationOptions,
 		);
+	}
 	if (process.getuid?.() !== 0) throw new Error("Docker supervisor requires root");
 	process.setgroups?.([]);
 	// Tini launches this supervisor once. The supervisor launches one Forge child

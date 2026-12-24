@@ -1,9 +1,160 @@
+import { once } from "node:events";
+import { createServer, type ServerResponse } from "node:http";
+
 import { defaultMaxHandoffs, type ModelProvider } from "@forge/contracts/model-providers";
 import { defaultForgeSettings } from "@forge/contracts/settings";
 import { expect, test, type Page } from "@playwright/test";
 
 import { MockApi } from "../dev/mock-api.ts";
 import { chooseDropdown } from "./dropdown-helpers.ts";
+
+test("Forge logs follow a visible live session and copy the latest 1,000 records", async ({ page }) => {
+	await setup(page);
+	await page.addInitScript(() => {
+		let hidden = false;
+		let clipboard = "";
+		let rejectCopy = false;
+		Object.defineProperty(document, "hidden", { get: () => hidden });
+		Object.defineProperty(navigator, "clipboard", {
+			value: {
+				writeText: async (text: string) => {
+					if (rejectCopy) throw new Error("Clipboard denied");
+					clipboard = text;
+				},
+				readText: async () => clipboard,
+			},
+		});
+		document.addEventListener("test-hide", () => {
+			hidden = !hidden;
+			document.dispatchEvent(new Event("visibilitychange"));
+		});
+		document.addEventListener("test-reject-copy", () => {
+			rejectCopy = true;
+		});
+	});
+	const streams = new Set<ServerResponse>();
+	let connections = 0;
+	const server = createServer((_request, response) => {
+		connections++;
+		streams.add(response);
+		response.once("close", () => streams.delete(response));
+	});
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("Missing log fixture listener");
+	await page.route("**/api/settings/logs/events", (route) =>
+		route.fulfill({
+			status: 307,
+			headers: { location: "http://127.0.0.1:" + address.port + "/logs" },
+		}),
+	);
+	const waitForStreams = (count: number) => expect.poll(() => streams.size).toBe(count);
+	const connect = async () => {
+		await waitForStreams(1);
+		const response = [...streams][0]!;
+		response.writeHead(200, {
+			"content-type": "text/event-stream",
+			"access-control-allow-origin": "*",
+			"cache-control": "no-store",
+		});
+		response.write("retry: 50\n\n: connected\n\n");
+		return response;
+	};
+	const emit = (lines: string[], source = "stdout") => {
+		for (const response of streams)
+			response.write(
+				lines.map((line) => "event: log\ndata: " + JSON.stringify({ source, line }) + "\n\n").join(""),
+			);
+	};
+
+	try {
+		await page.goto("/settings?view=logs");
+		await expect(page.getByRole("tab", { name: "Forge logs" })).toHaveAttribute("aria-selected", "true");
+		await expect(page.getByText("Connecting to Forge logs…")).toBeVisible();
+		await expect(page.getByText("No logs received yet.")).toBeVisible();
+		await connect();
+		emit(
+			[
+				JSON.stringify({
+					level: 50,
+					time: "2026-01-01",
+					msg: "Request complete",
+					method: "GET",
+					path: "/local-test",
+					status: 500,
+					err: { stack: "Error: failure\n    at test" },
+				}),
+			],
+			"stderr",
+		);
+		emit(['{"malformed"']);
+		const list = page.getByRole("region", { name: "Log entries" });
+		const summary = list.locator("summary").first();
+		await expect(summary).toContainText("GET /local-test");
+		await expect(summary).toContainText("500");
+		await expect(summary).toContainText("stderr");
+		await expect(summary).toHaveCSS("color", "rgb(255, 180, 172)");
+		await summary.focus();
+		await page.keyboard.press("Enter");
+		await expect(list.getByLabel("Diagnostics")).toHaveText("err\n\nerr.stack\nError: failure\n    at test");
+		await expect(list.getByLabel("Diagnostics")).toHaveCSS("background-color", "rgb(53, 32, 34)");
+		await expect(list.getByText('{"malformed"', { exact: true }).first()).toBeVisible();
+
+		await page.getByRole("button", { name: "Pause", exact: true }).click();
+		await expect(page.getByText("Paused", { exact: true })).toBeVisible();
+		await waitForStreams(0);
+		emit(["missed while paused"]);
+		await page.getByRole("button", { name: "Resume", exact: true }).click();
+		await expect(page.getByText("Connecting to Forge logs…")).toBeVisible();
+		await connect();
+		emit(["after resume"]);
+		await expect(list.locator("summary").last()).toContainText("after resume");
+		await page.evaluate(() => document.dispatchEvent(new Event("test-hide")));
+		await expect(page.getByText("Paused", { exact: true })).toBeVisible();
+		await waitForStreams(0);
+		emit(["missed while hidden"]);
+		await page.evaluate(() => document.dispatchEvent(new Event("test-hide")));
+		const restored = await connect();
+		await expect(page.getByText("Live", { exact: true })).toBeVisible();
+		restored.destroy();
+		await expect(page.getByText("Reconnecting to Forge logs…")).toBeVisible();
+		await connect();
+		await expect(page.getByText("Live", { exact: true })).toBeVisible();
+		expect(connections).toBe(4);
+		await expect(list.locator("summary")).toHaveCount(3);
+		emit(Array.from({ length: 1001 }, (_, index) => "record " + index));
+		await expect(list.locator("summary")).toHaveCount(1000);
+		await expect(list.locator("summary").first()).toContainText("record 1");
+		await expect(list.locator("summary").last()).toContainText("record 1000");
+		const distanceFromBottom = () =>
+			list.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop);
+		await expect.poll(distanceFromBottom).toBeLessThanOrEqual(2);
+		await list.evaluate((element) => {
+			element.scrollTop = 200;
+			element.dispatchEvent(new Event("scroll"));
+		});
+		emit(["record 1001"]);
+		await expect(list.locator("summary").last()).toContainText("record 1001");
+		expect(await distanceFromBottom()).toBeGreaterThan(1000);
+		await page.getByRole("button", { name: "Copy logs" }).click();
+		await expect(page.getByText("Logs copied")).toBeVisible();
+		expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+			Array.from({ length: 1000 }, (_, index) => "record " + (index + 2)).join("\n"),
+		);
+		await page.evaluate(() => document.dispatchEvent(new Event("test-reject-copy")));
+		await page.getByRole("button", { name: "Copy logs" }).click();
+		await expect(page.getByText("Could not copy logs")).toBeVisible();
+
+		await page.getByRole("tab", { name: "Model providers" }).click();
+		await waitForStreams(0);
+		await page.getByRole("tab", { name: "Forge logs" }).click();
+		await expect(page.getByText("No logs received yet.")).toBeVisible();
+	} finally {
+		server.close();
+		server.closeAllConnections();
+	}
+});
 
 async function setup(page: Page, verified = false) {
 	let settings = { ...defaultForgeSettings };
@@ -426,6 +577,7 @@ test("Settings tabs save their own fields and preserve drafts across tab changes
 		"CI providers",
 		"Disk usage",
 		"Docker containers",
+		"Forge logs",
 	]);
 	await expect(page.getByRole("link", { name: "Agents", exact: true })).toHaveCount(0);
 	await tabs.getByRole("tab", { name: "Agents", exact: true }).click();

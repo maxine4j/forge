@@ -13,8 +13,8 @@ in that order.
 The Projects navigation control displays the current ready project, or the first ready project when none is selected. Its name opens the global home; within a project it opens that project at Code. Its chevron opens a searchable switcher and a separate View all projects link, which is the only in-app entry to the Projects page (`/projects`). Switching to another ready project from the switcher keeps the selected project tab: the destination opens at the same section's base URL, without the source project's ticket, chat, branch, file, pipeline run or fragment. On global pages such as Projects, Settings and Notifications the switcher opens Code. The switcher renders even with no ready projects, and View all projects still opens the Projects list, which handles repository creation, import and retry. `/projects` stays directly addressable for legacy bookmarks. A project opens at Code and
 offers Code, Board, [Backlog](tickets.md#agentic-ticket-board), Pipelines, Terminals and
 [Chats](workspaces.md#project-chats) tabs. Settings offers
-Model providers, Agents, Git, CI providers, Disk usage and
-[Docker containers](tickets.md#docker-containers) tabs. Costs is a standalone global
+Model providers, Agents, Git, CI providers, Disk usage,
+[Docker containers](tickets.md#docker-containers) and [Forge logs](#forge-logs). Costs is a standalone global
 page at `/costs`; see [cost and usage](agents.md#cost-and-usage).
 See [project navigation details](workspaces.md#navigation-history).
 
@@ -306,6 +306,27 @@ the deletion boundary.
 Mutations require the configured origin. Requests use fixed identifiers and never
 accept filesystem paths. See [workspace storage](workspaces.md#slice-2-manual-workspace-foundation)
 and [pipeline storage](git-and-ci.md#manual-local-pipelines).
+
+### Forge logs
+
+Open **Forge logs** directly at `/settings?view=logs`. The tab receives new
+stdout and stderr lines from the Forge HTTP application while it is visible and
+live. Pause or hide the page to release the stream and retain the current list.
+Resume or return to the page to receive new lines. Leaving the tab clears the
+view. The list retains the newest 1,000 entries in arrival order and follows
+output while scrolled to the bottom. **Copy logs** copies all retained sanitized
+lines in order. Structured rows show severity, time, message and HTTP request
+fields when available, with expandable context and diagnostics.
+
+`GET /api/settings/logs/events` authenticates and explicitly checks the
+configured owner. A supplied Origin must equal `FORGE_ORIGIN`. Fetch Metadata
+identifying a cross-origin request is rejected. The endpoint sends
+`text/event-stream` with `Cache-Control: no-store` and
+`X-Accel-Buffering: no`. Named `log` events carry JSON with `source`
+(`stdout` or `stderr`) and a sanitized `line`. The stream sends a heartbeat
+comment every 15 seconds and disconnects when pending output would exceed
+128 KiB. Connections and reconnections start with new output.
+See the [capture lifecycle](architecture.md#forge-log-capture).
 
 ### Model providers
 

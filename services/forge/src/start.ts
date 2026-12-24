@@ -93,6 +93,7 @@ import { DiskCatalog } from "./settings/disk-catalog.ts";
 import { DiskFiles } from "./settings/disk-files.ts";
 import { DiskUsageRouter } from "./settings/disk-usage-router.ts";
 import { DiskUsageService } from "./settings/disk-usage-service.ts";
+import { ForgeLogsRouter } from "./settings/forge-logs-router.ts";
 import { GitSystemConfig } from "./settings/git-system-config.ts";
 import { SettingsRouter } from "./settings/settings-router.ts";
 import { SettingsService } from "./settings/settings-service.ts";
@@ -787,10 +788,12 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	const assets = new StaticAssets(fileURLToPath(new URL("../../forge-web/dist", import.meta.url)), files);
 	if (!(await assets.read("/"))) throw new Error("Build Forge frontend before starting the application");
 	if (!lifecycle.isOpen()) return;
+	const forgeLogs = options.processLogs && new ForgeLogsRouter(access, config.origin, options.processLogs, sleep);
 	const app = new HttpApplication(new ProjectRouter(projects), access).create(
 		[
 			new AccountRouter(accounts),
 			new SettingsRouter(settings),
+			...(forgeLogs ? [forgeLogs] : []),
 			new DiskUsageRouter(diskUsage, docker),
 			new ModelProviderRouter(providers),
 			new TaskAgentRouter(taskAgents),
@@ -852,6 +855,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 				})(),
 			),
 	);
+	lifecycle.register(async () => forgeLogs?.close());
 	listening = new Promise<void>((resolve, reject) => {
 		const onError = (error: Error) => {
 			reject(error);
