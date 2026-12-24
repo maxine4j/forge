@@ -368,10 +368,10 @@ The client keeps at most 32 settled or history-only views per process, using
 least-recently-used eviction. Running, waiting, uncertain and recovering threads
 stay outside the budget, and an idle thread becomes eligible only once no dispatch
 is in progress. Eviction is a single operation that removes the view and its
-associated revision, routing, settlement, context-sample and canonical-worktree
-entries, so an evicted thread ID never leaves orphaned per-view state. Consumers
-protect a view with reference-counted holds across in-flight dispatch,
-reconciliation, history merge, title lookup and queued settlement persistence;
+associated transcript journal, revision, routing, settlement, context-sample and
+canonical-worktree entries. Consumers protect a view with reference-counted
+holds across in-flight dispatch, reconciliation, history merge, title lookup
+and queued settlement persistence.
 `AgentService` takes its notification hold synchronously before queuing
 `sync` and releases it in `finally`, rechecking eligibility when the last hold
 ends. `TicketWorkflowService` keeps managed execution protected until it has
@@ -379,10 +379,15 @@ recorded the outcome that consumes the plan, completion report or context
 sample; a terminal notification, interrupt acknowledgment or failed history read
 alone never releases protection. A successful `releaseWorktree` drains runtime
 requests, completes the Codex release callback, then evicts eligible entries for
-the matching canonical path; a failed release preserves views for retry.
+the matching canonical path. A failed release preserves views and journals for
+retry. If release defers eviction of a held view, both entries are removed when
+the final hold ends.
 A cache miss is explicit: reopening an evicted chat reloads bounded history
-through read-only `thread/read` pagination without recreating a running state,
-and a same-thread follow-up on an existing checkout uses `resume` to restore the
+through read-only `thread/read` pagination without recreating a running state.
+The reopened view gets a fresh generation from the running client, a revision of
+zero and an empty journal. An updates request with the old cursor returns a
+snapshot with the fresh cursor, which can then read new edits as deltas.
+A same-thread follow-up on an existing checkout uses `resume` to restore the
 provider and model routing before dispatch. The stale-event fence comes from the
 persisted settled outcome, so stale turn, approval and usage events cannot
 restore a view or reactivate execution. Late `thread/name/updated` events for
@@ -536,10 +541,12 @@ the view through `metadata`, lists evicted item ids in `removed`, and carries
 complete upserted items with their final zero-based indices. The cursor is opaque
 to the browser: it is bound to the chat, an in-memory transcript generation and an
 item revision, and any missing, expired, ahead-of-server, wrong-chat or
-old-generation value falls back to a snapshot in the same response. The browser
-treats SSE messages only as invalidations, coalesces refreshes within 250 ms and
-applies a delta only when its `base` matches the current cursor; a rejected patch
-keeps the last good view while a fresh snapshot is fetched. Opening a different
+old-generation value falls back to a snapshot in the same response. Each
+resident transcript journals up to 1,024 item edits, and generation numbers are
+scoped to the running client. The browser treats SSE messages only as
+invalidations, coalesces refreshes within 250 ms and applies a delta only when
+its `base` matches the current cursor. A rejected patch keeps the last good view
+while a fresh snapshot is fetched. Opening a different
 chat, accepting a full mutation or history response, or an SSE reconnect all reset
 to a fresh snapshot.
 Resume loads metadata for the latest 20 turns, then reads items newest first through

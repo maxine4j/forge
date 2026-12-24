@@ -147,6 +147,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		string,
 		{ generation: number; revision: number; entries: { id: string; revision: number }[] }
 	>();
+	private transcriptGeneration = 0;
 	/** Tags a live view with its chat so journaling only covers installed transcripts. */
 	private readonly liveViews = new WeakMap<AgentRuntimeView, string>();
 	private readonly pending = new Map<string, { threadId: string; turnId: string; rpcId: string | number }>();
@@ -506,22 +507,15 @@ export class CodexAgentClient implements ICodexAgentClient {
 	}
 	/** Tags a live transcript view and starts a fresh journal generation when the transcript is replaced. */
 	private install(id: string, view: AgentRuntimeView): void {
-		if (this.liveViews.get(view) !== id) {
+		if (this.views.get(id) !== view || this.liveViews.get(view) !== id) {
 			this.liveViews.set(view, id);
-			const journal = this.journals.get(id);
-			if (journal) {
-				journal.generation++;
-				journal.revision = 0;
-				journal.entries.length = 0;
-			} else {
-				this.journals.set(id, { generation: 1, revision: 0, entries: [] });
-			}
+			this.journals.set(id, { generation: ++this.transcriptGeneration, revision: 0, entries: [] });
 		}
 		this.views.set(id, view);
 	}
 	private recordEdit(view: AgentRuntimeView, itemId: string): void {
 		const id = this.liveViews.get(view);
-		if (id === undefined) return;
+		if (id === undefined || this.views.get(id) !== view) return;
 		const journal = this.journals.get(id);
 		if (!journal) return;
 		journal.entries.push({ id: itemId, revision: ++journal.revision });
@@ -553,8 +547,13 @@ export class CodexAgentClient implements ICodexAgentClient {
 	onUnknownTitle(handler: (id: string, title: string) => void): void {
 		this.unknownTitle = handler;
 	}
-	cacheStats(): { views: number; eligible: number; protected: number } {
-		return { views: this.views.size, eligible: this.eligible.size, protected: this.holds.size };
+	cacheStats(): { views: number; journals: number; eligible: number; protected: number } {
+		return {
+			views: this.views.size,
+			journals: this.journals.size,
+			eligible: this.eligible.size,
+			protected: this.holds.size,
+		};
 	}
 	/** Marks an eligible view as recently used so LRU pressure evicts the least recent first. */
 	private touchEligible(id: string): void {
@@ -588,6 +587,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 	/** Removes one view and every per-view entry keyed to its thread, leaving admission guards untouched. */
 	private evictThread(id: string): void {
 		this.views.delete(id);
+		this.journals.delete(id);
 		this.revisions.delete(id);
 		this.settled.delete(id);
 		this.contextSamples.delete(id);

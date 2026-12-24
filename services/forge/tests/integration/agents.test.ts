@@ -256,8 +256,15 @@ test("cache pressure bounds settled views while release, reopening and follow-up
 		const chats = [];
 		for (let index = 0; index < count; index++)
 			chats.push(await agents.create(owner, project.id, `Pressure ${index}`));
+		const early = chats[0]!;
+		const evictedThread = early.thread.id;
+		await agents.send(owner, evictedThread, "TASK84_PRESSURE pressure chat 0");
+		await settled([early]);
+		const initial = await agents.updates(owner, evictedThread);
+		if (initial.kind !== "snapshot" || !initial.cursor) throw new Error("Expected an initial transcript cursor");
+		const evictedCodexId = (await store.get(evictedThread))!.codexId!;
 		// The connection bounds in-flight RPCs; dispatch in batches so backpressure never rejects a send.
-		for (let start = 0; start < count; start += 8) {
+		for (let start = 1; start < count; start += 8) {
 			await Promise.all(
 				chats
 					.slice(start, start + 8)
@@ -267,25 +274,39 @@ test("cache pressure bounds settled views while release, reopening and follow-up
 			);
 		}
 		await settled(chats);
-		const stats = client.cacheStats();
-		expect(stats.views).toBeLessThanOrEqual(32);
-		expect(stats.eligible).toBeLessThanOrEqual(32);
 		// Settlement persistence drains asynchronously; holds must drain to zero once it settles.
 		await expect.poll(() => client.cacheStats().protected).toBe(0);
+		const stats = client.cacheStats();
+		expect(stats).toEqual({ views: 32, journals: 32, eligible: 32, protected: 0 });
 		const codexIds = new Map<string, string>();
 		for (const view of chats) codexIds.set(view.thread.id, (await store.get(view.thread.id))!.codexId!);
 		const evicted = [...codexIds].filter(([, codexId]) => !resident(codexId));
 		expect(evicted.length).toBeGreaterThan(0);
 		expect(evicted.length).toBe(count - stats.views);
+		expect(evicted).toContainEqual([evictedThread, evictedCodexId]);
+		expect(client.transcriptCursor(evictedCodexId)).toBeUndefined();
 
-		// An evicted chat reopens its bounded history and answers a follow-up through resume.
-		const evictedThread = evicted[0]![0]!;
-		const reopened = await agents.get(owner, evictedThread);
-		expect(reopened.thread.status).toBe("completed");
-		expect(reopened.items).toEqual(
+		const reopened = await agents.updates(owner, evictedThread, initial.cursor);
+		if (reopened.kind !== "snapshot" || !reopened.cursor) throw new Error("Expected a reopened transcript cursor");
+		expect(reopened.cursor.split(":")[2]).not.toBe(initial.cursor.split(":")[2]);
+		expect(reopened.view.thread.status).toBe("completed");
+		expect(reopened.view.items).toEqual(initial.view.items);
+		expect(reopened.view.items).toEqual(
 			expect.arrayContaining([expect.objectContaining({ text: '{"status":"complete"}' })]),
 		);
-		const before = reopened.items.length;
+		// Dispatch on the reopened transcript before the service follow-up replaces it through resume.
+		const location = await workspaces.resolve(owner, early.thread.workspaceId);
+		await client.send(evictedCodexId, location.path, "TASK84_PRESSURE reopened transcript");
+		await expect
+			.poll(async () => agents!.updates(owner, evictedThread, reopened.cursor!), { timeout: 30000 })
+			.toMatchObject({
+				kind: "delta",
+				base: reopened.cursor,
+				upserts: expect.arrayContaining([
+					expect.objectContaining({ item: expect.objectContaining({ text: '{"status":"complete"}' }) }),
+				]),
+			});
+		const before = (await agents.get(owner, evictedThread)).items.length;
 		await agents.send(owner, evictedThread, "TASK84_PRESSURE follow-up");
 		await expect.poll(async () => (await store.get(evictedThread))?.status).toBe("completed");
 		await expect
@@ -306,20 +327,23 @@ test("cache pressure bounds settled views while release, reopening and follow-up
 			);
 		}
 		await settled(extra);
-		expect(client.cacheStats().views).toBeLessThanOrEqual(32);
+		await expect.poll(() => client.cacheStats()).toEqual(stats);
 
 		// A failed release preserves the checkout's view for retry; success evicts it.
 		const target = extra.at(-1)!;
 		const targetCodexId = (await store.get(target.thread.id))!.codexId!;
 		expect(resident(targetCodexId)).toBe(true);
+		const targetCursor = client.transcriptCursor(targetCodexId)!;
 		failRelease = true;
 		await expect(workspaces.cleanupAbandoned(owner, target.thread.workspaceId)).rejects.toThrow();
 		expect(resident(targetCodexId)).toBe(true);
-		expect(client.cacheStats().views).toBeLessThanOrEqual(32);
+		expect(client.readUpdates(targetCodexId, targetCursor).upserts).toEqual([]);
+		expect(client.cacheStats()).toEqual(stats);
 		failRelease = false;
 		await workspaces.cleanupAbandoned(owner, target.thread.workspaceId);
 		await expect.poll(() => resident(targetCodexId)).toBe(false);
-		expect(client.cacheStats().views).toBeLessThanOrEqual(32);
+		expect(client.transcriptCursor(targetCodexId)).toBeUndefined();
+		expect(client.cacheStats()).toEqual({ views: 31, journals: 31, eligible: 31, protected: 0 });
 
 		// A removed checkout still reopens read-only history from Codex persistence.
 		const released = await agents.get(owner, target.thread.id);

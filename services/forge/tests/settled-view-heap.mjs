@@ -3,6 +3,7 @@
 // Run from anywhere: node --expose-gc services/forge/tests/settled-view-heap.mjs
 // The parent spawns child runs; children need --experimental-transform-types because the client
 // uses TypeScript parameter properties that strip-only mode rejects.
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -36,7 +37,8 @@ async function main() {
 			const rows = samples.get(checkpoint) ?? [];
 			const heapUsed = median(rows.map((row) => row.heapUsed));
 			const views = median(rows.map((row) => row.views));
-			table.push({ variant, checkpoint, heapUsed, views });
+			const journals = median(rows.map((row) => row.journals));
+			table.push({ variant, checkpoint, heapUsed, views, journals });
 		}
 	}
 	console.log(`settled-view heap benchmark: ${RUNS} runs per variant, median heapUsed after explicit GC`);
@@ -46,7 +48,7 @@ async function main() {
 		const first = base(row.variant, "warmup");
 		const growth = row.heapUsed - first;
 		console.log(
-			`${row.variant.padEnd(8)} ${String(row.checkpoint).padEnd(8)} heapUsed=${(row.heapUsed / 1048576).toFixed(1)}MiB delta-from-warmup=${(growth / 1048576).toFixed(1)}MiB medianViews=${row.views}`,
+			`${row.variant.padEnd(8)} ${String(row.checkpoint).padEnd(8)} heapUsed=${(row.heapUsed / 1048576).toFixed(1)}MiB delta-from-warmup=${(growth / 1048576).toFixed(1)}MiB medianViews=${row.views} medianJournals=${row.journals}`,
 		);
 	}
 }
@@ -145,7 +147,6 @@ async function runChild() {
 		})(),
 	);
 	const TEXT = 4000;
-	const stats = () => client.cacheStats?.() ?? { views: client.views.size, eligible: 0, protected: 0 };
 
 	let settled = 0;
 	// A released checkout blocks further runtime requests, so the release variant rotates paths.
@@ -166,7 +167,10 @@ async function runChild() {
 	const sample = async (checkpoint) => {
 		for (let i = 0; i < 3; i++) global.gc();
 		await new Promise((resolve) => setTimeout(resolve, 0));
-		const counts = stats();
+		const counts = client.cacheStats();
+		const expected = variant === "settle" && checkpoint !== "warmup" ? 32 : 0;
+		assert.equal(counts.views, expected, `${variant} at ${checkpoint}: resident views`);
+		assert.equal(counts.journals, expected, `${variant} at ${checkpoint}: resident journals`);
 		if (snapshotDir) v8.writeHeapSnapshot(join(snapshotDir, `${variant}-${checkpoint}.heapsnapshot`));
 		console.log(
 			JSON.stringify({ variant, checkpoint, settled, ...counts, heapUsed: process.memoryUsage().heapUsed }),
