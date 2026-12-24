@@ -2,6 +2,7 @@ import { createLogger } from "@forge/backend-infrastructure/logger";
 import {
 	agentReplySchema,
 	agentPreviewFeedbackInputSchema,
+	readFinalJson,
 	type AgentReply,
 	type AgentRequest,
 	type AgentItem,
@@ -349,7 +350,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		return this.guard(async () => {
 			const revision = this.revisions.get(id);
 			const previousTitle = this.views.get(id)?.displayTitle;
-			const before = new Map(this.views.get(id)?.items.map((item) => [item.id, item.text]));
+			const before = new Map(this.views.get(id)?.items.map((item) => [item.id, item]));
 			if (!this.views.has(id))
 				this.views.set(id, { status: "uncertain", items: [], requests: [], truncated: false });
 			path = await this.realpath(path);
@@ -391,7 +392,10 @@ export class CodexAgentClient implements ICodexAgentClient {
 				if (live.finalAnswer !== undefined) view.finalAnswer = live.finalAnswer;
 				if (live.terminalItem?.turnId === live.turnId) view.terminalItem = live.terminalItem;
 				view.truncated ||= live.truncated;
-				for (const item of live.items) if (before.get(item.id) !== item.text) this.put(view, item);
+				for (const item of live.items) {
+					const previous = before.get(item.id);
+					if (previous?.text !== item.text || previous.finalAnswer !== item.finalAnswer) this.put(view, item);
+				}
 			}
 			if (
 				!this.settled.has(id)
@@ -1051,6 +1055,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 			const capture = turn.id === last?.id && turn.status === "completed";
 			for (const item of turn.items)
 				this.item(view, item, capture, turn.status === "completed", capture ? turn.id : undefined);
+			if (capture) this.markTerminalJson(view, turn.id);
 			this.finishTools(view, this.status(turn.status));
 		}
 		return view;
@@ -1073,6 +1078,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		const newest: AgentItem[] = [];
 		const cursors = new Set<string>();
 		const ids = new Set<string>();
+		const seenTurns = new Set<string>();
 		let cursor: string | undefined;
 		let characters = 0;
 		for (let pages = 0; pages < 25; pages++) {
@@ -1097,11 +1103,16 @@ export class CodexAgentClient implements ICodexAgentClient {
 					return view;
 				}
 				const itemView: AgentRuntimeView = { status: view.status, items: [], requests: [], truncated: false };
-				const capture = entry.turnId === view.turnId && status === "completed";
-				this.item(itemView, entry.item, capture, status === "completed", capture ? entry.turnId : undefined);
+				const completed = status === "completed";
+				const capture = entry.turnId === view.turnId && completed;
+				// History is newest first, so only the first item from each turn is terminal.
+				const terminal = completed && !seenTurns.has(entry.turnId);
+				seenTurns.add(entry.turnId);
+				this.item(itemView, entry.item, capture, completed, terminal ? entry.turnId : undefined);
 				if (itemView.plan !== undefined) view.plan ??= itemView.plan;
 				if (itemView.finalAnswer !== undefined) view.finalAnswer ??= itemView.finalAnswer;
-				view.terminalItem ??= itemView.terminalItem;
+				if (capture && terminal) view.terminalItem = itemView.terminalItem;
+				if (terminal) this.markTerminalJson(itemView, entry.turnId);
 				this.finishTools(itemView, this.status(status));
 				view.truncated ||= itemView.truncated;
 				const item = itemView.items[0]!;
@@ -1243,7 +1254,11 @@ export class CodexAgentClient implements ICodexAgentClient {
 		});
 		if (terminalTurnId && view.items.at(-1)?.id === item.id) {
 			const text = item.type === "agentMessage" && completed ? item.text : undefined;
-			view.terminalItem = { turnId: terminalTurnId, ...(text && text.length <= 32000 ? { text } : {}) };
+			view.terminalItem = {
+				turnId: terminalTurnId,
+				itemId: item.id,
+				...(text && text.length <= 32000 ? { text } : {}),
+			};
 		}
 		const result = z.object({ isError: z.literal(true) }).safeParse(item.result);
 		return {
@@ -1256,6 +1271,14 @@ export class CodexAgentClient implements ICodexAgentClient {
 				|| result.success,
 			timeout: tooling?.success && tooling.data.structuredContent.status === "timeout",
 		};
+	}
+	private markTerminalJson(view: AgentRuntimeView, turnId: string): void {
+		const terminal = view.terminalItem;
+		if (terminal?.turnId !== turnId || !terminal.text) return;
+		const item = view.items.find((candidate) => candidate.id === terminal.itemId);
+		if (!item || item.finalAnswer || item.text !== terminal.text) return;
+		const json = readFinalJson(item.text);
+		if (json && json !== "non-object") this.put(view, { ...item, finalAnswer: true });
 	}
 	private put(view: AgentRuntimeView, item: AgentItem): void {
 		if (item.text.length > 32000) {
@@ -1388,6 +1411,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 					view.requests = [];
 					for (const [key, request] of this.pending) if (request.threadId === id) this.pending.delete(key);
 					if (turn.status === "completed") {
+						this.markTerminalJson(view, turn.id);
 						const answer =
 							view.finalAnswer
 							?? (view.terminalItem?.turnId === turn.id ? view.terminalItem.text : undefined);

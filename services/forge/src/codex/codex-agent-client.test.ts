@@ -617,11 +617,11 @@ test("history captures the final answer belonging to the latest completed turn",
 	expect(restored.items.map((item) => item.finalAnswer)).toEqual([true, true]);
 });
 
-test.each([undefined, "commentary"])("captures a terminal assistant message with phase %s", async (phase) => {
+test.each([undefined, null, "commentary"])("marks terminal JSON with phase %s after completion", async (phase) => {
 	const { client, notify } = setup();
 	const id = await client.start("/data/worktrees/one");
 	await client.send(id, "/data/worktrees/one", "Report");
-	const text = '{"status":"handoff","handover":"Found the implementation files"}';
+	const text = 'I found the implementation files.\n\n{"status":"complete","summary":"Done"}';
 	notify("item/completed", {
 		threadId: id,
 		turnId: "turn-1",
@@ -632,14 +632,17 @@ test.each([undefined, "commentary"])("captures a terminal assistant message with
 		turnId: "older-turn",
 		item: { id: "stale", type: "agentMessage", text: '{"status":"complete"}' },
 	});
+	expect(client.read(id).items.find((item) => item.id === "report")?.finalAnswer).toBeUndefined();
 	notify("turn/completed", { threadId: id, turn: { id: "turn-1", status: "completed", items: [] } });
 	expect(client.read(id).finalAnswer).toBeUndefined();
-	expect(client.read(id).terminalItem).toEqual({ turnId: "turn-1", text });
+	expect(client.read(id).terminalItem).toEqual({ turnId: "turn-1", itemId: "report", text });
+	const marked = client.read(id).items.filter((item) => item.finalAnswer);
+	expect(marked.map((item) => item.id)).toEqual(["report"]);
 	await client.send(id, "/data/worktrees/one", "New turn");
 	expect(client.read(id).terminalItem).toBeUndefined();
 });
 
-test("history uses only the terminal item of the latest completed turn as a report fallback", async () => {
+test("history formats only terminal JSON and limits report capture to the latest turn", async () => {
 	const { client, rpc } = setup();
 	const id = await client.start("/data/worktrees/one");
 	const text = '{"status":"handoff","handover":"Located the tests"}';
@@ -657,13 +660,15 @@ test("history uses only the terminal item of the latest completed turn as a repo
 		data: [
 			{ turnId: "new", item: { id: "tool", type: "commandExecution", command: "git status" } },
 			{ turnId: "new", item: { id: "report", type: "agentMessage", text } },
-			{ turnId: "old", item: { id: "old-answer", type: "agentMessage", phase: "final_answer", text } },
+			{ turnId: "old", item: { id: "old-answer", type: "agentMessage", phase: null, text } },
+			{ turnId: "old", item: { id: "old-progress", type: "agentMessage", phase: "commentary", text } },
 		],
 		nextCursor: null,
 	});
 	const restored = await client.resume(id, "/data/worktrees/one");
 	expect(restored.finalAnswer).toBeUndefined();
-	expect(restored.terminalItem).toEqual({ turnId: "new" });
+	expect(restored.terminalItem).toEqual({ turnId: "new", itemId: "tool" });
+	expect(restored.items.filter((item) => item.finalAnswer).map((item) => item.id)).toEqual(["old-answer"]);
 });
 
 test("reads paginated history without resuming or needing a working directory", async () => {

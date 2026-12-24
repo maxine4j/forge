@@ -636,7 +636,7 @@ test("reads an unmarked terminal message only for the settled managed turn", asy
 	await service.dispatch(owner, thread.id, "Report");
 	const view = views.get("codex-1")!;
 	const report = '{"status":"handoff","handover":"Located the tests"}';
-	view.terminalItem = { turnId: "turn", text: report };
+	view.terminalItem = { turnId: "turn", itemId: "report", text: report };
 	await expect(service.finalAnswer(owner, thread.id, "turn")).resolves.toBeUndefined();
 	view.status = "completed";
 	await expect(service.finalAnswer(owner, thread.id, "older-turn")).resolves.toBeUndefined();

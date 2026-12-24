@@ -331,8 +331,10 @@ untruncated final-answer messages whose reply ends with a JSON object display an
 expandable tree with a copy control preserving the original JSON payload. The
 object may be the whole reply or the last value in it, bare or inside a JSON code
 fence; any text above stays visible as Markdown. Arrays, scalars and objects with
-trailing text after them stay Markdown. Legacy messages without phase metadata
-remain Markdown. Chat uses the same JSON extraction as
+trailing text after them stay Markdown. If a completed turn ends with an assistant
+message containing a JSON report, chat can format it even when the provider omits
+the final-answer phase. This also applies when reopening saved transcripts. Chat
+uses the same JSON extraction as
 [managed completion reports](#managed-implementer-completion-reports) before
 checking for other trailing objects it can display. The display marker is
 separate from managed report capture, and transcript text is unchanged.
