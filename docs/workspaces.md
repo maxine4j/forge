@@ -461,7 +461,9 @@ at the supplied SHA; completed values live in a process-local LRU of 4,096 entri
 keyed by repository ID, commit SHA, and full entry path, including empty results,
 with shared in-flight lookups and at most eight concurrent log subprocesses
 across requests. A failed lookup reports a nonblocking status while names and
-navigation keep working and the lookup can retry on a later visit.
+navigation keep working. On a later visit, the notice can remain visible while
+enrichment retries. A successful response displays the last-commit details and
+clears the stored notice for the matching commit and directory.
 
 History subjects and short SHAs link to `/projects/:id/code?branch=…&view=commit&sha=…`,
 retaining `path` and `file` for return navigation. Commit pages preserve mounted

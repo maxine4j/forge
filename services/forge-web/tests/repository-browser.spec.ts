@@ -1077,6 +1077,56 @@ test("failed enrichment keeps names and navigation working with a status notice"
 	await expect(list.getByRole("button", { name: "..", exact: true })).toBeVisible();
 });
 
+test("successful enrichment clears the prior failure for the same listing", async ({ page }) => {
+	const list = page.getByRole("table", { name: "Repository files" });
+	const src = list.getByRole("button", { name: "src", exact: true });
+	const index = page.getByRole("button", { name: "index.ts", exact: true });
+	const row = list.getByRole("row").filter({ has: index });
+	const notice = page
+		.getByRole("status")
+		.filter({ hasText: "Last commit details are unavailable. Names and navigation still work." });
+	const { promise: retryStarted, resolve: startRetry } = Promise.withResolvers<void>();
+	const { promise: pendingMetadata, resolve: release } = Promise.withResolvers<void>();
+	let firstVisit = true;
+	await page.route(
+		(url) =>
+			url.pathname.endsWith("/repository/tree-metadata")
+			&& url.searchParams.get("head") === head
+			&& url.searchParams.get("path") === "src",
+		async (route) => {
+			if (firstVisit) {
+				firstVisit = false;
+				await route.fulfill({ status: 500, json: { error: "unavailable" } });
+				return;
+			}
+			startRetry();
+			await pendingMetadata;
+			await route.fulfill({
+				json: { head, path: "src", entries: [{ path: "src/index.ts", lastCommit: commit }] },
+			});
+		},
+	);
+	try {
+		await src.click();
+		await expect(index).toBeVisible();
+		await expect(notice).toBeVisible();
+
+		await list.getByRole("button", { name: "..", exact: true }).click();
+		await expect(list.locator("time")).toHaveCount(entries.length);
+		await src.click();
+		await retryStarted;
+		await expect(index).toBeVisible();
+		await expect(notice).toBeVisible();
+
+		release();
+		await expect(row.getByRole("cell", { name: "Add documentation", exact: true })).toBeVisible();
+		await expect(row.locator("time")).toHaveAttribute("datetime", date);
+		await expect(notice).toHaveCount(0);
+	} finally {
+		release();
+	}
+});
+
 test("a late enrichment response never populates another directory", async ({ page }) => {
 	const list = page.getByRole("table", { name: "Repository files" });
 	const { promise: pendingMetadata, resolve: release } = Promise.withResolvers<void>();

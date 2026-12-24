@@ -314,6 +314,9 @@ const BranchBrowser = ({
 					path: value.path,
 					values: new Map(value.entries.map((entry) => [entry.path, entry.lastCommit])),
 				});
+				setLastCommitsFailed((current) =>
+					current?.head === value.head && current.path === value.path ? undefined : current,
+				);
 			})
 			.catch(() => {
 				if (!controller.signal.aborted) setLastCommitsFailed({ head: tree.head, path: tree.path });
