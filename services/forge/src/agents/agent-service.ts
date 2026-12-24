@@ -44,11 +44,10 @@ import type { IAgentExecutionTracker } from "./agent-execution-tracker.ts";
 import type { IAgentThreadStore } from "./agent-thread-store.ts";
 import type { IChatViewPresence } from "./chat-view-presence.ts";
 import { AgentCatalogError, AgentError } from "./errors.ts";
-import type { AgentThreadRecord } from "./types.ts";
-/** Persists one live standalone chat completion decision. An excerpt records delivery; absence records suppression. */
-export interface IChatCompletionRecorder {
-	recordChatCompletion(chatId: string, turnId: string, observedAt: string, excerpt?: string): Promise<void>;
-}
+import type { AgentThreadRecord, IChatCompletionRecorder } from "./types.ts";
+
+export type { ChatCompletionDecision, IChatCompletionRecorder } from "./types.ts";
+
 export interface IAgentWorkspaces {
 	get(actor: Actor, id: string): Promise<Workspace>;
 	create(
@@ -228,9 +227,14 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			void this.serialize(id, async () => {
 				if (this.identities.get(codexId) !== id) return;
 				const record = await this.require(id, true);
-				if (completion && !viewed && !record.managed && !record.upstreamRecovery && !record.abandoned) {
+				if (completion && !record.managed && !record.upstreamRecovery && !record.abandoned) {
 					await this.chatCompletions
-						?.recordChatCompletion(id, completion.turnId, observedAt, completion.answer)
+						?.recordChatCompletion(
+							id,
+							completion.turnId,
+							observedAt,
+							viewed ? { kind: "suppress" } : { kind: "deliver", excerpt: completion.answer },
+						)
 						.catch((err: unknown) => this.log.error({ err }, "Could not record chat completion"));
 				}
 				await this.persist(record, observedAt);

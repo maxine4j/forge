@@ -191,14 +191,16 @@ saved workflow revisions, and feedback rejects a changed or approved revision.
 Opening Chat or Notifications does not acknowledge or dismiss any request.
 See [notification persistence](architecture.md#notification-metadata).
 
-A live successful completion of a standalone project chat notifies the owner only
-when no [active viewing lease](#interactive-agents) covers that exact chat at
-receipt; ticket-managed, upstream-recovery, abandoned, failed and interrupted
-turns never notify, and completions discovered by history loading or downtime
-reconciliation are excluded. Forge saves one decision per public chat ID and
-runtime turn ID, so duplicate signals, reopening and restarts preserve the
-original decision. See
-[pending notifications](tickets.md#pending-notifications) for the feed card.
+Forge records a delivery decision for each live successful standalone project
+chat completion. An [active viewing lease](#interactive-agents) for that exact
+chat at receipt records suppression. Otherwise Forge records delivery, using
+the fallback excerpt “Response complete” when the answer has no usable text.
+Ticket-managed, upstream-recovery and abandoned chats, failed and interrupted
+turns, and completions discovered by history loading or downtime reconciliation
+produce no decision. The first decision per public chat ID and runtime turn ID
+survives duplicate signals, reopening and restarts. See
+[pending notifications](tickets.md#pending-notifications) for the feed card and
+[browser push notifications](tickets.md#browser-push-notifications) for delivery.
 
 ## Ticket history recording
 

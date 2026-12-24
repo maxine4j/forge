@@ -13,3 +13,15 @@ export interface AgentThreadRecord extends AgentThread {
 	provider?: InferenceProvider;
 	capacityProviderId?: string;
 }
+
+export type ChatCompletionDecision = { kind: "deliver"; excerpt?: string } | { kind: "suppress" };
+
+/** Persists one live standalone chat completion decision. */
+export interface IChatCompletionRecorder {
+	recordChatCompletion(
+		chatId: string,
+		turnId: string,
+		observedAt: string,
+		decision: ChatCompletionDecision,
+	): Promise<void>;
+}

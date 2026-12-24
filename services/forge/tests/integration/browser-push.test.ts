@@ -501,50 +501,55 @@ test("dispatches one push per installation for each delivered chat completion an
 		expect(harness.sent).toHaveLength(0);
 		await harness.chats.insert(chatRecord("running", []));
 		// A suppressed decision records no excerpt and stays out of the bell and push.
-		await harness.metadata.recordChatCompletion(chatId, "turn-1", "2026-12-12T00:00:00.000Z");
+		await harness.metadata.recordChatCompletion(chatId, "turn-1", "2026-12-12T00:00:00.000Z", { kind: "suppress" });
 		await harness.tick();
 		expect(harness.sent).toHaveLength(0);
 		expect(await harness.feed.list({ username: "owner" })).toEqual([]);
-		await harness.metadata.recordChatCompletion(
-			chatId,
-			"turn-2",
-			"2026-12-12T01:00:00.000Z",
-			"Migration finished with no warnings.",
-		);
+		await harness.metadata.recordChatCompletion(chatId, "turn-2", "2026-12-12T01:00:00.000Z", { kind: "deliver" });
 		await harness.tick();
 		await vi.waitFor(() => expect(harness.sent).toHaveLength(2));
-		const migration = (await harness.feed.list({ username: "owner" })).find(
-			(item) => item.kind === "chat-completed",
-		)!;
-		expect(migration).toMatchObject({ projectId, chatId, projectName: "Project", title: "Background chat" });
+		expect(harness.sent.map((send) => send.endpoint).sort()).toEqual([endpointOne, endpointTwo].sort());
+		const cards = await harness.feed.list({ username: "owner" });
+		expect(cards).toEqual([
+			{
+				id: expect.any(String),
+				at: "2026-12-12T01:00:00.000Z",
+				kind: "chat-completed",
+				projectId,
+				chatId,
+				projectName: "Project",
+				title: "Background chat",
+				excerpt: "Response complete",
+			},
+		]);
 		for (const send of harness.sent)
 			expect(JSON.parse(send.payload)).toEqual({
-				tag: migration.id,
-				title: `Project — ${migration.title}`,
-				body: migration.excerpt,
+				tag: cards[0]!.id,
+				title: "Project — Background chat",
+				body: "Response complete",
 				url: "/notifications",
 			});
 		// A duplicate signal for the same turn keeps the original decision.
-		await harness.metadata.recordChatCompletion(chatId, "turn-2", "2026-12-12T02:00:00.000Z", "Duplicate");
+		await harness.metadata.recordChatCompletion(chatId, "turn-1", "2026-12-12T02:00:00.000Z", { kind: "deliver" });
+		await harness.metadata.recordChatCompletion(chatId, "turn-2", "2026-12-12T02:00:00.000Z", {
+			kind: "deliver",
+			excerpt: "Duplicate",
+		});
 		await harness.tick();
 		expect(harness.sent).toHaveLength(2);
+		expect(await harness.feed.list({ username: "owner" })).toEqual(cards);
 		// A later successful turn is a separate occurrence.
-		await harness.metadata.recordChatCompletion(
-			chatId,
-			"turn-3",
-			"2026-12-12T03:00:00.000Z",
-			"Follow-up completed.",
-		);
+		await harness.metadata.recordChatCompletion(chatId, "turn-3", "2026-12-12T03:00:00.000Z", {
+			kind: "deliver",
+			excerpt: "Follow-up completed.",
+		});
 		await harness.tick();
 		await vi.waitFor(() => expect(harness.sent).toHaveLength(4));
 		const completed = (await harness.feed.list({ username: "owner" })).filter(
 			(item) => item.kind === "chat-completed",
 		);
 		expect(completed).toHaveLength(2);
-		expect(completed.map((item) => item.excerpt)).toEqual([
-			"Migration finished with no warnings.",
-			"Follow-up completed.",
-		]);
+		expect(completed.map((item) => item.excerpt)).toEqual(["Response complete", "Follow-up completed."]);
 	} finally {
 		await harness.close();
 	}

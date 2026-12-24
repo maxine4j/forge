@@ -1,3 +1,7 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { mkdtemp, rm } from "@forge/backend-infrastructure/file";
 import { sleep } from "@forge/backend-infrastructure/sleep";
 import {
 	agentUpdatesSchema,
@@ -235,7 +239,7 @@ const setup = (
 		}),
 		interrupt: vi.fn(async (_id: string, _turnId: string) => {}),
 		reply: vi.fn(),
-		subscribe: (listener: (key: string, schedulingUpdate?: boolean) => void) => {
+		subscribe: (listener: typeof changed) => {
 			changed = listener;
 			return () => {};
 		},
@@ -1895,21 +1899,26 @@ test("live standalone completions record decisions, suppress viewed chats and ex
 		const codexId = f.records.get(thread.id)!.codexId!;
 		f.changed(codexId, false, { turnId: "turn-9", answer: "All done" });
 		await sleep(0);
-		expect(recordChatCompletion).toHaveBeenCalledWith(thread.id, "turn-9", createdAt, "All done");
+		expect(recordChatCompletion).toHaveBeenCalledWith(thread.id, "turn-9", createdAt, {
+			kind: "deliver",
+			excerpt: "All done",
+		});
 		// A fresh lease for the exact chat suppresses delivery until it expires.
 		presence.report("view-1", thread.id, 1, true);
 		f.changed(codexId, false, { turnId: "turn-10", answer: "Seen live" });
-		await sleep(0);
-		// A viewed completion records nothing at all.
-		expect(recordChatCompletion).toHaveBeenCalledTimes(1);
 		currentTime += 15_001;
+		await sleep(0);
+		expect(recordChatCompletion).toHaveBeenLastCalledWith(thread.id, "turn-10", createdAt, { kind: "suppress" });
 		f.changed(codexId, false, { turnId: "turn-11", answer: "After expiry" });
 		await sleep(0);
-		expect(recordChatCompletion).toHaveBeenLastCalledWith(thread.id, "turn-11", createdAt, "After expiry");
+		expect(recordChatCompletion).toHaveBeenLastCalledWith(thread.id, "turn-11", createdAt, {
+			kind: "deliver",
+			excerpt: "After expiry",
+		});
 		// Completion-free updates never record.
 		f.changed(codexId);
 		await sleep(0);
-		expect(recordChatCompletion).toHaveBeenCalledTimes(2);
+		expect(recordChatCompletion).toHaveBeenCalledTimes(3);
 		// Managed, abandoned and upstream-recovery chats are excluded.
 		const managed = await f.service.createTicketThread(owner, projectId, "Managed");
 		await f.service.dispatch(owner, managed.thread.id, "Work", { ticketId: "TASK-1", phase: "implementation" });
@@ -1921,7 +1930,7 @@ test("live standalone completions record decisions, suppress viewed chats and ex
 		Object.assign(f.records.get(thread.id)!, { abandoned: false, upstreamRecovery: true });
 		f.changed(codexId, false, { turnId: "turn-13", answer: "Recovery" });
 		await sleep(0);
-		expect(recordChatCompletion).toHaveBeenCalledTimes(2);
+		expect(recordChatCompletion).toHaveBeenCalledTimes(3);
 	} finally {
 		await f.service.shutdown();
 	}
@@ -1949,27 +1958,85 @@ test("chat completion write failures are logged without blocking persistence", a
 	}
 });
 
-test("duplicate completion signals preserve the first decision through the shared store", async () => {
-	const database = new SqliteDatabase(":memory:");
-	await database.initialize();
-	const store = new NotificationStore(database, () => new Date(createdAt));
-	await store.initialize();
-	const f = setup(undefined, undefined, undefined, undefined, false, undefined, undefined, undefined, store);
+test("live completion decisions preserve fallback deliveries and viewed suppressions through replay and restart", async () => {
+	const root = await mkdtemp(join(tmpdir(), "forge-chat-completion-"));
+	const path = join(root, "db.sqlite");
+	let database = new SqliteDatabase(path);
+	let currentTime = Date.parse(createdAt);
+	const now = () => new Date(currentTime);
+	const createFixture = async () => {
+		await database.initialize();
+		const store = new NotificationStore(database, now);
+		await store.initialize();
+		const presence = new ChatViewPresence(() => currentTime);
+		const fixture = setup(undefined, undefined, undefined, undefined, false, undefined, now, presence, store);
+		return { ...fixture, presence, notifications: store };
+	};
+	let f: Awaited<ReturnType<typeof createFixture>> | undefined;
 	try {
+		f = await createFixture();
 		const { thread } = await f.service.create(owner, projectId, "Standalone");
 		await f.service.send(owner, thread.id, "Work");
 		const codexId = f.records.get(thread.id)!.codexId!;
-		f.changed(codexId, false, { turnId: "turn-9", answer: "First answer" });
-		await sleep(0);
-		f.changed(codexId, false, { turnId: "turn-9", answer: "Duplicate answer" });
-		await sleep(0);
-		const rows = await database.all(
-			"SELECT condition, excerpt, archivedAt FROM ticket_notifications WHERE source=? ORDER BY id",
-			[`chat-completion:${thread.id}`],
-		);
-		expect(rows).toEqual([{ condition: "turn-9", excerpt: "First answer", archivedAt: null }]);
-	} finally {
+		f.views.get(codexId)!.status = "completed";
+		const source = `chat-completion:${thread.id}`;
+		const fallbackTurns = ["absent", "empty", "blank"];
+		f.changed(codexId, false, { turnId: "absent" });
+		f.changed(codexId, false, { turnId: "empty", answer: "" });
+		f.changed(codexId, false, { turnId: "blank", answer: " \t\n " });
+		f.presence.report("view-1", thread.id, 1, true);
+		f.changed(codexId, false, { turnId: "viewed", answer: "Seen live" });
+		await f.service.get(owner, thread.id);
+		const original = await f.notifications.read();
+		expect(original).toEqual([
+			...fallbackTurns.map((condition) => ({
+				id: expect.any(String),
+				source,
+				condition,
+				at: createdAt,
+				archivedAt: null,
+				excerpt: "Response complete",
+			})),
+			{
+				id: expect.any(String),
+				source,
+				condition: "viewed",
+				at: createdAt,
+				archivedAt: createdAt,
+				excerpt: null,
+			},
+		]);
+		currentTime += 15_001;
+		for (const turnId of [...fallbackTurns, "viewed"]) f.changed(codexId, false, { turnId, answer: "Late answer" });
+		await f.service.get(owner, thread.id);
+		expect(await f.notifications.read()).toEqual(original);
+
+		const savedChat = f.records.get(thread.id)!;
+		const savedView = f.views.get(codexId)!;
 		await f.service.shutdown();
 		await database.close();
+		database = new SqliteDatabase(path);
+		f = await createFixture();
+		await f.store.insert(savedChat);
+		f.views.set(codexId, savedView);
+		await f.service.resume(owner, thread.id);
+		f.changed(codexId, false, { turnId: "viewed", answer: "Replayed after restart" });
+		f.changed(codexId, false, { turnId: "new", answer: "New answer" });
+		await f.service.get(owner, thread.id);
+		expect(await f.notifications.read()).toEqual([
+			...original,
+			{
+				id: expect.any(String),
+				source,
+				condition: "new",
+				at: now().toISOString(),
+				archivedAt: null,
+				excerpt: "New answer",
+			},
+		]);
+	} finally {
+		await f?.service.shutdown();
+		await database.close();
+		await rm(root, { recursive: true, force: true });
 	}
 });

@@ -266,15 +266,19 @@ test("chat completions join the shared bell with current labels, order, archive 
 		await tickets.move(ticket.id, { status: "in-progress" });
 		// A suppressed decision, one delivered completion, another delivered completion and a
 		// completion for a chat that no longer exists.
-		await metadata.recordChatCompletion(chatId, "turn-1", "2026-11-14T02:00:00.000Z");
-		await metadata.recordChatCompletion(
-			chatId,
-			"turn-2",
+		await database.run("INSERT INTO ticket_notifications(source,condition,at,archivedAt) VALUES(?,?,?,?)", [
+			`chat-completion:${chatId}`,
+			"turn-1",
 			"2026-11-14T02:00:00.000Z",
-			"  First line\u0000 second   line  ",
-		);
-		await metadata.recordChatCompletion(otherChatId, "turn-1", "2026-11-14T03:00:00.000Z", "Answer");
-		await metadata.recordChatCompletion(missingChatId, "turn-1", "2026-11-14T04:00:00.000Z", "Answer");
+			"2026-11-14T02:00:00.000Z",
+		]);
+		await metadata.recordChatCompletion(chatId, "turn-1", "2026-11-14T02:30:00.000Z", { kind: "deliver" });
+		await metadata.recordChatCompletion(chatId, "turn-2", "2026-11-14T02:00:00.000Z", {
+			kind: "deliver",
+			excerpt: "  First line\u0000 second   line  ",
+		});
+		await metadata.recordChatCompletion(otherChatId, "turn-1", "2026-11-14T03:00:00.000Z", { kind: "deliver" });
+		await metadata.recordChatCompletion(missingChatId, "turn-1", "2026-11-14T04:00:00.000Z", { kind: "deliver" });
 		const listed = await feed.list(owner);
 		expect(listed.map((item) => item.kind)).toEqual(["chat-completed", "chat-completed"]);
 		expect(listed[0]).toEqual({
@@ -299,7 +303,10 @@ test("chat completions join the shared bell with current labels, order, archive 
 		environment = await build("2026-11-14T05:00:00.000Z");
 		expect((await environment.feed.list(owner)).map((item) => item.id)).toEqual([listed[1]!.id]);
 		// A later successful turn adds a separate entry; the archived one stays hidden.
-		await environment.metadata.recordChatCompletion(chatId, "turn-3", "2026-11-14T06:00:00.000Z", "Third answer");
+		await environment.metadata.recordChatCompletion(chatId, "turn-3", "2026-11-14T06:00:00.000Z", {
+			kind: "deliver",
+			excerpt: "Third answer",
+		});
 		expect(
 			(await environment.feed.list(owner)).map((item) => [
 				completedView(item).kind,
@@ -307,7 +314,7 @@ test("chat completions join the shared bell with current labels, order, archive 
 				completedView(item).excerpt,
 			]),
 		).toEqual([
-			["chat-completed", otherChatId, "Answer"],
+			["chat-completed", otherChatId, "Response complete"],
 			["chat-completed", chatId, "Third answer"],
 		]);
 		// Ineligible targets are skipped without loading transcripts.

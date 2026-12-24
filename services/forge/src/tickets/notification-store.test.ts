@@ -81,13 +81,18 @@ test("chat completion rows migrate additively, deduplicate by turn and preserve 
 	let database = new SqliteDatabase(join(root, "db.sqlite"));
 	try {
 		await database.initialize();
-		// Legacy schema predates the excerpt column.
+		// Preserve an archived occurrence when adding the excerpt column.
 		await database.run(
-			"CREATE TABLE ticket_notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, condition TEXT NOT NULL, at TEXT NOT NULL, UNIQUE(source,condition))",
+			"CREATE TABLE ticket_notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, condition TEXT NOT NULL, at TEXT NOT NULL, archivedAt TEXT, UNIQUE(source,condition))",
 		);
+		await database.run("INSERT INTO ticket_notifications(source,condition,at,archivedAt) VALUES(?,?,?,?)", [
+			"chat-completion:chat-2",
+			"turn-2",
+			"2026-11-14T01:30:00.000Z",
+			"2026-11-14T01:30:00.000Z",
+		]);
 		const store = new NotificationStore(database, () => new Date("2026-11-14T03:00:00.000Z"));
 		await store.initialize();
-		expect(await excerptRows(database)).toEqual([]);
 		await store.sync("workflow:TASK-1", ["failed:attempt-1"]);
 		await store.archive((await store.read()).find((item) => item.source === "workflow:TASK-1")!.id);
 		expect((await store.read()).find((item) => item.source === "workflow:TASK-1")).toMatchObject({
@@ -95,21 +100,24 @@ test("chat completion rows migrate additively, deduplicate by turn and preserve 
 			at: "2026-11-14T03:00:00.000Z",
 			archivedAt: "2026-11-14T03:00:00.000Z",
 		});
-		await store.recordChatCompletion("chat-1", "turn-1", "2026-11-14T01:00:00.000Z", "First answer");
-		await store.recordChatCompletion("chat-1", "turn-1", "2026-11-14T02:00:00.000Z", "Duplicate answer");
-		await store.recordChatCompletion("chat-2", "turn-2", "2026-11-14T01:30:00.000Z");
+		await store.recordChatCompletion("chat-1", "turn-1", "2026-11-14T01:00:00.000Z", {
+			kind: "deliver",
+			excerpt: "First answer",
+		});
+		await store.recordChatCompletion("chat-1", "turn-1", "2026-11-14T02:00:00.000Z", { kind: "suppress" });
+		await store.recordChatCompletion("chat-2", "turn-2", "2026-11-14T02:00:00.000Z", { kind: "deliver" });
 		// Unrelated request cleanup must not evict chat completion rows.
 		await store.sync("workflow:TASK-1", []);
-		let rows = await excerptRows(database);
+		const rows = await excerptRows(database);
 		expect(rows).toHaveLength(2);
-		expect(rows[0]).toEqual({
+		expect(rows[1]).toEqual({
 			source: "chat-completion:chat-1",
 			condition: "turn-1",
 			at: "2026-11-14T01:00:00.000Z",
 			archivedAt: null,
 			excerpt: "First answer",
 		});
-		expect(rows[1]).toEqual({
+		expect(rows[0]).toEqual({
 			source: "chat-completion:chat-2",
 			condition: "turn-2",
 			at: "2026-11-14T01:30:00.000Z",
@@ -122,7 +130,10 @@ test("chat completion rows migrate additively, deduplicate by turn and preserve 
 		const restarted = new NotificationStore(database, () => new Date("2026-11-14T04:00:00.000Z"));
 		await restarted.initialize();
 		expect(await excerptRows(database)).toEqual(rows);
-		await restarted.recordChatCompletion("chat-1", "turn-1", "2026-11-14T04:00:00.000Z", "Later answer");
+		await restarted.recordChatCompletion("chat-1", "turn-1", "2026-11-14T04:00:00.000Z", {
+			kind: "deliver",
+			excerpt: "Later answer",
+		});
 		expect(await excerptRows(database)).toEqual(rows);
 	} finally {
 		await database.close();

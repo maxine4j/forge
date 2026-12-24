@@ -248,13 +248,17 @@ DTOs and excludes archived tickets and abandoned/superseded attempts. See
 [Tasks navigation and resolution](tickets.md#pending-notifications) and
 [agent lifecycle](agents.md#notification-request-lifecycle).
 
-Standalone chat completions add an additive nullable excerpt column to
-`ticket_notifications`. Delivered completions store only the bounded plain-text
-excerpt (at most 240 Unicode code points including any truncation ellipsis);
-suppressed completions store an archived decision so a later signal for the same
-turn cannot deliver. The feed resolves current project and chat labels from
+Standalone chat completion decisions use the existing `ticket_notifications`
+columns and deduplicate by source (`chat-completion:<public chat ID>`) and
+condition (runtime turn ID). Delivery stores a null `archivedAt` and a bounded
+plain-text excerpt (at most 240 Unicode code points including any truncation
+ellipsis), with “Response complete” for an unusable answer. Suppression stores
+the observation time in `archivedAt` and a null excerpt. The first stored decision,
+observation time and excerpt survive duplicates, including legacy suppressions.
+The feed resolves current project and chat labels from
 persisted records at read time and never loads transcript history for the feed.
-See [pending notifications](tickets.md#pending-notifications), the
+See [pending notifications](tickets.md#pending-notifications),
+[browser push notifications](tickets.md#browser-push-notifications), the
 [viewing lease rules](agents.md#interactive-agents) that decide delivery and the
 [verification coverage](development.md#chat-completion-verification).
 

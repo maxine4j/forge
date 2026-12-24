@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import type { ChatCompletionDecision, IChatCompletionRecorder } from "../agents/types.ts";
 import type { IDatabase } from "../database/sqlite-database.ts";
 import { normalizeTicketWorkflow, type TicketWorkflowRecord } from "./types.ts";
 
@@ -29,11 +30,9 @@ export interface NotificationMetadata {
 	/** Only delivered chat-completion occurrences carry a bounded excerpt. */
 	excerpt: string | null;
 }
-export interface INotificationStore {
+export interface INotificationStore extends IChatCompletionRecorder {
 	sync(source: string, conditions: string[], observedAt?: string): Promise<void>;
 	syncWorkflow(job: TicketWorkflowRecord, observedAt?: string): Promise<void>;
-	/** Persists one standalone chat completion decision. An excerpt records delivery; absence records suppression. */
-	recordChatCompletion(chatId: string, turnId: string, observedAt: string, excerpt?: string): Promise<void>;
 	read(): Promise<NotificationMetadata[]>;
 	archive(id: string): Promise<void>;
 	workflows(): Promise<TicketWorkflowRecord[]>;
@@ -51,7 +50,7 @@ export function normalizeChatExcerpt(value?: string): string {
 	return `${codePoints.slice(0, 239).join("")}…`;
 }
 
-/** Only identity and first-observed time are durable; content remains authoritative elsewhere. */
+/** Persists notification identities, first-observed times, archival and chat completion excerpts. */
 export class NotificationStore implements INotificationStore {
 	private tail: Promise<unknown> = Promise.resolve();
 	constructor(
@@ -98,7 +97,12 @@ export class NotificationStore implements INotificationStore {
 		return operation;
 	}
 	/** Deduplicates on (source, condition); chat-completion rows never pass through sync() cleanup. */
-	recordChatCompletion(chatId: string, turnId: string, observedAt: string, excerpt?: string): Promise<void> {
+	recordChatCompletion(
+		chatId: string,
+		turnId: string,
+		observedAt: string,
+		decision: ChatCompletionDecision,
+	): Promise<void> {
 		const operation = this.tail.then(async () => {
 			await this.database.run(
 				"INSERT OR IGNORE INTO ticket_notifications(source,condition,at,archivedAt,excerpt) VALUES(?,?,?,?,?)",
@@ -106,8 +110,8 @@ export class NotificationStore implements INotificationStore {
 					`chat-completion:${chatId}`,
 					turnId,
 					observedAt,
-					excerpt === undefined ? observedAt : null,
-					excerpt === undefined ? null : normalizeChatExcerpt(excerpt),
+					decision.kind === "suppress" ? observedAt : null,
+					decision.kind === "deliver" ? normalizeChatExcerpt(decision.excerpt) : null,
 				],
 			);
 		});

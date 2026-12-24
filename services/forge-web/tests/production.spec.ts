@@ -266,7 +266,9 @@ test("integrated production bundle styles editor/terminal on desktop/mobile and 
 		await page.mouse.up();
 		await page.goBack();
 		await page.getByRole("tab", { name: "Terminals", exact: true }).click();
-		await expect(page.getByRole("region", { name: "Terminal", exact: true }).getByRole("button")).toHaveCount(0);
+		await expect(
+			page.getByRole("region", { name: "Terminal", exact: true }).getByRole("button", { name: "Reset terminal" }),
+		).toBeVisible();
 		await expect(page.locator(".xterm-rows")).toContainText("Production terminal output");
 		await expect.poll(() => sizes.length).toBeGreaterThan(0);
 		await page.screenshot({ path: "../../artifacts/forge/production-desktop.png", fullPage: true });
