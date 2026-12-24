@@ -7,7 +7,12 @@ import type { Actor } from "../auth/types.ts";
 import type { IEpicStore } from "../epics/epic-store.ts";
 import type { IProjectStore } from "../projects/project-store.ts";
 import { TicketError } from "./errors.ts";
-import { normalizeChatExcerpt, workflowNotificationKeys, type INotificationStore } from "./notification-store.ts";
+import {
+	normalizeChatExcerpt,
+	workflowNotificationKeys,
+	type INotificationStore,
+	type NotificationMetadata,
+} from "./notification-store.ts";
 import type { ITicketService } from "./ticket-service.ts";
 import { ticketWorkflowSummary } from "./types.ts";
 
@@ -55,13 +60,11 @@ export class NotificationService {
 	}
 	async list(actor: Actor): Promise<TicketNotification[]> {
 		this.access.assertOwner(actor);
-		const [jobs, chats, metadata, completions] = await Promise.all([
+		const [jobs, chats, visible] = await Promise.all([
 			this.store.workflows(),
 			this.agents.pendingStandaloneRequests(),
-			this.store.read(),
-			this.completedChats(),
+			this.store.readVisible(),
 		]);
-		const visible = metadata.filter((item) => !item.archivedAt);
 		// Batch-fetch only the tickets eligible for feed cards, plus their active parent epics.
 		const ticketIds = [...new Set(jobs.map((job) => job.ticketId))];
 		const tickets = (await this.tickets.listByIds(actor, ticketIds)).filter((ticket) => !ticket.archivedAt);
@@ -124,19 +127,15 @@ export class NotificationService {
 					});
 			}
 		}
-		result.push(...completions);
+		result.push(...(await this.completedChats(visible)));
 		return ticketNotificationsSchema.parse(
 			result.sort((a, b) => a.at.localeCompare(b.at) || Number(a.id) - Number(b.id)),
 		);
 	}
 	/** Reads unarchived completion rows with current public labels; never loads transcripts. */
-	private async completedChats(): Promise<ChatCompletion[]> {
-		const stored = (await this.store.read()).filter(
-			(item) => !item.archivedAt && item.source.startsWith(completionSource),
-		);
-		if (!stored.length) return [];
-		const visible = stored;
-		const chatIds = [...new Set(visible.map((item) => item.source.slice(completionSource.length)))];
+	private async completedChats(visible: NotificationMetadata[]): Promise<ChatCompletion[]> {
+		const completions = visible.filter((item) => item.source.startsWith(completionSource));
+		const chatIds = [...new Set(completions.map((item) => item.source.slice(completionSource.length)))];
 		const records = new Map<string, AgentThreadRecord>();
 		for (const id of chatIds) {
 			const record = await this.agents.get(id);
@@ -144,7 +143,7 @@ export class NotificationService {
 		}
 		const names = new Map<string, string>();
 		const result: ChatCompletion[] = [];
-		for (const item of visible) {
+		for (const item of completions) {
 			const chat = records.get(item.source.slice(completionSource.length));
 			if (!chat) continue;
 			let projectName = names.get(chat.projectId);

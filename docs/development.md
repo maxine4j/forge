@@ -93,6 +93,12 @@ deduplication per chat and turn, archival, bell invalidation, restart
 persistence, and delivery through the existing dispatcher with an injected
 sender (`notifications.test.ts`, `browser-push.test.ts`, `tickets.test.ts`).
 
+The disposable SQLite growth fixture in `notifications.test.ts` compares empty
+and mixed feeds with 0, 1,000 and 10,000 archived completion decisions. It
+captures the metadata SQL, cursor and returned row count at the database
+boundary and checks that SQLite uses an ID range search on the
+[visible metadata index](architecture.md#notification-metadata).
+
 Playwright checks cover presence reporting on focus, visibility, chat switching
 and panel exit, plus bell count, `chat-completed` card copy, chat navigation and
 archival (`tasks.spec.ts`). Browser push delivery uses the injected sender and

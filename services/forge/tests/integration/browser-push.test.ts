@@ -538,6 +538,16 @@ test("dispatches one push per installation for each delivered chat completion an
 		await harness.tick();
 		expect(harness.sent).toHaveLength(2);
 		expect(await harness.feed.list({ username: "owner" })).toEqual(cards);
+		await harness.feed.archive({ username: "owner" }, cards[0]!.id);
+		await harness.metadata.recordChatCompletion(chatId, "turn-2", "2026-12-12T02:30:00.000Z", { kind: "deliver" });
+		await harness.metadata.recordChatCompletion(chatId, "archived-before-refresh", "2026-12-12T02:45:00.000Z", {
+			kind: "deliver",
+		});
+		const [unseen] = await harness.feed.list({ username: "owner" });
+		await harness.feed.archive({ username: "owner" }, unseen!.id);
+		await harness.tick();
+		expect(harness.sent).toHaveLength(2);
+		expect(await harness.feed.list({ username: "owner" })).toEqual([]);
 		// A later successful turn is a separate occurrence.
 		await harness.metadata.recordChatCompletion(chatId, "turn-3", "2026-12-12T03:00:00.000Z", {
 			kind: "deliver",
@@ -548,8 +558,15 @@ test("dispatches one push per installation for each delivered chat completion an
 		const completed = (await harness.feed.list({ username: "owner" })).filter(
 			(item) => item.kind === "chat-completed",
 		);
-		expect(completed).toHaveLength(2);
-		expect(completed.map((item) => item.excerpt)).toEqual(["Response complete", "Follow-up completed."]);
+		expect(completed.map((item) => item.excerpt)).toEqual(["Follow-up completed."]);
+		expect(
+			harness.sent
+				.slice(2)
+				.map((send) => send.endpoint)
+				.sort(),
+		).toEqual([endpointOne, endpointTwo].sort());
+		await harness.tick();
+		expect(harness.sent).toHaveLength(4);
 	} finally {
 		await harness.close();
 	}

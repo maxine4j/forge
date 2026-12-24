@@ -34,9 +34,19 @@ export interface INotificationStore extends IChatCompletionRecorder {
 	sync(source: string, conditions: string[], observedAt?: string): Promise<void>;
 	syncWorkflow(job: TicketWorkflowRecord, observedAt?: string): Promise<void>;
 	read(): Promise<NotificationMetadata[]>;
+	readVisible(): Promise<NotificationMetadata[]>;
 	archive(id: string): Promise<void>;
 	workflows(): Promise<TicketWorkflowRecord[]>;
 }
+
+const notificationMetadataSchema = z.object({
+	id: z.string(),
+	source: z.string(),
+	condition: z.string(),
+	at: z.iso.datetime(),
+	archivedAt: z.iso.datetime().nullable(),
+	excerpt: z.string().nullable(),
+});
 
 /** Bounds a chat completion excerpt to 240 Unicode code points, including the truncation ellipsis. */
 export function normalizeChatExcerpt(value?: string): string {
@@ -68,6 +78,9 @@ export class NotificationStore implements INotificationStore {
 			await this.database.run("ALTER TABLE ticket_notifications ADD COLUMN archivedAt TEXT");
 		if (!columns.some(({ name }) => name === "excerpt"))
 			await this.database.run("ALTER TABLE ticket_notifications ADD COLUMN excerpt TEXT");
+		await this.database.run(
+			"CREATE INDEX IF NOT EXISTS ticket_notifications_visible_id ON ticket_notifications(id) WHERE archivedAt IS NULL",
+		);
 	}
 	archive(id: string): Promise<void> {
 		const operation = this.tail.then(async () => {
@@ -126,21 +139,26 @@ export class NotificationStore implements INotificationStore {
 				"SELECT CAST(id AS TEXT) AS id,source,condition,at,archivedAt,excerpt FROM ticket_notifications ORDER BY at,id LIMIT 500 OFFSET ?",
 				[offset],
 			);
-			result.push(
-				...rows.map((row) =>
-					z
-						.object({
-							id: z.string(),
-							source: z.string(),
-							condition: z.string(),
-							at: z.iso.datetime(),
-							archivedAt: z.iso.datetime().nullable(),
-							excerpt: z.string().nullable(),
-						})
-						.parse(row),
-				),
-			);
+			result.push(...rows.map((row) => notificationMetadataSchema.parse(row)));
 			if (rows.length < 500) return result;
+		}
+	}
+	async readVisible(): Promise<NotificationMetadata[]> {
+		await this.tail;
+		const result: NotificationMetadata[] = [];
+		let cursor = "0";
+		for (;;) {
+			const rows = await this.database.all(
+				`SELECT CAST(id AS TEXT) AS id,source,condition,at,archivedAt,excerpt
+				FROM ticket_notifications INDEXED BY ticket_notifications_visible_id
+				WHERE archivedAt IS NULL AND ticket_notifications.id > CAST(? AS INTEGER)
+				ORDER BY ticket_notifications.id LIMIT 500`,
+				[cursor],
+			);
+			const page = rows.map((row) => notificationMetadataSchema.parse(row));
+			result.push(...page);
+			if (page.length < 500) return result;
+			cursor = page[page.length - 1]!.id;
 		}
 	}
 	async syncWorkflow(job: TicketWorkflowRecord, observedAt?: string): Promise<void> {

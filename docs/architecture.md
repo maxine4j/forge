@@ -248,6 +248,15 @@ DTOs and excludes archived tickets and abandoned/superseded attempts. See
 [Tasks navigation and resolution](tickets.md#pending-notifications) and
 [agent lifecycle](agents.md#notification-request-lifecycle).
 
+Each bell or push feed refresh reads visible metadata once for workflow cards,
+requests and chat completions. The store waits for queued metadata writes, then
+pages in numeric occurrence ID order over the partial
+`ticket_notifications_visible_id` index in batches of 500. The index contains
+only rows with `archivedAt IS NULL`, so archived and suppressed history adds no
+rows or queries to that read. The feed sorts the assembled cards by timestamp
+and numeric occurrence ID. Startup request recovery still reads all metadata so
+it can clean up archived request sources.
+
 Standalone chat completion decisions use the existing `ticket_notifications`
 columns and deduplicate by source (`chat-completion:<public chat ID>`) and
 condition (runtime turn ID). Delivery stores a null `archivedAt` and a bounded

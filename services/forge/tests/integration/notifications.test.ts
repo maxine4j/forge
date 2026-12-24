@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { mkdtemp, rm } from "@forge/backend-infrastructure/file";
 import type { TicketNotification } from "@forge/contracts/tickets";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { AgentThreadStore } from "../../src/agents/agent-thread-store.ts";
 import type { AgentThreadRecord } from "../../src/agents/types.ts";
@@ -301,6 +301,10 @@ test("chat completions join the shared bell with current labels, order, archive 
 
 		// A restart preserves the archived decision, the delivered excerpt and the stable identity.
 		environment = await build("2026-11-14T05:00:00.000Z");
+		for (const turn of ["turn-1", "turn-2"])
+			await environment.metadata.recordChatCompletion(chatId, turn, "2026-11-14T05:00:00.000Z", {
+				kind: "deliver",
+			});
 		expect((await environment.feed.list(owner)).map((item) => item.id)).toEqual([listed[1]!.id]);
 		// A later successful turn adds a separate entry; the archived one stays hidden.
 		await environment.metadata.recordChatCompletion(chatId, "turn-3", "2026-11-14T06:00:00.000Z", {
@@ -333,6 +337,114 @@ test("chat completions join the shared bell with current labels, order, archive 
 		]);
 	} finally {
 		await environment.database.close().catch(() => {});
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test.each([false, true])("visible feed costs stay fixed as archived history grows (mixed: %s)", async (mixed) => {
+	const root = await mkdtemp(join(tmpdir(), "forge-notification-growth-"));
+	const database = new SqliteDatabase(join(root, "db.sqlite"));
+	const at = "2026-11-14T01:00:00.000Z";
+	const projectId = "123e4567-e89b-42d3-a456-426614174000";
+	const chat: AgentThreadRecord = {
+		id: "123e4567-e89b-42d3-a456-426614174020",
+		projectId,
+		workspaceId: projectId,
+		title: "Current chat",
+		status: "waiting",
+		createdAt: at,
+		requests: [{ id: "approval", kind: "command", description: "Run", questions: [] }],
+	};
+	try {
+		await database.initialize();
+		const metadata = new NotificationStore(database, () => new Date(at));
+		await metadata.initialize();
+		const projects = new ProjectStore(database);
+		await projects.initialize();
+		const tickets = new TicketStore(database);
+		await tickets.initialize();
+		const jobs = new TicketWorkflowStore(database, () => new Date(at), metadata);
+		await jobs.initialize();
+		const feed = new NotificationService(
+			metadata,
+			{ listByIds: async (_actor, ids) => (await tickets.list()).filter((ticket) => ids.includes(ticket.id)) },
+			{ listByIds: async () => [] },
+			projects,
+			{
+				get: async (id) => (id === chat.id ? chat : undefined),
+				pendingStandaloneRequests: async () => (mixed ? [chat] : []),
+			},
+			new AccessService({ owner: "owner", origin: "https://forge.test" }),
+		);
+		if (mixed) {
+			await projects.insert({ id: projectId, name: "Current project", status: "ready", createdAt: at });
+			const ticket = await tickets.insert({ title: "Board work", description: "", projectId }, at);
+			await jobs.save(
+				{
+					ticketId: ticket.id,
+					phase: "planning",
+					state: "idle",
+					plan: { revision: 1, text: "Saved plan" },
+					mergeAttempts: 0,
+				},
+				{ status: "in-progress" },
+			);
+			await metadata.sync(`agent:${chat.id}`, ["approval"]);
+			await metadata.recordChatCompletion(chat.id, "turn-1", at, { kind: "deliver" });
+		}
+
+		const refresh = async () => {
+			const all = vi.spyOn(database, "all");
+			const readVisible = vi.spyOn(metadata, "readVisible");
+			try {
+				const cards = await feed.list({ username: "owner" });
+				expect(readVisible).toHaveBeenCalledTimes(1);
+				const statements = [];
+				for (const [index, [sql, parameters]] of all.mock.calls.entries()) {
+					if (!/\bFROM\s+ticket_notifications\b/i.test(sql)) continue;
+					const rows = await all.mock.results[index]!.value;
+					statements.push({ sql, parameters, rowCount: rows.length });
+				}
+				return { cards, statements };
+			} finally {
+				all.mockRestore();
+				readVisible.mockRestore();
+			}
+		};
+
+		const baseline = await refresh();
+		expect(baseline.cards.map((card) => card.kind)).toEqual(
+			mixed ? ["plan", "chat-request", "chat-completed"] : [],
+		);
+		expect(baseline.statements).toEqual([{ sql: expect.any(String), parameters: ["0"], rowCount: mixed ? 3 : 0 }]);
+		const [statement] = baseline.statements;
+		const verifyPlan = async () => {
+			const plan = await database.all(`EXPLAIN QUERY PLAN ${statement!.sql}`, statement!.parameters);
+			expect(plan).toEqual([
+				expect.objectContaining({
+					detail: expect.stringMatching(
+						/^SEARCH ticket_notifications USING INDEX ticket_notifications_visible_id \(id>\?\)$/,
+					),
+				}),
+			]);
+		};
+		await verifyPlan();
+		let previousSize = 0;
+		for (const historySize of [1_000, 10_000]) {
+			await database.run(
+				`WITH RECURSIVE history(n) AS (SELECT ? UNION ALL SELECT n + 1 FROM history WHERE n < ?)
+				INSERT INTO ticket_notifications(source,condition,at,archivedAt,excerpt)
+				SELECT 'chat-completion:unrelated', CAST(n AS TEXT), ?, ?,
+					CASE WHEN n % 2 = 0 THEN 'Archived answer' END
+				FROM history`,
+				[previousSize + 1, historySize, at, at],
+			);
+			expect(await refresh()).toEqual(baseline);
+			await verifyPlan();
+			previousSize = historySize;
+		}
+	} finally {
+		await database.close();
 		await rm(root, { recursive: true, force: true });
 	}
 });
