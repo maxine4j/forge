@@ -346,6 +346,30 @@ test("assistant Markdown tables survive streaming and reopening a standalone cha
 	await expectChatTable(page, chat);
 });
 
+test("chat renders a final JSON report below Markdown prose", async ({ page }) => {
+	const mock = new MockApi();
+	await mockProjectReads(page, mock);
+	const chatId = "123e4567-e89b-42d3-a456-426614174005";
+	const view = agentViewSchema.parse(mock.read(new URL(`/api/agents/${chatId}`, "http://forge.test")));
+	await serveUpdates(page, chatId, () => ({
+		...view,
+		thread: { ...view.thread, status: "idle" },
+		items: [
+			{
+				id: "final-report",
+				role: "assistant",
+				finalAnswer: true,
+				text: 'Checked the literal `"`.\n{"status":"complete","summary":"Handled the literal }."}',
+			},
+		],
+	}));
+	await page.goto(`/projects/forge/chats?chat=${chatId}`);
+	const reply = page.getByRole("article", { name: "Codex" }).filter({ hasText: "Checked the literal" });
+	await expect(reply.getByRole("button", { name: "Copy JSON" })).toBeVisible({ timeout: 15_000 });
+	await expect(reply.locator("p > code")).toHaveText('"');
+	await expect(reply.getByText('"Handled the literal }."', { exact: true })).toBeVisible();
+});
+
 test("agent ticket references open details without interrupting the project chat", async ({ page }) => {
 	const mock = new MockApi();
 	await mockProjectReads(page, mock);

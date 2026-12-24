@@ -1,6 +1,9 @@
 import { z } from "zod";
 
 import type { AgentOptions, AgentSettings } from "./types.ts";
+
+export { readFinalJson, type FinalJsonObject } from "./final-json.ts";
+
 export const agentStatusSchema = z.enum([
 	"creating",
 	"idle",

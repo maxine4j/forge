@@ -1,3 +1,5 @@
+import { readFinalJson } from "@forge/contracts/agents";
+
 export type CompletionReport =
 	| { status: "complete"; summary?: string }
 	| { status: "incomplete"; summary?: string; remaining: string }
@@ -49,39 +51,15 @@ export function validateCompletionReport(
 	answer: string,
 	requirements: CompletionRequirements = completionReportRequirements(),
 ): CompletionReportValidation {
-	const text = answer.trim();
-	const fence = /^```json[ \t]*\r?\n([\s\S]+)\r?\n```$/.exec(text);
-	const candidates = fence ? [fence[1]!] : text ? [text, ...lastLineCandidates(text)] : [];
-	let schemaFailure: string[] | undefined;
-	let parsedNonObject = false;
-	for (const candidate of candidates) {
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(candidate);
-		} catch {
-			continue;
-		}
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-			parsedNonObject = true;
-			continue;
-		}
-		const validation = validateReportObject(parsed as Record<string, unknown>, requirements);
-		if (validation.valid) return validation;
-		schemaFailure ??= validation.messages;
-	}
-	if (schemaFailure) return { valid: false, messages: schemaFailure };
-	if (parsedNonObject) return { valid: false, messages: ["The completion report must be a single JSON object."] };
-	if (!text) return { valid: false, messages: ["The completion report is missing."] };
+	const json = readFinalJson(answer);
+	if (json === "non-object")
+		return { valid: false, messages: ["The completion report must be a single JSON object."] };
+	if (json) return validateReportObject(json.value, requirements);
+	if (!answer.trim()) return { valid: false, messages: ["The completion report is missing."] };
 	return {
 		valid: false,
 		messages: ["The reply does not end with a valid JSON completion report."],
 	};
-}
-
-function lastLineCandidates(text: string): string[] {
-	const lastLine = text.lastIndexOf("\n");
-	const line = lastLine >= 0 ? text.slice(lastLine + 1) : undefined;
-	return line !== undefined && line !== text ? [line] : [];
 }
 
 function validateReportObject(

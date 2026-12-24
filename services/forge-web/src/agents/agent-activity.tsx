@@ -1,4 +1,4 @@
-import type { AgentItem } from "@forge/contracts/agents";
+import { readFinalJson, type AgentItem, type FinalJsonObject } from "@forge/contracts/agents";
 import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
 import { gfmTable } from "micromark-extension-gfm-table";
 import { lazy, Suspense, useState, type ReactNode } from "react";
@@ -84,8 +84,6 @@ export const PlanMarkdown = ({
 	</Suspense>
 );
 
-export type JsonMessage = { value: Record<string, unknown>; payload: string; prose?: string };
-
 const isTrailingTrivia = (character: string): boolean => character === "`" || /\s/.test(character);
 
 // End of the meaningful text: trailing whitespace and fence markers are not content.
@@ -129,24 +127,26 @@ const matchingOpenBrace = (text: string, end: number, trackStrings: boolean): nu
 // Text before the object stays visible as Markdown, without a fence opener line.
 const leadingProse = (text: string, start: number): string | undefined => {
 	const lines = text.slice(0, start).replace(/\s+$/, "").split("\n");
-	while (lines.length > 0 && /^\s*```[^\n]*$/.test(lines[lines.length - 1]!)) lines.pop();
+	if (/^\s*```[^\n]*$/.test(lines.at(-1) ?? "")) lines.pop();
 	const prose = lines.join("\n").trim();
 	return prose.length > 0 ? prose : undefined;
 };
 
-export function parseJsonObject(text: string): JsonMessage | undefined {
+export function parseJsonObject(text: string): FinalJsonObject | undefined {
+	const json = readFinalJson(text);
+	if (json) return json === "non-object" ? undefined : json;
+
+	// Chat also displays trailing objects outside the managed report formats.
 	const end = contentEnd(text);
 	if (end === 0) return undefined;
 	for (const trackStrings of [true, false]) {
 		const start = matchingOpenBrace(text, end, trackStrings);
 		if (start === undefined) continue;
 		const payload = text.slice(start, end);
-		try {
-			const value: unknown = JSON.parse(payload);
-			if (value !== null && typeof value === "object" && !Array.isArray(value))
-				return { value: value as Record<string, unknown>, payload, prose: leadingProse(text, start) };
-		} catch {
-			/* Render invalid candidates as Markdown. */
+		const parsed = readFinalJson(payload);
+		if (parsed && parsed !== "non-object" && parsed.payload === payload) {
+			const prose = leadingProse(text, start);
+			return { ...parsed, ...(prose && { prose }) };
 		}
 	}
 	return undefined;

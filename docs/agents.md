@@ -332,8 +332,10 @@ expandable tree with a copy control preserving the original JSON payload. The
 object may be the whole reply or the last value in it, bare or inside a JSON code
 fence; any text above stays visible as Markdown. Arrays, scalars and objects with
 trailing text after them stay Markdown. Legacy messages without phase metadata
-remain Markdown. This display marker is separate from managed completion-report
-capture; transcript text is unchanged.
+remain Markdown. Chat uses the same JSON extraction as
+[managed completion reports](#managed-implementer-completion-reports) before
+checking for other trailing objects it can display. The display marker is
+separate from managed report capture, and transcript text is unchanged.
 
 Request, history recovery, composer discovery and failed-turn explanations use
 [shared notifications](foundation.md#shared-notifications). Saved failures announce

@@ -12,7 +12,7 @@ describe("JSON chat payloads", () => {
 		expect(parseJsonObject(text)).toBeUndefined();
 	});
 	it("keeps an earlier fenced block as prose", () => {
-		expect(parseJsonObject("```json\n{}\n```\n```json\n{}\n```")?.prose).toBe("```json\n{}");
+		expect(parseJsonObject("```json\n{}\n```\n```json\n{}\n```")?.prose).toBe("```json\n{}\n```");
 	});
 	it("keeps free text above the final object as prose", () => {
 		expect(parseJsonObject('Here is the report:\n{"status":"complete"}')).toEqual({
@@ -23,6 +23,15 @@ describe("JSON chat payloads", () => {
 	});
 	it("reads a fenced object below free text and drops the fence opener", () => {
 		expect(parseJsonObject('Notes\r\n```json\r\n{"ok":true}\r\n```\r\n')?.prose).toBe("Notes");
+	});
+	it("reads the final report independently of quotes and braces in the preceding Markdown", () => {
+		const prose = 'Checked the literal `"`.';
+		const payload = '{"status":"complete","summary":"Handled the literal }."}';
+		expect(parseJsonObject(`${prose}\r\n  ${payload}\r\n  `)).toEqual({
+			prose,
+			payload,
+			value: { status: "complete", summary: "Handled the literal }." },
+		});
 	});
 	it("survives unbalanced braces and quotes in the prose above", () => {
 		expect(parseJsonObject('Use {placeholder} config:\n{"a":{"b":[1,2]}}')?.value).toEqual({ a: { b: [1, 2] } });
