@@ -6692,7 +6692,9 @@ test("unavailable and loading tickets use a closable surface on every presentati
 	await expect(page).toHaveURL("/settings");
 });
 
-test("ticket loading keeps the header controls and aligns chat bubbles with the transcript edges", async ({ page }) => {
+test("ticket chat loading keeps the header controls and shows a composer skeleton below the empty transcript", async ({
+	page,
+}) => {
 	await page.setViewportSize({ width: 390, height: 900 });
 	await setup(page, false, true);
 	const ticketResponse = Promise.withResolvers<void>();
@@ -6710,7 +6712,7 @@ test("ticket loading keeps the header controls and aligns chat bubbles with the 
 		await historyResponse.promise;
 		await route.fallback();
 	});
-	await page.goto(`${boardPath}?ticket=TASK-1`);
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const pending = page.getByRole("dialog", { name: "Ticket", exact: true });
 	await expect(pending.getByRole("heading", { name: "TASK-1" })).toBeVisible();
 	await expect(pending.locator(".ticket-title-placeholder")).toBeVisible();
@@ -6720,35 +6722,46 @@ test("ticket loading keeps the header controls and aligns chat bubbles with the 
 	await pending.getByRole("tab", { name: "Details" }).press("End");
 	await expect(pending.getByRole("tabpanel", { name: "Cost" })).toBeVisible();
 	await pending.getByRole("tab", { name: "Chat" }).click();
-	await expect(pending.getByRole("tabpanel", { name: "Chat" }).getByRole("status")).toHaveAccessibleName(
-		"Loading ticket chat",
-	);
+	const pendingChat = pending.getByRole("tabpanel", { name: "Chat" });
+	await expect(pendingChat.getByRole("status")).toHaveText("Loading history…");
+	await expect(pendingChat.locator(".composer-skeleton")).toBeVisible();
 
 	ticketResponse.resolve();
 	const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	const chat = ticket.getByRole("tabpanel", { name: "Chat" });
-	await expect(chat.getByRole("status", { name: "Loading ticket chat" })).toBeVisible();
+	const loadingPill = chat.getByRole("status").filter({ hasText: "Loading history…" });
+	const composerSkeleton = chat.locator(".composer-skeleton");
+	await expect(loadingPill).toBeVisible();
+	await expect(composerSkeleton).toBeVisible();
 	workflowResponse.resolve();
 	const transcript = chat.getByLabel("Conversation history");
-	await expect(transcript.getByRole("status", { name: "Loading chat history" })).toBeVisible();
-	const bubbles = transcript.locator(".chat-skeleton-bubble");
-	await expect(bubbles).toHaveCount(3);
+	await expect(transcript).toBeVisible();
+	await expect(transcript).toHaveText("");
+	await expect(transcript.locator(".skeleton-bar")).toHaveCount(0);
+	await expect(loadingPill).toBeVisible();
+	const input = chat.getByRole("textbox", { name: "Message", exact: true });
+	await expect(input).toHaveCount(0);
 	for (const [width, presentation] of [
 		[390, "ticket-full-screen"],
 		[1280, "ticket-docked"],
 	] as const) {
 		await page.setViewportSize({ width, height: 900 });
 		await expect(ticket).toHaveClass(new RegExp(presentation));
-		const [log, right, left] = await Promise.all([
+		const [log, composer, pill] = await Promise.all([
 			transcript.boundingBox(),
-			bubbles.nth(0).boundingBox(),
-			bubbles.nth(1).boundingBox(),
+			composerSkeleton.boundingBox(),
+			loadingPill.boundingBox(),
 		]);
-		expect(Math.abs(left!.x - log!.x)).toBeLessThan(8);
-		expect(Math.abs(right!.x + right!.width - log!.x - log!.width)).toBeLessThan(8);
+		expect(pill!.y - log!.y).toBeLessThan(24);
+		expect(composer!.y).toBeGreaterThanOrEqual(log!.y + log!.height - 1);
 	}
 	historyResponse.resolve();
-	await expect(bubbles).toHaveCount(0);
+	await expect(loadingPill).toHaveCount(0);
+	await expect(composerSkeleton).toHaveCount(0);
+	await expect(input).toBeVisible();
+	await expect(
+		transcript.getByText("Planning message 29: implement search with tests.", { exact: true }),
+	).toBeVisible();
 });
 
 test("an unavailable Agents ticket uses the centred surface", async ({ page }) => {

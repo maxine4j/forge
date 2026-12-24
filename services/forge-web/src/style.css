@@ -819,28 +819,6 @@
 	border-radius: 18px;
 	background: #2b2c31;
 }
-.chat-skeleton {
-	display: grid;
-	gap: 20px;
-}
-.chat-skeleton-bubble {
-	width: min(75%, 20rem);
-	padding: 12px 16px;
-	border: 1px solid #30363d;
-	border-radius: 18px;
-	background: #161b22;
-}
-.chat-skeleton-user {
-	justify-self: end;
-	width: min(65%, 15rem);
-	background: #2b2c31;
-}
-.chat-skeleton-user:last-child {
-	width: min(45%, 9rem);
-}
-.chat-skeleton-user .skeleton-bar {
-	background: #3b414b;
-}
 .agent-message h4 {
 	font-size: 11px;
 	color: #8b949e;
@@ -4629,6 +4607,17 @@ summary {
 	border-radius: 4px;
 	background: #262d37;
 	vertical-align: middle;
+}
+.composer-skeleton .agent-draft .skeleton-bar {
+	position: absolute;
+	inset-block-start: 50%;
+	transform: translateY(-50%);
+}
+.composer-skeleton-send {
+	margin-inline-start: auto;
+	inline-size: 30px;
+	block-size: 30px;
+	border-radius: 50%;
 }
 .loading-spinner {
 	flex: 0 0 auto;

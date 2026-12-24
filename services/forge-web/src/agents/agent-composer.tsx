@@ -11,6 +11,7 @@ import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type R
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
 import { Dropdown } from "../dropdown.tsx";
+import { SkeletonBar } from "../loading-skeleton.tsx";
 import { useErrorState, useToastAnchor, useToast } from "../toasts/toasts.tsx";
 import { AgentOptionsRevision, ExecutionSettings } from "./execution-settings.tsx";
 
@@ -66,6 +67,17 @@ const ContextWindow = ({
 		</div>
 	);
 };
+
+export const ComposerSkeleton = () => (
+	<div className='agent-composer composer-skeleton' aria-hidden='true'>
+		<div className='agent-draft'>
+			<SkeletonBar width='min(65%, 14rem)' />
+		</div>
+		<div className='agent-composer-footer'>
+			<div className='skeleton-bar composer-skeleton-send' />
+		</div>
+	</div>
+);
 
 export const AgentComposer = ({
 	id,

@@ -621,7 +621,9 @@ Opening ticket Chat automatically loads the current thread and reconciles
 recoverable execution state. Running or waiting chats retain their live activity,
 and untouched empty chats need no resume. Sidebar chats hide the internal
 `uncertain` status and recover only when selected. The conversation shows a
-history loading indicator and blocks sending until recovery completes. Recovery failures show a retry action;
+history loading indicator and blocks sending until recovery completes. Ticket Chat
+shows a [composer placeholder](tickets.md#ticket-chat) while the initial view loads.
+Recovery failures show a retry action;
 failed recovery requires an explicit retry. Drafts survive recovery.
 Truncation is visible. The [thread event stream](#interactive-agents) drives
 serialized, coalesced snapshot reads while connected. Periodic reads provide a

@@ -14,7 +14,8 @@ import {
 import { useEffect, useRef, useState, useId } from "react";
 import { useLocation } from "react-router";
 
-import { ChatSkeleton, Conversation } from "../agents/agent-chat.tsx";
+import { Conversation } from "../agents/agent-chat.tsx";
+import { ComposerSkeleton } from "../agents/agent-composer.tsx";
 import { PlanReviewControls } from "../agents/plan-review-controls.tsx";
 import { subscribeLiveUpdates } from "../api/live-updates.ts";
 import { ResourcePoller } from "../api/resource-poller.ts";
@@ -137,8 +138,13 @@ const TicketSections = ({
 );
 
 const TicketChatLoading = () => (
-	<div className='agent-messages'>
-		<ChatSkeleton label='Loading ticket chat' />
+	<div className='agent-conversation'>
+		<div className='agent-history'>
+			<div className='agent-chat-notices'>
+				<p role='status'>Loading history…</p>
+			</div>
+		</div>
+		<ComposerSkeleton />
 	</div>
 );
 
