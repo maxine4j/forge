@@ -935,11 +935,21 @@ summarizing any archived parents its items reference, so archived children group
 correctly even when their parent epic sits on a later page. Reads are indexed
 keyset scans with a single lookahead row, backed by idempotent partial indexes
 for the active list ordering, active children per epic and status, and the
-per-project archived `(projectId, number)` cursor. Tasks starts both streams
-only for the visible project Backlog with Show archived enabled, merges loaded
-pages by ID, keeps table sorting, revalidates only loaded pages while archives
-are visible, and ignores stale responses after project, filter or generation
-changes. With the filter hidden, no archive request is issued. Adding or moving an unfinished draft can change completion.
+per-project archived `(projectId, number)` cursor. The project Backlog starts
+both streams from the first page when Show archived is enabled. After a
+successful ticket or epic archive, both streams replay from the first page
+through their own committed page depth, requesting at least one page and stopping
+at the end of the stream. Each stream replaces its rows and continuation only
+after its full replay succeeds. The ticket stream also replaces its parent epic
+summaries. A failed replay retains the previous snapshot and shows a stream
+error. The next archive action or an available footer retry starts that stream
+again from the first page. Load more uses the committed continuation for each
+stream with more pages, merges by ID, and preserves Backlog sorting.
+
+A mutation refresh supersedes any pending archive load. Hiding Show archived,
+leaving Backlog, or switching projects discards pending results and resets both
+streams. No archive collection requests start while the filter is hidden.
+Adding or moving an unfinished draft can change completion.
 
 `POST /api/epics/:id/archive` archives the epic and every current unarchived child
 ticket in one SQLite transaction, stamping the same `archivedAt` on each. It is

@@ -11,7 +11,7 @@ import {
 	type TicketExecutionSettings,
 	type Ticket,
 } from "@forge/contracts/tickets";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation, useSearchParams, useNavigate } from "react-router";
 
 import type { IWorkspaceApi } from "../api/workspace-api.ts";
@@ -333,71 +333,116 @@ export const Tasks = ({
 	const archiveController = useRef<AbortController | undefined>(undefined);
 	const archiveEpoch = useRef(0);
 	const archiveBusyLock = useRef(false);
-	const ticketArchivedAfter = useRef<number | null>(null);
-	const epicArchivedAfter = useRef<number | null>(null);
-	const loadedTicketPages = useRef(0);
-	const loadedEpicPages = useRef(0);
-	const archiveQuery = useCallback(
-		(after: number | null) => {
-			const query = new URLSearchParams({ projectId: projectId ?? "" });
-			if (after !== null) query.set("after", String(after));
-			return query.toString();
-		},
-		[projectId],
-	);
-	/** Fetch up to `pages` keyset pages for one stream from its current cursor, merging by ID. */
+	const archiveProgress = useRef({
+		tickets: { cursor: null as number | null, pages: 0, retryReplacement: false },
+		epics: { cursor: null as number | null, pages: 0, retryReplacement: false },
+	});
 	const fetchArchivedPages = useCallback(
-		async (kind: "tickets" | "epics", pages: number, epoch: number, signal: AbortSignal): Promise<boolean> => {
-			let after = kind === "tickets" ? ticketArchivedAfter.current : epicArchivedAfter.current;
-			let ok = true;
-			for (let page = 0; page < pages; page++) {
-				try {
+		async (
+			kind: "tickets" | "epics",
+			startingCursor: number | null,
+			pages: number,
+			mode: "replace" | "append",
+			ownsArchive: () => boolean,
+			signal: AbortSignal,
+		) => {
+			const stagedTickets: Ticket[] = [];
+			const stagedEpics: EpicSummary[] = [];
+			const stagedParents: EpicSummary[] = [];
+			let after = startingCursor;
+			let fetched = 0;
+			try {
+				do {
+					if (!ownsArchive()) return;
+					const query = new URLSearchParams({ projectId: projectId ?? "" });
+					if (after !== null) query.set("after", String(after));
 					if (kind === "tickets") {
 						const result = await api.read(
-							`tickets/archived?${archiveQuery(after)}`,
+							`tickets/archived?${query}`,
 							archivedTicketPageSchema,
 							"GET",
 							undefined,
 							signal,
 						);
-						if (archiveEpoch.current !== epoch || signal.aborted) return false;
-						setArchivedTickets((current) => mergeById(current, result.items));
-						setArchivedParentEpics((current) => mergeById(current, result.parentEpics));
+						stagedTickets.push(...result.items);
+						stagedParents.push(...result.parentEpics);
 						after = result.nextCursor;
-						ticketArchivedAfter.current = after;
-						setTicketArchivedCursor(after);
-						loadedTicketPages.current = page + 1;
 					} else {
 						const result = await api.read(
-							`epics/archived?${archiveQuery(after)}`,
+							`epics/archived?${query}`,
 							archivedEpicPageSchema,
 							"GET",
 							undefined,
 							signal,
 						);
-						if (archiveEpoch.current !== epoch || signal.aborted) return false;
-						setArchivedEpics((current) => mergeById(current, result.items));
+						stagedEpics.push(...result.items);
 						after = result.nextCursor;
-						epicArchivedAfter.current = after;
-						setEpicArchivedCursor(after);
-						loadedEpicPages.current = page + 1;
 					}
-				} catch {
-					ok = false;
-					break;
-				}
+					fetched++;
+				} while (fetched < pages && after !== null);
+			} catch {
+				if (!ownsArchive()) return;
+				archiveProgress.current[kind].retryReplacement = mode === "replace";
+				setArchivedErrors((current) => ({ ...current, [kind]: `Cannot load archived ${kind}.` }));
+				return;
 			}
-			if (archiveEpoch.current === epoch && !signal.aborted)
-				setArchivedErrors((current) => {
-					if (ok && !current[kind]) return current;
-					const next = { ...current };
-					if (ok) delete next[kind];
-					else next[kind] = `Cannot load archived ${kind === "tickets" ? "tickets" : "epics"}.`;
-					return next;
-				});
-			return ok;
+
+			if (!ownsArchive()) return;
+			archiveProgress.current[kind] = {
+				cursor: after,
+				pages: mode === "append" ? archiveProgress.current[kind].pages + fetched : fetched,
+				retryReplacement: false,
+			};
+			const commitRows = <Item extends { id: string }>(current: Item[], incoming: Item[]) =>
+				mergeById(mode === "append" ? current : [], incoming);
+			if (kind === "tickets") {
+				setArchivedTickets((current) => commitRows(current, stagedTickets));
+				setArchivedParentEpics((current) => commitRows(current, stagedParents));
+				setTicketArchivedCursor(after);
+			} else {
+				setArchivedEpics((current) => commitRows(current, stagedEpics));
+				setEpicArchivedCursor(after);
+			}
+			setArchivedErrors((current) => {
+				if (!current[kind]) return current;
+				const next = { ...current };
+				delete next[kind];
+				return next;
+			});
 		},
-		[api, archiveQuery],
+		[api, projectId],
+	);
+	const runArchiveOperation = useCallback(
+		async (mode: "replace" | "append") => {
+			archiveController.current?.abort();
+			const controller = new AbortController();
+			archiveController.current = controller;
+			const epoch = ++archiveEpoch.current;
+			const ownsArchive = () => archiveEpoch.current === epoch && !controller.signal.aborted;
+			archiveBusyLock.current = true;
+			setArchivedBusy(true);
+			await Promise.all(
+				(["tickets", "epics"] as const).map((kind) => {
+					const { cursor, pages, retryReplacement } = archiveProgress.current[kind];
+					if (mode === "replace" || retryReplacement)
+						return fetchArchivedPages(
+							kind,
+							null,
+							Math.max(1, pages),
+							"replace",
+							ownsArchive,
+							controller.signal,
+						);
+					if (cursor !== null)
+						return fetchArchivedPages(kind, cursor, 1, "append", ownsArchive, controller.signal);
+					return undefined;
+				}),
+			);
+			if (!ownsArchive()) return;
+			archiveBusyLock.current = false;
+			setArchivedBusy(false);
+		},
+		[fetchArchivedPages],
 	);
 	const resetArchived = () => {
 		setArchivedTickets([]);
@@ -406,79 +451,35 @@ export const Tasks = ({
 		setTicketArchivedCursor(null);
 		setEpicArchivedCursor(null);
 		setArchivedErrors({});
-		ticketArchivedAfter.current = null;
-		epicArchivedAfter.current = null;
-		loadedTicketPages.current = 0;
-		loadedEpicPages.current = 0;
+		archiveProgress.current = {
+			tickets: { cursor: null, pages: 0, retryReplacement: false },
+			epics: { cursor: null, pages: 0, retryReplacement: false },
+		};
+		archiveBusyLock.current = false;
+		setArchivedBusy(false);
 	};
-	useEffect(() => {
+	const invalidateArchive = useCallback(() => {
+		archiveEpoch.current++;
 		archiveController.current?.abort();
-		archiveEpoch.current += 1;
-		const epoch = archiveEpoch.current;
+		archiveController.current = undefined;
+	}, []);
+	useLayoutEffect(() => {
 		// oxlint-disable-next-line react/set-state-in-effect
 		resetArchived();
-		if (!archiveVisible) {
-			setArchivedBusy(false);
-			return undefined;
-		}
-		const controller = new AbortController();
-		archiveController.current = controller;
-		archiveBusyLock.current = true;
-		setArchivedBusy(true);
-		void (async () => {
-			const [ticketsOk, epicsOk] = await Promise.all([
-				fetchArchivedPages("tickets", 1, epoch, controller.signal),
-				fetchArchivedPages("epics", 1, epoch, controller.signal),
-			]);
-			if (archiveEpoch.current !== epoch || controller.signal.aborted) return;
-			setArchivedBusy(false);
-			archiveBusyLock.current = false;
-			void ticketsOk;
-			void epicsOk;
-		})();
-		return () => controller.abort();
-	}, [archiveVisible, projectId, fetchArchivedPages]);
-	// Archive actions revalidate only the pages that are already loaded.
+		if (!archiveVisible) return;
+		void runArchiveOperation("replace");
+		return invalidateArchive;
+	}, [archiveVisible, invalidateArchive, runArchiveOperation]);
+
 	const archiveTickSeen = useRef(archiveTick);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (archiveTick === archiveTickSeen.current) return;
 		archiveTickSeen.current = archiveTick;
-		if (!archiveVisible) return;
-		const epoch = archiveEpoch.current;
-		const controller = archiveController.current;
-		if (!controller || controller.signal.aborted) return;
-		archiveBusyLock.current = true;
-		setArchivedBusy(true);
-		void (async () => {
-			await Promise.all([
-				fetchArchivedPages("tickets", loadedTicketPages.current, epoch, controller.signal),
-				fetchArchivedPages("epics", loadedEpicPages.current, epoch, controller.signal),
-			]);
-			if (archiveEpoch.current !== epoch || controller.signal.aborted) return;
-			setArchivedBusy(false);
-			archiveBusyLock.current = false;
-		})();
-	}, [archiveTick, archiveVisible, fetchArchivedPages]);
+		// oxlint-disable-next-line react/set-state-in-effect
+		if (archiveVisible) void runArchiveOperation("replace");
+	}, [archiveTick, archiveVisible, runArchiveOperation]);
 	const loadMoreArchived = () => {
-		if (archiveBusyLock.current) return;
-		const controller = archiveController.current;
-		if (!controller || controller.signal.aborted) return;
-		const epoch = archiveEpoch.current;
-		archiveBusyLock.current = true;
-		setArchivedBusy(true);
-		void (async () => {
-			await Promise.all([
-				ticketArchivedAfter.current !== null || archivedErrors.tickets
-					? fetchArchivedPages("tickets", 1, epoch, controller.signal)
-					: Promise.resolve(true),
-				epicArchivedAfter.current !== null || archivedErrors.epics
-					? fetchArchivedPages("epics", 1, epoch, controller.signal)
-					: Promise.resolve(true),
-			]);
-			if (archiveEpoch.current !== epoch || controller.signal.aborted) return;
-			setArchivedBusy(false);
-			archiveBusyLock.current = false;
-		})();
+		if (archiveVisible && !archiveBusyLock.current) void runArchiveOperation("append");
 	};
 	const archivedFooter =
 		archiveVisible

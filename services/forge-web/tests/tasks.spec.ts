@@ -1658,8 +1658,10 @@ const setup = async (
 	const epics: Epic[] = [];
 	let failArchive = false;
 	let failEpicArchives = false;
-	const archiveReads = { tickets: 0, epics: 0 };
-	const failArchivedReads = { tickets: false, epics: false };
+	type ArchiveStream = "tickets" | "epics";
+	const archiveCursors: Record<ArchiveStream, (number | undefined)[]> = { tickets: [], epics: [] };
+	const failArchivedReads: Record<ArchiveStream, boolean | number> = { tickets: false, epics: false };
+	let holdArchivedTickets: ((respond: () => Promise<void>) => Promise<void>) | undefined;
 	let failSave = false;
 	let failList = false;
 	let hold: Promise<void> | undefined;
@@ -1690,14 +1692,14 @@ const setup = async (
 			if (path === "/api/tickets/notifications") return route.fulfill({ json: [] });
 			if (path === "/api/tickets/archived" || path === "/api/epics/archived") {
 				const stream = path === "/api/tickets/archived" ? "tickets" : "epics";
-				archiveReads[stream]++;
-				if (failArchivedReads[stream])
-					return route.fulfill({ status: 503, json: { error: "archive-unavailable" } });
 				const query = archivedPageQuerySchema.safeParse(
 					Object.fromEntries(new URL(route.request().url()).searchParams),
 				);
 				if (!query.success) return route.fulfill({ status: 400, json: { error: "invalid-request" } });
 				const { projectId: pageProjectId, after } = query.data;
+				archiveCursors[stream].push(after);
+				if (failArchivedReads[stream] === true || failArchivedReads[stream] === after)
+					return route.fulfill({ status: 503, json: { error: "archive-unavailable" } });
 				const numericId = (id: string) => Number(id.slice(id.indexOf("-") + 1));
 				const summarizeEpic = (value: Epic) => {
 					const children = tickets.filter((ticket) => !ticket.archivedAt && ticket.epicId === value.id);
@@ -1734,9 +1736,13 @@ const setup = async (
 					...new Set(items.map((ticket) => (ticket as { epicId?: string | null }).epicId).filter(Boolean)),
 				]
 					.map((id) => epics.find((epic) => epic.id === id))
-					.filter((epic): epic is Epic => Boolean(epic))
+					.filter((epic): epic is Epic => Boolean(epic?.archivedAt))
 					.map(summarizeEpic);
-				return route.fulfill({ json: { items, nextCursor, parentEpics } });
+				const body = JSON.stringify({ items, nextCursor, parentEpics });
+				const respond = () => route.fulfill({ contentType: "application/json", body });
+				const heldResponse = holdArchivedTickets;
+				holdArchivedTickets = undefined;
+				return heldResponse ? heldResponse(respond) : respond();
 			}
 			if (path === "/api/epics" || path.startsWith("/api/epics/")) {
 				const summarize = (value: Epic) => {
@@ -2154,9 +2160,25 @@ const setup = async (
 		setArchiveFailure: (value: boolean) => {
 			failArchive = value;
 		},
-		archiveReads: () => ({ ...archiveReads }),
-		failArchivedReads: (stream: "tickets" | "epics", value: boolean) => {
+		archiveReads: () => ({ tickets: archiveCursors.tickets.length, epics: archiveCursors.epics.length }),
+		archiveCursors,
+		failArchivedReads: (stream: ArchiveStream, value: boolean | number) => {
 			failArchivedReads[stream] = value;
+		},
+		holdNextArchivedTickets: () => {
+			const requested = Promise.withResolvers<void>();
+			const release = Promise.withResolvers<void>();
+			const served = Promise.withResolvers<void>();
+			holdArchivedTickets = async (respond) => {
+				requested.resolve();
+				await release.promise;
+				try {
+					await respond();
+				} finally {
+					served.resolve();
+				}
+			};
+			return { requested: requested.promise, release: release.resolve, served: served.promise };
 		},
 		failEpicArchives: (value: boolean) => {
 			failEpicArchives = value;
@@ -3090,6 +3112,119 @@ test("archived epic deep links open details while creation selectors exclude arc
 	expect(f.tickets().at(-1)?.epicId ?? undefined).toBeUndefined();
 });
 
+async function archiveBacklogTicket(page: Page, id: string) {
+	await page.getByRole("button", { name: new RegExp(`^${id} `) }).click();
+	await page.getByRole("button", { name: "Ticket actions", exact: true }).click();
+	await page.getByRole("button", { name: "Archive ticket", exact: true }).click();
+	const confirmation = page.getByRole("dialog", { name: `Archive ${id}?` });
+	await confirmation.getByRole("button", { name: "Archive", exact: true }).click();
+	await expect(confirmation).toBeHidden();
+}
+
+const archivedBacklogRows = (page: Page, name: RegExp, scope: Page | Locator = page) =>
+	scope.getByRole("row").filter({ has: page.getByRole("button", { name }), hasText: "Archived" });
+
+test("archive refresh replays two ticket pages and supersedes a pending load more", async ({ page }) => {
+	test.setTimeout(60_000);
+	const f = await setup(page);
+	f.tickets().push(
+		...Array.from({ length: 230 }, (_, index) => ({
+			...f.tickets()[0]!,
+			id: `TASK-${1000 + index}`,
+			archivedAt: createdAt,
+		})),
+	);
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	const archived = page.getByRole("checkbox", { name: "Show archived", exact: true });
+	await archived.check();
+	await archived.press("Escape");
+	const loadMore = page.getByRole("button", { name: "Load more archived", exact: true });
+	const archivedRows = archivedBacklogRows(page, /^TASK-(?:1 |1\d{3} )/);
+	await loadMore.click();
+	await expect(archivedRows).toHaveCount(200);
+	expect(f.archiveCursors.tickets).toEqual([undefined, 1099]);
+
+	const pending = f.holdNextArchivedTickets();
+	await loadMore.click();
+	try {
+		await pending.requested;
+		await expect(page.getByRole("button", { name: "Loading…", exact: true })).toBeDisabled();
+		await archiveBacklogTicket(page, "TASK-1");
+		await expect(archivedBacklogRows(page, /^TASK-1 /)).toHaveCount(1);
+		await expect(loadMore).toBeEnabled();
+		expect(f.archiveCursors.tickets).toEqual([undefined, 1099, 1199, undefined, 1098]);
+		await expect(page.getByRole("button", { name: /^TASK-1199 / })).toHaveCount(0);
+	} finally {
+		pending.release();
+		await pending.served;
+	}
+	await expect(archivedRows).toHaveCount(200);
+	await loadMore.click();
+	await expect(archivedRows).toHaveCount(231);
+	expect(f.archiveCursors.tickets.at(-1)).toBe(1198);
+	expect(
+		new Set(await archivedRows.evaluateAll((rows) => rows.map((row) => row.textContent?.match(/TASK-\d+/)?.[0])))
+			.size,
+	).toBe(231);
+	await expect(loadMore).toHaveCount(0);
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	await expect(archived).toBeChecked();
+});
+
+test("epic archive cascade refreshes each stream at its committed depth and groups children", async ({ page }) => {
+	test.setTimeout(60_000);
+	const f = await setup(page);
+	f.epics.push(
+		{ id: "EPIC-1", projectId, title: "Cascade", description: "", createdAt },
+		...Array.from({ length: 230 }, (_, index) => ({
+			id: `EPIC-${1000 + index}`,
+			projectId,
+			title: "Retired epic",
+			description: "",
+			createdAt,
+			archivedAt: createdAt,
+		})),
+	);
+	for (const ticket of f.tickets()) ticket.epicId = "EPIC-1";
+	f.tickets().push({
+		...f.tickets()[0]!,
+		id: "TASK-1000",
+		epicId: "EPIC-1229",
+		archivedAt: createdAt,
+	});
+	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	const archived = page.getByRole("checkbox", { name: "Show archived", exact: true });
+	await archived.check();
+	await archived.press("Escape");
+	const loadMore = page.getByRole("button", { name: "Load more archived", exact: true });
+	await loadMore.click();
+	await expect(page.getByRole("heading", { name: "EPIC-1199 · Retired epic", exact: true })).toBeVisible();
+	await loadMore.waitFor();
+	const group = page.getByRole("region", { name: "EPIC-1 · Cascade", exact: true });
+	await group.getByRole("heading").getByRole("button").click();
+	const epic = page.getByRole("dialog", { name: "EPIC-1", exact: true });
+	await epic.getByRole("button", { name: "Epic actions", exact: true }).click();
+	await epic.getByRole("button", { name: "Archive epic", exact: true }).click();
+	const confirmation = page.getByRole("dialog", { name: "Archive EPIC-1?", exact: true });
+	await confirmation.getByRole("button", { name: "Archive epic", exact: true }).click();
+	await expect(confirmation).toBeHidden();
+	await expect(epic.locator(".epic-status")).toHaveText("Archived");
+	await epic.getByRole("button", { name: "Close epic", exact: true }).click();
+	await expect(epic).toBeHidden();
+	await expect(archivedBacklogRows(page, /^TASK-/, group)).toHaveCount(2);
+	await expect(loadMore).toBeEnabled();
+	expect(f.archiveCursors).toEqual({ tickets: [undefined, undefined], epics: [undefined, 1099, undefined, 1098] });
+	await expect(page.getByRole("heading", { name: "EPIC-1199 · Retired epic", exact: true })).toHaveCount(0);
+	const outsideParent = page.getByRole("region", { name: "EPIC-1229 · Retired epic", exact: true });
+	await expect(outsideParent.getByRole("button", { name: /^TASK-1000 / })).toBeVisible();
+	await loadMore.click();
+	await expect(page.getByRole("heading", { name: "EPIC-1228 · Retired epic", exact: true })).toBeVisible();
+	await expect(loadMore).toHaveCount(0);
+	expect(f.archiveCursors.epics.at(-1)).toBe(1198);
+});
+
 test("hidden archive filters issue zero archive reads while Show archived loads capped keyset pages", async ({
 	page,
 }) => {
@@ -3125,11 +3260,22 @@ test("hidden archive filters issue zero archive reads while Show archived loads 
 	await page.clock.fastForward(42_000);
 	await expect(archivedRows).toHaveCount(0);
 	expect(f.archiveReads()).toEqual({ tickets: 2, epics: 1 });
+	await archiveBacklogTicket(page, "TASK-1");
+	await expect(page.getByRole("button", { name: /^TASK-1 / })).toHaveCount(0);
+	await page.clock.fastForward(42_000);
+	expect(f.archiveReads()).toEqual({ tickets: 2, epics: 1 });
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	await archived.check();
+	await archived.press("Escape");
+	await expect(archivedRows).toHaveCount(99);
+	await expect(archivedBacklogRows(page, /^TASK-1 /)).toBeVisible();
+	expect(f.archiveCursors).toEqual({ tickets: [undefined, 1099, undefined], epics: [undefined, undefined] });
 });
 
 test("archive stream failures stay independent while rapid toggles and project switches settle cleanly", async ({
 	page,
 }) => {
+	test.setTimeout(60_000);
 	const f = await setup(page);
 	f.failArchivedReads("tickets", true);
 	f.epics.push({
@@ -3186,6 +3332,46 @@ test("archive stream failures stay independent while rapid toggles and project s
 	await page.getByRole("tab", { name: "Backlog", exact: true }).click();
 	await expect(page.getByRole("button", { name: /^TASK-2\d / })).toHaveCount(3);
 	await expect(failure).toHaveCount(0);
+
+	f.tickets().push(
+		...Array.from({ length: 230 }, (_, index) => ({
+			...f.tickets()[0]!,
+			id: `TASK-${1000 + index}`,
+			archivedAt: createdAt,
+		})),
+	);
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	await archived.uncheck();
+	await archived.check();
+	await archived.press("Escape");
+	const loadMore = page.getByRole("button", { name: "Load more archived", exact: true });
+	await loadMore.click();
+	const lastCommitted = page.getByRole("button", { name: /^TASK-1196 / });
+	await expect(lastCommitted).toBeVisible();
+
+	f.failArchivedReads("tickets", 1095);
+	f.epics.push({
+		id: "EPIC-8",
+		projectId,
+		title: "Newly retired",
+		description: "",
+		createdAt,
+		archivedAt: createdAt,
+	});
+	await archiveBacklogTicket(page, "TASK-1");
+	await expect(failure).toBeVisible();
+	await expect(loadMore).toBeEnabled();
+	expect(f.archiveCursors.tickets.slice(-2)).toEqual([undefined, 1095]);
+	await expect(lastCommitted).toBeVisible();
+	await expect(page.getByRole("button", { name: /^TASK-1 / })).toHaveCount(0);
+	await expect(page.getByRole("heading", { name: "EPIC-8 · Newly retired" })).toBeVisible();
+
+	f.failArchivedReads("tickets", false);
+	await loadMore.click();
+	await expect(failure).toHaveCount(0);
+	await expect(archivedBacklogRows(page, /^TASK-1 /)).toBeVisible();
+	await expect(lastCommitted).toHaveCount(0);
+	expect(f.archiveCursors.tickets.slice(-2)).toEqual([undefined, 1095]);
 });
 
 test("legacy and current archived ticket links resolve through keyed reads while archives stay hidden", async ({
