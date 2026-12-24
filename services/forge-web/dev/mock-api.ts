@@ -8,7 +8,7 @@ import {
 	type RelayMetrics,
 } from "@forge/contracts/model-providers";
 import type { PipelineRun } from "@forge/contracts/pipelines";
-import { defaultForgeSettings } from "@forge/contracts/settings";
+import { defaultForgeSettings, type AboutSettings } from "@forge/contracts/settings";
 import type { TaskAgent } from "@forge/contracts/task-agents";
 import {
 	archivedPageQuerySchema,
@@ -364,6 +364,10 @@ export class MockApi implements IMockApi {
 		const plannerAgentId = "123e4567-e89b-42d3-a456-426614174090";
 		this.routes.set("/api/projects", () => projects);
 		this.routes.set("/api/settings", () => defaultForgeSettings);
+		this.routes.set("/api/settings/about", (): AboutSettings => ({
+			backend: { commitSha: null, packageVersion: null, codexCliVersion: null },
+			relay: { status: "unconfigured", build: null, clients: [] },
+		}));
 		this.routes.set("/api/tickets/agent-metrics", () => ({
 			providers: [
 				{ providerId: openaiProvider.id, running: 1, reserved: 1 },

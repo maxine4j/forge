@@ -1,12 +1,38 @@
 # Forge development and deployment
 
+## Build identity
+
+Forge and the Ollama relay package `dist/build-info.json` with the commit SHA
+and package version. The Forge backend metadata also captures the exact
+`@openai/codex` pin from its package manifest. The frontend embeds its own
+identity in the JavaScript bundle. Build tooling accepts a full `BUILD_SHA`
+or reads the source checkout's HEAD during local builds. The SHA is unknown
+when neither is available. Runtime reads the packaged metadata at startup.
+
+CI passes `GITHUB_SHA` to both Dockerfiles. For a direct local Docker build,
+pass `--build-arg BUILD_SHA="$(git rev-parse HEAD)"` from the source checkout
+because the Docker context excludes `.git`. Use distinct full SHAs for verifying
+the Forge and relay images. Set `EXPECTED_FORGE_BUILD_SHA` for `pnpm test:image`
+and `EXPECTED_RELAY_BUILD_SHA` for `pnpm test:relay-image` to assert the supplied
+values in the served bundle and APIs. See the [About contract](foundation.md#about-settings).
+
 ## Ollama relay discovery
 
 Set `FORGE_OLLAMA_RELAY_ORIGIN` to the bare HTTP or HTTPS origin of the private relay listener, without credentials, path, query or fragment. The bundled deployment sets `http://ollama-relay:8081`; leaving the setting unset disables discovery. Forge polls immediately after startup recovery and every 30 seconds after an attempt, with a five-second deadline. The private `GET /providers` endpoint returns connected named workers as `{ providers: [{ workerId, contextWindow, concurrency }] }`, sorted by ID. Capabilities are null until telemetry arrives or when it becomes stale; fresh legacy telemetry defaults concurrency to 1. The public listener does not expose this endpoint.
 
+The private inventory also includes `relayBuild: { commitSha, packageVersion }`
+and an optional `clientCommit` on each worker. The last valid telemetry sample
+on the current connection supplies the commit even when its resource readings
+are stale. A new connection starts with an unknown commit. The About endpoint
+reads this inventory on demand with a five-second deadline and redirects
+disabled. Legacy inventories still supply worker IDs for About.
+
 Discovery creates an Ollama provider at `<origin>/<workerId>/openai/v1` or updates capabilities on an existing active provider with the same case-insensitive name and normalized endpoint. Matching manual providers retain their IDs and owner settings; conflicts are logged and skipped. Retired records remain in history and a connected worker can receive a new provider ID. Missing workers, invalid responses and older relays returning 404 leave existing providers and last known capabilities intact. See [provider API and fields](foundation.md#model-providers).
 
-With the local Forge and relay images built, `node services/forge/tests/relay-discovery-image-smoke.mjs` starts both on an isolated Docker network and checks discovery through the owner API using a named telemetry fixture with a custom context window.
+With the local Forge and relay images built, `node services/forge/tests/relay-discovery-image-smoke.mjs`
+starts both on an isolated Docker network and checks discovery and the About
+inventory through the owner API using a named telemetry fixture with a custom
+context window and client commit. It also accepts both expected build SHA variables.
 After `pnpm build`, `node services/forge/tests/relay-discovery-local-smoke.mjs` exercises the same discovery path with the built services and a temporary SQLite database on the host.
 
 ## Development checks

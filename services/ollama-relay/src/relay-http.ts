@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 
+import type { BuildIdentity } from "@forge/backend-infrastructure/build-info";
 import { messageBytes, readChunk, readFrame, sendFrame } from "@forge/backend-infrastructure/ollama/pairing-socket";
 import { readTelemetry } from "@forge/backend-infrastructure/ollama/telemetry";
 import { isWorkerId, maxChunkBytes, maxRequestBytes } from "@forge/backend-infrastructure/ollama/types";
@@ -37,6 +38,7 @@ export class RelayHttp {
 		private readonly limiter: PairingLimiter,
 		private readonly logger: { warn(message: string): void },
 		now: () => number,
+		private readonly build: BuildIdentity = { commitSha: null, packageVersion: null },
 	) {
 		this.workers = new WorkerRegistry(sleep, now);
 		this.pairing.on("upgrade", (request, socket, head) => this.upgrade(request, socket, head));
@@ -159,7 +161,7 @@ export class RelayHttp {
 
 	private async respond(request: IncomingMessage, response: ServerResponse): Promise<void> {
 		if (request.method === "GET" && request.url === "/providers")
-			return json(response, 200, { providers: this.workers.inventory() });
+			return json(response, 200, { relayBuild: this.build, providers: this.workers.inventory() });
 		const output = new HttpInferenceResponse(response);
 		const named = /^\/([^/]+)\/(openai\/v1\/(?:models|responses)|health|metrics)$/u.exec(request.url ?? "");
 		const id = named?.[1];

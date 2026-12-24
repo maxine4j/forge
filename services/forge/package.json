@@ -6,7 +6,7 @@
 	"scripts": {
 		"dev": "node --watch src/main.ts",
 		"start": "node dist/main.js",
-		"build": "tsc -p tsconfig.build.json",
+		"build": "tsc -p tsconfig.build.json && node ../../scripts/build-info.mjs forge",
 		"typecheck": "tsc --noEmit",
 		"test": "vitest run",
 		"test:integration": "vitest run --config tests/vitest.integration.config.ts",

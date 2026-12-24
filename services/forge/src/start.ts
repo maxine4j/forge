@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { readBuildInfo } from "@forge/backend-infrastructure/build-info";
 import * as files from "@forge/backend-infrastructure/file";
 import { createLogger } from "@forge/backend-infrastructure/logger";
 import { sleep } from "@forge/backend-infrastructure/sleep";
@@ -90,6 +91,7 @@ import { UpstreamRecoveryStore } from "./repositories/upstream-recovery-store.ts
 import { UpstreamSyncClient } from "./repositories/upstream-sync-client.ts";
 import { UpstreamSyncRouter } from "./repositories/upstream-sync-router.ts";
 import { UpstreamSyncService } from "./repositories/upstream-sync-service.ts";
+import { createAboutReader } from "./settings/about-service.ts";
 import { DiskCatalog } from "./settings/disk-catalog.ts";
 import { DiskFiles } from "./settings/disk-files.ts";
 import { DiskUsageRouter } from "./settings/disk-usage-router.ts";
@@ -789,12 +791,16 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	);
 	const assets = new StaticAssets(fileURLToPath(new URL("../../forge-web/dist", import.meta.url)), files);
 	if (!(await assets.read("/"))) throw new Error("Build Forge frontend before starting the application");
+	const build = await readBuildInfo(
+		fileURLToPath(new URL("../dist/build-info.json", import.meta.url)),
+		files.readFile,
+	);
 	if (!lifecycle.isOpen()) return;
 	const forgeLogs = options.processLogs && new ForgeLogsRouter(access, config.origin, options.processLogs, sleep);
 	const app = new HttpApplication(new ProjectRouter(projects), access).create(
 		[
 			new AccountRouter(accounts),
-			new SettingsRouter(settings),
+			new SettingsRouter(settings, createAboutReader(build, config.ollamaRelayOrigin, fetch, relayAbort.signal)),
 			...(forgeLogs ? [forgeLogs] : []),
 			new DiskUsageRouter(diskUsage, docker),
 			new ModelProviderRouter(providers),

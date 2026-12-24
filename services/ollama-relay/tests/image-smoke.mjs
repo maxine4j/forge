@@ -48,6 +48,7 @@ try {
 	evaluate(`
 		import assert from "node:assert/strict";
 		import { once } from "node:events";
+		import { readFileSync } from "node:fs";
 		import WebSocket from "ws";
 		import { WorkerSession } from "./dist/worker-session.js";
 		const request = (port, body = '{"stream":true}', path = "/smoke-cpu/openai/v1/responses") => fetch(\`http://127.0.0.1:\${port}\${path}\`, {
@@ -60,7 +61,10 @@ try {
 		assert.equal((await request(8081)).status, 404);
 		assert.equal((await fetch('http://127.0.0.1:8081/v1/models')).status, 404);
 		assert.equal((await fetch('http://127.0.0.1:8080/providers')).status, 404);
-		assert.deepEqual(await (await fetch('http://127.0.0.1:8081/providers')).json(), { providers: [] });
+		const relayBuild = JSON.parse(readFileSync("./dist/build-info.json", "utf8"));
+		const expectedSha = ${JSON.stringify(process.env.EXPECTED_RELAY_BUILD_SHA ?? null)};
+		if (expectedSha) assert.equal(relayBuild.commitSha, expectedSha);
+		assert.deepEqual(await (await fetch('http://127.0.0.1:8081/providers')).json(), { relayBuild, providers: [] });
 		const named = new WebSocket("ws://127.0.0.1:8080/pair", { headers: { Authorization: "Bearer " + process.env.OLLAMA_RELAY_TOKEN, "X-Forge-Worker-Id": "smoke-gpu" } });
 		await once(named, "open");
 		named.send(JSON.stringify({ type: "telemetry", ready: true, contextWindow: 32768, concurrency: 1, hostMemory: null, loadedModels: null, gpus: [] }));

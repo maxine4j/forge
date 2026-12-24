@@ -56,15 +56,22 @@ export class WorkerRegistry {
 		slot.report = { receivedAt: this.now(), sample };
 	}
 
-	inventory(): { workerId: string; contextWindow: number | null; concurrency: number | null }[] {
+	inventory(): {
+		workerId: string;
+		contextWindow: number | null;
+		concurrency: number | null;
+		clientCommit?: string;
+	}[] {
 		return [...this.live.entries()]
 			.map(([workerId, slot]) => {
 				const sample =
 					slot.report && this.now() - slot.report.receivedAt < freshnessMs ? slot.report.sample : undefined;
+				const clientCommit = slot.report?.sample.clientCommit;
 				return {
 					workerId,
 					contextWindow: sample?.contextWindow ?? null,
 					concurrency: sample ? (sample.concurrency ?? 1) : null,
+					...(clientCommit === undefined ? {} : { clientCommit }),
 				};
 			})
 			.sort((a, b) => a.workerId.localeCompare(b.workerId));

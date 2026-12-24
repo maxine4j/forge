@@ -2,9 +2,10 @@ import { once } from "node:events";
 import { createServer, type ServerResponse } from "node:http";
 
 import { defaultMaxHandoffs, type ModelProvider } from "@forge/contracts/model-providers";
-import { defaultForgeSettings } from "@forge/contracts/settings";
+import { defaultForgeSettings, type AboutSettings } from "@forge/contracts/settings";
 import { expect, test, type Page } from "@playwright/test";
 
+import { buildInfo } from "../../../scripts/build-info.mjs";
 import { MockApi } from "../dev/mock-api.ts";
 import { chooseDropdown } from "./dropdown-helpers.ts";
 
@@ -154,6 +155,87 @@ test("Forge logs follow a visible live session and copy the latest 1,000 records
 		server.close();
 		server.closeAllConnections();
 	}
+});
+
+test("About tracks backend deployments independently of the loaded frontend", async ({ page }) => {
+	await setup(page);
+	await page.clock.install();
+	const frontendBuild = buildInfo("forge-web");
+	expect(frontendBuild.commitSha).toMatch(/^[a-f\d]{40}$/);
+	const frontendSha = frontendBuild.commitSha!;
+	const newSha = `${frontendSha.slice(0, -1)}${frontendSha.endsWith("0") ? "1" : "0"}`;
+	const initial = Promise.withResolvers<void>();
+	let release = initial.promise;
+	let response: AboutSettings | null = {
+		backend: { ...frontendBuild, codexCliVersion: "0.171.0" },
+		relay: {
+			status: "connected",
+			build: { commitSha: newSha, packageVersion: "0.1.0" },
+			clients: [
+				{ workerId: "matching-worker", commitSha: frontendSha },
+				{ workerId: "different-worker", commitSha: newSha },
+				{ workerId: "starting-worker", commitSha: null },
+			],
+		},
+	};
+	await page.route("**/api/settings/about", async (route) => {
+		await release;
+		await route.fulfill(response ? { json: response } : { status: 503, json: {} });
+	});
+	await page.goto("/settings?view=about");
+	await expect(page.getByRole("tab", { name: "About" })).toHaveAttribute("aria-selected", "true", {
+		timeout: 15_000,
+	});
+	const frontend = page.getByRole("region", { name: "Forge frontend" });
+	const backend = page.getByRole("region", { name: "Forge backend" });
+	const relay = page.getByRole("region", { name: "Ollama relay" });
+	const client = (id: string) => relay.locator("dl > div").filter({ hasText: id });
+	await expect(frontend.getByText(frontendSha, { exact: true })).toBeVisible();
+	await expect(page.getByRole("status").filter({ hasText: "Loading backend and relay" })).toBeVisible();
+	initial.resolve();
+	await expect(backend.getByText(frontendSha, { exact: true })).toBeVisible();
+	await expect(backend.getByText("0.171.0")).toBeVisible();
+	await expect(frontend.getByText("Differs from backend")).toHaveCount(0);
+	await expect(relay.getByText(newSha, { exact: true })).toHaveCount(2);
+	await expect(relay.getByText("Differs from backend")).toHaveCount(2);
+	await expect(client("different-worker").getByText("Differs from backend")).toHaveCSS("color", "rgb(227, 179, 65)");
+	await expect(client("matching-worker").getByText("Differs from backend")).toHaveCount(0);
+	await expect(client("starting-worker").getByText("Unknown")).toBeVisible();
+
+	response.backend.commitSha = newSha;
+	response.relay.clients.shift();
+	await page.clock.runFor(30_000);
+	await expect(backend.getByText(newSha, { exact: true })).toBeVisible();
+	await expect(frontend.getByText(frontendSha, { exact: true })).toBeVisible();
+	await expect(frontend.getByText("Differs from backend")).toBeVisible();
+	await expect(relay.getByText("Differs from backend")).toHaveCount(0);
+	await expect(relay.getByText("matching-worker", { exact: true })).toHaveCount(0);
+
+	response.relay.clients = [];
+	await page.clock.runFor(30_000);
+	await expect(relay.getByText("No connected clients.")).toBeVisible();
+	response.relay = { status: "unconfigured", build: null, clients: [] };
+	await page.clock.runFor(30_000);
+	await expect(relay.getByText("Relay is unconfigured.")).toBeVisible();
+	response.relay.status = "unavailable";
+	await page.clock.runFor(30_000);
+	await expect(relay.getByText("Relay is unavailable.")).toBeVisible();
+	response = null;
+	await page.clock.runFor(30_000);
+	await expect(page.getByText("Backend and relay build information unavailable.")).toBeVisible();
+	await expect(frontend.getByText(frontendSha, { exact: true })).toBeVisible();
+	await page.getByRole("tab", { name: "Model providers" }).click();
+	const next = Promise.withResolvers<void>();
+	release = next.promise;
+	const request = page.waitForRequest("**/api/settings/about");
+	await page.getByRole("tab", { name: "About" }).click();
+	await request;
+	const aborted = page.waitForEvent("requestfailed", {
+		predicate: (request) => request.url().endsWith("/api/settings/about"),
+	});
+	await page.getByRole("tab", { name: "Model providers" }).click();
+	await aborted;
+	next.resolve();
 });
 
 async function setup(page: Page, verified = false) {
@@ -579,6 +661,7 @@ test("Settings tabs save their own fields and preserve drafts across tab changes
 		"Disk usage",
 		"Docker containers",
 		"Forge logs",
+		"About",
 	]);
 	await expect(page.getByRole("link", { name: "Agents", exact: true })).toHaveCount(0);
 	await tabs.getByRole("tab", { name: "Agents", exact: true }).click();

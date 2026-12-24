@@ -2,6 +2,22 @@ import { z } from "zod";
 
 export * from "./disk-usage.ts";
 
+const commitShaSchema = z
+	.string()
+	.regex(/^[a-f\d]{40}$/)
+	.nullable();
+const buildShape = { commitSha: commitShaSchema, packageVersion: z.string().nullable() };
+
+export const aboutSettingsSchema = z.object({
+	backend: z.object({ ...buildShape, codexCliVersion: z.string().nullable() }),
+	relay: z.object({
+		status: z.enum(["connected", "unconfigured", "unavailable"]),
+		build: z.object(buildShape).nullable(),
+		clients: z.array(z.object({ workerId: z.string(), commitSha: commitShaSchema })),
+	}),
+});
+export type AboutSettings = z.infer<typeof aboutSettingsSchema>;
+
 const instructions = z
 	.string()
 	.max(4000)

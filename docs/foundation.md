@@ -225,6 +225,24 @@ Backend foundation configuration:
 | `FORGE_PORT`           | HTTP listener port; defaults to `8080`; no host publication.                      |
 | `FORGE_IMPORT_HOSTS`   | Optional comma-separated exact DNS host allowlist; defaults to no remote imports. |
 
+### About settings
+
+The read-only About tab at `/settings?view=about` shows the frontend bundle and
+backend package versions and full commit SHAs, plus the backend build's pinned
+Codex CLI version. The browser shows its own build immediately and requests the
+owner-only `GET /api/settings/about` on entry and every 30 seconds while About is
+open. The response uses `Cache-Control: no-store`.
+
+The response contains `backend: { commitSha, packageVersion, codexCliVersion }`
+and `relay: { status, build, clients }`. Relay status is `connected`,
+`unconfigured`, or `unavailable`. The relay build contains its commit SHA and
+package version when reported. The client list contains `{ workerId, commitSha }`
+for each connected worker, including workers without saved Forge providers.
+Missing or invalid SHAs appear as Unknown. Known SHAs that differ from the known
+backend SHA carry a **Differs from backend** warning. An already-open tab can
+show a changed backend build while retaining its frontend identity.
+See [build metadata and verification](development.md#build-identity).
+
 ### Forge settings
 
 The **Agents** tab places **Ticket agents** instructions below the reusable agents.

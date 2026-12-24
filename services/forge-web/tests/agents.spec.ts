@@ -831,7 +831,7 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await page.goto("/settings");
 	const tabs = page.getByRole("tablist", { name: "Settings sections" }).getByRole("tab");
 	await expect(tabs).toHaveText(
-		["Model providers", "Agents", "Git", "CI providers", "Disk usage", "Docker containers", "Forge logs"],
+		["Model providers", "Agents", "Git", "CI providers", "Disk usage", "Docker containers", "Forge logs", "About"],
 		{ timeout: 15_000 },
 	);
 	const providerCard = page.locator(".provider-metrics-card").filter({ hasText: "Local" });

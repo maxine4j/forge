@@ -7,7 +7,7 @@
 	],
 	"type": "module",
 	"scripts": {
-		"build": "tsc -p tsconfig.build.json",
+		"build": "tsc -p tsconfig.build.json && node ../../scripts/build-info.mjs ollama-relay",
 		"typecheck": "tsc --noEmit",
 		"test": "vitest run",
 		"test:image": "node tests/image-smoke.mjs"

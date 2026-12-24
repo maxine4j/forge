@@ -76,7 +76,7 @@ jobs:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - uses: ./.github/actions/setup
             - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-            - run: docker buildx build --platform linux/amd64 -f services/ollama-relay/Dockerfile -t forge-ollama-relay:dev --load .
+            - run: docker buildx build --platform linux/amd64 -f services/ollama-relay/Dockerfile --build-arg "BUILD_SHA=$GITHUB_SHA" -t forge-ollama-relay:dev --load .
             - run: pnpm test:relay-image
     publish-forge:
         if: inputs.publish-image && github.event_name == 'push'
@@ -137,5 +137,6 @@ jobs:
                       tags+=(--tag "$image:latest")
                   fi
                   docker buildx build --platform linux/amd64 -f services/ollama-relay/Dockerfile "${tags[@]}" \
+                      --build-arg "BUILD_SHA=$GITHUB_SHA" \
                       --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
                       --push .

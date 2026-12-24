@@ -4491,7 +4491,12 @@ test("Docker tab follows Disk usage and polls only while selected and visible", 
 	const docker = page.getByRole("tab", { name: "Docker containers" });
 	const tabs = page.getByRole("tablist", { name: "Settings sections" }).getByRole("tab");
 	await expect(disk).toBeVisible();
-	expect((await tabs.allTextContents()).slice(-3)).toEqual(["Disk usage", "Docker containers", "Forge logs"]);
+	expect((await tabs.allTextContents()).slice(-4)).toEqual([
+		"Disk usage",
+		"Docker containers",
+		"Forge logs",
+		"About",
+	]);
 	await docker.click();
 	await expect(page.getByRole("tab", { name: "Docker containers" })).toHaveAttribute("aria-selected", "true");
 	const section = page.getByRole("region", { name: "Docker containers" });

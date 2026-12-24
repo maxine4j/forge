@@ -14,9 +14,11 @@ ENV npm_config_build_from_source=true
 FROM manifests AS builder
 RUN --mount=type=cache,id=forge-pnpm,target=/pnpm/store pnpm install --frozen-lockfile --store-dir /pnpm/store
 COPY tsconfig.json ./
+COPY scripts/build-info.mjs scripts/build-info.mjs
 COPY packages packages
 COPY services/forge services/forge
 COPY services/forge-web services/forge-web
+ARG BUILD_SHA
 RUN pnpm --filter @forge/forge... --filter @forge/forge-web... build
 RUN node services/forge/tests/install-lsp-fixture.mjs /tmp/forge-lsp-fixture
 
@@ -93,6 +95,7 @@ COPY --from=builder /tmp/forge-lsp-fixture /opt/forge-lsp-fixture
 RUN mkdir -p /data && chown agent:agent /data && chmod 0700 /data && \
     install -d -m 0755 -o agent -g agent /run/forge && \
     git config --system --add include.path /run/forge/gitconfig
+RUN chmod a+r /app/package.json /app/packages/backend-infrastructure/package.json /app/packages/contracts/package.json /app/services/forge/package.json /etc/profile.d/forge-nvm.sh
 ENV PATH="/app/services/forge/node_modules/.bin:/usr/local/bin:${PATH}"
 ENV DOCKER_HOST=unix:///run/forge/docker.sock
 WORKDIR /app/services/forge

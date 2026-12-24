@@ -220,6 +220,8 @@ test("serves the worker model list only on the worker-scoped private route", asy
 });
 
 test("routes named workers independently and resets telemetry on reconnect", async () => {
+	const relayBuild = { commitSha: "a".repeat(40), packageVersion: "0.1.0" };
+	const clientCommit = "b".repeat(40);
 	let now = 1000;
 	const bearer = "Bearer fixture";
 	const relay = new RelayHttp(
@@ -228,6 +230,7 @@ test("routes named workers independently and resets telemetry on reconnect", asy
 		new PairingLimiter(() => now),
 		{ warn: () => {} },
 		() => now,
+		relayBuild,
 	);
 	await relay.listen("127.0.0.1", 0, 0);
 	const { pairing, inference } = relay.ports;
@@ -246,13 +249,14 @@ test("routes named workers independently and resets telemetry on reconnect", asy
 		gpus: [],
 	};
 	try {
-		expect(await (await get("/providers")).json()).toEqual({ providers: [] });
+		expect(await (await get("/providers")).json()).toEqual({ relayBuild, providers: [] });
 		expect((await fetch(`http://127.0.0.1:${pairing}/providers`)).status).toBe(404);
 		await expect(bind()).rejects.toThrow("400");
 		await expect(bind("Invalid")).rejects.toThrow("400");
 		const first = await bind("first");
 		const second = await bind("second");
 		expect(await (await get("/providers")).json()).toEqual({
+			relayBuild,
 			providers: [
 				{ workerId: "first", contextWindow: null, concurrency: null },
 				{ workerId: "second", contextWindow: null, concurrency: null },
@@ -282,6 +286,7 @@ test("routes named workers independently and resets telemetry on reconnect", asy
 		first.send(
 			JSON.stringify({
 				...report,
+				clientCommit,
 				gpuDataSource: "nvtop",
 				gpus: [{ utilization: 0, memoryUsed: 0, memoryTotal: 100 }],
 				macos: {
@@ -321,15 +326,17 @@ test("routes named workers independently and resets telemetry on reconnect", asy
 		expect(secondMetrics).not.toHaveProperty("gpuDataSource");
 		expect((await fetch(`http://127.0.0.1:${pairing}/first/metrics`)).status).toBe(404);
 		expect(await (await get("/providers")).json()).toEqual({
+			relayBuild,
 			providers: [
-				{ workerId: "first", contextWindow: 32000, concurrency: 1 },
+				{ workerId: "first", contextWindow: 32000, concurrency: 1, clientCommit },
 				{ workerId: "second", contextWindow: 32000, concurrency: 2 },
 			],
 		});
 		now += 45_000;
 		expect(await (await get("/providers")).json()).toEqual({
+			relayBuild,
 			providers: [
-				{ workerId: "first", contextWindow: null, concurrency: null },
+				{ workerId: "first", contextWindow: null, concurrency: null, clientCommit },
 				{ workerId: "second", contextWindow: null, concurrency: null },
 			],
 		});
@@ -341,11 +348,13 @@ test("routes named workers independently and resets telemetry on reconnect", asy
 			expect(await (await get("/first/metrics")).json()).toMatchObject({ freshness: "offline" }),
 		);
 		expect(await (await get("/providers")).json()).toEqual({
+			relayBuild,
 			providers: [{ workerId: "second", contextWindow: null, concurrency: null }],
 		});
 		await bind("first");
 		expect((await get("/first/metrics")).status).toBe(503);
 		expect(await (await get("/providers")).json()).toEqual({
+			relayBuild,
 			providers: [
 				{ workerId: "first", contextWindow: null, concurrency: null },
 				{ workerId: "second", contextWindow: null, concurrency: null },

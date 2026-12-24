@@ -8,10 +8,12 @@ import { defaultForgeSettings } from "@forge/contracts/settings";
 import Router from "@koa/router";
 import { expect, test, vi } from "vitest";
 
+import manifest from "../../package.json" with { type: "json" };
 import { AccessService } from "../../src/auth/access-service.ts";
 import type { Actor } from "../../src/auth/types.ts";
 import { SqliteDatabase } from "../../src/database/sqlite-database.ts";
 import { HttpApplication } from "../../src/http/http-application.ts";
+import { createAboutReader } from "../../src/settings/about-service.ts";
 import { SettingsRouter } from "../../src/settings/settings-router.ts";
 import { SettingsService } from "../../src/settings/settings-service.ts";
 import { SettingsStore } from "../../src/settings/settings-store.ts";
@@ -38,9 +40,19 @@ test("Forge settings are owner-only, origin-protected and persist across startup
 	const catalog = vi.fn(async () => options);
 	const store = new SettingsStore(db);
 	const service = new SettingsService(store, { publish }, access, catalog);
+	const backend = {
+		commitSha: "a".repeat(40),
+		packageVersion: manifest.version,
+		codexCliVersion: manifest.dependencies["@openai/codex"],
+	};
+	const inventory = [{ workerId: "worker-a", contextWindow: 32_000, concurrency: 1 }];
+	const relayOrigin = "http://127.0.0.1:9123";
+	let configuredRelay: string | undefined;
+	const fetcher = vi.fn<typeof fetch>();
+	const signal = new AbortController().signal;
 	const server = createServer(
 		new HttpApplication({ create: () => new Router<{ actor: Actor }>() }, access)
-			.create([new SettingsRouter(service)])
+			.create([new SettingsRouter(service, () => createAboutReader(backend, configuredRelay, fetcher, signal)())])
 			.callback(),
 	);
 	try {
@@ -68,6 +80,61 @@ test("Forge settings are owner-only, origin-protected and persist across startup
 			gitEmail: "forge@example.com",
 		};
 		expect((await request("GET", undefined, "other")).status).toBe(403);
+		expect((await request("GET", undefined, "other", origin, "/about")).status).toBe(403);
+		const about = () => request("GET", undefined, "owner", origin, "/about");
+		const unconfigured = await about();
+		expect(unconfigured.status).toBe(200);
+		expect(unconfigured.headers.get("cache-control")).toBe("no-store");
+		expect(await unconfigured.json()).toEqual({
+			backend,
+			relay: { status: "unconfigured", build: null, clients: [] },
+		});
+		expect(fetcher).not.toHaveBeenCalled();
+		configuredRelay = relayOrigin;
+		fetcher.mockResolvedValueOnce(Response.json({ providers: inventory }));
+		expect(await (await about()).json()).toEqual({
+			backend,
+			relay: {
+				status: "connected",
+				build: { commitSha: null, packageVersion: null },
+				clients: [{ workerId: "worker-a", commitSha: null }],
+			},
+		});
+		expect(fetcher).toHaveBeenCalledWith(`${relayOrigin}/providers`, {
+			signal: expect.any(AbortSignal),
+			redirect: "error",
+		});
+		const relayBuild = { commitSha: "B".repeat(40), packageVersion: "0.1.0" };
+		fetcher.mockResolvedValueOnce(
+			Response.json({
+				relayBuild,
+				providers: [
+					{ ...inventory[0], clientCommit: "invalid" },
+					{ workerId: "worker-b", contextWindow: null, concurrency: null, clientCommit: "C".repeat(40) },
+				],
+			}),
+		);
+		expect(await (await about()).json()).toEqual({
+			backend,
+			relay: {
+				status: "connected",
+				build: { ...relayBuild, commitSha: "b".repeat(40) },
+				clients: [
+					{ workerId: "worker-a", commitSha: null },
+					{ workerId: "worker-b", commitSha: "c".repeat(40) },
+				],
+			},
+		});
+		fetcher
+			.mockResolvedValueOnce(Response.json({ providers: [{ workerId: "missing-capabilities" }] }))
+			.mockResolvedValueOnce(new Response(null, { status: 503 }))
+			.mockRejectedValueOnce(new TypeError("socket unavailable"));
+		for (let i = 0; i < 3; i++) {
+			expect(await (await about()).json()).toEqual({
+				backend,
+				relay: { status: "unavailable", build: null, clients: [] },
+			});
+		}
 		expect((await request("GET", undefined, "other", origin, "/model-options")).status).toBe(403);
 		const models = await request("GET", undefined, "owner", origin, "/model-options");
 		expect(models.status).toBe(200);

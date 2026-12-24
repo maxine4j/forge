@@ -36,12 +36,14 @@ import { pollOllamaRelay } from "../../src/model-providers/ollama-relay-poller.t
 test("discovers a connected named worker and persists refreshed capabilities through restart", async () => {
 	const root = await files.mkdtemp(join(tmpdir(), "forge-discovery-"));
 	let database = new SqliteDatabase(join(root, "forge.sqlite"));
+	const relayBuild = { commitSha: "a".repeat(40), packageVersion: "0.1.0" };
 	const relay = new RelayHttp(
 		Buffer.from("Bearer secret"),
 		sleep,
 		new PairingLimiter(Date.now),
 		{ warn: () => {} },
 		Date.now,
+		relayBuild,
 	);
 	let socket: WebSocket | undefined;
 	try {
@@ -69,6 +71,7 @@ test("discovers a connected named worker and persists refreshed capabilities thr
 		socket.send(JSON.stringify(report));
 		await vi.waitFor(async () =>
 			expect(await (await fetch(`${origin}/providers`)).json()).toEqual({
+				relayBuild,
 				providers: [{ workerId: "gpu-1", contextWindow: 48000, concurrency: 1 }],
 			}),
 		);
@@ -187,7 +190,10 @@ test("discovers a connected named worker and persists refreshed capabilities thr
 		expect((await store.get(initial.id))?.contextWindow).toBe(96000);
 		socket.terminate();
 		await vi.waitFor(async () =>
-			expect(await (await fetch(`${origin}/providers`)).json()).toEqual({ providers: [] }),
+			expect(await (await fetch(`${origin}/providers`)).json()).toEqual({
+				relayBuild,
+				providers: [],
+			}),
 		);
 		await poll(service());
 		expect((await store.list())[0]?.id).toBe(initial.id);

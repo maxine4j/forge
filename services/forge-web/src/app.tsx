@@ -32,6 +32,7 @@ import {
 import type { ProjectRouteIndex, ProjectSection } from "./navigation/types.ts";
 import { SectionHeader } from "./section-header.tsx";
 import { SectionTab, SectionTabs } from "./section-tabs.tsx";
+import { AboutSettingsPanel } from "./settings/about-settings.tsx";
 import { DiskUsageSettings } from "./settings/disk-usage.tsx";
 import { DockerSettings } from "./settings/docker-settings.tsx";
 import { ForgeLogsSettings } from "./settings/forge-logs-settings.tsx";
@@ -55,6 +56,7 @@ const settingsTabs = [
 	["disk", "Disk usage"],
 	["docker", "Docker containers"],
 	["logs", "Forge logs"],
+	["about", "About"],
 ] as const;
 
 const failureMessages = {
@@ -626,6 +628,7 @@ const Application = ({ api, workspaceApi }: { api: IApiClient; workspaceApi: IWo
 							)}
 							{settingsTab === "docker" && <DockerSettings api={workspaceApi} />}
 							{settingsTab === "logs" && <ForgeLogsSettings />}
+							{settingsTab === "about" && <AboutSettingsPanel api={workspaceApi} />}
 							<ForgeSettingsForm
 								api={workspaceApi}
 								defaultsSaved={defaultsSaved}

@@ -442,12 +442,35 @@ try {
 	const html = request("/", { headers });
 	assert.equal(html.type, "text/html; charset=utf-8");
 	assert.equal(html.cache, "no-store");
-	assert.match(html.csp, /default-src 'self'; style-src-elem 'self' 'unsafe-inline';/u);
+	assert.match(html.csp, /default-src 'self'; img-src 'self' data:; style-src-elem 'self' 'unsafe-inline';/u);
 	assert.match(html.csp, /frame-ancestors 'none'/u);
 	assert.doesNotMatch(html.csp, /unsafe-eval|script-src[^;]*unsafe-inline/u);
 	const asset = html.body.match(/src="(\/assets\/[^" ]+\.js)"/u)?.[1];
 	assert.ok(asset);
-	assert.equal(request(asset, { headers }).cache, "private, max-age=31536000, immutable");
+	const bundle = request(asset, { headers });
+	assert.equal(bundle.cache, "private, max-age=31536000, immutable");
+	const about = request("/api/settings/about", { headers });
+	assert.equal(about.status, 200);
+	assert.equal(about.cache, "no-store");
+	const build = JSON.parse(docker("exec", name, "cat", "/app/services/forge/dist/build-info.json"));
+	assert.deepEqual(JSON.parse(about.body), {
+		backend: build,
+		relay: { status: "unconfigured", build: null, clients: [] },
+	});
+	assert.equal(build.codexCliVersion, "0.171.0");
+	if (process.env.EXPECTED_FORGE_BUILD_SHA) assert.equal(build.commitSha, process.env.EXPECTED_FORGE_BUILD_SHA);
+	if (build.commitSha)
+		assert.ok(
+			docker(
+				"exec",
+				name,
+				"grep",
+				"-rl",
+				build.commitSha,
+				"--include=*.js",
+				"/app/services/forge-web/dist/assets",
+			).length > 0,
+		);
 	assert.equal(request("/api/missing", { headers }).status, 404);
 	assert.equal(
 		request("/api/projects", {
@@ -680,6 +703,7 @@ try {
 	assert.deepEqual(persistedTicket.executionSettings, {
 		plannerAgentId: agent.id,
 		implementerAgentId: agent.id,
+		permissions: "full-access",
 	});
 	const persistedEpic = JSON.parse(request(`/api/epics/${epic.id}`, { headers }).body);
 	assert.equal(persistedEpic.total, 1);

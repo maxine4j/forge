@@ -8,9 +8,11 @@ COPY services/ollama-relay/package.json services/ollama-relay/package.json
 FROM manifests AS build
 RUN --mount=type=cache,id=forge-pnpm,target=/pnpm/store pnpm install --frozen-lockfile --ignore-scripts --store-dir /pnpm/store
 COPY tsconfig.json ./
+COPY scripts/build-info.mjs scripts/build-info.mjs
 COPY packages/backend-infrastructure/tsconfig*.json packages/backend-infrastructure/
 COPY packages/backend-infrastructure/src packages/backend-infrastructure/src
 COPY services/ollama-relay services/ollama-relay
+ARG BUILD_SHA
 RUN pnpm --filter @forge/ollama-relay... build
 RUN --mount=type=cache,id=forge-pnpm,target=/pnpm/store pnpm --config.inject-workspace-packages=true --filter @forge/ollama-relay deploy --prod --offline --store-dir /pnpm/store /relay
 
