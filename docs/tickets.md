@@ -826,6 +826,8 @@ Browser contracts are exported from `@forge/contracts/tickets`:
 | `GET/PATCH /api/board/settings`                                     | Read dispatch state and `maxInProgressTickets`, or set dispatch to `running` or `paused` or replace `maxInProgressTickets` with a positive integer. The update wakes the scheduler. |
 | `POST /api/board/settings/stop`                                     | Stop ticket dispatch and return interruption request and failure counts.                                                                                                            |
 
+### Ticket chat
+
 Ticket conversations reuse the private agent read, resume, interrupt, reply and
 SSE APIs. Idle and failed ticket messages dispatch through the scheduler. Mutations require owner access and exact-origin
 checks. Transition conflicts return 409. Board and ticket details refresh while
@@ -844,7 +846,9 @@ controls. While a plan awaits approval, Details offers Approve plan and
 Request changes, which opens Chat. Chat opens by default once execution starts.
 One scroll container shows the planner conversation and native Markdown plan
 revisions chronologically. Both views render all saved sections and ordered subtask
-fields, falling back to original Markdown for legacy plans. Approve plan applies to
+fields, falling back to original Markdown for legacy plans. Assistant replies and
+native plans in Chat support [Markdown tables](agents.md#interactive-agents)
+in live updates and reopened history. Approve plan applies to
 the latest completed plan only while planning is idle and no feedback is pending;
 submitting feedback disables approval immediately and keeps the prior plan readable
 through queued, running, and failed revisions. The saved

@@ -15,6 +15,7 @@ import type { Locator, Page, Route, WebSocketRoute } from "@playwright/test";
 
 import { costFixture, phaseFixtures } from "../dev/cost-fixture.ts";
 import { historyFixture, projectPhases } from "../dev/history-fixture.ts";
+import { expectChatTable, serveChatTableUpdates } from "./chat-table-fixture.ts";
 import { chooseDropdown, expectDropdownValue } from "./dropdown-helpers.ts";
 import { expectToastPlacement } from "./toast-placement.ts";
 
@@ -6529,6 +6530,45 @@ test("confirmations and their toast host remain above tickets across responsive 
 	await expect(ticket.getByRole("textbox", { name: "Description", exact: true })).toHaveValue(
 		"Keep responsive draft",
 	);
+});
+
+test("assistant Markdown tables survive streaming and reopening ticket Chat", async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 900 });
+	await setup(page, false, true);
+	const threadId = "123e4567-e89b-42d3-a456-426614174010";
+	const updates = await serveChatTableUpdates(
+		page,
+		{
+			thread: {
+				id: threadId,
+				projectId,
+				workspaceId: threadId,
+				title: "Planning",
+				createdAt,
+				status: "running",
+				turnId: "table-turn",
+			},
+			requests: [],
+			truncated: false,
+		},
+		[
+			{
+				id: "table-plan",
+				role: "assistant",
+				kind: "plan",
+				text: "| Plan step | Owner |\n| --- | --- |\n| Verify | Codex |",
+			},
+		],
+	);
+	await page.goto(`${boardPath}?ticket=TASK-1&tab=chat`);
+	const chat = page.getByRole("dialog", { name: "TASK-1", exact: true }).getByRole("tabpanel", { name: "Chat" });
+	await updates.complete(chat.getByLabel("Conversation history", { exact: true }));
+	await expectChatTable(page, chat);
+	const planCells = chat.getByRole("table").filter({ hasText: "Plan step" }).locator("tbody td");
+	await expect(planCells).toHaveText(["Verify", "Codex"]);
+	await updates.reload();
+	await expectChatTable(page, chat);
+	await expect(planCells).toHaveText(["Verify", "Codex"]);
 });
 
 test("closing a linked ticket restores the source ticket chat", async ({ page }) => {

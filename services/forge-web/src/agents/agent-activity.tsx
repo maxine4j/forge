@@ -1,4 +1,6 @@
 import type { AgentItem } from "@forge/contracts/agents";
+import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
+import { gfmTable } from "micromark-extension-gfm-table";
 import { lazy, Suspense, useState, type ReactNode } from "react";
 import type { Components, ExtraProps } from "react-markdown";
 
@@ -7,6 +9,15 @@ import { TicketLink } from "../navigation/ticket-link.tsx";
 const Markdown = lazy(() => import("react-markdown"));
 
 type Element = NonNullable<ExtraProps["node"]>;
+
+function remarkTables(this: { data(): object }) {
+	const data = this.data() as {
+		micromarkExtensions?: ReturnType<typeof gfmTable>[];
+		fromMarkdownExtensions?: ReturnType<typeof gfmTableFromMarkdown>[];
+	};
+	(data.micromarkExtensions ??= []).push(gfmTable());
+	(data.fromMarkdownExtensions ??= []).push(gfmTableFromMarkdown());
+}
 
 const linkTicketReferences =
 	() => (tree: { children: readonly (Element["children"][number] | { type: "doctype" })[] }) => {
@@ -43,13 +54,30 @@ const ticketComponents: Components = {
 	},
 };
 
-export const PlanMarkdown = ({ text, linkTickets = false }: { text: string; linkTickets?: boolean }) => (
+const tableComponents: Components = {
+	table: ({ node: _node, ...props }) => (
+		<div className='agent-markdown-table' role='region' aria-label='Markdown table' tabIndex={0}>
+			<table {...props} />
+		</div>
+	),
+};
+
+export const PlanMarkdown = ({
+	text,
+	linkTickets = false,
+	tables = false,
+}: {
+	text: string;
+	linkTickets?: boolean;
+	tables?: boolean;
+}) => (
 	<Suspense fallback={<div>{text}</div>}>
 		<Markdown
 			skipHtml
 			disallowedElements={["img"]}
+			remarkPlugins={tables ? [remarkTables] : undefined}
 			rehypePlugins={linkTickets ? [linkTicketReferences] : undefined}
-			components={linkTickets ? ticketComponents : undefined}
+			components={{ ...(linkTickets && ticketComponents), ...(tables && tableComponents) }}
 		>
 			{text}
 		</Markdown>
@@ -264,22 +292,26 @@ export const AgentActivity = ({
 				className={`agent-message agent-message-${item.role}`}
 				aria-label={item.role === "user" ? "You" : "Codex"}
 			>
-				{item.kind === "plan" ? (
-					<PlanMarkdown text={item === latestPlan ? (planMarkdown ?? item.text) : item.text} linkTickets />
-				) : item.role === "user" ? (
+				{item.role === "user" ? (
 					<div>{item.text}</div>
+				) : item.kind === "plan" ? (
+					<PlanMarkdown
+						text={item === latestPlan ? (planMarkdown ?? item.text) : item.text}
+						linkTickets
+						tables
+					/>
 				) : json ? (
 					<>
 						{json.prose && (
 							<div className='agent-markdown'>
-								<PlanMarkdown text={json.prose} linkTickets />
+								<PlanMarkdown text={json.prose} linkTickets tables />
 							</div>
 						)}
 						<JsonTree value={json.value} payload={json.payload} />
 					</>
 				) : (
 					<div className='agent-markdown'>
-						<PlanMarkdown text={item.text} linkTickets />
+						<PlanMarkdown text={item.text} linkTickets tables />
 					</div>
 				)}
 				{item === latestPlan && planAction}

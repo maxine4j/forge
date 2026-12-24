@@ -6007,6 +6007,28 @@ progress.calculating-bar::-webkit-progress-bar {
 	overflow-x: auto;
 	white-space: pre;
 }
+.agent-markdown-table {
+	max-width: 100%;
+	margin-block: 12px;
+	overflow-x: auto;
+}
+.agent-markdown-table:focus-visible {
+	outline: 2px solid #58a6ff;
+	outline-offset: -2px;
+}
+.agent-markdown-table table {
+	width: max-content;
+	border-collapse: collapse;
+	white-space: normal;
+}
+.agent-markdown-table th,
+.agent-markdown-table td {
+	padding: 4px 10px;
+	border: 1px solid #30363d;
+}
+.agent-markdown-table th {
+	background: #161b22;
+}
 .agent-json {
 	min-width: 0;
 	overflow-wrap: anywhere;

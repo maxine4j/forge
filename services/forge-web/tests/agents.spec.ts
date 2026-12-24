@@ -13,6 +13,7 @@ import { defaultBoardSettings } from "@forge/contracts/tickets";
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 
 import { MockApi } from "../dev/mock-api.ts";
+import { expectChatTable, serveChatTableUpdates } from "./chat-table-fixture.ts";
 import { chooseDropdown, expectDropdownValue } from "./dropdown-helpers.ts";
 
 const openai = "123e4567-e89b-42d3-a456-426614174000";
@@ -324,6 +325,25 @@ test("standalone preview resizes and replaces its frame image without remounting
 	await expect(chat).toBeHidden();
 	await expect(image).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test("assistant Markdown tables survive streaming and reopening a standalone chat", async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 900 });
+	const mock = new MockApi();
+	await mockProjectReads(page, mock);
+	const chatId = "123e4567-e89b-42d3-a456-426614174005";
+	const view = agentViewSchema.parse(mock.read(new URL(`/api/agents/${chatId}`, "http://forge.test")));
+	const updates = await serveChatTableUpdates(page, {
+		thread: { ...view.thread, status: "running", turnId: "table-turn" },
+		requests: [],
+		truncated: false,
+	});
+	await page.goto(`/projects/forge/chats?chat=${chatId}`);
+	const chat = page.getByRole("region", { name: "Chat conversation", exact: true });
+	await updates.complete(chat.getByLabel("Conversation history", { exact: true }));
+	await expectChatTable(page, chat);
+	await updates.reload();
+	await expectChatTable(page, chat);
 });
 
 test("agent ticket references open details without interrupting the project chat", async ({ page }) => {

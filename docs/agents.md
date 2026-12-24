@@ -323,7 +323,10 @@ failed sends and chat switches. A successful send clears its submitted
 annotations, and page reload clears all drafts. Managed ticket chats and
 new-chat drafts expose no annotation controls.
 
-Assistant messages render as Markdown with HTML and images disabled. Completed,
+Assistant messages and native plans in standalone chats and [ticket Chat](tickets.md#ticket-chat)
+render GitHub Flavored Markdown tables during live updates and when history is
+reopened. Wide tables scroll horizontally within a labeled, keyboard-focusable
+region. Assistant Markdown keeps HTML and images disabled. Completed,
 untruncated final-answer messages whose reply ends with a JSON object display an
 expandable tree with a copy control preserving the original JSON payload. The
 object may be the whole reply or the last value in it, bare or inside a JSON code
