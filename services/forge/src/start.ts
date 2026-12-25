@@ -721,31 +721,6 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		pushAbort.abort();
 		await dispatcher.close();
 	});
-	const workflowAbort = new AbortController();
-	const workflowLoop = (async () => {
-		await startupRecovery;
-		while (!workflowAbort.signal.aborted) {
-			wakeRequested = false;
-			try {
-				await workflow.tick(actor);
-			} catch (err) {
-				log.error({ err }, "Ticket scheduler failed");
-			}
-			if (wakeRequested || workflowAbort.signal.aborted) continue;
-			schedulerWait = new AbortController();
-			try {
-				await sleep(500, AbortSignal.any([workflowAbort.signal, schedulerWait.signal]));
-			} catch (err) {
-				if (!schedulerWait.signal.aborted && !workflowAbort.signal.aborted) throw err;
-			} finally {
-				schedulerWait = undefined;
-			}
-		}
-	})();
-	lifecycle.register(async () => {
-		workflowAbort.abort();
-		await workflowLoop;
-	});
 	const relayAbort = new AbortController();
 	const relayLoop = startupRecovery.then(() =>
 		pollOllamaRelay(
@@ -873,6 +848,32 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 				})(),
 			),
 	);
+	// Lifecycle runs in reverse registration order. Drain ticks before HTTP teardown closes AgentService.
+	const workflowAbort = new AbortController();
+	const workflowLoop = (async () => {
+		await startupRecovery;
+		while (!workflowAbort.signal.aborted) {
+			wakeRequested = false;
+			try {
+				await workflow.tick(actor);
+			} catch (err) {
+				log.error({ err }, "Ticket scheduler failed");
+			}
+			if (wakeRequested || workflowAbort.signal.aborted) continue;
+			schedulerWait = new AbortController();
+			try {
+				await sleep(500, AbortSignal.any([workflowAbort.signal, schedulerWait.signal]));
+			} catch (err) {
+				if (!schedulerWait.signal.aborted && !workflowAbort.signal.aborted) throw err;
+			} finally {
+				schedulerWait = undefined;
+			}
+		}
+	})();
+	lifecycle.register(async () => {
+		workflowAbort.abort();
+		await workflowLoop;
+	});
 	lifecycle.register(async () => forgeLogs?.close());
 	listening = new Promise<void>((resolve, reject) => {
 		const onError = (error: Error) => {

@@ -5,7 +5,10 @@
 Tickets In progress whose execution was interrupted because Forge restarted,
 crashed or updated are requeued on startup and redispatched on their existing
 thread without an owner reply. The restarted turn keeps the phase, worktree,
-branch and provider pin. Explicit failures still wait for owner recovery.
+branch and provider pin. Explicit stops and recorded execution failures still
+wait for owner recovery. During graceful shutdown, Forge stops scheduling and
+drains the current scheduler tick before closing AgentService, leaving active
+turns available for [startup reconciliation](agents.md#interactive-agents).
 
 Open **Ticket actions** in an unarchived In progress ticket with an assigned workspace.
 **Commit checkpoint** saves tracked changes, deletions, and non-ignored untracked

@@ -1323,6 +1323,27 @@ test("startup restarts an interrupted planning execution and an explicit reconci
 	expect(f.agents.dispatch).toHaveBeenCalledTimes(3);
 });
 
+test.each(["interrupted", "failed"] as const)(
+	"startup leaves a recorded %s execution awaiting owner action",
+	async (status) => {
+		const f = fixture();
+		const ticket = f.create();
+		await f.service.settings(actor, ticket, { skipPlanning: true });
+		await f.service.move(actor, ticket, { status: "todo" });
+		await f.service.tick(actor);
+		const id = f.jobs.get(ticket.id)!.implementerId!;
+		f.views.get(id)!.thread.status = status;
+		await f.service.tick(actor);
+		expect(f.jobs.get(ticket.id)?.state).toBe("failed");
+
+		const restarted = f.makeService();
+		await restarted.recover(actor);
+		await restarted.tick(actor);
+		expect(f.jobs.get(ticket.id)?.state).toBe("failed");
+		expect(f.agents.dispatch).toHaveBeenCalledOnce();
+	},
+);
+
 test("a settled turn recovered from dispatch intent can queue its incomplete continuation", async () => {
 	const f = fixture();
 	const ticket = f.create();
