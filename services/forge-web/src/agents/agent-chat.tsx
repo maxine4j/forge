@@ -70,6 +70,7 @@ export const Conversation = ({
 	navigation,
 	headingAction,
 	notices,
+	suppressFailureToast,
 	agentName,
 	projectChat,
 }: {
@@ -96,6 +97,8 @@ export const Conversation = ({
 	navigation?: ReactNode;
 	headingAction?: ReactNode;
 	notices?: ReactNode;
+	/** Managed ticket chats replace the generic failed-turn toast with a persistent quota notice. */
+	suppressFailureToast?: boolean;
 	agentName?: string;
 	projectChat?: {
 		name: string;
@@ -417,7 +420,10 @@ export const Conversation = ({
 			: view?.turnFailure === "context-window"
 				? "This turn exceeded the model's context window. Try a shorter prompt or start a new chat."
 				: "Codex could not complete this turn.";
-	useFailureToast(selected && status === "failed" ? failureNotice : undefined, view?.thread.turnId);
+	useFailureToast(
+		selected && status === "failed" && !suppressFailureToast ? failureNotice : undefined,
+		view?.thread.turnId,
+	);
 	const heading = !ticketChat && (
 		<div className='agent-chat-heading'>
 			{navigation}

@@ -1,4 +1,4 @@
-import type { Ticket, TicketWorkflow } from "@forge/contracts/tickets";
+import type { Ticket } from "@forge/contracts/tickets";
 import { expect, test } from "vitest";
 
 import { completionReportRequirements, parseCompletionReport } from "./completion-report.ts";
@@ -14,6 +14,7 @@ import {
 	ticketFinalizationPrompt,
 	ticketIncompleteContinuationPrompt,
 } from "./ticket-prompts.ts";
+import type { TicketWorkflowRecord } from "./types.ts";
 
 test.each([false, true])(
 	"incomplete continuation encourages work and includes reporting instructions (next=%s)",
@@ -154,7 +155,7 @@ test("initial phase prompts include only the scope needed for that phase and fol
 		priority: "P3",
 		createdAt: "2026-11-03T00:00:00.000Z",
 	};
-	const job: TicketWorkflow = { ticketId: ticket.id, phase: "planning", state: "queued", mergeAttempts: 0 };
+	const job: TicketWorkflowRecord = { ticketId: ticket.id, phase: "planning", state: "queued", mergeAttempts: 0 };
 	expect(prompts.planning(ticket, job)).toBe(
 		`Propose an implementation plan for TASK-1 Search files. Filter by extension.\n\n${subtaskGuidance}`,
 	);

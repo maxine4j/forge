@@ -823,3 +823,63 @@ test("ready and P0 reads span the 500-row page boundary in priority order across
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("quota waits read only due, non-archived In progress rows in board order", async () => {
+	const database = new SqliteDatabase(":memory:");
+	await database.initialize();
+	try {
+		let now = Date.parse("2026-12-24T00:00:00.000Z");
+		const CHECK_MS = 15 * 60_000;
+		const tickets = new TicketStore(database);
+		const projects = new ProjectStore(database);
+		await projects.initialize();
+		await tickets.initialize();
+		const jobs = new TicketWorkflowStore(database, () => new Date(now));
+		await jobs.initialize();
+		const projectId = "123e4567-e89b-42d3-a456-426614174000";
+		const createdAt = new Date(now).toISOString();
+		await projects.insert({ id: projectId, name: "Project", status: "ready", createdAt });
+		const wait = (nextCheckAt: number) => ({
+			windows: [{ window: "five-hour" as const, resetsAt: "2026-12-24T01:00:00.000Z" }],
+			nextCheckAt,
+		});
+		const add = async (
+			title: string,
+			status: "todo" | "in-progress" | "done" | undefined,
+			overrides: Record<string, unknown>,
+		) => {
+			const ticket = await tickets.insert({ projectId, title, description: "" }, createdAt);
+			await jobs.save(
+				{ ticketId: ticket.id, phase: "planning", state: "quota-wait", mergeAttempts: 0, ...overrides },
+				status ? { status } : undefined,
+			);
+			return ticket;
+		};
+		const first = await add("First", "in-progress", { quotaWait: wait(now) });
+		const later = await add("Later", "in-progress", { quotaWait: wait(now + CHECK_MS) });
+		const earlier = await add("Earlier", "in-progress", { quotaWait: wait(now - CHECK_MS) });
+		const archived = await add("Archived", "in-progress", { quotaWait: wait(now) });
+		await tickets.archive(archived.id, createdAt);
+		const ready = await add("Ready", "todo", { quotaWait: wait(now) });
+		const done = await add("Done", "done", { quotaWait: wait(now) });
+		const queuedTicket = await tickets.insert({ projectId, title: "Queued", description: "" }, createdAt);
+		await jobs.save(
+			{ ticketId: queuedTicket.id, phase: "planning", state: "queued", mergeAttempts: 0 },
+			{ status: "in-progress" },
+		);
+		// Only due, non-archived In progress waits are read, in board position order.
+		expect((await jobs.quotaWaits()).map((job) => job.ticketId)).toEqual([first.id, earlier.id]);
+		expect((await jobs.quotaWaits())[0]?.quotaWait?.windows).toEqual([
+			{ window: "five-hour", resetsAt: "2026-12-24T01:00:00.000Z" },
+		]);
+		// The wait becomes due at its reported next check time, not before.
+		now += CHECK_MS;
+		expect((await jobs.quotaWaits()).map((job) => job.ticketId)).toEqual([first.id, later.id, earlier.id]);
+		// Readiness does not depend on the Ready or Done queues.
+		expect(await jobs.quotaWaits()).not.toEqual(
+			expect.arrayContaining([(await jobs.get(ready.id))!, (await jobs.get(done.id))!].filter(Boolean)),
+		);
+	} finally {
+		await database.close();
+	}
+});

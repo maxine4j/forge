@@ -1450,6 +1450,109 @@ test("terminal Codex errors stop the turn while retryable errors keep it active"
 	await client.send(id, "/data/worktrees/one", "Try again");
 	expect(client.read(id).turnFailure).toBeUndefined();
 });
+test("classifies terminal usage-limit failures and preserves them across detail-free completions", async () => {
+	const { client, notify } = setup();
+	const id = await client.start("/data/worktrees/one");
+	await client.send(id, "/data/worktrees/one", "Hello");
+	// Retrying usage-limit errors keep the turn active and never enter quota state.
+	notify("error", {
+		threadId: id,
+		turnId: "turn-1",
+		willRetry: true,
+		error: { message: "Private quota detail", codexErrorInfo: "usageLimitExceeded" },
+	});
+	expect(client.read(id)).toMatchObject({ status: "running" });
+	expect(client.read(id).turnFailure).toBeUndefined();
+	notify("error", {
+		threadId: id,
+		turnId: "turn-1",
+		willRetry: false,
+		error: { message: "Private quota detail", codexErrorInfo: "usageLimitExceeded" },
+	});
+	expect(client.read(id)).toMatchObject({ status: "failed", turnFailure: "usage-limit" });
+	expect(JSON.stringify(client.read(id))).not.toContain("Private quota detail");
+	// A later completion event that omits its error details preserves the matching quota failure.
+	notify("turn/completed", { threadId: id, turn: { id: "turn-1", status: "failed", items: [] } });
+	expect(client.read(id)).toMatchObject({ status: "failed", turnFailure: "usage-limit" });
+	// A fresh dispatch clears the quota failure so the next turn starts clean.
+	await client.send(id, "/data/worktrees/one", "Try again");
+	expect(client.read(id)).toMatchObject({ status: "running" });
+	expect(client.read(id).turnFailure).toBeUndefined();
+});
+test("usage-limit classification ignores stale errors from another turn", async () => {
+	const { client, notify } = setup();
+	const id = await client.start("/data/worktrees/one");
+	await client.send(id, "/data/worktrees/one", "Hello");
+	notify("error", {
+		threadId: id,
+		turnId: "retired-turn",
+		willRetry: false,
+		error: { codexErrorInfo: "usageLimitExceeded" },
+	});
+	expect(client.read(id)).toMatchObject({ status: "running" });
+	expect(client.read(id).turnFailure).toBeUndefined();
+	// A completion event for the retired turn cannot mark the live turn as a quota failure.
+	notify("turn/completed", {
+		threadId: id,
+		turn: { id: "retired-turn", status: "failed", items: [], error: { codexErrorInfo: "usageLimitExceeded" } },
+	});
+	expect(client.read(id)).toMatchObject({ status: "running" });
+	expect(client.read(id).turnFailure).toBeUndefined();
+});
+test("a failed completion event with structured quota details classifies usage-limit", async () => {
+	const { client, notify } = setup();
+	const id = await client.start("/data/worktrees/one");
+	await client.send(id, "/data/worktrees/one", "Hello");
+	notify("turn/completed", {
+		threadId: id,
+		turn: {
+			id: "turn-1",
+			status: "failed",
+			items: [],
+			error: { codexErrorInfo: "usageLimitExceeded" },
+		},
+	});
+	expect(client.read(id)).toMatchObject({ status: "failed", turnFailure: "usage-limit" });
+});
+test("classifies a confirmed turn/start usage-limit rejection without a started turn", async () => {
+	const { client, rpc } = setup();
+	const id = await client.start("/data/worktrees/one");
+	rpc.mockRejectedValueOnce(
+		new CodexRpcError(-32000, "usage limit reached", { codexErrorInfo: "usageLimitExceeded" }),
+	);
+	await expect(client.send(id, "/data/worktrees/one", "Hello")).rejects.toThrow();
+	expect(client.read(id)).toMatchObject({ status: "failed", turnFailure: "usage-limit" });
+	// A retry succeeds and clears the quota failure.
+	await client.send(id, "/data/worktrees/one", "Hello");
+	expect(client.read(id)).toMatchObject({ status: "running" });
+	expect(client.read(id).turnFailure).toBeUndefined();
+});
+test("generic and rate-limit turn/start rejections stay uncertain without quota state", async () => {
+	const { client, rpc } = setup();
+	const id = await client.start("/data/worktrees/one");
+	for (const data of [
+		undefined,
+		{ codexErrorInfo: "other" },
+		{ codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } } },
+	]) {
+		rpc.mockRejectedValueOnce(new CodexRpcError(-32603, "rejected", data));
+		await expect(client.send(id, "/data/worktrees/one", "Hello")).rejects.toThrow();
+		expect(client.read(id).status).toBe("uncertain");
+		expect(client.read(id).turnFailure).toBeUndefined();
+	}
+});
+test("history reload classifies a persisted usage-limit failure", async () => {
+	const { client, rpc } = setup();
+	const id = await client.start("/data/worktrees/one");
+	rpc.mockResolvedValueOnce({
+		thread: { id, cwd: "/data/worktrees/one", historyMode: "paginated", status: { type: "idle" }, turns: [] },
+	});
+	rpc.mockResolvedValueOnce({
+		data: [{ id: "old", status: "failed", items: [], error: { codexErrorInfo: "usageLimitExceeded" } }],
+		nextCursor: null,
+	});
+	await expect(client.loadHistory(id)).resolves.toMatchObject({ status: "failed", turnFailure: "usage-limit" });
+});
 test("reused Codex callback IDs cannot authorize a replacement request after reconnect", async () => {
 	const { client, request, notify } = setup();
 	const id = await client.start("/data/worktrees/one");

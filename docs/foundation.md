@@ -416,6 +416,9 @@ dispatch needs capacity at all three.
 New phases skip full providers and skip OpenAI while
 its account reports an exhausted Codex quota window. Existing phases keep
 their pinned provider.
+A managed In progress phase interrupted by that limit enters the durable quota
+wait shown as **Pending** and resumes automatically once fresh data confirms
+headroom; see [quota recovery](tickets.md#quota-recovery-pending).
 
 The saved, active OpenAI or Ollama provider editor offers **Release concurrency
 locks** and **Archive provider** in the top-right **Provider actions** menu. The confirmation names the saved provider and warns:

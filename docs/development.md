@@ -240,6 +240,34 @@ chat footers, live reset/partial/unavailable states, reopening and mobile toolti
 access. See [the measurement contract](agents.md#latest-turn-inference-performance)
 and [private persistence boundary](architecture.md#private-request-telemetry).
 
+### Quota recovery verification
+
+Quota recovery checks use synthetic Codex replies, fake clocks and controlled API
+responses. They never access production Forge and require no provider credentials.
+
+Unit tests in `services/forge/src/tickets/` and `services/forge/src/codex/` cover
+structured `usageLimitExceeded` detection with the stale-turn guard, the 5-hour and
+weekly window identities from reported durations, simultaneous limits, missing
+quota data, the 15-minute polling boundary, batched shared account reads,
+exactly-once resume, restart recovery and the workflow store's due-wait selection.
+Integration tests (`services/forge/tests/integration/ticket-workflow.test.ts` and
+`notifications.test.ts`) cover the guarded reassignment route, Ollama-scoped
+replacement selection, catalog order including retired and mixed providers, quota
+notification copy and CTAs, archive resolution and races between automatic
+recovery and reassignment. Browser tests (`services/forge-web/tests/tasks.spec.ts`)
+cover the **Pending** board and header rendering, the shared quota details copy,
+suppression of the generic failed-turn toast for a managed quota wait, both
+notification CTA variants and duplicate-click safety against controlled responses.
+
+Run the full local suite from the repository root before finishing a change here:
+
+```sh
+nvm use && pnpm check && pnpm test && pnpm test:integration && pnpm build && pnpm test:browser
+```
+
+See [the quota recovery contract](tickets.md#quota-recovery-pending) and
+[Codex quota recovery](agents.md#codex-quota-recovery).
+
 ### Commands
 
 Live update checks cover the owner and origin handshake, commit coalescing,

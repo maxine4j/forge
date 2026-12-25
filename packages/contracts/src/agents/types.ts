@@ -63,7 +63,7 @@ export interface AgentContextWindow {
 	used: number;
 	max: number;
 }
-export type AgentTurnFailure = "provider-request" | "context-window" | "other";
+export type AgentTurnFailure = "provider-request" | "context-window" | "usage-limit" | "other";
 export interface AgentPerformance {
 	turnId: string;
 	outputTokens: number;

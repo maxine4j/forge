@@ -30,6 +30,13 @@ export interface ITaskAgents {
 	get(actor: Actor, id: string): Promise<TaskAgent | undefined>;
 	save(actor: Actor, input: unknown, id?: string): Promise<TaskAgent>;
 	retire(actor: Actor, id: string): Promise<void>;
+	/**
+	 * First active agent other than the current assignee, in `list` order, with a configured model on an
+	 * active provider of kind `ollama`; capacity and worker health never change the selection.
+	 */
+	quotaReplacement(actor: Actor, currentAgentId?: string): Promise<TaskAgent | undefined>;
+	/** Whether the given agent is still a valid owner-directed quota replacement target. */
+	isQuotaReplacement(actor: Actor, agentId: string, currentAgentId?: string): Promise<boolean>;
 	resolve(actor: Actor, id?: string, permissions?: AgentSettings["permissions"]): Promise<ModelProviderSnapshot>;
 	candidates(
 		actor: Actor,
@@ -60,6 +67,31 @@ export class TaskAgentService implements ITaskAgents {
 	get(actor: Actor, id: string): Promise<TaskAgent | undefined> {
 		this.access.assertOwner(actor);
 		return this.store.get(id);
+	}
+	async quotaReplacement(actor: Actor, currentAgentId?: string): Promise<TaskAgent | undefined> {
+		this.access.assertOwner(actor);
+		for (const agent of await this.list(actor)) {
+			if (agent.id === currentAgentId || agent.retired) continue;
+			if (await this.hasOllamaModel(actor, agent)) return agent;
+		}
+		return undefined;
+	}
+	async isQuotaReplacement(actor: Actor, agentId: string, currentAgentId?: string): Promise<boolean> {
+		this.access.assertOwner(actor);
+		const agent = await this.store.get(agentId);
+		if (!agent || agent.retired || agent.id === currentAgentId) return false;
+		return this.hasOllamaModel(actor, agent);
+	}
+	private async hasOllamaModel(actor: Actor, agent: TaskAgent): Promise<boolean> {
+		for (const entry of agent.models) {
+			if (!entry.model) continue;
+			try {
+				if ((await this.providers.require(actor, entry.providerId)).kind === "ollama") return true;
+			} catch (error) {
+				if (!(error instanceof ModelProviderError)) throw error;
+			}
+		}
+		return false;
 	}
 	async save(actor: Actor, input: unknown, id?: string): Promise<TaskAgent> {
 		this.access.assertOwner(actor);

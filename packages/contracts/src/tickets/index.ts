@@ -230,6 +230,27 @@ export type EditEpic = z.input<typeof editEpicSchema>;
 export type UpdateTicketParent = z.input<typeof updateTicketParentSchema>;
 export type EpicSummary = z.infer<typeof epicSummarySchema>;
 export type EpicDetail = z.infer<typeof epicDetailSchema>;
+/** One reported Codex rate-limit window identity; missing identity or reset time stays unavailable. */
+export const ticketQuotaWindowSchema = z.strictObject({
+	window: z.enum(["five-hour", "weekly"]).optional(),
+	resetsAt: z.iso.datetime().optional(),
+});
+/** Public quota-wait summary of the exhausted windows behind one interrupted operation. */
+export const ticketQuotaWaitSchema = z.strictObject({
+	windows: z.array(ticketQuotaWindowSchema),
+	/** Identity of the interrupted operation; the owner echoes it to guard a quota reassignment. */
+	threadId: z.string().min(1).max(256).optional(),
+	turnId: z.string().min(1).max(256).optional(),
+});
+export type TicketQuotaWindow = z.infer<typeof ticketQuotaWindowSchema>;
+export type TicketQuotaWait = z.infer<typeof ticketQuotaWaitSchema>;
+/** Owner-directed quota reassignment request; the expected identity guards a stale action. */
+export const ticketQuotaReassignSchema = z.strictObject({
+	agentId: z.uuid(),
+	expectedThreadId: z.string().min(1).max(256).optional(),
+	expectedTurnId: z.string().min(1).max(256).optional(),
+});
+export type TicketQuotaReassign = z.infer<typeof ticketQuotaReassignSchema>;
 export const ticketWorkflowSchema = z.strictObject({
 	planningProvider: z
 		.strictObject({
@@ -274,9 +295,12 @@ export const ticketWorkflowSchema = z.strictObject({
 		"failed",
 		"uncertain",
 		"resetting",
+		"quota-wait",
 	]),
 	resetStage: z.enum(["stopping", "cleanup"]).optional(),
 	resetError: z.string().optional(),
+	/** Public projection of the exhausted quota windows behind a quota-wait interruption. */
+	quotaWait: ticketQuotaWaitSchema.optional(),
 	plan: z
 		.strictObject({
 			revision: z.number().int().positive(),
@@ -310,6 +334,7 @@ export const ticketCheckpointSchema = z.strictObject({
 });
 export const ticketManualMergeSchema = z.strictObject({ workflow: ticketWorkflowSchema, sha: gitShaSchema });
 export type TicketCheckpoint = z.infer<typeof ticketCheckpointSchema>;
+/** One reported Codex rate-limit window identity; missing identity or reset time stays unavailable. */
 const notificationIdentity = {
 	id: z.string().min(1),
 	at: z.iso.datetime(),
@@ -318,12 +343,14 @@ const ticketWorkflowNotificationSchema = z.strictObject({
 	...notificationIdentity,
 	ticket: ticketSchema,
 	epic: epicSchema.optional(),
-	kind: z.enum(["request", "plan", "recovery", "review"]),
+	kind: z.enum(["request", "plan", "recovery", "review", "quota"]),
 	workflow: ticketWorkflowSchema,
 	request: agentRequestSchema.optional(),
 	agentId: z.uuid().optional(),
 	message: z.string().optional(),
 	action: z.enum(["reconcile", "merge"]).optional(),
+	/** Optional owner-directed replacement candidate for an active quota wait. */
+	quotaReassignment: z.strictObject({ agentId: z.uuid(), name: z.string().min(1).max(120) }).optional(),
 });
 const chatRequestNotificationSchema = z.strictObject({
 	...notificationIdentity,

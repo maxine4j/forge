@@ -629,6 +629,8 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 				log.warn({ ticketId, outcome: "unavailable" }, "Post-merge upstream sync finished");
 			}
 		},
+		async () => (await usage.limits())?.windows.filter((window) => window.bucketId === "codex"),
+		() => new Date(),
 	);
 	const projectBoardSettings = new ProjectBoardSettingsService(
 		boardStore,
@@ -639,7 +641,15 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	);
 	const tickets = new TicketService(ticketStore, store, access, () => new Date(), workflow, epicStore, wakeScheduler);
 	const epics = new EpicService(epicStore, tickets, access, () => new Date(), store);
-	const notifications = new NotificationService(notificationStore, tickets, epicStore, store, agentStore, access);
+	const notifications = new NotificationService(
+		notificationStore,
+		tickets,
+		epicStore,
+		store,
+		agentStore,
+		access,
+		taskAgents,
+	);
 	await notifications.initialize();
 	const actor = { username: config.owner };
 	const backlog = new BacklogMcpListener({ actor, tickets, epics }, randomUUID);

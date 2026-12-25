@@ -33,7 +33,7 @@ import { TicketCost } from "./ticket-cost.tsx";
 import { dependencyRowLabel, TicketDependenciesField, TicketDependencyList } from "./ticket-dependencies.tsx";
 import { TicketDiffPanel } from "./ticket-diff.tsx";
 import { TicketHistoryTimeline } from "./ticket-history.tsx";
-import { TicketActivityIcon, type TicketActivity } from "./ticket-indicator.tsx";
+import { quotaWaitDetails, TicketActivityIcon, type TicketActivity } from "./ticket-indicator.tsx";
 import { ticketLabels, ticketPriorityLabels } from "./ticket-labels.ts";
 import { useTicketDialog, useDockedDismissal, type TicketPresentation } from "./ticket-presentation.tsx";
 import { TicketPriorityIcon, TicketPrioritySelection } from "./ticket-priority.tsx";
@@ -665,10 +665,12 @@ export const TicketDetails = ({
 		queued: "queued",
 		failed: "failed",
 		"setup-failed": "failed",
+		"quota-wait": "pending",
 	};
 	const activity = job && headerActivity[job.state];
 	const chatAlerts = (
 		<>
+			{job?.state === "quota-wait" && <p role='alert'>{quotaWaitDetails(job.quotaWait?.windows)}</p>}
 			{job?.completionFailure && (
 				<p role='alert'>
 					{
@@ -1106,6 +1108,7 @@ export const TicketDetails = ({
 						id={currentId}
 						api={api}
 						notices={chatAlerts}
+						suppressFailureToast={job?.state === "quota-wait"}
 						agentName={ticket.assignee?.name}
 						selected={tab === "chat"}
 						messagePath={`tickets/${ticket.id}/messages`}

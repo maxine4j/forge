@@ -882,6 +882,49 @@ This is budget capacity, not a guarantee of completing work in the remaining tim
 other account activity and changing ticket complexity affect it.
 It imposes no spending cap or scheduler enforcement.
 
+### Codex quota recovery
+
+Codex reports a structured usage-limit error as `codexErrorInfo`
+`usageLimitExceeded`, which Forge maps to the usage-limit turn failure. A managed
+ticket phase enters the durable `quota-wait` recovery state only when that signal
+appears on an interrupted or failed phase thread whose failure matches the tracked
+turn, the ticket is a non-archived In progress ticket, and the current phase's
+provider pin is OpenAI kind. Retried Codex events collapse onto the one recorded
+wait. Standalone chats, Ollama failures, transient HTTP 429 rate-limit errors and
+unrelated workflow failures never enter quota recovery, and existing generic
+failures lack the evidence required for automatic recovery.
+
+The recorded wait keeps a sanitized summary of the exhausted windows, the next
+check time and the interruption identity; the public projection exposes only the
+sanitized summary, and the board and Chat show **Pending**. Forge identifies the
+5-hour and weekly windows by their reported durations of 300 and 10,080 minutes
+from `account/rateLimits/read`; a missing window identity or reset time stays
+unavailable in the copy. The workflow service runs the first quota read when the
+qualifying failure is recorded, then a scheduler tick checks the waits due every
+15 minutes, sharing one account read across all eligible tickets in a cycle. Zero
+quota requests happen when no ticket waits. A missing, failed or inconclusive read
+keeps the ticket pending. Resume requires fresh data confirming headroom below 100
+percent for every saved window kind and no exhausted window; a passed reset
+timestamp alone is insufficient. Resumed work re-enters the normal serialized
+scheduler with the same pinned model, thread, worktree and interrupted operation,
+keeping its reservation and saved context, exactly once per interruption. Ready
+ticket admission continues to skip OpenAI while the account reports an exhausted
+quota window. See [quota recovery](tickets.md#quota-recovery-pending).
+
+The quota notification offers **Reassign to {name}** when Forge can select a
+replacement: the first active agent other than the current assignee in the same
+catalog order as `TaskAgentService.list`, holding a configured model on an active
+provider of kind `ollama`. Temporary capacity and worker health never change the
+label. `POST /api/tickets/:id/reassign-quota` validates the echoed interruption
+identity and the replacement's eligibility, then queues the current phase with the
+selected agent on a fresh thread in the same worktree. The replacement phase's
+initial provider selection is restricted to Ollama kinds, after which normal model
+priority, compatibility, health and capacity checks govern dispatch. The wait,
+quota notification and interruption identity clear when the reassignment commits;
+history and workspace progress survive, and a handoff history row records the
+retired implementer. Stale identities and ineligible agents return a transition
+conflict. See the [board contract](tickets.md#quota-recovery-pending).
+
 ## Managed implementer completion reports
 
 Managed Implementer work, including rebase and owner-guided turns, requires a single JSON completion report. Ordinary assignments and report-only requests advertise complete, incomplete and handover. Forge accepts the legacy spelling for either the status or the note field. See the [report format](tickets.md#implementer-completion-and-handover). Forge requires an explicit complete verdict for the full assignment before advancing a subtask or queuing a merge. A valid incomplete report can trigger up to three automatic work follow-ups over the lifetime of the same chat, including reports from ordinary clarifications; after that, owner guidance is required. Emergency steering requests an immediate complete or handover report. Every valid handoff starts a successor on the same worktree, including after research or with uncommitted work. The pinned provider's [max handoffs limit](foundation.md#model-providers) sets the boundary: with no intervening progress, the Nth consecutive handoff report makes the ticket fail with the `handoff-loop` completion failure, is flagged for attention, and requires owner guidance, which resumes work on a fresh Implementer thread. N is the provider's saved limit (1, 2, 3, 4, 5 or 10) and defaults to 3; `null` (Unlimited) never stops on the count, and an edit to the provider applies from the next report without resetting the count. The same limit also bounds consecutive invalid completion reports: the Nth consecutive invalid report fails the ticket with the `invalid-report` completion failure and queues no correction; a valid report or owner guidance resets that count.

@@ -96,6 +96,7 @@ const fixture = () => {
 			boardSummary: vi.fn(async () => summary),
 			approve: vi.fn(),
 			queueMerge: vi.fn(),
+			reassignQuota: vi.fn(),
 			commitCheckpoint: vi.fn(),
 			mergeIntoMain: vi.fn(),
 			message: vi.fn(),

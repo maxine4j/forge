@@ -20,6 +20,7 @@ import {
 	ticketAgentMetricsSchema,
 	ticketDiffSchema,
 	ticketPrioritySchema,
+	ticketQuotaReassignSchema,
 } from "@forge/contracts/tickets";
 import { ticketNotificationsSchema } from "@forge/contracts/tickets";
 import Router from "@koa/router";
@@ -126,6 +127,14 @@ export class TicketRouter implements IHttpRouter {
 		router.post("/api/tickets/:id/merge", async (ctx) => {
 			const ticket = await this.service.get(ctx.state.actor, ctx.params["id"]!);
 			ctx.body = ticketWorkflowSchema.parse(await this.workflow.queueMerge(ctx.state.actor, ticket));
+		});
+		router.post("/api/tickets/:id/reassign-quota", async (ctx) => {
+			const input = ticketQuotaReassignSchema.safeParse(ctx.request.body);
+			if (!input.success) throw new TicketError("invalid-request");
+			const ticket = await this.service.get(ctx.state.actor, ctx.params["id"]!);
+			ctx.body = ticketWorkflowSchema.parse(
+				await this.workflow.reassignQuota(ctx.state.actor, ticket.id, input.data),
+			);
 		});
 		router.post("/api/tickets/:id/commit-checkpoint", async (ctx) => {
 			if (!ticketUtilityRequestSchema.safeParse(ctx.request.body).success)

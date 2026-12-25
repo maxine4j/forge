@@ -162,6 +162,8 @@ export class CodexAgentClient implements ICodexAgentClient {
 	private readonly chatThreads = new Set<string>();
 	private readonly creations = new Map<object, number>();
 	private readonly settled = new Set<string>();
+	/** Last turn whose terminal failure was a confirmed Codex usage-limit rejection, per thread. */
+	private readonly quotaTurns = new Map<string, string>();
 	private readonly releasedWorktrees = new Set<string>();
 	private readonly runtimeRequests = new Map<string, Set<Promise<unknown>>>();
 	private readonly eligible = new Map<string, true>();
@@ -334,6 +336,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		view.requests = [];
 		delete view.plan;
 		delete view.turnFailure;
+		this.quotaTurns.delete(id);
 		for (const [key, request] of this.pending) if (request.threadId === id) this.pending.delete(key);
 		this.install(id, view);
 		this.settled.add(id);
@@ -735,6 +738,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 				delete view.finalAnswer;
 				delete view.terminalItem;
 				delete view.turnFailure;
+				this.quotaTurns.delete(id);
 				const metricsScope =
 					usage
 					&& ({
@@ -798,7 +802,10 @@ export class CodexAgentClient implements ICodexAgentClient {
 					if (!view.turnId) {
 						view.turnId = result.turn.id;
 						view.status = this.status(result.turn.status);
-						if (view.status === "failed") view.turnFailure = this.turnFailure(result.turn.error);
+						if (view.status === "failed") {
+							view.turnFailure = this.turnFailure(result.turn.error);
+							if (view.turnFailure === "usage-limit") this.quotaTurns.set(id, result.turn.id);
+						}
 					}
 					this.recordTerminalMetrics(id, result.turn);
 					if (this.chatThreads.has(id) && !view.displayTitle) void this.refreshChatTitle(id, view);
@@ -818,7 +825,17 @@ export class CodexAgentClient implements ICodexAgentClient {
 						this.runtimeMetrics.dispatchFailure(metricsScope, reason);
 						this.runtimeMetrics.detach(id);
 					}
-					view.status = "uncertain";
+					// A structured usage-limit rejection proves no turn started; keep the failure visible.
+					const rejected =
+						cause instanceof CodexRpcError
+							? z.object({ codexErrorInfo: z.unknown() }).safeParse(cause.data).data?.codexErrorInfo
+							: undefined;
+					if (!view.turnId && rejected === "usageLimitExceeded") {
+						view.status = "failed";
+						view.turnFailure = "usage-limit";
+						this.settled.add(id);
+						this.syncEligible(id);
+					} else view.status = "uncertain";
 					this.emit(id);
 					throw cause;
 				}
@@ -1385,6 +1402,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 					view.turnId = error.turnId;
 					view.status = "failed";
 					view.turnFailure = this.turnFailure(error.error);
+					if (view.turnFailure === "usage-limit") this.quotaTurns.set(id, error.turnId);
 					this.finishTools(view, "failed");
 					view.requests = [];
 					for (const [key, request] of this.pending) if (request.threadId === id) this.pending.delete(key);
@@ -1399,7 +1417,16 @@ export class CodexAgentClient implements ICodexAgentClient {
 				}
 				view.turnId = turn.id;
 				view.status = this.status(turn.status);
-				view.turnFailure = view.status === "failed" ? this.turnFailure(turn.error) : undefined;
+				if (view.status === "failed") {
+					view.turnFailure = this.turnFailure(turn.error);
+					// A completion event that omits its error details must not discard the matching quota failure.
+					if (
+						view.turnFailure === "other"
+						&& turn.error?.codexErrorInfo === undefined
+						&& this.quotaTurns.get(id) === turn.id
+					)
+						view.turnFailure = "usage-limit";
+				} else view.turnFailure = undefined;
 				for (const item of turn.items)
 					this.item(view, item, turn.status === "completed", turn.status === "completed", turn.id);
 				if (method === "turn/completed") {
@@ -1461,6 +1488,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 	}
 	private turnFailure(error: z.infer<typeof turnErrorSchema>): AgentTurnFailure {
 		const info = error?.codexErrorInfo;
+		if (info === "usageLimitExceeded") return "usage-limit";
 		if (info === "contextWindowExceeded") return "context-window";
 		if (
 			info === "internalServerError"

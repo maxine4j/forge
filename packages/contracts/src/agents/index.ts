@@ -14,6 +14,8 @@ export const agentStatusSchema = z.enum([
 	"failed",
 	"uncertain",
 ]);
+/** Normalized classification of a failed agent turn, shared by full views and delta metadata. */
+export const agentTurnFailureSchema = z.enum(["provider-request", "context-window", "usage-limit", "other"]);
 export const createAgentSchema = z.strictObject({ title: z.string().trim().min(1).max(120), providerId: z.uuid() });
 export const agentSettingsSchema = z.strictObject({
 	model: z.string().min(1).max(256).optional(),
@@ -306,7 +308,7 @@ export const agentViewSchema = z
 		truncated: z.boolean(),
 		contextWindow: agentContextWindowSchema.optional(),
 		compactionThresholdTokens: z.int().positive().optional(),
-		turnFailure: z.enum(["provider-request", "context-window", "other"]).optional(),
+		turnFailure: agentTurnFailureSchema.optional(),
 		performance: agentPerformanceSchema.optional(),
 		preview: agentPreviewSchema.optional(),
 	})
@@ -323,7 +325,7 @@ export const agentViewMetadataSchema = z
 		truncated: z.boolean(),
 		contextWindow: agentContextWindowSchema.optional(),
 		compactionThresholdTokens: z.int().positive().optional(),
-		turnFailure: z.enum(["provider-request", "context-window", "other"]).optional(),
+		turnFailure: agentTurnFailureSchema.optional(),
 		performance: agentPerformanceSchema.optional(),
 		preview: agentPreviewSchema.optional(),
 	})

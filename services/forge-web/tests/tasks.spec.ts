@@ -439,9 +439,10 @@ const notificationFixture = (
 
 const setupNotifications = async (page: Page, initial: TicketNotification[]) => {
 	const publish = await mockLiveUpdates(page);
-	await setup(page, false, true);
+	const fixture = await setup(page, false, true);
 	await page.goto(backlogPath);
 	const state = {
+		fixture,
 		items: initial,
 		fail: false,
 		failAction: false,
@@ -5172,6 +5173,157 @@ test("Ticket Chat shows the handoff-loop completion failure and resumes via guid
 	await panel.getByLabel("Message", { exact: true }).fill("Please continue");
 	await panel.getByRole("button", { name: "Send message", exact: true }).click();
 	await expect.poll(fixture.messages).toBe(1);
+});
+
+/** The public quota summary shared by the notification and Chat surfaces; one formatter owns the copy. */
+const quotaWaitFixture = (threadId: string) => ({
+	windows: [{ window: "five-hour" as const, resetsAt: "2026-12-25T01:00:00.000Z" }, {}],
+	threadId,
+	turnId: "turn-quota",
+});
+const expectedQuotaText = `OpenAI usage limit reached. 5-hour limit resets at ${new Date("2026-12-25T01:00:00.000Z").toLocaleString()} (2026-12-25T01:00:00.000Z); usage limit window (identity unavailable) reset time unavailable. The ticket is pending until Codex reports quota is available again.`;
+
+test("quota wait keeps the ticket Pending and replaces the generic failure toast with the quota notice", async ({
+	page,
+}) => {
+	const fixture = await setup(page, false, true);
+	fixture.setAgentStatus(undefined, true);
+	const threadId = "123e4567-e89b-42d3-a456-426614174010";
+	const structured = {
+		goals: "Goals",
+		scope: "Scope",
+		decisions: "Decisions",
+		acceptanceCriteria: "Criteria",
+		tests: "Tests",
+		subtasks: [
+			{
+				number: 1,
+				title: "First",
+				files: "a.ts",
+				dependencies: "None",
+				expectedChanges: "Change",
+				exclusions: "None",
+				completionCriteria: "Works",
+			},
+			{
+				number: 2,
+				title: "Second",
+				files: "b.ts",
+				dependencies: "1",
+				expectedChanges: "Change",
+				exclusions: "None",
+				completionCriteria: "Works",
+			},
+		],
+	};
+	fixture.setWorkflow({
+		ticketId: "TASK-1",
+		phase: "implementation",
+		state: "quota-wait",
+		implementerId: threadId,
+		approvedRevision: 1,
+		completedSubtaskCount: 1,
+		plan: { revision: 1, text: "Plan", structured },
+		quotaWait: quotaWaitFixture(threadId),
+	});
+	fixture.setThread({ status: "failed" });
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const panel = page.getByRole("dialog");
+	await expect(panel.getByRole("img", { name: "Pending", exact: true }).first()).toBeVisible();
+	await panel.getByRole("tab", { name: "Details", exact: true }).click();
+	await expect(
+		panel.getByRole("row").filter({ hasText: "Second" }).getByRole("img", { name: "Pending", exact: true }),
+	).toBeVisible();
+	await panel.getByRole("tab", { name: "Chat", exact: true }).click();
+	await expect(panel.getByRole("alert").filter({ hasText: "OpenAI usage limit reached." })).toHaveText(
+		expectedQuotaText,
+	);
+	await expect(page.locator(".forge-toast-viewport").getByText("Codex could not complete this turn.")).toHaveCount(0);
+	// Control: an ordinary failed turn still raises the generic toast.
+	await panel.getByRole("button", { name: "Close ticket" }).click();
+	fixture.setWorkflow({
+		ticketId: "TASK-1",
+		phase: "implementation",
+		state: "failed",
+		implementerId: threadId,
+		mergeAttempts: 0,
+	});
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	const failedPanel = page.getByRole("dialog");
+	await failedPanel.getByRole("tab", { name: "Chat", exact: true }).click();
+	await expect(page.locator(".forge-toast-viewport").getByText("Codex could not complete this turn.")).toBeVisible();
+});
+
+test("quota notifications show quota details with a guarded reassignment or a view ticket fallback", async ({
+	page,
+}) => {
+	const state = await setupNotifications(page, []);
+	const agentId = "123e4567-e89b-42d3-a456-426614174020";
+	const threadId = "123e4567-e89b-42d3-a456-426614174010";
+	const quotaWait = quotaWaitFixture(threadId);
+	const quota = (id: string, candidate?: { agentId: string; name: string }): TicketNotification => {
+		const base = notificationFixture(id);
+		return {
+			...base,
+			request: undefined,
+			kind: "quota",
+			workflow: {
+				...base.workflow,
+				state: "quota-wait",
+				phase: "implementation",
+				implementerId: base.agentId,
+				quotaWait,
+			},
+			quotaReassignment: candidate,
+		};
+	};
+	const posts: Record<string, unknown>[] = [];
+	let stale = false;
+	await page.route("**/api/tickets/TASK-1/reassign-quota", async (route) => {
+		posts.push(route.request().postDataJSON() as Record<string, unknown>);
+		if (stale) return route.fulfill({ status: 409, json: { error: "ticket-conflict" } });
+		state.items = [];
+		return route.fulfill({
+			json: { ticketId: "TASK-1", phase: "implementation", state: "queued", mergeAttempts: 0 },
+		});
+	});
+	state.items = [quota("quota-candidate", { agentId, name: "local" })];
+	await state.publish("board");
+	await page.getByRole("link", { name: "Notifications (1)", exact: true }).click();
+	const card = page.locator('[data-notification="quota-candidate"]');
+	await expect(card.getByText("OpenAI usage limit reached.")).toBeVisible();
+	await expect(card).toContainText(expectedQuotaText);
+	await expect(card.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+	stale = true;
+	await card.getByRole("button", { name: "Reassign to local" }).click();
+	await expect(card.getByRole("alert")).toBeVisible();
+	stale = false;
+	await card.getByRole("button", { name: "Reassign to local" }).click();
+	await expect(card).toHaveCount(0);
+	expect(posts).toHaveLength(2);
+	expect(posts[0]).toEqual({ agentId, expectedThreadId: threadId, expectedTurnId: "turn-quota" });
+	expect(posts[1]).toEqual(posts[0]);
+	await expect(page.getByRole("heading", { name: "No pending notifications" })).toBeVisible();
+	// Without a qualified candidate the owner gets View ticket, which opens that ticket's Chat.
+	state.fixture.setWorkflow({
+		ticketId: "TASK-1",
+		phase: "implementation",
+		state: "quota-wait",
+		implementerId: threadId,
+		quotaWait,
+	});
+	state.items = [quota("quota-nocandidate")];
+	await state.publish("board");
+	const fallback = page.locator('[data-notification="quota-nocandidate"]');
+	await expect(fallback.getByRole("button", { name: "View ticket" })).toBeVisible();
+	await expect(fallback.getByRole("button", { name: /reassign/i })).toHaveCount(0);
+	await expect(fallback.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
+	await fallback.getByRole("button", { name: "View ticket" }).click();
+	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	await expect(dialog).toBeVisible();
+	await expect(dialog.getByRole("alert").filter({ hasText: "OpenAI usage limit reached." })).toHaveText(
+		expectedQuotaText,
+	);
 });
 
 for (const size of [

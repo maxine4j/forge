@@ -32,7 +32,7 @@ const providerReservations = `FROM ticket_workflows w JOIN tickets t ON t.id=w.t
  * Persisted job states the scheduler still has to act on, plus the retryable blocked merge.
  * Shared by the active-job and Ready reads so their eligibility stays identical.
  */
-const actionableStatePredicate = `(w.record->>'$.state' IN ('queued','running','dispatching','uncertain','merge-queued')
+const actionableStatePredicate = `(w.record->>'$.state' IN ('queued','running','dispatching','uncertain','merge-queued','quota-wait')
    OR (w.record->>'$.state'='failed' AND w.record->>'$.mergeCheck.state'='blocked'
        AND w.record->>'$.mergeRetryEligible'=1 AND json_type(w.record,'$.checkPolicy')='object'))`;
 
@@ -73,6 +73,8 @@ export interface ITicketWorkflowStore {
 	listExistingActive(): Promise<TicketWorkflowRecord[]>;
 	/** Non-archived jobs in persisted state `resetting`, in board position order, globally paginated. */
 	listResetting(): Promise<TicketWorkflowRecord[]>;
+	/** Non-archived In progress jobs in a due `quota-wait` state, in board position order, globally paginated. */
+	quotaWaits(): Promise<TicketWorkflowRecord[]>;
 	/**
 	 * Dispatchable Ready jobs across every project, in priority, then position, then ticket-number order.
 	 * p0Only narrows the read to the current P0 queue.
@@ -211,6 +213,22 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 				 WHERE t.archivedAt IS NULL AND w.record->>'$.state'='resetting'
 				 ORDER BY t.position,t.number LIMIT 500 OFFSET ?`,
 				[String(offset)],
+			);
+			jobs.push(...page);
+			if (page.length < 500) return jobs;
+		}
+	}
+	async quotaWaits(): Promise<TicketWorkflowRecord[]> {
+		const jobs: TicketWorkflowRecord[] = [];
+		const now = this.now().getTime();
+		for (let offset = 0; ; offset += 500) {
+			const page = await this.read(
+				`SELECT w.record FROM ticket_workflows w JOIN tickets t ON t.id=w.ticketId
+				 WHERE t.archivedAt IS NULL AND t.status='in-progress'
+				   AND w.record->>'$.state'='quota-wait'
+				   AND json_extract(w.record,'$.quotaWait.nextCheckAt')<=?
+				 ORDER BY t.position,t.number LIMIT 500 OFFSET ?`,
+				[now, offset],
 			);
 			jobs.push(...page);
 			if (page.length < 500) return jobs;
@@ -437,7 +455,7 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 			throw new TicketError("ticket-unavailable", { cause });
 		}
 	}
-	private async read(sql: string, parameters: string[]): Promise<TicketWorkflowRecord[]> {
+	private async read(sql: string, parameters: (string | number)[]): Promise<TicketWorkflowRecord[]> {
 		try {
 			return (await this.database.all(sql, parameters)).map((row) =>
 				normalizeTicketWorkflow(JSON.parse(z.object({ record: z.string() }).parse(row).record)),

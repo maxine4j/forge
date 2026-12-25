@@ -88,6 +88,10 @@ retry a failed merged-workspace cleanup without repeating the merge.
 Failed execution cards with an existing agent conversation offer Retry when
 there is no more specific recovery action. Retry sends “Continue with your current task”
 through the [ticket chat message flow](agents.md#interactive-agents).
+Quota cards never offer Retry. A quota card names the exhausted 5-hour and weekly
+windows with their reported reset times, and offers **Reassign to {name}** or
+**View ticket** depending on catalog selection. See
+[quota recovery](#quota-recovery-pending).
 
 Backlog and project boards share the feed through [live updates](foundation.md#live-updates).
 Background ticket collection and
@@ -766,6 +770,59 @@ diverged, Forge asks the implementer to rebase onto local main and retries with
 the verified rebased commit. Up to three automatic rebase turns are allowed.
 Forge recognizes candidates already reachable from main when resuming a merge.
 
+### Quota recovery (Pending)
+
+When a Forge-managed planning, implementation or rebase turn pinned to the assigned
+agent's OpenAI provider fails with Codex's structured usage-limit error, the
+workflow enters the durable `quota-wait` state instead of an ordinary failure.
+Detection requires every signal: the agent view reports the usage-limit turn
+failure mapped from Codex's `codexErrorInfo` `usageLimitExceeded`, the phase
+thread is interrupted or failed, the failure's turn identity matches the tracked
+turn so stale evidence from another turn never enters recovery, the ticket is a
+non-archived In progress ticket, and the current phase's provider pin is OpenAI
+kind. Standalone chats, Ollama failures, transient HTTP 429 rate-limit errors and
+generic failures without that structured evidence stay outside quota recovery.
+See [quota detection and recovery](agents.md#codex-quota-recovery).
+
+A waiting ticket keeps its In progress board column, but the board card, ticket
+details header and the active subtask row show **Pending** with the pause icon,
+and the ticket Chat shows the quota notice while suppressing the generic
+failed-turn toast. The notice identifies the exhausted windows from Codex's
+`account/rateLimits/read` data by their reported durations of 300 and 10,080
+minutes as the 5-hour limit and weekly limit, showing each window's reported
+reset time in the viewer's local time with the exact timestamp beside it. When
+Codex omits a window identity or reset time, the shared formatter says exactly
+that. The quota summary is separate failure metadata, so it cannot overwrite
+owner guidance.
+
+The serialized scheduler runs the first quota read when the qualifying failure is
+recorded, then checks every 15 minutes while at least one eligible ticket waits,
+using one shared account read for the waits due in a cycle. Missing, failed or
+inconclusive reads keep the ticket pending. Resume requires fresh data confirming
+headroom below 100 percent for every saved window kind and no exhausted window;
+a passed reset timestamp alone is insufficient. Confirmed headroom returns the
+interrupted operation to normal scheduling exactly once per interruption, keeping
+the worktree, saved plan, subtask position, reservation and conversation
+history. Dispatch pause, Stop all, dependencies and preemption still control
+when work starts.
+
+When Forge can select a replacement server-side, the quota card offers
+**Reassign to {name}**. The replacement is the first active agent other than the
+current assignee in the same catalog order as the Agents tab, holding a
+configured model on an active provider of kind `ollama`; temporary capacity and
+worker health never change the label. With no qualified agent the card offers
+**View ticket**, which opens that ticket's Chat. `POST
+/api/tickets/:id/reassign-quota` accepts `{agentId, expectedThreadId?,
+expectedTurnId?}`; the echoed interruption identity guards a stale action and a
+mismatch returns a transition conflict. Reassignment queues the current phase
+with the selected agent on a fresh thread in the same worktree, restricts that
+phase's initial provider selection to Ollama providers, records an unnumbered
+handoff history row when it retires an implementer, clears the quota
+notification and preserves history and workspace progress. Duplicate clicks and
+concurrent recovery are idempotent under workflow serialization. See
+[quota reassignment](agents.md#codex-quota-recovery) and
+[verification](development.md#quota-recovery-verification).
+
 ### Required merge check
 
 The owner can select one required GitHub Actions workflow per project in Board
@@ -832,6 +889,7 @@ Browser contracts are exported from `@forge/contracts/tickets`:
 | `POST /api/tickets/:id/messages`                                    | Queue feedback, or steer implementation/rebase with `{text,expectedTurnId}`.                                                                                                        |
 | `POST /api/tickets/:id/merge`                                       | Queue a legacy review candidate or retry a failed merge.                                                                                                                            |
 | `POST /api/tickets/:id/reconcile`                                   | Reconcile uncertain execution, retry failed setup, or retry pending abandonment cleanup.                                                                                            |
+| `POST /api/tickets/:id/reassign-quota`                              | Reassign one quota wait with `{agentId, expectedThreadId?, expectedTurnId?}`; requires an eligible Ollama-capable replacement and a matching interruption identity, otherwise 409.  |
 | `GET/PATCH /api/board/settings`                                     | Read dispatch state and `maxInProgressTickets`, or set dispatch to `running` or `paused` or replace `maxInProgressTickets` with a positive integer. The update wakes the scheduler. |
 | `POST /api/board/settings/stop`                                     | Stop ticket dispatch and return interruption request and failure counts.                                                                                                            |
 

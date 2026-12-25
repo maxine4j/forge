@@ -19,7 +19,7 @@ import { projectPath } from "../navigation/routes.ts";
 import { PushControls } from "../push/push-controls.tsx";
 import { SectionHeader } from "../section-header.tsx";
 import { EpicIcon } from "./epic-icon.tsx";
-import { TicketIndicator } from "./ticket-indicator.tsx";
+import { quotaWaitDetails, TicketIndicator } from "./ticket-indicator.tsx";
 import { ticketLabels } from "./ticket-labels.ts";
 
 const relativeTime = new Intl.RelativeTimeFormat("en");
@@ -66,6 +66,9 @@ const NotificationCard = ({
 		&& item.workflow.state === "failed"
 		&& Boolean(item.workflow.phase === "planning" ? item.workflow.plannerId : item.workflow.implementerId);
 	const request = "request" in item ? item.request : undefined;
+	/** A quota wait never offers Retry; the owner either reassigns to the candidate or opens the Chat. */
+	const quota = item.kind === "quota";
+	const quotaReassignment = quota ? item.quotaReassignment : undefined;
 	const requestAgentId =
 		item.kind === "chat-request" ? item.chatId : item.kind === "chat-completed" ? undefined : item.agentId;
 	const archive = async () => {
@@ -242,7 +245,35 @@ const NotificationCard = ({
 					</form>
 				</>
 			)}
-			{!chatCard && item.message && <p>{item.message}</p>}
+			{quota && <p>{quotaWaitDetails(item.workflow.quotaWait?.windows)}</p>}
+			{!chatCard && !quota && item.message && <p>{item.message}</p>}
+			{quota && (
+				<div className='agent-actions notification-actions'>
+					{quotaReassignment ? (
+						<button
+							type='button'
+							disabled={busy}
+							onClick={() =>
+								void act(`tickets/${item.ticket.id}/reassign-quota`, {
+									agentId: quotaReassignment.agentId,
+									...(item.workflow.quotaWait?.threadId && {
+										expectedThreadId: item.workflow.quotaWait.threadId,
+									}),
+									...(item.workflow.quotaWait?.turnId && {
+										expectedTurnId: item.workflow.quotaWait.turnId,
+									}),
+								})
+							}
+						>
+							Reassign to {quotaReassignment.name}
+						</button>
+					) : (
+						<button type='button' onClick={() => open(item.ticket)}>
+							View ticket
+						</button>
+					)}
+				</div>
+			)}
 			{!chatCard && item.action && (
 				<div className='agent-actions notification-actions'>
 					<button disabled={busy} onClick={() => void act(`tickets/${item.ticket.id}/${item.action}`, {})}>

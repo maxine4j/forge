@@ -12,6 +12,7 @@ const subtaskStatePresentation: Partial<Record<TicketWorkflow["state"], SubtaskP
 	"setup-failed": { label: "Failed", activity: "failed", status: "in-progress" },
 	failed: { label: "Failed", activity: "failed", status: "in-progress" },
 	uncertain: { label: "Action required", activity: "attention", status: "in-progress" },
+	"quota-wait": { label: "Pending", activity: "pending", status: "in-progress" },
 };
 
 const subtaskRowState = (index: number, completed: number, state?: TicketWorkflow["state"]) => {

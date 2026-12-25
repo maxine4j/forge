@@ -126,3 +126,39 @@ test("returns reported quota windows and omits private account data", async () =
 	request.mockRejectedValueOnce(new Error("signed out"));
 	expect(await client.limits()).toBeUndefined();
 });
+
+test("preserves the distinction between available quota data and an inconclusive read", async () => {
+	const request = vi.fn(async (): Promise<unknown> => ({ rateLimits: {} }));
+	const client = new CodexUsageClient(
+		{ initialize: async () => {}, request, subscribe: () => () => {} },
+		async () => {},
+		() => new Date(0),
+		async () => ({ localCurrency: "AUD", monthlyPlanLocal: 30 }),
+		async () => {},
+	);
+	// A successful read without quota windows is available data, not an inconclusive read.
+	expect(await client.limits()).toEqual({ windows: [] });
+	request.mockRejectedValueOnce(new Error("signed out"));
+	expect(await client.limits()).toBeUndefined();
+	request.mockResolvedValue({
+		rateLimits: {
+			planType: "plus",
+			primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: 1794355200 },
+			secondary: { usedPercent: 0, windowDurationMins: 10080, resetsAt: 1794355200 },
+		},
+	});
+	expect(await client.limits()).toEqual({
+		plan: "plus",
+		windows: [
+			{ bucketId: "codex", bucket: "codex", minutes: 300, usedPercent: 10, resetsAt: "2026-11-11T00:00:00.000Z" },
+			{
+				bucketId: "codex",
+				bucket: "codex",
+				minutes: 10080,
+				usedPercent: 0,
+				resetsAt: "2026-11-11T00:00:00.000Z",
+			},
+		],
+	});
+	expect(await client.quotaExhausted()).toBe(false);
+});

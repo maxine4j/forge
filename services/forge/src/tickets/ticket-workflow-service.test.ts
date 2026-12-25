@@ -24,7 +24,12 @@ import { parseTicketPlan } from "./ticket-plan-format.ts";
 import { TicketPrompts, ticketCompletionInstructions } from "./ticket-prompts.ts";
 import { TicketWorkflowService } from "./ticket-workflow-service.ts";
 import { providerCapacityCheck } from "./ticket-workflow-store.ts";
-import { ticketWorkflowRecordSchema, type TicketPreemption, type TicketWorkflowRecord } from "./types.ts";
+import {
+	ticketWorkflowRecordSchema,
+	type CodexQuotaWindowSample,
+	type TicketPreemption,
+	type TicketWorkflowRecord,
+} from "./types.ts";
 
 const actor = { username: "owner" };
 
@@ -141,6 +146,8 @@ function namedFixture(
 	dispatchMode?: Parameters<typeof fixture>[0],
 	quotaExhausted?: () => Promise<boolean>,
 	countClaims?: (id: string) => Promise<number>,
+	readQuotaWindows?: Parameters<typeof fixture>[5],
+	clock?: Parameters<typeof fixture>[6],
 ) {
 	const planner: ModelProvider = {
 		id: "123e4567-e89b-42d3-a456-426614174001",
@@ -212,7 +219,7 @@ function namedFixture(
 		() => `123e4567-e89b-42d3-a456-${String(recordsById.size + 100).padStart(12, "0")}`,
 		() => 0,
 	);
-	const f = fixture(dispatchMode, providers, taskAgents, quotaExhausted, countClaims);
+	const f = fixture(dispatchMode, providers, taskAgents, quotaExhausted, countClaims, readQuotaWindows, clock);
 	f.agents.catalogOptions.mockImplementation(async (_actor, id) => {
 		const call = f.agents.createTicketThread.mock.calls.find((call) => call[2] === f.views.get(id!)?.thread.title);
 		const snapshot = call?.[5];
@@ -2193,7 +2200,7 @@ test.each(["ordinary", "emergency"] as const)("a direct %s handoff preserves unc
 /** Persisted job states the scheduler still acts on, mirroring the store's SQL predicate. */
 function actionableState(job: TicketWorkflowRecord): boolean {
 	return (
-		["queued", "running", "dispatching", "uncertain", "merge-queued"].includes(job.state)
+		["queued", "running", "dispatching", "uncertain", "merge-queued", "quota-wait"].includes(job.state)
 		|| (job.state === "failed"
 			&& job.mergeCheck?.state === "blocked"
 			&& job.mergeRetryEligible === true
@@ -2211,6 +2218,8 @@ const fixture = (
 	taskAgents?: ITaskAgents,
 	quotaExhausted?: () => Promise<boolean>,
 	countClaims?: (id: string) => Promise<number>,
+	readQuotaWindows: () => Promise<CodexQuotaWindowSample[] | undefined> = async () => undefined,
+	clock: () => Date = () => new Date(),
 ) => {
 	const jobs = new Map<string, TicketWorkflowRecord>();
 	const tickets = new Map<string, Ticket>();
@@ -2384,6 +2393,22 @@ const fixture = (
 				if (preemption !== undefined) intent = preemption ? structuredClone(preemption) : undefined;
 			},
 		),
+		quotaWaits: vi.fn(async () =>
+			[...jobs.values()]
+				.filter((job) => {
+					const ticket = tickets.get(job.ticketId);
+					return (
+						job.state === "quota-wait"
+						&& !!job.quotaWait
+						&& job.quotaWait.nextCheckAt <= clock().getTime()
+						&& !!ticket
+						&& !ticket.archivedAt
+						&& ticket.status === "in-progress"
+					);
+				})
+				.sort((left, right) => Number(left.ticketId.split("-")[1]) - Number(right.ticketId.split("-")[1]))
+				.map((job) => structuredClone(job)),
+		),
 		pendingDockerResets: async () => [],
 		completeDockerReset: async () => {},
 	};
@@ -2508,6 +2533,8 @@ const fixture = (
 			checks,
 			concurrency ?? { limit: () => Number.MAX_SAFE_INTEGER, mayAdmitTicket: async () => true },
 			postMergeFn,
+			readQuotaWindows,
+			clock,
 		);
 	const service = makeService();
 	const create = (id = "TASK-1") => {
@@ -5249,4 +5276,262 @@ test("an unresolved merge outcome holds the preemption intent, and natural compl
 	await service.tick(actor);
 	expect(f.agents.preemptTicket.mock.calls.length).toBe(calls);
 	expect(await f.store.preemption()).toBeUndefined();
+});
+
+/** One controllable clock shared by the fake store read and the service's schedule decisions. */
+const quotaClock = () => {
+	let time = Date.parse("2026-12-24T00:00:00.000Z");
+	return { time: () => time, advance: (ms: number) => (time += ms), now: () => new Date(time) };
+};
+const QUOTA_CHECK_MS = 15 * 60_000;
+const exhaustedWindows = (): CodexQuotaWindowSample[] => [
+	{ usedPercent: 100, minutes: 300, resetsAt: "2026-12-24T01:00:00.000Z" },
+	{ usedPercent: 100, minutes: 10080, resetsAt: "2026-12-28T00:00:00.000Z" },
+];
+const headroomWindows = (): CodexQuotaWindowSample[] => [
+	{ usedPercent: 10, minutes: 300, resetsAt: "2026-12-24T01:00:00.000Z" },
+	{ usedPercent: 5, minutes: 10080 },
+];
+
+test("a Codex quota interruption persists a Pending wait and resumes exactly once on confirmed headroom", async () => {
+	const clock = quotaClock();
+	const readQuotaWindows = vi.fn(async () => exhaustedWindows());
+	const f = namedFixture(undefined, undefined, undefined, readQuotaWindows, clock.now);
+	const agent = await f.addAgent("OpenAI implementer");
+	const ticket = f.create("TASK-1");
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: agent.id });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const job = f.jobs.get(ticket.id)!;
+	expect(job).toMatchObject({ state: "running", phase: "implementation" });
+	expect(job.implementationProviderSnapshot?.configuration.kind).toBe("openai");
+	const threadId = job.implementerId!;
+	const firstPrompt = f.agents.dispatch.mock.calls[0]?.[2];
+	// Ordinary ticks never read the account while no wait exists.
+	expect(readQuotaWindows).not.toHaveBeenCalled();
+	// A confirmed usage-limit interruption of the OpenAI-pinned turn becomes a durable quota wait.
+	f.views.get(threadId)!.thread.status = "interrupted";
+	f.views.get(threadId)!.turnFailure = "usage-limit";
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({
+		state: "quota-wait",
+		quotaWait: {
+			windows: [
+				{ window: "five-hour", resetsAt: "2026-12-24T01:00:00.000Z" },
+				{ window: "weekly", resetsAt: "2026-12-28T00:00:00.000Z" },
+			],
+			nextCheckAt: clock.time() + QUOTA_CHECK_MS,
+			threadId,
+		},
+		workspaceId: job.workspaceId,
+	});
+	expect(f.tickets.get(ticket.id)?.status).toBe("in-progress");
+	expect(readQuotaWindows).toHaveBeenCalledTimes(1);
+	// The wait is due only at the 15-minute boundary; earlier ticks make no quota request.
+	await f.service.tick(actor);
+	expect(readQuotaWindows).toHaveBeenCalledTimes(1);
+	// Continued exhaustion keeps the wait pending with one shared read per due cycle.
+	clock.advance(QUOTA_CHECK_MS);
+	await f.service.tick(actor);
+	expect(readQuotaWindows).toHaveBeenCalledTimes(2);
+	expect(f.jobs.get(ticket.id)?.state).toBe("quota-wait");
+	clock.advance(QUOTA_CHECK_MS);
+	await f.service.tick(actor);
+	expect(readQuotaWindows).toHaveBeenCalledTimes(3);
+	expect(f.jobs.get(ticket.id)?.state).toBe("quota-wait");
+	// Fresh headroom returns the interrupted operation to the queue exactly once, on the same thread.
+	readQuotaWindows.mockResolvedValue(headroomWindows());
+	const dispatches = f.agents.dispatch.mock.calls.length;
+	clock.advance(QUOTA_CHECK_MS);
+	await f.service.tick(actor);
+	expect(readQuotaWindows).toHaveBeenCalledTimes(4);
+	expect(f.agents.dispatch.mock.calls.length).toBe(dispatches + 1);
+	const resumed = f.jobs.get(ticket.id)!;
+	expect(resumed).toMatchObject({ state: "running", workspaceId: job.workspaceId });
+	expect(resumed.subtaskIndex).toBe(job.subtaskIndex);
+	expect(resumed.quotaWait).toBeUndefined();
+	expect(resumed.implementerId).toBe(threadId);
+	expect(f.agents.dispatch.mock.calls.at(-1)?.[1]).toBe(threadId);
+	expect(f.agents.dispatch.mock.calls.at(-1)?.[2]).toBe(firstPrompt);
+	// Later ticks neither redispatch the resumed work nor read the account again.
+	clock.advance(QUOTA_CHECK_MS);
+	await f.service.tick(actor);
+	expect(f.agents.dispatch.mock.calls.length).toBe(dispatches + 1);
+	expect(readQuotaWindows).toHaveBeenCalledTimes(4);
+});
+
+test("generic interruptions, non-OpenAI pins, archived waits, and stale turns stay out of quota recovery", async () => {
+	const clock = quotaClock();
+	const readQuotaWindows = vi.fn(async () => exhaustedWindows());
+	const f = namedFixture(undefined, undefined, undefined, readQuotaWindows, clock.now);
+	// A generic throttling failure of an OpenAI-pinned turn still fails without entering quota recovery.
+	const generic = f.create("TASK-1");
+	const openaiAgent = await f.addAgent("OpenAI implementer");
+	// Two OpenAI-pinned tickets share one agent and provider, so both limits must allow them.
+	await f.providers.update(actor, f.planner.id, { maxConcurrentAgents: 2 });
+	await f.taskAgents.save(
+		actor,
+		{ name: openaiAgent.name, models: openaiAgent.models, maxConcurrentTickets: 2 },
+		openaiAgent.id,
+	);
+	await f.service.settings(actor, generic, { skipPlanning: true, implementerAgentId: openaiAgent.id });
+	await f.service.move(actor, generic, { status: "todo" });
+	await f.service.tick(actor);
+	const genericThread = f.jobs.get(generic.id)!.implementerId!;
+	f.views.get(genericThread)!.thread.status = "interrupted";
+	await f.service.tick(actor);
+	expect(f.jobs.get(generic.id)?.state).toBe("failed");
+	expect(f.jobs.get(generic.id)?.quotaWait).toBeUndefined();
+	// A usage-limit failure on an Ollama-pinned phase is an ordinary provider failure.
+	const local = f.create("TASK-2");
+	const localAgent = await f.addAgent("Local implementer", [{ providerId: f.implementer.id, model: "local" }]);
+	await f.service.settings(actor, local, { skipPlanning: true, implementerAgentId: localAgent.id });
+	await f.service.move(actor, local, { status: "todo" });
+	await f.service.tick(actor);
+	const localThread = f.jobs.get(local.id)!.implementerId!;
+	f.views.get(localThread)!.thread.status = "interrupted";
+	f.views.get(localThread)!.turnFailure = "usage-limit";
+	await f.service.tick(actor);
+	expect(f.jobs.get(local.id)?.state).toBe("failed");
+	expect(readQuotaWindows).not.toHaveBeenCalled();
+	// A usage-limit failure recorded for a different turn is stale evidence, not this interruption.
+	f.jobs.set(local.id, { ...f.jobs.get(local.id)!, state: "running", turnId: "turn-stale" });
+	await f.service.tick(actor);
+	expect(f.jobs.get(local.id)?.state).toBe("failed");
+	expect(readQuotaWindows).not.toHaveBeenCalled();
+	// An archived ticket's wait is no longer eligible, so the scheduler makes no quota request.
+	const archivedTicket = f.create("TASK-3");
+	await f.service.settings(actor, archivedTicket, { skipPlanning: true, implementerAgentId: openaiAgent.id });
+	await f.service.move(actor, archivedTicket, { status: "todo" });
+	await f.service.tick(actor);
+	const archivedThread = f.jobs.get(archivedTicket.id)!.implementerId!;
+	f.views.get(archivedThread)!.thread.status = "interrupted";
+	f.views.get(archivedThread)!.turnFailure = "usage-limit";
+	await f.service.tick(actor);
+	expect(f.jobs.get(archivedTicket.id)?.state).toBe("quota-wait");
+	expect(readQuotaWindows).toHaveBeenCalledTimes(1);
+	await f.ticketStore.archive(archivedTicket.id, "2026-12-24T00:00:00.000Z");
+	clock.advance(QUOTA_CHECK_MS);
+	await f.service.tick(actor);
+	expect(readQuotaWindows).toHaveBeenCalledTimes(1);
+});
+
+test("multiple quota waits share one account read per due cycle and fail closed on missing data", async () => {
+	const clock = quotaClock();
+	const readQuotaWindows = vi.fn<() => Promise<CodexQuotaWindowSample[] | undefined>>(async () => undefined);
+	const f = namedFixture(undefined, undefined, undefined, readQuotaWindows, clock.now);
+	const agent = await f.addAgent("OpenAI implementer");
+	const threads: string[] = [];
+	// Two waiting tickets share one OpenAI agent, so both the agent and provider limits must allow them.
+	await f.providers.update(actor, f.planner.id, { maxConcurrentAgents: 2 });
+	await f.taskAgents.save(actor, { name: agent.name, models: agent.models, maxConcurrentTickets: 2 }, agent.id);
+	for (const id of ["TASK-1", "TASK-2"]) {
+		const ticket = f.create(id);
+		await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: agent.id });
+		await f.service.move(actor, ticket, { status: "todo" });
+	}
+	await f.service.tick(actor);
+	for (const id of ["TASK-1", "TASK-2"]) {
+		const threadId = f.jobs.get(id)!.implementerId!;
+		threads.push(threadId);
+		f.views.get(threadId)!.thread.status = "interrupted";
+		f.views.get(threadId)!.turnFailure = "usage-limit";
+	}
+	await f.service.tick(actor);
+	expect(threads).toHaveLength(2);
+	for (const id of ["TASK-1", "TASK-2"]) expect(f.jobs.get(id)?.state).toBe("quota-wait");
+	// A missing read leaves both waits pending; the first read came from recording the wait, and
+	// each due cycle thereafter shares exactly one account read.
+	for (const cycle of [1, 2, 3]) {
+		clock.advance(QUOTA_CHECK_MS);
+		await f.service.tick(actor);
+		expect(readQuotaWindows).toHaveBeenCalledTimes(cycle + 1);
+		for (const id of ["TASK-1", "TASK-2"]) {
+			expect(f.jobs.get(id)?.state).toBe("quota-wait");
+			expect(f.jobs.get(id)?.quotaWait?.nextCheckAt).toBe(clock.time() + QUOTA_CHECK_MS);
+		}
+	}
+	// A failing reader is inconclusive evidence and keeps both waits pending as well.
+	readQuotaWindows.mockRejectedValue(new Error("rate limits unavailable"));
+	clock.advance(QUOTA_CHECK_MS);
+	await f.service.tick(actor);
+	for (const id of ["TASK-1", "TASK-2"]) expect(f.jobs.get(id)?.state).toBe("quota-wait");
+	// Confirmed headroom resumes each interrupted operation exactly once in the same tick.
+	readQuotaWindows.mockResolvedValue(headroomWindows());
+	const dispatches = f.agents.dispatch.mock.calls.length;
+	clock.advance(QUOTA_CHECK_MS);
+	await f.service.tick(actor);
+	expect(readQuotaWindows).toHaveBeenCalledTimes(6);
+	expect(f.agents.dispatch.mock.calls.length).toBe(dispatches + 2);
+	for (const id of ["TASK-1", "TASK-2"]) expect(f.jobs.get(id)?.quotaWait).toBeUndefined();
+});
+
+test("a restarted service keeps persisted quota waits and startup recovery classifies the interruption", async () => {
+	const clock = quotaClock();
+	const readQuotaWindows = vi.fn(async () => exhaustedWindows());
+	const f = namedFixture(undefined, undefined, undefined, readQuotaWindows, clock.now);
+	const agent = await f.addAgent("OpenAI implementer");
+	const ticket = f.create("TASK-1");
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: agent.id });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const threadId = f.jobs.get(ticket.id)!.implementerId!;
+	const workspaceId = f.jobs.get(ticket.id)!.workspaceId;
+	// A restart while the turn runs leaves an interrupted view that startup recovery must classify.
+	f.views.get(threadId)!.thread.status = "interrupted";
+	f.views.get(threadId)!.turnFailure = "usage-limit";
+	await f.makeService().recover(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({
+		state: "quota-wait",
+		workspaceId,
+		quotaWait: { threadId },
+	});
+	expect(readQuotaWindows).toHaveBeenCalledTimes(1);
+	// The fresh service polls the persisted wait on schedule and resumes it on confirmed headroom.
+	readQuotaWindows.mockResolvedValue(headroomWindows());
+	clock.advance(QUOTA_CHECK_MS);
+	const dispatches = f.agents.dispatch.mock.calls.length;
+	await f.makeService().tick(actor);
+	expect(f.jobs.get(ticket.id)?.quotaWait).toBeUndefined();
+	expect(f.agents.dispatch.mock.calls.length).toBe(dispatches + 1);
+	expect(f.agents.dispatch.mock.calls.at(-1)?.[1]).toBe(threadId);
+});
+
+test("stopped dispatch retains control of when quota-resumed work starts", async () => {
+	const clock = quotaClock();
+	let mode: "running" | "stopped" = "stopped";
+	const readQuotaWindows = vi.fn(async () => exhaustedWindows());
+	const f = namedFixture(() => mode, undefined, undefined, readQuotaWindows, clock.now);
+	const agent = await f.addAgent("OpenAI implementer");
+	const ticket = f.create("TASK-1");
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: agent.id });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)?.state).toBe("queued");
+	expect(f.agents.dispatch).not.toHaveBeenCalled();
+	const threadId = f.views.size ? [...f.views.keys()][0] : undefined;
+	expect(threadId).toBeUndefined();
+	// With dispatch stopped the work stays queued; the interrupted view cannot be simulated yet.
+	mode = "running";
+	await f.service.tick(actor);
+	const running = f.jobs.get(ticket.id)!;
+	expect(running.state).toBe("running");
+	f.views.get(running.implementerId!)!.thread.status = "interrupted";
+	f.views.get(running.implementerId!)!.turnFailure = "usage-limit";
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)?.state).toBe("quota-wait");
+	// Confirmed headroom queues the resumed work but stopped dispatch holds the dispatch.
+	mode = "stopped";
+	readQuotaWindows.mockResolvedValue(headroomWindows());
+	clock.advance(QUOTA_CHECK_MS);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)?.state).toBe("queued");
+	expect(f.agents.dispatch).toHaveBeenCalledTimes(1);
+	// Resuming dispatch releases exactly one queued operation.
+	mode = "running";
+	await f.service.tick(actor);
+	expect(f.agents.dispatch).toHaveBeenCalledTimes(2);
+	expect(f.jobs.get(ticket.id)?.state).toBe("running");
+	await f.service.tick(actor);
+	expect(f.agents.dispatch).toHaveBeenCalledTimes(2);
 });

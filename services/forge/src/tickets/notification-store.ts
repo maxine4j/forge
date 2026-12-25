@@ -8,6 +8,9 @@ export function workflowNotificationKeys(job: TicketWorkflowRecord, status = "in
 	const attempt = `${job.plannerId ?? ""}:${job.implementerId ?? ""}:${job.turnId ?? ""}`;
 	const keys: string[] = [];
 	if (["setup-failed", "failed", "uncertain"].includes(job.state)) keys.push(`${job.state}:${attempt}`);
+	// Quota notifications key on the interruption identity so refreshes and polling keep one notification.
+	if (status === "in-progress" && job.state === "quota-wait")
+		keys.push(`quota:${job.quotaWait?.threadId ?? ""}:${job.quotaWait?.turnId ?? ""}`);
 	if (
 		status === "in-progress"
 		&& (job.state === "idle" || job.state === "failed")

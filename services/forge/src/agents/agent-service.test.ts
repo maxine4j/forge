@@ -731,6 +731,9 @@ test("managed runtime notifications persist normalized history without a selecte
 	Object.assign(f.views.get(key)!, { status: "failed", turnFailure: "context-window" });
 	f.changed(key);
 	await expect.poll(() => f.history.observe.mock.calls.some((call) => call[1] === "context-window")).toBe(true);
+	Object.assign(f.views.get(key)!, { status: "failed", turnFailure: "usage-limit" });
+	f.changed(key);
+	await expect.poll(() => f.history.observe.mock.calls.some((call) => call[1] === "usage-limit")).toBe(true);
 	await f.service.shutdown();
 });
 

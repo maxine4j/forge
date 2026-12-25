@@ -11,66 +11,91 @@ import { z } from "zod";
 import { providerSnapshotSchema } from "../model-providers/types.ts";
 import { reportDiagnosticLimit } from "./completion-report.ts";
 
+/** One raw Codex rate-limit window from an account read, used only for quota recovery decisions. */
+export interface CodexQuotaWindowSample {
+	usedPercent?: number;
+	minutes?: number;
+	resetsAt?: string;
+}
+
 export interface TicketHistoryRecording {
 	recordedFrom: string;
 	bootstrapped: boolean;
 	events: TicketHistoryEvent[];
 }
 
-export const ticketWorkflowRecordSchema = ticketWorkflowSchema.omit({ completedSubtaskCount: true }).extend({
-	planningProviderSnapshot: providerSnapshotSchema.optional(),
-	implementationProviderSnapshot: providerSnapshotSchema.optional(),
-	reservation: z.string().min(1).optional(),
-	previousTurnId: z.string().min(1).max(256).optional(),
-	reportRetrySourceTurnId: z.string().min(1).max(256).optional(),
-	invalidReportCount: z.number().int().min(0).optional(),
-	reportDiagnostics: z.array(z.string().min(1).max(400)).max(reportDiagnosticLimit).optional(),
-	incompleteRetry: z
-		.object({
-			threadId: z.string().min(1).max(256),
-			attempts: z.number().int().min(0).max(3),
-			pendingSourceTurnId: z.string().min(1).max(256).optional(),
-		})
-		.optional(),
-	handoffAttempts: z.number().int().min(0).optional(),
-	subtaskIndex: z.number().int().nonnegative().optional(),
-	turnId: z.string().min(1).max(256).optional(),
-	context: z
-		.object({
-			prompt: z.string().optional(),
-			handover: z.string().optional(),
-			previousSubtaskSummary: z.string().optional(),
-			workTurn: z.string().optional(),
-			attempted: z.string().optional(),
-			crossedTurnId: z.string().optional(),
-			insufficient: z.boolean().optional(),
-			stage: z.enum(["work", "report"]),
-		})
-		.optional(),
-	workspaceCleaned: z.literal(true).optional(),
-	cleanupFailed: z.literal(true).optional(),
-	manualMergeSha: ticketWorkflowSchema.shape.resultSha,
-	automaticMergeSha: ticketWorkflowSchema.shape.resultSha,
-	checkPolicy: z
-		.object({
-			projectId: z.uuid(),
-			commit: ticketWorkflowSchema.shape.resultSha.unwrap(),
-			workflowPath: workflowPathSchema,
-			repository: z.string().nullable(),
-			revision: z.string(),
-		})
-		.optional(),
-	ciRepairAttempts: z.int().min(0).max(3).optional(),
-	ciRepairPrompt: z.string().max(8000).optional(),
-	manualCleanupThreads: z.array(z.uuid()).optional(),
-	abandonment: z
-		.object({
-			workspaceId: z.string().optional(),
-			plannerId: z.string().optional(),
-			implementerId: z.string().optional(),
-		})
-		.optional(),
-});
+export const ticketWorkflowRecordSchema = ticketWorkflowSchema
+	.omit({ completedSubtaskCount: true, quotaWait: true })
+	.extend({
+		planningProviderSnapshot: providerSnapshotSchema.optional(),
+		implementationProviderSnapshot: providerSnapshotSchema.optional(),
+		reservation: z.string().min(1).optional(),
+		previousTurnId: z.string().min(1).max(256).optional(),
+		reportRetrySourceTurnId: z.string().min(1).max(256).optional(),
+		invalidReportCount: z.number().int().min(0).optional(),
+		reportDiagnostics: z.array(z.string().min(1).max(400)).max(reportDiagnosticLimit).optional(),
+		incompleteRetry: z
+			.object({
+				threadId: z.string().min(1).max(256),
+				attempts: z.number().int().min(0).max(3),
+				pendingSourceTurnId: z.string().min(1).max(256).optional(),
+			})
+			.optional(),
+		handoffAttempts: z.number().int().min(0).optional(),
+		subtaskIndex: z.number().int().nonnegative().optional(),
+		turnId: z.string().min(1).max(256).optional(),
+		context: z
+			.object({
+				prompt: z.string().optional(),
+				handover: z.string().optional(),
+				previousSubtaskSummary: z.string().optional(),
+				workTurn: z.string().optional(),
+				attempted: z.string().optional(),
+				crossedTurnId: z.string().optional(),
+				insufficient: z.boolean().optional(),
+				stage: z.enum(["work", "report"]),
+			})
+			.optional(),
+		workspaceCleaned: z.literal(true).optional(),
+		cleanupFailed: z.literal(true).optional(),
+		manualMergeSha: ticketWorkflowSchema.shape.resultSha,
+		automaticMergeSha: ticketWorkflowSchema.shape.resultSha,
+		checkPolicy: z
+			.object({
+				projectId: z.uuid(),
+				commit: ticketWorkflowSchema.shape.resultSha.unwrap(),
+				workflowPath: workflowPathSchema,
+				repository: z.string().nullable(),
+				revision: z.string(),
+			})
+			.optional(),
+		ciRepairAttempts: z.int().min(0).max(3).optional(),
+		ciRepairPrompt: z.string().max(8000).optional(),
+		manualCleanupThreads: z.array(z.uuid()).optional(),
+		abandonment: z
+			.object({
+				workspaceId: z.string().optional(),
+				plannerId: z.string().optional(),
+				implementerId: z.string().optional(),
+			})
+			.optional(),
+		/** Private scheduling identity of one quota wait; never projected to a notification. */
+		quotaWait: z
+			.object({
+				windows: z.array(
+					z.object({
+						window: z.enum(["five-hour", "weekly"]).optional(),
+						resetsAt: z.iso.datetime().optional(),
+					}),
+				),
+				nextCheckAt: z.number(),
+				threadId: z.string().min(1).max(256).optional(),
+				turnId: z.string().min(1).max(256).optional(),
+			})
+			.optional(),
+		/** Task agent chosen by an owner quota reassignment; cleared once the replacement pin commits. */
+		quotaReassignmentAgentId: z.string().min(1).max(256).optional(),
+	});
 
 export type TicketWorkflowRecord = z.infer<typeof ticketWorkflowRecordSchema>;
 
@@ -105,6 +130,8 @@ export function ticketWorkflowSummary({
 	planningProviderSnapshot,
 	implementationProviderSnapshot,
 	reservation: _reservation,
+	quotaWait: _quotaWait,
+	quotaReassignmentAgentId: _quotaReassignment,
 	...workflow
 }: TicketWorkflowRecord): TicketWorkflow {
 	const identity = (snapshot: TicketWorkflowRecord["planningProviderSnapshot"]) =>
@@ -125,6 +152,13 @@ export function ticketWorkflowSummary({
 	return {
 		...workflow,
 		...(subtaskCount > 0 && { completedSubtaskCount }),
+		...(_quotaWait && {
+			quotaWait: {
+				windows: _quotaWait.windows,
+				...(_quotaWait.threadId && { threadId: _quotaWait.threadId }),
+				...(_quotaWait.turnId && { turnId: _quotaWait.turnId }),
+			},
+		}),
 		...(manualCleanupThreads && !_cleaned && { cleanupPending: true as const }),
 		plan: workflow.plan && {
 			revision: workflow.plan.revision,

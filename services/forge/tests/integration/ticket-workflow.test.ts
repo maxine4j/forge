@@ -2488,3 +2488,252 @@ benchmark(
 	},
 	300_000,
 );
+
+test("quota reassignment is owner-guarded, Ollama-scoped and settles exactly once", async () => {
+	const root = await files.mkdtemp(join(tmpdir(), "forge-quota-reassign-"));
+	const db = new SqliteDatabase(join(root, "forge.sqlite"));
+	await db.initialize();
+	const owner = { username: "owner" };
+	const access = new AccessService({ owner: owner.username, origin: "https://forge.example" });
+	const git = new GitTransport(undefined, {
+		identity: () => ({ name: "Quota Owner", email: "owner@example.com" }),
+	});
+	try {
+		const projects = new ProjectStore(db);
+		await projects.initialize();
+		const createdAt = new Date().toISOString();
+		const main = { id: randomUUID(), name: "Main", status: "ready" as const, createdAt };
+		await projects.insert(main);
+		const ticketStore = new TicketStore(db);
+		await ticketStore.initialize();
+		const jobs = new TicketWorkflowStore(db);
+		await jobs.initialize();
+		const providerStore = new ModelProviderStore(db);
+		await providerStore.initialize();
+		const providers = new ModelProviderService(providerStore, access, randomUUID, async (provider) =>
+			provider.kind === "openai"
+				? {
+						models: [
+							{
+								id: "cloud-model",
+								name: "Cloud",
+								isDefault: true,
+								supportedReasoningEfforts: [{ reasoningEffort: "high", description: "High" }],
+							},
+						],
+						skills: [],
+					}
+				: { models: [{ id: "local-model", name: "Local", isDefault: true }], skills: [] },
+		);
+		const cloud = await providers.create(owner, { kind: "openai", name: "Cloud" });
+		const localProvider = await providers.create(owner, {
+			kind: "ollama",
+			name: "Local",
+			endpoint: "http://local/v1",
+		});
+		const taskAgentStore = new TaskAgentStore(db);
+		await taskAgentStore.initialize();
+		const taskAgents = new TaskAgentService(taskAgentStore, providers, access, randomUUID, () => 0);
+		const cloudSmart = await taskAgents.save(owner, {
+			name: "cloud smart",
+			models: [{ providerId: cloud.id, model: "cloud-model" }],
+		});
+		const cloudMid = await taskAgents.save(owner, {
+			name: "cloud mid",
+			models: [{ providerId: cloud.id, model: "cloud-model" }],
+		});
+		const localAgent = await taskAgents.save(owner, {
+			name: "local",
+			models: [{ providerId: localProvider.id, model: "local-model" }],
+		});
+		const agents: ITicketAgents = {
+			stopTicket: async () => true,
+			preemptTicket: async () => true,
+			assertRepositoryReady: async () => {},
+			catalogOptions: async () => ({ models: [], skills: [] }),
+			steer: async () => {
+				throw new Error("no steering");
+			},
+			createTicketThread: async () => {
+				throw new Error("no threads");
+			},
+			dispatch: async () => {
+				throw new Error("no dispatch");
+			},
+			plan: async () => undefined,
+			finalAnswer: async () => "{}",
+			contextSample: async () => ({ used: 0, peak: 0, max: 1, crossed: false }),
+			get: async () => {
+				throw new Error("no views");
+			},
+			resume: async () => {
+				throw new Error("no views");
+			},
+		};
+		const merges = {
+			isMerged: async () => false,
+			candidate: async () => "b".repeat(40),
+			merge: async () => ({ status: "merged" as const }),
+			base: async () => "a".repeat(40),
+		};
+		const workflow = new TicketWorkflowService(
+			jobs,
+			ticketStore,
+			agents,
+			merges,
+			{ cleanupMerged: async () => {} },
+			new TicketPrompts(),
+			access,
+			() => {},
+			() => "stopped",
+			{ cleanupAbandoned: async () => {} },
+			providers,
+			taskAgents,
+		);
+		const tickets = new TicketService(ticketStore, projects, access, () => new Date(), workflow, new EpicStore(db));
+		const historyStore = new TicketHistoryStore(db);
+		const repositories = new RepositoryClient(root, [], files, git);
+		const projectService = new ProjectService(projects, repositories, access, randomUUID, () => new Date());
+		await using server = createServer(
+			new HttpApplication(new ProjectRouter(projectService), access)
+				.create([
+					new TicketRouter(
+						tickets,
+						workflow,
+						new TicketHistoryService(historyStore, { get: async () => undefined }),
+						undefined,
+						undefined,
+					),
+				])
+				.callback(),
+		);
+		server.listen(0, "127.0.0.1");
+		await once(server, "listening");
+		const address = server.address();
+		if (!address || typeof address === "string") throw new Error("No listener");
+		const reassign = (id: string, body: unknown, username = "owner", origin = "https://forge.example") =>
+			fetch(`http://127.0.0.1:${address.port}/api/tickets/${id}/reassign-quota`, {
+				method: "POST",
+				headers: { "x-webauth-user": username, origin, "content-type": "application/json" },
+				body: JSON.stringify(body),
+			});
+		const waitRecord = (
+			ticketId: string,
+			phase: "planning" | "implementation",
+			assigneeId: string,
+			turnId: string,
+		): Parameters<typeof jobs.save>[0] => ({
+			ticketId,
+			phase,
+			state: "quota-wait",
+			[phase === "planning" ? "plannerId" : "implementerId"]: assigneeId,
+			mergeAttempts: 0,
+			quotaWait: {
+				windows: [
+					{ window: "five-hour", resetsAt: "2026-12-25T02:00:00.000Z" },
+					{ window: "weekly", resetsAt: "2026-12-26T01:00:00.000Z" },
+				],
+				nextCheckAt: Date.parse(createdAt) + 900_000,
+				threadId: `thread-${ticketId}`,
+				turnId,
+			},
+		});
+		const waitTicket = async (title: string) => {
+			const ticket = await tickets.create(owner, { projectId: main.id, title, description: "" });
+			return ticket;
+		};
+
+		// An implementation-phase wait guarded by the echoed interruption identity.
+		const impl = await waitTicket("Quota implementation");
+		await jobs.save(waitRecord(impl.id, "implementation", cloudSmart.id, "turn-impl"), {
+			status: "in-progress",
+		});
+		const identity = { expectedThreadId: `thread-${impl.id}`, expectedTurnId: "turn-impl" };
+		// Owner-only, origin-checked, and schema-guarded before any state is touched.
+		expect((await reassign(impl.id, identity, "intruder")).status).toBe(403);
+		expect((await reassign(impl.id, identity, "owner", "https://other.example")).status).toBe(403);
+		expect((await reassign(impl.id, { agentId: localAgent.id, extra: true })).status).toBe(400);
+		expect((await reassign(impl.id, { agentId: "not-a-uuid" })).status).toBe(400);
+		// Stale identity guards and unqualified or self-targeted agents are conflicts.
+		expect(
+			(await reassign(impl.id, { agentId: localAgent.id, ...identity, expectedThreadId: "elsewhere" })).status,
+		).toBe(409);
+		expect(
+			(await reassign(impl.id, { agentId: localAgent.id, ...identity, expectedTurnId: "stale-turn" })).status,
+		).toBe(409);
+		expect((await reassign(impl.id, { agentId: cloudMid.id, ...identity })).status).toBe(409);
+		expect((await reassign(impl.id, { agentId: cloudSmart.id, ...identity })).status).toBe(409);
+		// A rejected write leaves the pending wait and the original assignment intact.
+		expect(await jobs.get(impl.id)).toMatchObject({
+			state: "quota-wait",
+			implementerId: cloudSmart.id,
+			quotaWait: { threadId: `thread-${impl.id}`, turnId: "turn-impl" },
+		});
+		const reassigned = ticketWorkflowSchema.parse(
+			await (await reassign(impl.id, { agentId: localAgent.id, ...identity })).json(),
+		);
+		expect(reassigned.state).toBe("queued");
+		const committed = await jobs.get(impl.id);
+		expect(committed).toMatchObject({
+			state: "queued",
+			quotaReassignmentAgentId: localAgent.id,
+		});
+		expect(committed?.quotaWait).toBeUndefined();
+		expect(committed?.reservation).toBeUndefined();
+		expect(committed?.implementerId).toBeUndefined();
+		expect(committed?.previousImplementerIds).toContain(cloudSmart.id);
+		const handedOff = (await historyStore.read(impl.id)).events.filter(({ type }) => type === "handed-off");
+		expect(handedOff).toHaveLength(1);
+		// A duplicate submission is a stale action: it must not dispatch a second phase or record another handoff.
+		expect((await reassign(impl.id, { agentId: localAgent.id, ...identity })).status).toBe(409);
+		expect((await historyStore.read(impl.id)).events.filter(({ type }) => type === "handed-off")).toHaveLength(1);
+		expect((await jobs.get(impl.id))?.quotaReassignmentAgentId).toBe(localAgent.id);
+
+		// A retired Ollama-capable agent is no longer a valid target.
+		const retired = await taskAgents.save(owner, {
+			name: "retired local",
+			models: [{ providerId: localProvider.id, model: "local-model" }],
+		});
+		await taskAgents.retire(owner, retired.id);
+		const plan = await waitTicket("Quota planning");
+		await jobs.save(waitRecord(plan.id, "planning", cloudMid.id, "turn-plan"), { status: "in-progress" });
+		expect((await reassign(plan.id, { agentId: retired.id })).status).toBe(409);
+		// A mixed-provider agent qualifies through its Ollama entry; planning reassignment records no handoff.
+		const mixed = await taskAgents.save(owner, {
+			name: "aaa mixed",
+			models: [
+				{ providerId: cloud.id, model: "cloud-model" },
+				{ providerId: localProvider.id, model: "local-model" },
+			],
+		});
+		expect(ticketWorkflowSchema.parse(await (await reassign(plan.id, { agentId: mixed.id })).json()).state).toBe(
+			"queued",
+		);
+		const planned = await jobs.get(plan.id);
+		expect(planned).toMatchObject({ state: "queued", quotaReassignmentAgentId: mixed.id });
+		expect(planned?.quotaWait).toBeUndefined();
+		expect(planned?.plannerId).toBeUndefined();
+		expect(planned?.previousImplementerIds ?? []).not.toContain(cloudMid.id);
+		expect((await historyStore.read(plan.id)).events.filter(({ type }) => type === "handed-off")).toHaveLength(0);
+
+		// Recovery settling the wait first wins the race: a later reassignment is a stale conflict.
+		const raced = await waitTicket("Quota race");
+		await jobs.save(waitRecord(raced.id, "implementation", cloudMid.id, "turn-race"), { status: "in-progress" });
+		await jobs.save(
+			{
+				ticketId: raced.id,
+				phase: "implementation",
+				state: "queued",
+				implementerId: cloudMid.id,
+				mergeAttempts: 0,
+			},
+			{ status: "in-progress" },
+		);
+		expect((await reassign(raced.id, { agentId: localAgent.id })).status).toBe(409);
+		expect((await jobs.get(raced.id))?.state).toBe("queued");
+	} finally {
+		await git.close();
+		await db.close();
+		await files.rm(root, { recursive: true, force: true });
+	}
+});

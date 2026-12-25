@@ -10,6 +10,7 @@ import {
 	type TicketAgentPhase,
 	type TicketExecutionSettings,
 	type TicketAgentMetrics,
+	type TicketQuotaReassign,
 } from "@forge/contracts/tickets";
 import type {
 	BoardSettings,
@@ -54,7 +55,12 @@ import {
 } from "./ticket-prompts.ts";
 import type { ITicketStore } from "./ticket-store.ts";
 import type { ITicketWorkflowStore, ProviderCapacityCheck } from "./ticket-workflow-store.ts";
-import { ticketSubtaskProgress, ticketWorkflowSummary, type TicketWorkflowRecord } from "./types.ts";
+import {
+	ticketSubtaskProgress,
+	ticketWorkflowSummary,
+	type CodexQuotaWindowSample,
+	type TicketWorkflowRecord,
+} from "./types.ts";
 
 /** Workflow states with live or unsettled work that block archiving. */
 const archiveBlockedStates: TicketWorkflowRecord["state"][] = [
@@ -64,6 +70,19 @@ const archiveBlockedStates: TicketWorkflowRecord["state"][] = [
 	"merge-queued",
 	"resetting",
 ];
+/** Interval between quota recovery reads while at least one ticket waits on Codex quota. */
+const quotaCheckIntervalMs = 15 * 60_000;
+/** The reported window durations that identify the Codex 5-hour and weekly rate limits. */
+const quotaWindowLabel = (minutes?: number): "five-hour" | "weekly" | undefined =>
+	minutes === 300 ? "five-hour" : minutes === 10080 ? "weekly" : undefined;
+/** Sanitized exhausted-window summary persisted with one quota wait; missing evidence stays unavailable. */
+const quotaSummary = (windows: CodexQuotaWindowSample[] | undefined) =>
+	(windows ?? [])
+		.filter((window) => window.usedPercent !== undefined && window.usedPercent >= 100)
+		.map((window) => ({
+			...(quotaWindowLabel(window.minutes) && { window: quotaWindowLabel(window.minutes) }),
+			...(window.resetsAt && { resetsAt: window.resetsAt }),
+		}));
 
 export interface ITicketWorkflowService {
 	agentMetrics(actor: Actor): Promise<TicketAgentMetrics>;
@@ -96,6 +115,11 @@ export interface ITicketWorkflowService {
 	): Promise<Map<string, Pick<Ticket, "agentStatus" | "needsAttention" | "subtaskProgress">>>;
 	approve(actor: Actor, ticket: Ticket, revision: number): Promise<TicketWorkflow>;
 	queueMerge(actor: Actor, ticket: Ticket): Promise<TicketWorkflow>;
+	/**
+	 * Owner-directed quota reassignment for one quota wait: retires the interrupted phase thread into
+	 * ticket history, clears the wait, and queues the selected Ollama-capable agent in its place.
+	 */
+	reassignQuota(actor: Actor, ticketId: string, input: TicketQuotaReassign): Promise<TicketWorkflow>;
 	commitCheckpoint(actor: Actor, id: string): Promise<TicketCheckpoint>;
 	mergeIntoMain(actor: Actor, id: string): Promise<{ workflow: TicketWorkflow; sha: string }>;
 	message(
@@ -115,6 +139,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 	private readonly resetting = new Map<string, Promise<void>>();
 	private readonly cleaning = new Set<string>();
 	private readonly manualMerges = new Set<string>();
+	/** Time-boxed shared quota read; one account read serves every decision in a 15-minute window. */
+	private quotaRead?: { expiresAt: number; read: Promise<CodexQuotaWindowSample[] | undefined> };
 	private readonly log = createLogger(TicketWorkflowService.name);
 	async agentMetrics(actor: Actor): Promise<TicketAgentMetrics> {
 		this.access.assertOwner(actor);
@@ -332,6 +358,9 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			sha: string,
 			projectId?: string,
 		) => Promise<void> = async () => {},
+		/** One read of the assigned account's rate-limit windows; undefined means no usable evidence. */
+		private readonly readQuotaWindows: () => Promise<CodexQuotaWindowSample[] | undefined> = async () => undefined,
+		private readonly now: () => Date = () => new Date(),
 	) {}
 	async update(actor: Actor, id: string, input: CreateTicket): Promise<void> {
 		this.access.assertOwner(actor);
@@ -742,11 +771,69 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			return this.summary(next);
 		});
 	}
+	/**
+	 * Reassigns one quota wait to an explicit owner-selected Ollama-capable agent. The interrupted phase
+	 * thread is retired into ticket history; the replacement phase queues with Ollama-only selection and
+	 * keeps the worktree, saved plan, subtask position, and conversation history.
+	 */
+	async reassignQuota(actor: Actor, ticketId: string, input: TicketQuotaReassign): Promise<TicketWorkflow> {
+		this.access.assertOwner(actor);
+		await this.assertNotPreempting(ticketId);
+		return this.serialize(async () => {
+			const current = await this.tickets.get(ticketId);
+			if (!current || current.archivedAt || current.status !== "in-progress")
+				throw new TicketError("ticket-conflict");
+			const job = await this.inProgress(actor, ticketId);
+			const wait = job.quotaWait;
+			if (job.state !== "quota-wait" || !wait) throw new TicketError("ticket-conflict");
+			// The owner's echoed interruption identity guards against acting on a moved or settled wait.
+			if (
+				(input.expectedThreadId !== undefined && input.expectedThreadId !== wait.threadId)
+				|| (input.expectedTurnId !== undefined && input.expectedTurnId !== wait.turnId)
+			)
+				throw new TicketError("ticket-conflict");
+			if (!this.taskAgents) throw new TicketError("ticket-conflict");
+			const phase: TicketAgentPhase = job.phase === "planning" ? "planning" : "implementation";
+			const pin = job.phase === "planning" ? job.planningProviderSnapshot : job.implementationProviderSnapshot;
+			const currentAgentId =
+				pin?.agentId
+				?? (job.phase === "planning" ? job.plannerId : job.implementerId)
+				?? ticketAgentId(current.executionSettings ?? {}, phase);
+			if (!(await this.taskAgents.isQuotaReplacement(actor, input.agentId, currentAgentId)))
+				throw new TicketError("ticket-conflict");
+			// Only an owner-directed reassignment that retires an Implementer records a handoff.
+			const handedOff = job.phase !== "planning" && !!job.implementerId;
+			const next: TicketWorkflowRecord = {
+				...job,
+				quotaWait: undefined,
+				quotaReassignmentAgentId: input.agentId,
+				state: "queued",
+				turnId: undefined,
+				previousTurnId: undefined,
+				reservation: undefined,
+			};
+			if (job.phase === "planning") {
+				next.plannerId = undefined;
+				next.planningProviderSnapshot = undefined;
+			} else {
+				next.implementerId = undefined;
+				next.implementationProviderSnapshot = undefined;
+				next.previousImplementerIds = [
+					...(job.previousImplementerIds ?? []),
+					...(job.implementerId ? [job.implementerId] : []),
+				];
+			}
+			await this.store.save(next, undefined, handedOff ? { handedOff: true } : undefined);
+			this.wake();
+			return this.summary(next);
+		});
+	}
 	async tick(actor: Actor): Promise<void> {
 		this.access.assertOwner(actor);
 		await this.processResets(actor);
 		for (const job of await this.store.pendingCleanup(true)) this.scheduleManualCleanup(actor, job);
 		await this.serialize(async () => {
+			await this.resumeQuotaWaits();
 			let quota: Promise<boolean> | undefined;
 			const quotaExhausted = () => (quota ??= this.openAIQuotaExhausted());
 			const providerHealth = new Map<string, Promise<boolean>>();
@@ -767,6 +854,97 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			await this.planPreemption(actor, quotaExhausted, healthy);
 		});
 		await this.settlePreemption(actor);
+	}
+	/** One account read shared by every quota decision inside a 15-minute window; failures stay undefined. */
+	private freshQuotaRead(): Promise<CodexQuotaWindowSample[] | undefined> {
+		const now = this.now().getTime();
+		if (this.quotaRead && this.quotaRead.expiresAt > now) return this.quotaRead.read;
+		const read = (async () => {
+			try {
+				return await this.readQuotaWindows();
+			} catch {
+				return undefined;
+			}
+		})();
+		this.quotaRead = { expiresAt: now + quotaCheckIntervalMs, read };
+		return read;
+	}
+	/**
+	 * Records the durable quota wait when the phase thread's failure is a confirmed Codex usage-limit
+	 * interruption of an OpenAI-pinned In progress ticket. Returns true when the wait was recorded.
+	 */
+	private async classifyQuotaFailure(
+		job: TicketWorkflowRecord,
+		view: { thread: { status?: string; turnId?: string }; turnFailure?: string },
+	): Promise<boolean> {
+		if (view.turnFailure !== "usage-limit") return false;
+		if (!["interrupted", "failed"].includes(view.thread.status ?? "")) return false;
+		// A failure recorded for another turn is stale evidence and must not enter quota recovery.
+		if (job.turnId && view.thread.turnId && job.turnId !== view.thread.turnId) return false;
+		const ticket = await this.tickets.get(job.ticketId);
+		if (!ticket || ticket.archivedAt || ticket.status !== "in-progress") return false;
+		const pin = job.phase === "planning" ? job.planningProviderSnapshot : job.implementationProviderSnapshot;
+		if (pin?.configuration.kind !== "openai") return false;
+		const windows = await this.freshQuotaRead();
+		await this.store.save({
+			...job,
+			state: "quota-wait",
+			quotaWait: {
+				windows: quotaSummary(windows),
+				nextCheckAt: this.now().getTime() + quotaCheckIntervalMs,
+				threadId: job.phase === "planning" ? job.plannerId : job.implementerId,
+				turnId: view.thread.turnId,
+			},
+		});
+		return true;
+	}
+	/** Fresh data must confirm headroom for every saved window kind and show no exhausted window. */
+	private quotaHasHeadroom(
+		saved: { window?: "five-hour" | "weekly" }[],
+		fresh: CodexQuotaWindowSample[] | undefined,
+	): boolean {
+		if (!fresh) return false;
+		if (fresh.some((window) => window.usedPercent !== undefined && window.usedPercent >= 100)) return false;
+		return saved.every((window) => {
+			if (!window.window) return true;
+			const minutes = window.window === "five-hour" ? 300 : 10080;
+			return fresh.some(
+				(sample) => sample.minutes === minutes && sample.usedPercent !== undefined && sample.usedPercent < 100,
+			);
+		});
+	}
+	/**
+	 * Advances due quota waits with one shared account read per cycle: confirmed headroom returns the
+	 * interrupted operation to the normal queue while missing or exhausted data keeps it pending.
+	 */
+	private async resumeQuotaWaits(): Promise<void> {
+		const waits = await this.store.quotaWaits();
+		if (!waits.length) return;
+		const fresh = await this.freshQuotaRead();
+		let resumed = false;
+		for (const job of waits) {
+			const wait = job.quotaWait;
+			if (!wait) continue;
+			const ticket = await this.tickets.get(job.ticketId);
+			if (!ticket || ticket.archivedAt || ticket.status !== "in-progress") continue;
+			const threadId = job.phase === "planning" ? job.plannerId : job.implementerId;
+			const pinnedOpenAI =
+				(job.phase === "planning" ? job.planningProviderSnapshot : job.implementationProviderSnapshot)
+					?.configuration.kind === "openai";
+			// A wait whose execution identity moved or whose pin left OpenAI resumes without an account read.
+			const stale = wait.threadId !== undefined && wait.threadId !== threadId;
+			if (!stale && pinnedOpenAI && !this.quotaHasHeadroom(wait.windows, fresh)) {
+				await this.store.save({
+					...job,
+					quotaWait: { ...wait, nextCheckAt: this.now().getTime() + quotaCheckIntervalMs },
+				});
+				continue;
+			}
+			// Return the work to normal scheduling, keeping its reservation, thread, and saved context.
+			await this.store.save({ ...job, state: "queued", quotaWait: undefined });
+			resumed = true;
+		}
+		if (resumed) this.wake();
 	}
 	/** Process one scheduled job: reconcile a manual merge, admit queued Ready work, then observe, merge, or dispatch. */
 	private async processJob(
@@ -792,18 +970,30 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			if (!admitted) return;
 			ticket = admitted;
 		}
+		let dispatched = false;
 		try {
 			if (["running", "uncertain", "dispatching"].includes(job.state)) await this.observe(actor, job);
 			else if (job.state === "merge-queued" || (job.state === "failed" && job.mergeCheck?.state === "blocked"))
 				await this.merge(actor, ticket, job);
-			else if (job.state === "queued" && job.ticketId !== preemptedTicketId)
+			else if (job.state === "queued" && job.ticketId !== preemptedTicketId) {
+				dispatched = true;
 				await this.dispatch(actor, ticket, job);
+			}
 		} catch (err) {
 			if (err instanceof AgentError && err.code === "agent-capacity") {
 				if (job.state === "dispatching") await this.store.save({ ...job, state: "queued" });
 				return;
 			}
 			this.log.error({ err, ticketId: ticket.id }, "Ticket execution needs attention");
+			// A rejected dispatch may carry the structured usage-limit rejection on the phase thread.
+			const threadId = job.phase === "planning" ? job.plannerId : job.implementerId;
+			if (dispatched && threadId) {
+				try {
+					if (await this.classifyQuotaFailure(job, await this.agents.get(actor, threadId))) return;
+				} catch {
+					// An unreadable view leaves the generic failure handling in place.
+				}
+			}
 			const setupFailed =
 				job.state === "queued"
 				|| err instanceof AgentCatalogError
@@ -868,12 +1058,15 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				await this.store.save({ ...job, state: "uncertain" });
 				if (!id) continue;
 				try {
-					const { thread } = await this.agents.get(actor, id);
+					const view = await this.agents.get(actor, id);
+					const thread = view.thread;
 					if (["interrupted", "failed"].includes(thread.status)) {
 						if (ticketId) {
 							await this.observe(actor, job);
 							continue;
 						}
+						// Restart must not requeue an OpenAI quota interruption as an ordinary failure.
+						if (await this.classifyQuotaFailure(job, view)) continue;
 						await this.store.save({
 							...job,
 							state: "queued",
@@ -1236,10 +1429,13 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			const snapshotKey = phase === "planning" ? "planningProviderSnapshot" : "implementationProviderSnapshot";
 			const saved = (phase === "planning" ? next.plannerId : next.implementerId) ? next[snapshotKey] : undefined;
 			const pinned = saved?.providerId ? saved : undefined;
-			const id = pinned?.agentId ?? ticketAgentId(ticket.executionSettings, phase);
+			// An owner quota reassignment dispatches only its selected agent, on Ollama providers alone.
+			const reassignment = next.quotaReassignmentAgentId;
+			const id = reassignment ?? pinned?.agentId ?? ticketAgentId(ticket.executionSettings, phase);
 			let usable = !!pinned;
 			let aborted = false;
 			for await (const option of this.taskAgents.candidates(actor, id, ticket.executionSettings?.permissions)) {
+				if (reassignment && option.snapshot.configuration.kind !== "ollama") continue;
 				if (pinned && option.providerId !== pinned.providerId) continue;
 				if (
 					(!usable || !!pinned)
@@ -1257,6 +1453,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				} else if (!(await healthy(option.providerId))) continue;
 				next[snapshotKey] = pinned ?? option.snapshot;
 				next.reservation = option.providerId;
+				if (reassignment) next.quotaReassignmentAgentId = undefined;
 				break;
 			}
 			return { next, usable, aborted };
@@ -1576,6 +1773,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			return;
 		}
 		if (["interrupted", "failed"].includes(thread.status)) {
+			// A confirmed usage-limit interruption waits on quota instead of consuming failure handling.
+			if (await this.classifyQuotaFailure(job, { thread, turnFailure })) return;
 			const sample =
 				!finalizing && job.context?.stage === "work" && thread.turnId
 					? await this.agents.contextSample?.(actor, id, thread.turnId)

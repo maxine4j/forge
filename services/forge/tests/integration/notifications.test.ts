@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,7 +10,11 @@ import { AgentThreadStore } from "../../src/agents/agent-thread-store.ts";
 import type { AgentThreadRecord } from "../../src/agents/types.ts";
 import { AccessService } from "../../src/auth/access-service.ts";
 import { SqliteDatabase } from "../../src/database/sqlite-database.ts";
+import { ModelProviderService } from "../../src/model-providers/model-provider-service.ts";
+import { ModelProviderStore } from "../../src/model-providers/model-provider-store.ts";
 import { ProjectStore } from "../../src/projects/project-store.ts";
+import { TaskAgentService } from "../../src/task-agents/task-agent-service.ts";
+import { TaskAgentStore } from "../../src/task-agents/task-agent-store.ts";
 import { NotificationService } from "../../src/tickets/notification-service.ts";
 import { NotificationStore } from "../../src/tickets/notification-store.ts";
 import { TicketStore } from "../../src/tickets/ticket-store.ts";
@@ -446,5 +451,155 @@ test.each([false, true])("visible feed costs stay fixed as archived history grow
 	} finally {
 		await database.close();
 		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("quota cards identify the exhausted windows and offer the first Ollama-capable replacement in list order", async () => {
+	const db = new SqliteDatabase(":memory:");
+	const owner = { username: "owner" };
+	const access = new AccessService({ owner: owner.username, origin: "https://forge.test" });
+	const at = "2026-12-25T01:00:00.000Z";
+	try {
+		await db.initialize();
+		const projectId = "123e4567-e89b-42d3-a456-426614174000";
+		const projects = new ProjectStore(db);
+		await projects.initialize();
+		await projects.insert({ id: projectId, name: "Project", status: "ready", createdAt: at });
+		const tickets = new TicketStore(db);
+		await tickets.initialize();
+		const metadata = new NotificationStore(db, () => new Date(at));
+		await metadata.initialize();
+		const jobs = new TicketWorkflowStore(db, () => new Date(at), metadata);
+		await jobs.initialize();
+		const providerStore = new ModelProviderStore(db);
+		await providerStore.initialize();
+		const providers = new ModelProviderService(providerStore, access, randomUUID, async (provider) =>
+			provider.kind === "openai"
+				? {
+						models: [
+							{
+								id: "cloud-model",
+								name: "Cloud",
+								isDefault: true,
+								supportedReasoningEfforts: [{ reasoningEffort: "high", description: "High" }],
+							},
+						],
+						skills: [],
+					}
+				: { models: [{ id: "local-model", name: "Local", isDefault: true }], skills: [] },
+		);
+		const cloud = await providers.create(owner, { kind: "openai", name: "Cloud" });
+		const localProvider = await providers.create(owner, {
+			kind: "ollama",
+			name: "Local",
+			endpoint: "http://local/v1",
+		});
+		const taskAgentStore = new TaskAgentStore(db);
+		await taskAgentStore.initialize();
+		const taskAgents = new TaskAgentService(taskAgentStore, providers, access, randomUUID, () => 0);
+		const cloudMid = await taskAgents.save(owner, {
+			name: "cloud mid",
+			models: [{ providerId: cloud.id, model: "cloud-model" }],
+		});
+		const cloudSmart = await taskAgents.save(owner, {
+			name: "cloud smart",
+			models: [{ providerId: cloud.id, model: "cloud-model" }],
+		});
+		const localAgent = await taskAgents.save(owner, {
+			name: "local",
+			models: [{ providerId: localProvider.id, model: "local-model" }],
+		});
+		const ticket = await tickets.insert({ title: "Quota recovery", description: "", projectId }, at);
+		const saveWait = (assigneeId: string, turnId = "turn-1") =>
+			jobs.save(
+				{
+					ticketId: ticket.id,
+					phase: "implementation",
+					state: "quota-wait",
+					implementerId: assigneeId,
+					mergeAttempts: 0,
+					quotaWait: {
+						windows: [
+							{ window: "five-hour", resetsAt: "2026-12-25T02:00:00.000Z" },
+							{ window: "weekly", resetsAt: "2026-12-26T01:00:00.000Z" },
+						],
+						nextCheckAt: Date.parse(at) + 900_000,
+						threadId: assigneeId,
+						turnId,
+					},
+				},
+				{ status: "in-progress" },
+			);
+		const feed = new NotificationService(
+			metadata,
+			{ listByIds: async (_actor, ids) => (await tickets.list()).filter((ticket) => ids.includes(ticket.id)) },
+			{ listByIds: async () => [] },
+			projects,
+			{ get: async () => undefined, pendingStandaloneRequests: async () => [] },
+			access,
+			taskAgents,
+		);
+		await feed.initialize();
+
+		const quotaCard = async () => {
+			const [card] = await feed.list(owner);
+			expect(card).toMatchObject({ kind: "quota" });
+			if (card?.kind !== "quota") throw new Error("expected a quota card");
+			return card;
+		};
+		// The interrupted OpenAI assignee is skipped; the first Ollama-capable agent in list order wins.
+		await saveWait(cloudSmart.id);
+		const cards = await feed.list(owner);
+		expect(cards).toHaveLength(1);
+		const first = await quotaCard();
+		expect(first.action).toBeUndefined();
+		// An OpenAI-only agent is never offered as the replacement, even before any Ollama entry exists.
+		expect(first.quotaReassignment?.agentId).not.toBe(cloudMid.id);
+		expect(first.quotaReassignment).toEqual({ agentId: localAgent.id, name: "local" });
+		expect(first.message).toMatch(/5-hour limit and weekly limit/);
+		expect(first.workflow.quotaWait).toMatchObject({
+			windows: [
+				{ window: "five-hour", resetsAt: "2026-12-25T02:00:00.000Z" },
+				{ window: "weekly", resetsAt: "2026-12-26T01:00:00.000Z" },
+			],
+			threadId: cloudSmart.id,
+			turnId: "turn-1",
+		});
+		// Refreshes keep one notification identity for the interruption.
+		expect((await feed.list(owner)).map((item) => item.id)).toEqual(cards.map((item) => item.id));
+
+		// A mixed-provider agent qualifies through its Ollama entry and sorts before the local agent.
+		const mixed = await taskAgents.save(owner, {
+			name: "aaa mixed",
+			models: [
+				{ providerId: cloud.id, model: "cloud-model" },
+				{ providerId: localProvider.id, model: "local-model" },
+			],
+		});
+		expect((await quotaCard()).quotaReassignment).toEqual({ agentId: mixed.id, name: "aaa mixed" });
+		await taskAgents.retire(owner, mixed.id);
+		expect((await quotaCard()).quotaReassignment).toEqual({ agentId: localAgent.id, name: "local" });
+
+		// With the local agent as the interrupted assignee, no qualified replacement exists.
+		await saveWait(localAgent.id, "turn-2");
+		const noCandidate = await feed.list(owner);
+		expect(noCandidate).toHaveLength(1);
+		expect((await quotaCard()).quotaReassignment).toBeUndefined();
+		expect(noCandidate[0]).toMatchObject({ kind: "quota" });
+
+		// Settling the wait removes the quota card through the existing sync semantics.
+		await jobs.save(
+			{
+				ticketId: ticket.id,
+				phase: "implementation",
+				state: "running",
+				implementerId: localAgent.id,
+				mergeAttempts: 0,
+			},
+			{ status: "in-progress" },
+		);
+		expect(await feed.list(owner)).toEqual([]);
+	} finally {
+		await db.close();
 	}
 });
