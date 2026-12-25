@@ -811,7 +811,13 @@ fresh queue and no report.
 
 macOS workers can include allowlisted hardware identity, operating system and
 Ollama versions, battery state, and combined CPU/GPU/ANE power in the private
-snapshot. Workers prefer nvtop for macOS GPU utilization and device memory.
+snapshot. The checked-in worker and standalone bundle share one nvtop-backed
+resource collector between the terminal dashboard and pairing reports,
+including plain mode. A sample-level priority places nvtop before the
+configured powermetrics probe on macOS only when nvtop has no usable
+snapshot; a memory-only nvtop sample keeps its `nvtop` source and utilization
+stays unavailable if no device reported it. The non-macOS `nvidia-smi` path
+and the wire format are unchanged.
 The optional powermetrics probe requires passwordless privileges for the exact
 command in the [worker guide](../services/ollama-client/README.md).
 Optional `gpuDataSource` describes the current GPU readings and accepts `nvtop`,
@@ -913,10 +919,12 @@ For image packaging, run `pnpm image` and `pnpm test:image`, the
 [relay image smoke](#ollama-relay), and the
 [local and image relay discovery smoke checks](#ollama-relay-discovery).
 
-On a non-production Mac, compare idle and in-flight dashboard readings to
-`nvtop --loop -d 10` and repeat with nvtop absent from the worker's `PATH`.
-Record macOS and nvtop versions, the fallback source, and readings the hardware
-does not report. Real macOS readings and fallback comparison are pending a
+On a non-production Mac, compare dashboard, private relay
+(`GET /{workerId}/metrics`), and Forge provider card readings during idle and
+active inference to `nvtop --loop -d 10`, then repeat with nvtop absent from
+the worker's `PATH` to exercise the configured fallback. Record macOS and
+nvtop versions, the fallback source, and readings the hardware does not
+report. Real macOS readings and fallback comparison are pending a
 non-production Mac.
 
 ## Named-provider upgrades

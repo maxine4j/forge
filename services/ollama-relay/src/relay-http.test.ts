@@ -288,7 +288,10 @@ test("routes named workers independently and resets telemetry on reconnect", asy
 				...report,
 				clientCommit,
 				gpuDataSource: "nvtop",
-				gpus: [{ utilization: 0, memoryUsed: 0, memoryTotal: 100 }],
+				gpus: [
+					{ utilization: null, memoryUsed: 2147483648, memoryTotal: 8589934592 },
+					{ utilization: 0, memoryUsed: 0, memoryTotal: 100 },
+				],
 				macos: {
 					chipName: "Apple M4",
 					deviceModel: "MacBook Pro",
@@ -315,7 +318,10 @@ test("routes named workers independently and resets telemetry on reconnect", asy
 			freshness: "fresh",
 			contextWindow: 32000,
 			gpuDataSource: "nvtop",
-			gpus: [{ utilization: 0, memoryUsed: 0, memoryTotal: 100 }],
+			gpus: [
+				{ utilization: null, memoryUsed: 2147483648, memoryTotal: 8589934592 },
+				{ utilization: 0, memoryUsed: 0, memoryTotal: 100 },
+			],
 			macos: { chipName: "Apple M4", batteryPercent: 0, powerWatts: 1.5 },
 		});
 		expect(firstMetrics.macos).not.toHaveProperty("serialNumber");

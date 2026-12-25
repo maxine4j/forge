@@ -66,9 +66,20 @@ export async function readRelayMetrics(
 				if (row["macos"] !== undefined) {
 					const macos = readMacosTelemetry(row["macos"]);
 					if (!Array.isArray(gpus) || gpus.length > 32) throw new Error("Invalid GPUs");
-					const gpu = gpus[0]?.utilization ?? null;
-					if (gpu !== null && (typeof gpu !== "number" || !Number.isFinite(gpu) || gpu < 0 || gpu > 100))
-						throw new Error("Invalid GPU");
+					let gpu: number | null = null;
+					for (const device of gpus) {
+						const reported = device?.utilization ?? null;
+						if (reported === null) continue;
+						if (
+							typeof reported !== "number"
+							|| !Number.isFinite(reported)
+							|| reported < 0
+							|| reported > 100
+						)
+							throw new Error("Invalid GPU");
+						gpu = reported;
+						break;
+					}
 					const host = row["hostMemory"];
 					let memory: { total: number; free: number } | null = null;
 					if (

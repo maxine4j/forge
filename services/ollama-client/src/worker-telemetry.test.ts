@@ -249,10 +249,13 @@ test("aggregates model memory and tolerates incomplete device probes", async () 
 	expect(telemetry).toMatchObject({ contextWindow: 48000, concurrency: 3 });
 });
 
-test("shares nvtop and cached powermetrics readings while preserving host memory and macOS power", async () => {
+test("prefers partial nvtop device rows and falls back to cached powermetrics while preserving host memory", async () => {
 	let now = 0;
 	let powerCalls = 0;
-	const nvtop = [{ utilization: 0, memoryUsed: 0, memoryTotal: 1024 }];
+	const nvtop = [
+		{ utilization: null, memoryUsed: 2147483648, memoryTotal: 8589934592 },
+		{ utilization: 0, memoryUsed: 0, memoryTotal: 1024 },
+	];
 	let current: typeof nvtop | undefined = nvtop;
 	const collector = createResourceCollector(
 		{
@@ -290,6 +293,41 @@ test("shares nvtop and cached powermetrics readings while preserving host memory
 	now++;
 	expect(await collector()).toMatchObject({ gpuDataSource: "unavailable", gpus: [], macos: { powerWatts: null } });
 	expect(powerCalls).toBe(2);
+});
+
+test("passes partial nvtop device order, nulls, zeros and bytes through collectTelemetry", async () => {
+	const commit = "c".repeat(40);
+	const gpus = [
+		{ utilization: null, memoryUsed: 2147483648, memoryTotal: 8589934592 },
+		{ utilization: 0, memoryUsed: 0, memoryTotal: 1024 },
+	];
+	expect(
+		await collectTelemetry(
+			8000,
+			{
+				hasLocalModel: async () => false,
+				loadedModels: async () => null,
+				resources: createResourceCollector(
+					{ hostMemory: () => null, nvtop: () => gpus },
+					new AbortController().signal,
+					() => 0,
+				),
+			},
+			new AbortController().signal,
+			1,
+			commit,
+		),
+	).toEqual({
+		type: "telemetry",
+		ready: false,
+		contextWindow: 8000,
+		concurrency: 1,
+		clientCommit: commit,
+		hostMemory: null,
+		gpus,
+		gpuDataSource: "nvtop",
+		loadedModels: null,
+	});
 });
 
 test("throttles concurrent nvidia-smi probes and reports their provenance", async () => {

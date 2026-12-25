@@ -5905,6 +5905,9 @@ progress.calculating-bar::-webkit-progress-bar {
 	margin: 0 0 22px;
 	font-size: 13px;
 }
+.provider-metrics-live {
+	margin-top: 22px;
+}
 .provider-metrics-stats {
 	display: grid;
 	grid-template-columns: minmax(0, 44%) minmax(0, 1fr);

@@ -245,115 +245,125 @@ export function ProviderMetrics({
 								</dl>
 							)}
 							{relay && (
-								<dl className='provider-metrics-stats'>
-									<dt>Relay metrics</dt>
-									<dd>
-										{metrics.relay.failed ? "stale" : relay.freshness}
-										{relay.receivedAt && (
+								<div className='provider-metrics-live'>
+									{mac && <h4>macOS</h4>}
+									<dl className='provider-metrics-stats'>
+										{mac && (
 											<>
-												{" "}
-												·{" "}
-												<time dateTime={relay.receivedAt} title={relay.receivedAt}>
-													{formatMetricsAge(relay.receivedAt)}
-												</time>
+												<dt>GPU usage</dt>
+												<dd>
+													{mac.gpuUtilization == null ? (
+														"Unavailable"
+													) : (
+														<>
+															<span>{mac.gpuUtilization}%</span>
+															<progress
+																aria-label='GPU usage'
+																value={mac.gpuUtilization}
+																max={100}
+															/>
+														</>
+													)}
+												</dd>
 											</>
 										)}
-									</dd>
-									{relay.gpuDataSource && (
-										<>
-											<dt>GPU data source</dt>
-											<dd>
-												{relay.gpuDataSource === "unavailable"
-													? "Unavailable"
-													: relay.gpuDataSource}
-											</dd>
-										</>
-									)}
-									{gpuMemory && (
-										<>
-											<dt>GPU memory</dt>
-											<dd>
-												<span>
-													{(gpuMemory.used / gibibyte).toFixed(1)} /{" "}
-													{(gpuMemory.total / gibibyte).toFixed(1)} GiB
-												</span>
-												<progress
-													aria-label='GPU memory usage'
-													value={gpuMemory.used}
-													max={gpuMemory.total}
-												/>
-											</dd>
-										</>
-									)}
-									{relay.clientCommit && (
-										<>
-											<dt>Worker client commit</dt>
-											<dd>
-												<code title={relay.clientCommit}>
-													{relay.clientCommit.slice(0, 12)}
-												</code>
-											</dd>
-										</>
-									)}
-								</dl>
-							)}
-							{mac && (
-								<>
-									<h4>macOS</h4>
-									<dl className='provider-metrics-stats'>
-										<dt>GPU usage</dt>
-										<dd>
-											{mac.gpuUtilization == null ? (
-												"Unavailable"
-											) : (
-												<>
-													<span>{mac.gpuUtilization}%</span>
-													<progress
-														aria-label='GPU usage'
-														value={mac.gpuUtilization}
-														max={100}
-													/>
-												</>
-											)}
-										</dd>
-										<dt>System memory</dt>
-										<dd>
-											{memory && memory.total > 0 ? (
-												<>
+										{relay.gpuDataSource && (
+											<>
+												<dt>GPU data source</dt>
+												<dd>
+													{relay.gpuDataSource === "unavailable"
+														? "Unavailable"
+														: relay.gpuDataSource}
+												</dd>
+											</>
+										)}
+										{mac && (
+											<>
+												<dt>System memory</dt>
+												<dd>
+													{memory && memory.total > 0 ? (
+														<>
+															<span>
+																{(memoryUsed / gibibyte).toFixed(1)} /{" "}
+																{(memory.total / gibibyte).toFixed(1)} GiB
+															</span>
+															<progress
+																aria-label='System memory usage'
+																value={memoryUsed}
+																max={memory.total}
+															/>
+														</>
+													) : (
+														"Unavailable"
+													)}
+												</dd>
+											</>
+										)}
+										{gpuMemory && (
+											<>
+												<dt>GPU memory</dt>
+												<dd>
 													<span>
-														{(memoryUsed / gibibyte).toFixed(1)} /{" "}
-														{(memory.total / gibibyte).toFixed(1)} GiB
+														{(gpuMemory.used / gibibyte).toFixed(1)} /{" "}
+														{(gpuMemory.total / gibibyte).toFixed(1)} GiB
 													</span>
 													<progress
-														aria-label='System memory usage'
-														value={memoryUsed}
-														max={memory.total}
+														aria-label='GPU memory usage'
+														value={gpuMemory.used}
+														max={gpuMemory.total}
 													/>
-												</>
-											) : (
-												"Unavailable"
-											)}
-										</dd>
-										<dt>Chip</dt>
-										<dd>{mac.chipName ?? "Unavailable"}</dd>
-										<dt>Device model</dt>
-										<dd>{mac.deviceModel ?? "Unavailable"}</dd>
-										{mac.batteryPercent != null && (
-											<>
-												<dt>Battery</dt>
-												<dd>{mac.batteryPercent}%</dd>
+												</dd>
 											</>
 										)}
-										<dt>Power source</dt>
-										<dd>{mac.powerSource ?? "Unavailable"}</dd>
-										<dt>Power</dt>
-										<dd>{mac.powerWatts == null ? "Unavailable" : `${mac.powerWatts} W`}</dd>
-										<dt>macOS version</dt>
-										<dd>{mac.macosVersion ?? "Unavailable"}</dd>
-										<dt>Ollama version</dt>
-										<dd>{mac.ollamaVersion ?? "Unavailable"}</dd>
+										{mac && (
+											<>
+												<dt>Chip</dt>
+												<dd>{mac.chipName ?? "Unavailable"}</dd>
+												<dt>Device model</dt>
+												<dd>{mac.deviceModel ?? "Unavailable"}</dd>
+												{mac.batteryPercent != null && (
+													<>
+														<dt>Battery</dt>
+														<dd>{mac.batteryPercent}%</dd>
+													</>
+												)}
+												<dt>Power source</dt>
+												<dd>{mac.powerSource ?? "Unavailable"}</dd>
+												<dt>Power</dt>
+												<dd>
+													{mac.powerWatts == null ? "Unavailable" : `${mac.powerWatts} W`}
+												</dd>
+												<dt>macOS version</dt>
+												<dd>{mac.macosVersion ?? "Unavailable"}</dd>
+												<dt>Ollama version</dt>
+												<dd>{mac.ollamaVersion ?? "Unavailable"}</dd>
+											</>
+										)}
+										<dt>Relay metrics</dt>
+										<dd>
+											{metrics.relay.failed ? "stale" : relay.freshness}
+											{relay.receivedAt && (
+												<>
+													{" "}
+													·{" "}
+													<time dateTime={relay.receivedAt} title={relay.receivedAt}>
+														{formatMetricsAge(relay.receivedAt)}
+													</time>
+												</>
+											)}
+										</dd>
+										{relay.clientCommit && (
+											<>
+												<dt>Worker client commit</dt>
+												<dd>
+													<code title={relay.clientCommit}>
+														{relay.clientCommit.slice(0, 12)}
+													</code>
+												</dd>
+											</>
+										)}
 									</dl>
-								</>
+								</div>
 							)}
 						</div>
 						<div className='provider-metrics-actions'>

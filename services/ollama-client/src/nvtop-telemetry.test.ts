@@ -23,6 +23,27 @@ const legacy = `[
 const sequence = (devices: unknown[], version = 1) =>
 	`\x1e${JSON.stringify({ nvtop_snapshot_format_version: version, devices })}\n`;
 const idle = [{ utilization: 0, memoryUsed: 0, memoryTotal: 4096 }];
+const partialLegacy = `[
+  {
+    "device_name": "Apple M4",
+    "gpu_util": null,
+    "mem_used": "2147483648",
+    "mem_total": "8589934592",
+    "processes": []
+  },
+  {
+    "device_name": "Apple M4",
+    "gpu_util": "0%",
+    "mem_used": "0",
+    "mem_total": "4096",
+    "processes": []
+  }
+]
+`;
+const partialGpus = [
+	{ utilization: null, memoryUsed: 2147483648, memoryTotal: 8589934592 },
+	{ utilization: 0, memoryUsed: 0, memoryTotal: 4096 },
+];
 
 test("parses fragmented multiline legacy records and multiple records per chunk", () => {
 	const onSample = vi.fn();
@@ -198,7 +219,7 @@ test("startWorker shares one nvtop subprocess across pairings and reaps it on sh
 		}
 	}
 	const launch = vi.fn((command: string, _args: string[], options: Parameters<typeof spawn>[2]) => {
-		const script = command === "nvtop" ? `process.stdout.write(${JSON.stringify(legacy)});` : "";
+		const script = command === "nvtop" ? `process.stdout.write(${JSON.stringify(partialLegacy)});` : "";
 		const child = spawn(process.execPath, ["-e", `${script} setInterval(() => {}, 1000)`], options);
 		if (command === "nvtop") nvtopOutput = once(child.stdout!, "data");
 		children.push(child);
@@ -249,8 +270,8 @@ test("startWorker shares one nvtop subprocess across pairings and reaps it on sh
 		sockets[1]!.emit("open");
 		await vi.waitFor(() => expect(reports).toHaveLength(2));
 		expect(reports.map(({ gpuDataSource, gpus }) => ({ gpuDataSource, gpus }))).toEqual([
-			{ gpuDataSource: "nvtop", gpus: idle },
-			{ gpuDataSource: "nvtop", gpus: idle },
+			{ gpuDataSource: "nvtop", gpus: partialGpus },
+			{ gpuDataSource: "nvtop", gpus: partialGpus },
 		]);
 		expect(launch).toHaveBeenCalledTimes(2);
 		expect(launch).toHaveBeenNthCalledWith(

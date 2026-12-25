@@ -667,6 +667,7 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	let sparse = false;
 	let ollamaOptionsFail = false;
 	let relayState: "fresh" | "stale" | "offline" | "unavailable" = "fresh";
+	let includeMacos = true;
 	let gpuDataSource: string | undefined = "nvtop";
 	let gpuMemory: { used: number; total: number } | undefined = { used: 0, total: 4 * 1024 ** 3 };
 	const costs = costsSchema.parse(new MockApi().read(new URL("http://localhost/api/costs?range=-7d")));
@@ -692,17 +693,21 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 										clientCommit,
 										gpuDataSource,
 										gpuMemory,
-										macos: {
-											chipName: "Apple M4",
-											deviceModel: "MacBook Pro",
-											macosVersion: "15.1",
-											ollamaVersion: "0.12",
-											batteryPercent: 0,
-											powerWatts: 2.5,
-											powerSource: "ac",
-											gpuUtilization: 0,
-											memory: { total: 17179869184, free: 8589934592 },
-										},
+										...(includeMacos
+											? {
+													macos: {
+														chipName: "Apple M4",
+														deviceModel: "MacBook Pro",
+														macosVersion: "15.1",
+														ollamaVersion: "0.12",
+														batteryPercent: 0,
+														powerWatts: 2.5,
+														powerSource: "ac",
+														gpuUtilization: 0,
+														memory: { total: 17179869184, free: 8589934592 },
+													},
+												}
+											: {}),
 									}),
 						},
 					],
@@ -892,6 +897,25 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	await expect(gpuMemoryBar).toHaveAttribute("value", "0");
 	await expect(gpuMemoryBar).toHaveAttribute("max", String(4 * 1024 ** 3));
 	await expect(localCard.locator("dt", { hasText: /^GPU memory$/ }).locator("+ dd")).toHaveText("0.0 / 4.0 GiB");
+	const liveSection = localCard.locator(".provider-metrics-live");
+	await expect(liveSection).toHaveCount(1);
+	await expect(liveSection.getByRole("heading", { name: "macOS", exact: true })).toHaveCount(1);
+	await expect(liveSection.locator("dt", { hasText: /^(Turns|Input|Output)$/ })).toHaveCount(0);
+	expect(await liveSection.locator("dt").allTextContents()).toEqual([
+		"GPU usage",
+		"GPU data source",
+		"System memory",
+		"GPU memory",
+		"Chip",
+		"Device model",
+		"Battery",
+		"Power source",
+		"Power",
+		"macOS version",
+		"Ollama version",
+		"Relay metrics",
+		"Worker client commit",
+	]);
 	const otherCards = health
 		.getByRole("article")
 		.filter({ hasNot: page.getByRole("heading", { name: "Local", exact: true }) });
@@ -936,6 +960,21 @@ test("Agents manages models and avatar colours and shows the assignee on tickets
 	}
 	await expect(localCard.getByText("Healthy", { exact: true })).toBeVisible();
 	await expect(localCard).not.toContainText("Apple M4");
+	includeMacos = false;
+	gpuDataSource = "nvtop";
+	gpuMemory = { used: 0, total: 4 * 1024 ** 3 };
+	relayState = "fresh";
+	await page.clock.fastForward(15_000);
+	await expect(liveSection).toHaveCount(1);
+	await expect(localCard.getByRole("heading", { name: "macOS", exact: true })).toHaveCount(0);
+	await expect(liveSection.locator("dt", { hasText: /^(GPU usage|System memory)$/ })).toHaveCount(0);
+	await expect(gpuSource).toHaveText("nvtop");
+	await expect(gpuMemoryBar).toHaveAttribute("value", "0");
+	await expect(relayStatus).toContainText("fresh");
+	includeMacos = true;
+	gpuDataSource = undefined;
+	gpuMemory = undefined;
+	relayState = "unavailable";
 	const schedulerBeforePoll = schedulerReads;
 	await page.clock.fastForward(10_000);
 	await expect.poll(() => schedulerReads).toBeGreaterThan(schedulerBeforePoll);
