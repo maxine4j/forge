@@ -48,21 +48,5 @@ resources:
             memoryMiB: 192
     usage:
         type: dashboard
-        title: Forge usage and costs
+        title: Forge
         path: dashboards/usage.json
-    agents:
-        type: dashboard
-        title: Forge agent performance
-        path: dashboards/agents.json
-    agent-queue:
-        type: dashboard
-        title: Forge agent queue
-        path: dashboards/agent-queue.json
-    agent-time:
-        type: dashboard
-        title: Forge agent time
-        path: dashboards/agent-time.json
-    agent-reliability:
-        type: dashboard
-        title: Forge agent reliability
-        path: dashboards/agent-reliability.json

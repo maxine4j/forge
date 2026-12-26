@@ -759,36 +759,37 @@ defaults to disabled. The listener is reachable over the private workload networ
 The [official Prometheus Node.js client](https://github.com/prometheus/client_js)
 serves the scrape from an isolated registry.
 
-The PaaS provisions the Forge dashboards from the JSON files in [dashboards](../dashboards), using the `victoriametrics`
-datasource. Deploy a PaaS version with
-[metrics discovery and dashboard resources](https://github.com/maxine4j/homelab-paas/blob/main/docs/configuration.md#metrics-endpoints-and-scraper-workers).
-The dashboard time picker controls the history shown. Each point in a `24h`
-series summarizes the prior 24 hours of saved measurements.
+The PaaS provisions one [Forge dashboard](../dashboards/usage.json) using the
+`victoriametrics` datasource. The dashboard uses Grafana row headings for its
+five sections and defaults to the last six hours. The time picker controls the
+history shown. Each point in a `24h` series summarizes the prior 24 hours of
+saved measurements. See the [PaaS dashboard resource contract](https://github.com/maxine4j/homelab-paas/blob/main/docs/configuration.md#dashboard-resources).
 
-The usage dashboard shows OpenAI weekly allowance buckets and reset times from
-fresh quota samples, input and output tokens by provider, cached input, estimated
-API-equivalent USD costs, and estimated OpenAI subscription cost. Estimated
-costs use the saved billing and quota attribution described in
+**Usage and costs** shows OpenAI weekly allowance buckets and reset times from
+fresh quota samples, estimated API-equivalent USD costs, and estimated OpenAI
+subscription cost. Input, output and cached input tokens by provider appear in
+separate panels with independent scales. Estimated costs use the saved billing
+and quota attribution described in
 [cost and usage](agents.md#cost-and-usage). Token totals include known turn counts
 and use recorded request counts for missing input or output.
 
-The performance dashboard shows measured [time to first token and generation throughput](agents.md#latest-turn-inference-performance),
+**Agent performance** shows measured [time to first token and generation throughput](agents.md#latest-turn-inference-performance),
 total model request time, elapsed agent turn time including tools and waits, and
 terminal outcomes. Request metrics use requests completed within the window.
 Usage, cost and turn metrics use turns started within the window.
 
-- **Forge agent queue** shows median and 95th-percentile waits for ticket phases
+- **Agent queue** shows median and 95th-percentile waits for ticket phases
   that started running in the preceding 24 hours. Pending charts show the
   current count and oldest age. The provider is unassigned until the scheduler
   picks one. Queue time includes dependencies, pauses, capacity waits and setup.
   See [scheduler metrics](tickets.md#agent-scheduler-metrics).
-- **Forge agent time** shows model request time, tool execution, approval waits
+- **Agent time** shows model request time, tool execution, approval waits
   and clarification waits. Approvals take priority over clarification when both
   are open. Either wait takes priority over tool time, and parallel tools count
   once. Activity time covers intervals that end in the preceding 24 hours.
   Model request duration comes from independent telemetry. See
   [agent measurement semantics](agents.md#latest-turn-inference-performance).
-- **Forge agent reliability** shows Codex retry notifications, scheduler
+- **Agent reliability** shows Codex retry notifications, scheduler
   retries that reached running, failed dispatches and turns, tool failures and
   interrupted turns. Failed tools and provider retries can occur on a successful
   turn. Known causes use structured signals, including quota, rate limit,

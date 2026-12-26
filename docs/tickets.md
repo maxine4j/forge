@@ -1572,7 +1572,7 @@ With adequate headroom, Forge asks for report-only corrections on the same threa
 
 The Agents tab shows queued ticket phases per Agent. The Model providers tab shows running and reserved ticket capacity per provider. The owner-only `GET /api/tickets/agent-metrics` returns sparse aggregate UUID/count rows with `Cache-Control: no-store`. It reads persisted ticket workflows, excludes standalone chats, and does not dispatch or probe providers. See [provider configuration](foundation.md#provider-overview) and [agent usage](agents.md#agent-usage-overview).
 
-The [Grafana queue dashboard](development.md#forge-metrics-and-dashboards) uses
+The [Agent queue section in Grafana](development.md#forge-metrics-and-dashboards) uses
 the first observed queue entry for a phase through its committed running
 transition. The clock survives a return to queued after dispatch deferral.
 Pending ages include unassigned tickets whose provider is still being selected.
