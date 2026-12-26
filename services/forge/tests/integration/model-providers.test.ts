@@ -5,7 +5,6 @@ import { join } from "node:path";
 import * as files from "@forge/backend-infrastructure/file";
 import type { AgentOptions } from "@forge/contracts/agents";
 import { defaultMaxHandoffs } from "@forge/contracts/model-providers";
-import type { InferenceProvider } from "@forge/contracts/settings";
 import { defaultForgeSettings } from "@forge/contracts/settings";
 import { agentAvatarColours } from "@forge/contracts/task-agents";
 import { expect, test, vi } from "vitest";
@@ -13,9 +12,10 @@ import { expect, test, vi } from "vitest";
 import { AccessService } from "../../src/auth/access-service.ts";
 import { SqliteDatabase } from "../../src/database/sqlite-database.ts";
 import { migrateModelProviders } from "../../src/model-providers/model-provider-migration.ts";
-import { ModelProviderService } from "../../src/model-providers/model-provider-service.ts";
+import { inferenceConfiguration, ModelProviderService } from "../../src/model-providers/model-provider-service.ts";
 import { ModelProviderStore } from "../../src/model-providers/model-provider-store.ts";
 import { releaseProviderConcurrencyLocks } from "../../src/model-providers/provider-concurrency-locks.ts";
+import type { CatalogProvider } from "../../src/model-providers/types.ts";
 import { migrateTaskAgents } from "../../src/task-agents/task-agent-migration.ts";
 import { TaskAgentService } from "../../src/task-agents/task-agent-service.ts";
 import { TaskAgentStore } from "../../src/task-agents/task-agent-store.ts";
@@ -339,7 +339,7 @@ async function fixture() {
 		{ sql: "CREATE TABLE ticket_workflows(ticketId TEXT,record TEXT)" },
 		{ sql: "CREATE TABLE agent_threads(id TEXT,record TEXT)" },
 	]);
-	const catalog = vi.fn<(provider: InferenceProvider) => Promise<AgentOptions>>(async () => ({
+	const catalog = vi.fn<(provider: CatalogProvider) => Promise<AgentOptions>>(async () => ({
 		models: [],
 		skills: [],
 	}));
@@ -401,8 +401,9 @@ test("names, immutable kinds, explicit selections, catalogs and concurrent OpenA
 		await expect(f.service.update(actor, local.id, { kind: "openai" })).rejects.toMatchObject({
 			code: "invalid-provider",
 		});
-		await expect(f.service.options(actor, local.id)).rejects.toThrow("invalid-provider");
-		expect(f.catalog).not.toHaveBeenCalled();
+		await expect(f.service.options(actor, local.id)).resolves.toEqual({ models: [], skills: [] });
+		expect(f.catalog).toHaveBeenCalledExactlyOnceWith({ kind: "ollama", endpoint: ollama.endpoint });
+		expect(() => inferenceConfiguration(local)).toThrow("invalid-provider");
 		const results = await Promise.allSettled([
 			f.service.create(actor, { name: "One", kind: "openai" }),
 			f.service.create(actor, { name: "Two", kind: "openai" }),

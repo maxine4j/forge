@@ -15,6 +15,7 @@ import { comparisonModels, defaultOllamaBenchmark, modelRates } from "../cost/ap
 import { ModelProviderError } from "./errors.ts";
 import type { IModelProviderStore } from "./model-provider-store.ts";
 import type { RelayMetrics } from "./ollama-relay-metrics.ts";
+import type { CatalogProvider } from "./types.ts";
 
 export interface IModelProviderService {
 	comparisonModels(actor: Actor): { models: string[]; defaultModel: string };
@@ -52,7 +53,7 @@ export class ModelProviderService implements IModelProviderService {
 		private readonly store: IModelProviderStore,
 		private readonly access: IAccessService,
 		private readonly id: () => string,
-		private readonly catalog: (provider: InferenceProvider) => Promise<AgentOptions>,
+		private readonly catalog: (provider: CatalogProvider) => Promise<AgentOptions>,
 		private readonly serialize: <T>(operation: () => Promise<T>) => Promise<T> = (operation) => operation(),
 		private readonly wake: () => void = () => {},
 		private readonly checkHealth: (provider: ModelProvider) => Promise<ModelProviderHealth["status"]> = async () =>
@@ -117,7 +118,12 @@ export class ModelProviderService implements IModelProviderService {
 	}
 	async options(actor: Actor, id: string, model?: string): Promise<AgentOptions> {
 		const provider = await this.require(actor, id);
-		return this.snapshotOptions(actor, inferenceConfiguration(provider, model));
+		if (provider.kind === "ollama" && model === undefined) {
+			const endpoint = inferenceProviderSchema.options[1].shape.endpoint.safeParse(provider.endpoint);
+			if (!endpoint.success) throw new ModelProviderError("invalid-provider");
+			return this.catalog({ kind: "ollama", endpoint: endpoint.data });
+		}
+		return this.catalog(inferenceConfiguration(provider, model));
 	}
 	async snapshotOptions(actor: Actor, configuration: InferenceProvider): Promise<AgentOptions> {
 		this.access.assertOwner(actor);

@@ -179,22 +179,28 @@ function namedFixture(
 		},
 		new AccessService({ owner: "owner", origin: "https://forge.example" }),
 		() => "123e4567-e89b-42d3-a456-426614174003",
-		async (p) => ({
-			models:
-				p.kind === "ollama"
-					? [{ id: p.model, name: p.model, isDefault: true }]
-					: ["test-model", "other-model"].map((id) => ({
-							id,
-							name: id,
-							isDefault: id === "test-model",
-							supportedReasoningEfforts: ["low", "high"].map((reasoningEffort) => ({
-								reasoningEffort,
-								description: reasoningEffort,
-							})),
-						})),
-			skills: [],
-			...(p.kind === "ollama" ? { supportsAutoReview: false as const } : {}),
-		}),
+		async (p) => {
+			if (p.kind === "ollama") {
+				if (!p.model) throw new Error("Expected a selected Ollama model");
+				return {
+					models: [{ id: p.model, name: p.model, isDefault: true }],
+					skills: [],
+					supportsAutoReview: false,
+				};
+			}
+			return {
+				models: ["test-model", "other-model"].map((id) => ({
+					id,
+					name: id,
+					isDefault: id === "test-model",
+					supportedReasoningEfforts: ["low", "high"].map((reasoningEffort) => ({
+						reasoningEffort,
+						description: reasoningEffort,
+					})),
+				})),
+				skills: [],
+			};
+		},
 		undefined,
 		undefined,
 		checkHealth,

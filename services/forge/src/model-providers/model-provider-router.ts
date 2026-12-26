@@ -1,5 +1,6 @@
 import Router from "@koa/router";
 
+import { AgentError } from "../agents/errors.ts";
 import type { Actor } from "../auth/types.ts";
 import type { IHttpRouter } from "../http/http-application.ts";
 import type { IModelProviderService } from "./model-provider-service.ts";
@@ -38,7 +39,13 @@ export class ModelProviderRouter implements IHttpRouter {
 			ctx.status = 204;
 		});
 		router.get("/api/model-providers/:id/model-options", async (ctx) => {
-			ctx.body = await this.service.options(ctx.state.actor, ctx.params["id"]!);
+			try {
+				ctx.body = await this.service.options(ctx.state.actor, ctx.params["id"]!);
+			} catch (error) {
+				if (!(error instanceof AgentError) || error.code !== "agent-unavailable") throw error;
+				ctx.status = 503;
+				ctx.body = { error: error.code };
+			}
 		});
 		return router;
 	}

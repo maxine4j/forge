@@ -399,13 +399,14 @@ name ordering.
 
 Ollama model selection is read live from the provider endpoint's `/models`: the
 owner-only `GET /api/model-providers/:id/model-options` route returns that
-provider's `data[].id` values sorted and de-duplicated, and the same list backs
-the model options for Agents and ticket snapshots. Nothing is persisted, cached
-or polled; saving a provider still performs no request. A tag the provider does
-not report is rejected as `unsupported-settings`, so both the chat composer and
-the task agent editor offer a model dropdown rather than free text. When the
-endpoint cannot be reached, the options fall back to the single saved model and
-both surfaces stay locked to it. See
+provider's `data[].id` values sorted and de-duplicated before a model is selected.
+The same list backs the model options for Agents and ticket snapshots. Forge
+fetches the list on demand. Saving a provider performs no request. Starting a
+[project chat](agents.md#interactive-agents) requires an explicit Ollama tag.
+A tag the provider does not report is rejected as `unsupported-settings`.
+If the endpoint is unreachable, provider discovery returns
+`agent-unavailable` (503) so the model picker can offer a retry. Options for an
+existing execution configuration fall back to its saved model. See
 [relay forwarding](development.md#ollama-relay).
 
 Provider create, edit and read contracts include `maxConcurrentAgents`, a
