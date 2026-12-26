@@ -755,6 +755,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				reportDiagnostics: undefined,
 				mergeRetryEligible: undefined,
 				handoffAttempts: undefined,
+				handoffFailureLimit: undefined,
 				...(job.completionFailure && job.context
 					? {
 							context: {
@@ -2050,6 +2051,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 						handoffAttempts: attempts,
 						state: "failed",
 						completionFailure: "handoff-loop",
+						// The captured limit keeps the explanation stable after later provider edits.
+						handoffFailureLimit: limit,
 						message: undefined,
 						context: {
 							prompt: job.context?.prompt,

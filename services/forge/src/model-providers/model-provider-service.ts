@@ -1,6 +1,7 @@
 import { type AgentOptions } from "@forge/contracts/agents";
 import {
 	defaultMaxHandoffs,
+	type MaxHandoffLimit,
 	modelProviderInputSchema,
 	modelProviderPatchSchema,
 	type ModelProvider,
@@ -26,7 +27,7 @@ export interface IModelProviderService {
 	remove(actor: Actor, id: string): Promise<void>;
 	releaseConcurrencyLocks(actor: Actor, id: string): Promise<void>;
 	require(actor: Actor, id?: string): Promise<ModelProvider>;
-	handoffLimit(actor: Actor, providerId?: string): Promise<number | null>;
+	handoffLimit(actor: Actor, providerId?: string): Promise<MaxHandoffLimit | null>;
 	options(actor: Actor, id: string, model?: string): Promise<AgentOptions>;
 	snapshotOptions(actor: Actor, configuration: InferenceProvider): Promise<AgentOptions>;
 }
@@ -108,7 +109,7 @@ export class ModelProviderService implements IModelProviderService {
 		if (provider.retired) throw new ModelProviderError("provider-retired");
 		return provider;
 	}
-	async handoffLimit(actor: Actor, providerId?: string): Promise<number | null> {
+	async handoffLimit(actor: Actor, providerId?: string): Promise<MaxHandoffLimit | null> {
 		this.access.assertOwner(actor);
 		if (!providerId) return defaultMaxHandoffs;
 		const provider = await this.store.get(providerId);

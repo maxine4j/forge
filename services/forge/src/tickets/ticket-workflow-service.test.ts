@@ -1884,7 +1884,9 @@ test("a provider limit of 1 fails the first handoff and owner guidance resumes i
 	});
 	await f.service.tick(actor);
 	expect(f.agents.dispatch).toHaveBeenCalledTimes(1);
+	expect(await f.service.get(actor, ticket.id)).toMatchObject({ handoffFailureLimit: 1 });
 	await f.service.message(actor, ticket, "Finish the work here");
+	expect(await f.service.get(actor, ticket.id)).not.toHaveProperty("handoffFailureLimit");
 	await f.service.tick(actor);
 	const resumed = f.jobs.get(ticket.id)!;
 	expect(resumed).toMatchObject({ state: "running", handoffAttempts: undefined });
@@ -1892,6 +1894,73 @@ test("a provider limit of 1 fails the first handoff and owner guidance resumes i
 	expect(resumed.workspaceId).toBe(first.workspaceId);
 	expect(f.agents.dispatch).toHaveBeenCalledTimes(2);
 	expect(f.agents.dispatch.mock.lastCall?.[2]).toContain("Handover:\nKeep investigating");
+});
+
+test("a handoff-loop failure captures the configured limit and owner guidance clears it", async () => {
+	const f = namedFixture();
+	await f.providers.update(actor, f.implementer.id, { maxHandoffs: 4 });
+	const agent = await f.addAgent("Local implementer", [{ providerId: f.implementer.id, model: "local" }]);
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: agent.id });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	f.agents.finalAnswer.mockResolvedValue('{"status":"handoff","handover":"Keep investigating"}');
+	for (const attempts of [1, 2, 3]) {
+		const current = f.jobs.get(ticket.id)!;
+		f.complete(current.implementerId!);
+		await f.service.tick(actor);
+		expect(f.jobs.get(ticket.id)).toMatchObject({ handoffAttempts: attempts });
+		expect(await f.service.get(actor, ticket.id)).not.toHaveProperty("handoffFailureLimit");
+		await f.service.tick(actor);
+		expect(f.jobs.get(ticket.id)!.implementerId).not.toBe(current.implementerId);
+	}
+	f.complete(f.jobs.get(ticket.id)!.implementerId!);
+	await f.service.tick(actor);
+	expect(f.jobs.get(ticket.id)).toMatchObject({
+		state: "failed",
+		completionFailure: "handoff-loop",
+		handoffAttempts: 4,
+	});
+	expect(await f.service.get(actor, ticket.id)).toMatchObject({
+		completionFailure: "handoff-loop",
+		handoffFailureLimit: 4,
+	});
+	expect(await f.service.get(actor, ticket.id)).not.toHaveProperty("handoffAttempts");
+	// A later provider edit cannot rewrite the limit the failure already captured.
+	await f.providers.update(actor, f.implementer.id, { maxHandoffs: 10 });
+	expect(await f.service.get(actor, ticket.id)).toMatchObject({ handoffFailureLimit: 4 });
+	await f.service.message(actor, ticket, "Finish the work here");
+	expect(await f.service.get(actor, ticket.id)).not.toHaveProperty("handoffFailureLimit");
+	expect(f.jobs.get(ticket.id)?.handoffFailureLimit).toBeUndefined();
+});
+
+test("a limit lowered below the accumulated count records the limit the workflow applied", async () => {
+	const f = namedFixture();
+	await f.providers.update(actor, f.implementer.id, { maxHandoffs: 4 });
+	const agent = await f.addAgent("Local implementer", [{ providerId: f.implementer.id, model: "local" }]);
+	const ticket = f.create();
+	await f.service.settings(actor, ticket, { skipPlanning: true, implementerAgentId: agent.id });
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	f.agents.finalAnswer.mockResolvedValue('{"status":"handoff","handover":"Keep investigating"}');
+	for (const attempts of [1, 2]) {
+		const current = f.jobs.get(ticket.id)!;
+		f.complete(current.implementerId!);
+		await f.service.tick(actor);
+		expect(f.jobs.get(ticket.id)).toMatchObject({ handoffAttempts: attempts });
+		await f.service.tick(actor);
+		expect(f.jobs.get(ticket.id)!.implementerId).not.toBe(current.implementerId);
+	}
+	await f.providers.update(actor, f.implementer.id, { maxHandoffs: 1 });
+	f.complete(f.jobs.get(ticket.id)!.implementerId!);
+	await f.service.tick(actor);
+	// The attempt count can pass the lowered limit while the alert keeps the applied numeral.
+	expect(f.jobs.get(ticket.id)).toMatchObject({
+		state: "failed",
+		completionFailure: "handoff-loop",
+		handoffAttempts: 3,
+	});
+	expect(await f.service.get(actor, ticket.id)).toMatchObject({ handoffFailureLimit: 1 });
 });
 
 test("an Unlimited provider keeps queueing successors past ten handoff reports", async () => {
@@ -1915,6 +1984,7 @@ test("an Unlimited provider keeps queueing successors past ten handoff reports",
 	}
 	expect(f.jobs.get(ticket.id)).toMatchObject({ handoffAttempts: 11 });
 	expect(f.jobs.get(ticket.id)!.state).not.toBe("failed");
+	expect(await f.service.get(actor, ticket.id)).not.toHaveProperty("handoffFailureLimit");
 	// Recorded labels can pass ten when the provider's count is Unlimited.
 	expect(
 		f.store.save.mock.calls

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import * as files from "@forge/backend-infrastructure/file";
 import { sleep } from "@forge/backend-infrastructure/sleep";
 import type { AgentOptions, AgentView } from "@forge/contracts/agents";
+import { defaultMaxHandoffs } from "@forge/contracts/model-providers";
 import {
 	ticketCheckpointSchema,
 	ticketHistorySchema,
@@ -1693,6 +1694,8 @@ async function runTicketLifecycle() {
 		const looped = (await jobs.get(handoffId))!;
 		expect(looped).toMatchObject({ state: "failed", completionFailure: "handoff-loop" });
 		expect(JSON.stringify(await workflow.get(owner, handoffId))).not.toContain("handoffAttempts");
+		// The persisted default limit survives storage and reaches the public workflow read.
+		expect((await workflow.get(owner, handoffId)).handoffFailureLimit).toBe(defaultMaxHandoffs);
 		expect((await tickets.list(owner)).find((item) => item.id === handoffId)).toMatchObject({
 			needsAttention: true,
 		});
@@ -1702,11 +1705,14 @@ async function runTicketLifecycle() {
 		expect(new Set(loopThreads).size).toBe(3);
 		for (const [method, params] of turns(handoffOffset))
 			expect(method === "turn/start" && turnText(params)).toContain("TASK134_HANDOFF_LOOP");
-		await workflow.message(owner, (await ticketStore.get(handoffId))!, "  Finish the work  ");
+		const resumed = await workflow.message(owner, (await ticketStore.get(handoffId))!, "  Finish the work  ");
+		// Owner guidance clears both the failure and the limit the failure captured.
+		expect(resumed).not.toHaveProperty("handoffFailureLimit");
 		// Owner guidance restarts the consecutive count on a fresh Implementer thread.
 		await expect
 			.poll(async () => (await pollJob(handoffId))?.completionFailure, { timeout: 20_000 })
 			.toBe("handoff-loop");
+		expect((await workflow.get(owner, handoffId)).handoffFailureLimit).toBe(defaultMaxHandoffs);
 		const resumedStarts = turns(handoffOffset).filter(([method]) => method === "turn/start");
 		expect(resumedStarts).toHaveLength(6);
 		expect(new Set(resumedStarts.map(([, params]) => (params as { threadId: string }).threadId)).size).toBe(6);

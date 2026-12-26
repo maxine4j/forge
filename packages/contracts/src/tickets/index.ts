@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { agentSettingsSchema, agentRequestSchema } from "../agents/index.ts";
+import { maxHandoffLimitSchema } from "../model-providers/index.ts";
 import { ticketAssigneeSchema } from "../task-agents/index.ts";
 import { gitShaSchema } from "../workspace.ts";
 import { structuredTicketPlanSchema } from "./plan.ts";
@@ -277,6 +278,8 @@ export const ticketWorkflowSchema = z.strictObject({
 	providerSelectionError: z.boolean().optional(),
 	contextFailure: z.enum(["telemetry", "headroom", "checkpoint", "report", "no-progress"]).optional(),
 	completionFailure: z.enum(["incomplete", "invalid-report", "handoff-loop"]).optional(),
+	/** Finite handoff limit captured when a handoff-loop failure stopped progression; absent on legacy failures. */
+	handoffFailureLimit: maxHandoffLimitSchema.optional(),
 	mergeRetryEligible: z.literal(true).optional(),
 	mergeCheck: z
 		.strictObject({

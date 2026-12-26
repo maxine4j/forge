@@ -59,6 +59,11 @@ const tabIcons: Record<TicketTab, string> = {
 	chat: "M4 5h16v11H9l-5 4z",
 	cost: "M12 3v18 M16 7H9a2.5 2.5 0 0 0 0 5h6a2.5 2.5 0 0 1 0 5H8",
 };
+/** Older handoff-loop failures carry no captured limit, so the alert stays readable without one. */
+const handoffLoopAlert = (limit?: number): string =>
+	limit === undefined
+		? "Progression stopped after reaching the configured handoff limit."
+		: `Progression stopped after reaching the configured limit of ${limit} consecutive handoff${limit === 1 ? "" : "s"}.`;
 export interface TicketReadingState {
 	snapshots: Map<string, AgentView>;
 	earlierSnapshots: Map<string, AgentView>;
@@ -698,7 +703,7 @@ export const TicketDetails = ({
 						{
 							incomplete: "The implementer reported that the assignment is incomplete.",
 							"invalid-report": "The implementer did not provide a valid completion report.",
-							"handoff-loop": "Three consecutive handoffs stopped progression.",
+							"handoff-loop": handoffLoopAlert(job.handoffFailureLimit),
 						}[job.completionFailure]
 					}{" "}
 					Review the conversation and send guidance to continue.

@@ -5282,23 +5282,38 @@ test("Ticket Chat shows completion failure and hides the stale merge action", as
 	await expect(panel.getByRole("button", { name: /merge/i })).toHaveCount(0);
 });
 
-test("Ticket Chat shows the handoff-loop completion failure and resumes via guidance", async ({ page }) => {
-	const fixture = await setup(page, false, true);
-	fixture.setAgentStatus(undefined, true);
-	fixture.setWorkflow({
-		phase: "implementation",
-		state: "failed",
-		implementerId: "123e4567-e89b-42d3-a456-426614174010",
-		completionFailure: "handoff-loop",
+for (const captured of [
+	{ name: "a configured limit of 4", limit: 4 },
+	{ name: "the default limit of 3", limit: 3 },
+	{ name: "a limit of 1", limit: 1 },
+	{ name: "a legacy failure without a captured limit", limit: undefined },
+] as const) {
+	test(`Ticket Chat shows the handoff-loop completion failure and resumes via guidance: ${captured.name}`, async ({
+		page,
+	}) => {
+		const { limit } = captured;
+		const fixture = await setup(page, false, true);
+		fixture.setAgentStatus(undefined, true);
+		fixture.setWorkflow({
+			phase: "implementation",
+			state: "failed",
+			implementerId: "123e4567-e89b-42d3-a456-426614174010",
+			completionFailure: "handoff-loop",
+			handoffFailureLimit: limit,
+		});
+		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+		const panel = page.getByRole("dialog");
+		await panel.getByRole("tab", { name: "Chat", exact: true }).click();
+		const sentence =
+			limit === undefined
+				? "Progression stopped after reaching the configured handoff limit."
+				: `Progression stopped after reaching the configured limit of ${limit} consecutive handoff${limit === 1 ? "" : "s"}.`;
+		await expect(panel.getByRole("alert")).toContainText(sentence);
+		await panel.getByLabel("Message", { exact: true }).fill("Please continue");
+		await panel.getByRole("button", { name: "Send message", exact: true }).click();
+		await expect.poll(fixture.messages).toBe(1);
 	});
-	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
-	const panel = page.getByRole("dialog");
-	await panel.getByRole("tab", { name: "Chat", exact: true }).click();
-	await expect(panel.getByRole("alert")).toContainText("Three consecutive handoffs stopped progression");
-	await panel.getByLabel("Message", { exact: true }).fill("Please continue");
-	await panel.getByRole("button", { name: "Send message", exact: true }).click();
-	await expect.poll(fixture.messages).toBe(1);
-});
+}
 
 /** The public quota summary shared by the notification and Chat surfaces; one formatter owns the copy. */
 const quotaWaitFixture = (threadId: string) => ({

@@ -122,6 +122,7 @@ export function ticketWorkflowSummary({
 	reportDiagnostics: _reportDiagnostics,
 	incompleteRetry: _incompleteRetry,
 	handoffAttempts: _handoffAttempts,
+	handoffFailureLimit: _handoffFailureLimit,
 	subtaskIndex,
 	turnId: _turn,
 	context: _context,
@@ -176,6 +177,9 @@ export function ticketWorkflowSummary({
 			},
 		}),
 		...(manualCleanupThreads && !_cleaned && { cleanupPending: true as const }),
+		// Only a handoff-loop failure explains itself with the limit that stopped it.
+		...(workflow.completionFailure === "handoff-loop"
+			&& _handoffFailureLimit !== undefined && { handoffFailureLimit: _handoffFailureLimit }),
 		plan: workflow.plan && {
 			revision: workflow.plan.revision,
 			text: workflow.plan.text,

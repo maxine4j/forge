@@ -6,8 +6,12 @@ const name = z.string().trim().min(1).max(120);
 const concurrentAgents = z.int().positive();
 const compactionThresholdTokens = z.int().positive();
 export const maxHandoffStops = [1, 2, 3, 4, 5, 10] as const;
-export const defaultMaxHandoffs: (typeof maxHandoffStops)[number] = 3;
-const maxHandoffs = z.union([...maxHandoffStops.map((stop) => z.literal(stop)), z.null()]);
+/** One finite provider handoff limit; `null` (Unlimited) never stops progression on the count. */
+export type MaxHandoffLimit = (typeof maxHandoffStops)[number];
+export const defaultMaxHandoffs: MaxHandoffLimit = 3;
+const maxHandoffLimitOptions = maxHandoffStops.map((stop) => z.literal(stop));
+export const maxHandoffLimitSchema = z.union(maxHandoffLimitOptions);
+const maxHandoffs = z.union([...maxHandoffLimitOptions, z.null()]);
 const comparisonModel = z.string().trim().min(1).max(256).optional();
 const comparisonInput = z
 	.string()
