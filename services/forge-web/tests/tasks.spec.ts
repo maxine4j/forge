@@ -7610,14 +7610,16 @@ test("home weekly limit stays in place between tabs on a phone", async ({ page }
 	await page.setViewportSize({ width: 390, height: 800 });
 	await setup(page);
 	await page.goto("/");
-	const bar = page.locator(".board-weekly-limit");
-	await expect(bar).toBeVisible();
-	const overview = await bar.boundingBox();
+	const bar = page.locator(".board-weekly-limit").filter({ hasText: "Unavailable" });
+	const dimensions = () =>
+		bar.evaluate((element) => {
+			const { x, width } = element.getBoundingClientRect();
+			return { x, width };
+		});
+	const overview = await dimensions();
+	expect(overview.width).toBeGreaterThan(0);
 	await page.getByRole("tab", { name: "Board", exact: true }).click();
-	await expect(bar).toBeVisible();
-	const board = await bar.boundingBox();
-	expect(board?.x).toBe(overview?.x);
-	expect(board?.width).toBe(overview?.width);
+	await expect.poll(dimensions).toEqual(overview);
 });
 
 test("home exposes global board controls and weekly usage", async ({ page }) => {

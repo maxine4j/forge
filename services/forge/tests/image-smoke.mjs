@@ -370,6 +370,7 @@ try {
 		monthlyPlanLocal: 30,
 		planningInstructions: "Include rollout steps.",
 		implementationInstructions: "Run focused tests.",
+		reviewInstructions: "Flag blocking findings.",
 		gitName: "Forge Test Developer",
 		gitEmail: "forge@example.test",
 	};

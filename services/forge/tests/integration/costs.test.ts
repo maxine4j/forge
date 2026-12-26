@@ -107,6 +107,7 @@ test("ticket summaries stay independent of repository references and retain ever
 			["implementation", 1, 1],
 			["review", 1, 1],
 			["rebase", 1, 1],
+			["code-review", 0, 0],
 		]);
 		expect((await service.readTicket(owner, empty.id)).ticket.turns).toBe(0);
 	} finally {

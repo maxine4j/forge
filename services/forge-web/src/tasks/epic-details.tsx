@@ -159,6 +159,7 @@ export const EpicDetails = ({
 	const dismissal = useDialogDismissal(busy);
 	const archiveDismissal = useDialogDismissal(busy);
 	const archived = !!epic?.archivedAt;
+	const confirmingArchive = navigation.modal?.owner === "archive";
 	const status = epic?.complete
 		? "done"
 		: epic?.counts["in-progress"] || epic?.done
@@ -168,9 +169,13 @@ export const EpicDetails = ({
 				: "backlog";
 	useModalDialog(dialog);
 	useEffect(() => {
-		if (navigation.modal?.owner === "archive") archiveDialog.current?.showModal();
+		if (confirmingArchive) archiveDialog.current?.showModal();
 		else archiveDialog.current?.close();
-	}, [navigation.modal?.owner]);
+	}, [confirmingArchive]);
+	useEffect(() => {
+		// The modal navigation guard blocks history traversal while the mutation is busy.
+		if (confirmingArchive && archived && !busy) void navigation.completeConfirmation();
+	}, [archived, busy, confirmingArchive, navigation]);
 	return (
 		<dialog
 			ref={dialog}
@@ -309,7 +314,7 @@ export const EpicDetails = ({
 					/>
 				</section>
 			)}
-			{epic && !archived && archive && (
+			{epic && confirmingArchive && (
 				<dialog
 					ref={archiveDialog}
 					className='ticket-dialog ticket-archive-dialog'
@@ -324,20 +329,18 @@ export const EpicDetails = ({
 					</p>
 					{archiveFailure && <p role='alert'>{archiveFailure}</p>}
 					<div className='ticket-dialog-actions'>
-						<button type='button' disabled={busy} onClick={navigation.dismiss}>
+						<button type='button' disabled={busy || archived} onClick={navigation.dismiss}>
 							Cancel
 						</button>
 						<button
 							type='button'
 							className='primary'
-							disabled={busy}
+							disabled={busy || archived || !archive}
 							onClick={() => {
 								setArchiveFailure("");
-								void archive()
-									.then(() => navigation.dismiss())
-									.catch((err: unknown) =>
-										setArchiveFailure(err instanceof Error ? err.message : "Cannot archive epic."),
-									);
+								void archive?.().catch((err: unknown) =>
+									setArchiveFailure(err instanceof Error ? err.message : "Cannot archive epic."),
+								);
 							}}
 						>
 							Archive epic

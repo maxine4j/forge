@@ -1995,7 +1995,9 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		const reopened = workflowService();
 		await reopened.recover(owner, interrupted.id);
 		await reopened.recover(owner, interrupted.id);
-		await vi.waitFor(async () => expect((await jobs.get(interrupted.id))?.workspaceCleaned).toBe(true));
+		await expect
+			.poll(async () => (await jobs.get(interrupted.id))?.workspaceCleaned, { timeout: 5_000 })
+			.toBe(true);
 		expect((await ticketStore.get(interrupted.id))?.status).toBe("done");
 		// Landed-merge recovery also records Done and queues one reset per ticket, in insertion order.
 		expect(await jobs.pendingDockerResets()).toEqual([manual.id, interrupted.id]);

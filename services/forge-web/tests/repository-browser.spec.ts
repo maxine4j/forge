@@ -194,17 +194,28 @@ for (const width of [1280, 820, 390]) {
 		await page.route("**/api/board/settings", (route) =>
 			route.fulfill({ json: { dispatch: "stopped", autoSyncMain: false } }),
 		);
-		const metrics = async (name: string) =>
-			page.getByRole("tablist", { name }).evaluate((bar) => {
-				const tab = bar.querySelector('[role="tab"]')!;
-				const style = getComputedStyle(tab);
-				return {
-					height: bar.getBoundingClientRect().height,
-					tabHeight: tab.getBoundingClientRect().height,
-					font: style.font,
-					padding: style.padding,
-				};
-			});
+		const metrics = async (name: string) => {
+			const tabs = page.getByRole("tablist", { name });
+			const read = () =>
+				tabs.evaluate((bar) => {
+					const tab = bar.querySelector('[role="tab"]')!;
+					const style = getComputedStyle(tab);
+					return {
+						height: bar.getBoundingClientRect().height,
+						tabHeight: tab.getBoundingClientRect().height,
+						font: style.font,
+						padding: style.padding,
+					};
+				});
+			let measured: Awaited<ReturnType<typeof read>> | undefined;
+			await expect
+				.poll(async () => {
+					measured = await read();
+					return measured.tabHeight;
+				})
+				.toBeGreaterThan(0);
+			return measured!;
+		};
 		await page.goto(`/projects/${projectId}/backlog`);
 		const tasks = await metrics("Project sections");
 		const nav = page.getByRole("navigation", { name: "Forge" });
