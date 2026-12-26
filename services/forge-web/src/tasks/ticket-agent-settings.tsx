@@ -86,6 +86,17 @@ export function TicketAgentSettings({
 					</label>
 				</div>
 			)}
+			<div className='ticket-execution-flag'>
+				<label>
+					<input
+						type='checkbox'
+						checked={settings.reviewEnabled === true}
+						disabled={settingsDisabled}
+						onChange={(event) => change({ reviewEnabled: event.target.checked })}
+					/>
+					Enable review agent
+				</label>
+			</div>
 			{!catalog && !error ? (
 				<PanelSkeleton label='Loading ticket agents' layout='rows' />
 			) : (
@@ -94,13 +105,15 @@ export function TicketAgentSettings({
 						[
 							["Planner", "plannerAgentId", job?.planningProvider, job?.plannerId],
 							["Implementer", "implementerAgentId", job?.implementationProvider, job?.implementerId],
+							["Reviewer", "reviewerAgentId", undefined, job?.reviewerId],
 						] as const
 					)
-						.filter(
-							([label]) =>
-								label !== "Planner"
-								|| (resolveTicketWorkflowPreset(settings) !== "one-shot" && !job?.plan),
-						)
+						.filter(([label]) => {
+							if (label === "Reviewer") return settings.reviewEnabled;
+							if (label === "Planner")
+								return resolveTicketWorkflowPreset(settings) !== "one-shot" && !job?.plan;
+							return true;
+						})
 						.map(([label, key, pin, thread]) => {
 							const value = settings[key] ?? "";
 							const saved = catalog?.agents.find((agent) => agent.id === value);

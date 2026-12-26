@@ -22,7 +22,12 @@ export function agentQueueStatements(
 	at: number,
 ): SqlStatement[] {
 	const phase = next.phase;
-	const pin = phase === "planning" ? next.planningProviderSnapshot : next.implementationProviderSnapshot;
+	const pin =
+		phase === "planning"
+			? next.planningProviderSnapshot
+			: phase === "code-review"
+				? next.reviewProviderSnapshot
+				: next.implementationProviderSnapshot;
 	const providerId = next.reservation ?? pin?.providerId ?? null;
 	const providerKind = pin?.configuration.kind ?? null;
 	if (next.state === "running")
@@ -43,15 +48,17 @@ export function agentQueueStatements(
 		? "invalid-report"
 		: next.incompleteRetry?.pendingSourceTurnId
 			? "incomplete-report"
-			: (next.ciRepairAttempts ?? 0) > (previous?.ciRepairAttempts ?? 0)
-				? "ci-failure"
-				: next.mergeAttempts > (previous?.mergeAttempts ?? 0)
-					? "merge-conflict"
-					: previous?.state === "failed" || previous?.state === "setup-failed"
-						? "manual-retry"
-						: previous?.state === "uncertain"
-							? "recovery"
-							: null;
+			: (next.reviewRepairAttempts ?? 0) > (previous?.reviewRepairAttempts ?? 0)
+				? "review-changes"
+				: (next.ciRepairAttempts ?? 0) > (previous?.ciRepairAttempts ?? 0)
+					? "ci-failure"
+					: next.mergeAttempts > (previous?.mergeAttempts ?? 0)
+						? "merge-conflict"
+						: previous?.state === "failed" || previous?.state === "setup-failed"
+							? "manual-retry"
+							: previous?.state === "uncertain"
+								? "recovery"
+								: null;
 	return [
 		discard,
 		{
@@ -65,7 +72,7 @@ export function agentQueueStatements(
 }
 
 const scope = z.object({
-	phase: z.enum(["planning", "implementation", "rebase"]),
+	phase: z.enum(["planning", "implementation", "rebase", "code-review"]),
 	providerId: z.string().nullable(),
 	providerKind: z.enum(["openai", "ollama"]).nullable(),
 });

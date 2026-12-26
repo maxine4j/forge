@@ -277,6 +277,68 @@ test("reserved MCP options accompany start, resume and recovery with fresh proje
 	expect(preview.mock.calls).toEqual([[chatId], [chatId], [chatId]]);
 });
 
+test("code-review role enforces read-only runtime options at start, resume and recovery", async () => {
+	const backlog = vi.fn((projectId: string): BacklogMcpOptions => ({
+		url: "http://127.0.0.1:12345/mcp",
+		http_headers: { Authorization: `Bearer fixture-${projectId}` },
+		enabled: true,
+		required: false,
+	}));
+	const { client, rpc } = setup(undefined, undefined, backlog);
+	const path = "/data/worktrees/one";
+	const projectId = "project-one";
+	const chatId = "chat-one";
+	const id = await client.start(path, undefined, projectId, chatId, undefined, "code-review");
+	await client.resume(id, path, undefined, projectId, chatId, "code-review");
+	await client.reconcile(id, path, undefined, projectId, chatId, undefined, "code-review");
+	const runtimeCalls = rpc.mock.calls.filter(([method]) => ["thread/start", "thread/resume"].includes(method));
+	expect(runtimeCalls).toHaveLength(3);
+	for (const [, options] of runtimeCalls) {
+		expect(options).toMatchObject({
+			sandbox: "read-only",
+			approvalPolicy: "never",
+			config: {
+				web_search: "disabled",
+				"mcp_servers.forge_backlog": expect.objectContaining({
+					disabled_tools: [
+						"create_ticket",
+						"update_ticket",
+						"set_ticket_priority",
+						"create_epic",
+						"update_epic",
+					],
+				}),
+			},
+		});
+	}
+	// A non-review role keeps the previous unrestricted runtime options.
+	await client.start(path, undefined, projectId, chatId, undefined, "implementation");
+	expect(rpc).toHaveBeenLastCalledWith(
+		"thread/start",
+		expect.objectContaining({
+			sandbox: "danger-full-access",
+			approvalPolicy: "on-request",
+		}),
+	);
+	const last = rpc.mock.lastCall?.[1] as { config: Record<string, unknown> };
+	expect(last.config).not.toHaveProperty("web_search");
+	expect(last.config["mcp_servers.forge_backlog"]).not.toHaveProperty("disabled_tools");
+});
+
+test("code-review send forces never approvals without settings, and role does not alter other turns", async () => {
+	const { client, rpc, notify } = setup();
+	const id = await client.start("/data/worktrees/one");
+	await client.send(id, "/data/worktrees/one", "Review", undefined, undefined, undefined, undefined, "code-review");
+	expect(rpc).toHaveBeenLastCalledWith("turn/start", expect.objectContaining({ approvalPolicy: "never" }));
+	const review = rpc.mock.lastCall?.[1] as Record<string, unknown>;
+	expect(review).not.toHaveProperty("approvalsReviewer");
+	expect(review).not.toHaveProperty("model");
+	notify("turn/completed", { threadId: id, turn: { id: "turn-1", status: "completed", items: [] } });
+	await client.send(id, "/data/worktrees/one", "Work");
+	const plain = rpc.mock.lastCall?.[1] as Record<string, unknown>;
+	expect(plain).not.toHaveProperty("approvalPolicy");
+});
+
 test("MCP activity includes tool identity, completion and bounded errors", async () => {
 	const { client, notify } = setup();
 	const id = await client.start("/data/worktrees/one");

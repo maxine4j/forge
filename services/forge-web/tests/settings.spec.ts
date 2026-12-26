@@ -667,17 +667,27 @@ test("Settings tabs save their own fields and preserve drafts across tab changes
 	await tabs.getByRole("tab", { name: "Agents", exact: true }).click();
 	await page.getByLabel("Planning instructions").fill("Check migrations.");
 	await page.getByLabel("Implementation instructions").fill("Run tests.");
+	const reviewInstructions = page.getByLabel("Review agent instructions");
+	await expect(reviewInstructions).toHaveValue("");
+	await reviewInstructions.fill("Identify blocking findings.");
 	await tabs.getByRole("tab", { name: "Git", exact: true }).click();
 	await expect(page.getByRole("region", { name: "GitHub", exact: true })).toBeVisible();
 	await page.getByLabel("Git name").fill("Forge Developer");
 	await page.getByLabel("Git email").fill("forge@example.com");
 	await page.getByRole("button", { name: "Save settings" }).click();
 	await expect(page.getByText("Settings saved.", { exact: true })).toBeVisible();
-	expect(f.settings()).toMatchObject({ gitName: "Forge Developer", planningInstructions: "" });
+	expect(f.settings()).toMatchObject({
+		gitName: "Forge Developer",
+		planningInstructions: "",
+		reviewInstructions: "",
+	});
 	await page.goBack();
 	await expect(page.getByLabel("Planning instructions")).toHaveValue("Check migrations.");
+	await expect(reviewInstructions).toHaveValue("Identify blocking findings.");
 	await page.getByRole("button", { name: "Save settings" }).click();
 	await expect(page.getByText("Settings saved.", { exact: true })).toBeVisible();
+	await page.reload();
+	await expect(reviewInstructions).toHaveValue("Identify blocking findings.");
 	await page.getByRole("link", { name: "Costs", exact: true }).click();
 	await expect(page).toHaveURL("/costs");
 	await expect(page.getByRole("link", { name: "Costs", exact: true })).toHaveAttribute("aria-current", "page");
@@ -695,6 +705,7 @@ test("Settings tabs save their own fields and preserve drafts across tab changes
 		gitName: "Forge Developer",
 		planningInstructions: "Check migrations.",
 		implementationInstructions: "Run tests.",
+		reviewInstructions: "Identify blocking findings.",
 	});
 	await page.getByRole("link", { name: "Settings", exact: true }).click();
 	await tabs.getByRole("tab", { name: "Git", exact: true }).click();

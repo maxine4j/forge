@@ -169,7 +169,7 @@ export class AgentRuntimeMetrics implements IAgentRuntimeMetrics {
 const storedScope = z.object({
 	providerId: z.string().nullable(),
 	providerKind: z.enum(["openai", "ollama"]).nullable(),
-	phase: z.enum(["planning", "implementation", "rebase", "review", "chat"]),
+	phase: z.enum(["planning", "implementation", "rebase", "review", "chat", "code-review"]),
 });
 const activityRow = storedScope.extend({ activity: z.enum(activities), seconds: z.number().positive() });
 const issueRow = storedScope.extend({ event: z.enum(issueEvents), cause: z.string(), count: z.int().positive() });

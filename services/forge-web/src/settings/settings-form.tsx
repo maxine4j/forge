@@ -10,7 +10,7 @@ import { useErrorState } from "../toasts/toasts.tsx";
 
 const sectionFields = {
 	costs: ["localCurrency", "monthlyPlanLocal"],
-	agents: ["planningInstructions", "implementationInstructions"],
+	agents: ["planningInstructions", "implementationInstructions", "reviewInstructions"],
 	git: ["gitName", "gitEmail"],
 	ci: ["ciProvider"],
 } as const;
@@ -190,7 +190,7 @@ export const ForgeSettingsForm = ({
 					{section === "agents" && (
 						<fieldset disabled={saving}>
 							<legend>Ticket agents</legend>
-							<p>Instructions apply when a planning or implementation conversation starts.</p>
+							<p>Instructions apply when a planning, implementation, or review conversation starts.</p>
 							<label>
 								Planning instructions
 								<textarea
@@ -205,6 +205,14 @@ export const ForgeSettingsForm = ({
 									maxLength={4000}
 									value={draft.implementationInstructions}
 									onChange={(event) => change("implementationInstructions", event.target.value)}
+								/>
+							</label>
+							<label>
+								Review agent instructions
+								<textarea
+									maxLength={4000}
+									value={draft.reviewInstructions}
+									onChange={(event) => change("reviewInstructions", event.target.value)}
 								/>
 							</label>
 							{actions}

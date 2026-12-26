@@ -17,6 +17,8 @@ if the tree is unchanged. **Merge branch into main** takes the clean, committed
 tip, squash-merges it onto local main as a single Forge-identity commit, records
 that commit's SHA and marks the ticket Done. Both actions work while Chat or the model provider
 is unavailable, including when an execution is still recorded as running.
+For tickets with [pre-merge review](#pre-merge-review) enabled, the scheduler
+owns the merge and **Merge into main** is disabled in Ticket actions.
 
 If local main has diverged, update the ticket branch before retrying.
 After an interrupted merge, Forge checks the recorded SHA against local main.
@@ -849,7 +851,44 @@ three automatic CI repairs per implementation attempt, independently of the
 rebase budget. An unchanged repair commit, exhausted repairs, or an infrastructure
 failure leaves the ticket blocked. The owner can send follow-up guidance or use
 the merge retry action where eligible. A retry after infrastructure failure can
-check the same verified commit. **Ticket actions → Merge** is the owner override.
+check the same verified commit. **Ticket actions → Merge** is available as an
+owner override for tickets without pre-merge review.
+
+### Pre-merge review
+
+Review defaults off, including for existing tickets. In Details → Agent
+Settings, **Enable review agent** reveals the **Reviewer** selector. Clearing
+the checkbox hides the selector and preserves its saved choice. Backlog drafts
+can omit the Reviewer. Moving an enabled ticket to Ready requires a selectable
+named Reviewer. The checkbox and selector follow the ticket-stage settings
+locks, and saved unavailable assignments remain visible when enabled. See
+[ticket execution settings](#ticket-execution-settings) and
+[Forge-wide Review agent instructions](foundation.md#forge-settings).
+
+One shot, Planner + implementer, and Planner + subtasks all review the complete
+committed branch after the final implementation candidate. Intermediate subtasks
+advance without a Reviewer. The selected plan approval setting and the ticket's
+tool permissions still govern planning and implementation. The scheduler runs
+the [read-only Reviewer](agents.md#pre-merge-review-turns) after any needed rebase
+and required CI. See the [Git merge gate](git-and-ci.md#pre-merge-review-gate).
+
+A rejection starts a fresh thread for the configured Implementer on the same
+worktree with the original scope, approved plan when present, and review
+feedback. Completed subtasks stay complete. The Implementer must report
+completion and produce a different clean commit, which goes through required
+CI and review again. Forge queues up to three automatic review repairs per
+workflow attempt, independently of CI repair and rebase budgets. An unchanged
+repair or fourth rejection leaves the ticket In progress. Send follow-up
+guidance in Chat to continue. For malformed responses or failed Reviewer turns,
+use **Retry merge** to start a fresh review once the candidate is eligible.
+
+Details shows the latest valid result in **Review** above the plan, including
+on tickets without a plan. It shows **Approved** or **Changes requested**, the
+reviewed candidate commit, and each summary beneath its **Correctness**,
+**Maintainability**, **Performance**, or **Security** heading and score out of 100. An outdated result is marked **Superseded** when Forge detects that it
+no longer applies to the pending candidate or base. The result survives
+reloads and later failed review attempts. The final approval remains visible
+after merge and worktree cleanup. See [review persistence](architecture.md#persistent-resources).
 
 ### Merge persistence and cleanup
 
@@ -1253,10 +1292,15 @@ explicit preset wins;
 legacy `skipPlanning: true` resolves to `one-shot`; otherwise the resolved default
 is `planner-subtasks`, including for existing tickets whose settings stay
 implicit. `workflowPreset` remains optional in the API and storage.
-Tickets accept optional `executionSettings: {plannerAgentId?, implementerAgentId?, permissions?, workflowPreset?, skipPlanning?, acceptRecommendations?, autoApprovePlan?}`
+Tickets accept optional `executionSettings: {plannerAgentId?, implementerAgentId?, permissions?, workflowPreset?, skipPlanning?, acceptRecommendations?, autoApprovePlan?, reviewEnabled?, reviewerAgentId?}`
 on creation and return the saved selection on reads. New tickets save **Full
 access** when permissions are omitted. An explicit choice takes precedence, and
 existing tickets retain their saved settings. See [Codex permission modes](agents.md#codex-harness-and-lifecycle).
+The optional review contract lives in `packages/contracts/src/tickets/review.ts`: `ticketReviewResponseSchema`
+requires `outcome` as `approve` or `request-changes` plus `reviewAreas` with `correctness`, `maintainability`,
+`performance` and `security`, where each area is an integer `score` from 0 through 100 and a nonblank summary of
+at most 2,000 characters. `ticketReviewSchema` adds the bound `baseSha` and `candidateSha`, the `reviewedAt`
+timestamp and the optional `superseded` marker, and the workflow projection carries it as `workflow.review`.
 Owner-authorized `PATCH /api/tickets/:id/settings` replaces those settings independently of scope,
 with exact-origin checks. The Planner and Implementer selectors save immediately
 and can both select the same [Agent](#named-agents). In Details, Fields groups

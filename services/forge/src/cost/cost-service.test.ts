@@ -116,7 +116,14 @@ test("aggregates all phases, chats, archived and repository-free tickets without
 		incomplete: { api: 1, weekly: 5, effective: 5 },
 	});
 	expect(result.chats).toMatchObject({ turns: 1, apiUsd: 2.875 });
-	expect(result.phases.map(({ phase }) => phase)).toEqual(["planning", "implementation", "review", "rebase", "chat"]);
+	expect(result.phases.map(({ phase }) => phase)).toEqual([
+		"planning",
+		"implementation",
+		"review",
+		"rebase",
+		"chat",
+		"code-review",
+	]);
 	expect(result.days).toHaveLength(8);
 	expect(result.days.at(-2)).toMatchObject({ date: "2026-10-31", input: 6000000 });
 	expect(result.tickets[0]).toMatchObject({
@@ -128,7 +135,7 @@ test("aggregates all phases, chats, archived and repository-free tickets without
 		apiUsd: 8.625,
 		localCurrencies: [{ currency: "AUD", api: 12.9375 }],
 	});
-	expect(result.tickets[0]?.phases.map((phase) => phase.turns)).toEqual([2, 1, 1, 0]);
+	expect(result.tickets[0]?.phases.map((phase) => phase.turns)).toEqual([2, 1, 1, 0, 0]);
 	expect(result.tickets[1]).toMatchObject({ turns: 0, apiUsd: 0, weeklyUsagePercent: 0, effectiveUsd: 0 });
 	const recent = await service.read({ username: "owner" }, "-1hr");
 	expect(recent.totals).toMatchObject({ turns: 5, apiUsd: 11.5 });
@@ -138,7 +145,7 @@ test("aggregates all phases, chats, archived and repository-free tickets without
 	]);
 	const scoped = await service.readTicket({ username: "owner" }, "TASK-1", "-1hr");
 	expect(scoped.ticket).toEqual(expect.objectContaining({ turns: 3, apiUsd: 5.75 }));
-	expect(scoped.phases.map((phase) => phase.turns)).toEqual([1, 1, 1, 0]);
+	expect(scoped.phases.map((phase) => phase.turns)).toEqual([1, 1, 1, 0, 0]);
 	await expect(service.readTicket({ username: "owner" }, "invalid")).rejects.toThrow();
 });
 

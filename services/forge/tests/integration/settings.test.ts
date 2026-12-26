@@ -58,7 +58,8 @@ test("Forge settings are owner-only, origin-protected and persist across startup
 	try {
 		await db.initialize();
 		await store.initialize();
-		const { ciProvider: _ciProvider, ...legacy } = defaultForgeSettings;
+		// Older stored records predate both the CI provider and review instructions.
+		const { ciProvider: _ciProvider, reviewInstructions: _reviewInstructions, ...legacy } = defaultForgeSettings;
 		await db.run("INSERT INTO forge_settings (id, payload) VALUES (1, ?)", [JSON.stringify(legacy)]);
 		await service.initialize();
 		server.listen(0, "127.0.0.1");
@@ -76,6 +77,7 @@ test("Forge settings are owner-only, origin-protected and persist across startup
 			monthlyPlanLocal: 30,
 			planningInstructions: "Review the design.\nInclude rollout steps.",
 			implementationInstructions: "Run tests.",
+			reviewInstructions: "Flag blocking findings.",
 			gitName: "Forge Developer",
 			gitEmail: "forge@example.com",
 		};
@@ -146,6 +148,8 @@ test("Forge settings are owner-only, origin-protected and persist across startup
 		expect((await request("PUT", { ...settings, gitEmail: "" })).status).toBe(400);
 		for (const change of [{ localCurrency: "XYZ" }, { monthlyPlanLocal: -1 }, { monthlyPlanLocal: null }])
 			expect((await request("PUT", { ...settings, ...change })).status).toBe(400);
+		expect((await request("PUT", { ...settings, reviewInstructions: "x".repeat(4001) })).status).toBe(400);
+		expect((await request("PUT", { ...settings, reviewInstructions: null })).status).toBe(400);
 		const legacySave = await request("PUT", {
 			...settings,
 			planningInstructions: "\u0001".repeat(4000),

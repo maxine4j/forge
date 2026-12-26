@@ -83,7 +83,10 @@ const recordSchema = z
 	.and(
 		z.discriminatedUnion("phase", [
 			z.object({ phase: z.literal("chat"), ticketId: z.undefined().optional() }),
-			z.object({ phase: z.enum(["planning", "implementation", "review", "rebase"]), ticketId: z.string() }),
+			z.object({
+				phase: z.enum(["planning", "implementation", "review", "rebase", "code-review"]),
+				ticketId: z.string(),
+			}),
 		]),
 	);
 

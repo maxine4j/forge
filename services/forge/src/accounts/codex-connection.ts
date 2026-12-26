@@ -76,8 +76,8 @@ const jpegDataUrl = z
 	.pipe(z.templateLiteral([jpegDataUrlPrefix, z.base64()]));
 const threadOptions = z.strictObject({
 	cwd: z.string().min(1),
-	sandbox: z.literal("danger-full-access"),
-	approvalPolicy: z.literal("on-request"),
+	sandbox: z.enum(["danger-full-access", "read-only"]),
+	approvalPolicy: z.enum(["on-request", "never"]),
 	config: z.record(z.string(), z.unknown()),
 	model: z.string().min(1).max(256).optional(),
 	modelProvider: z.literal("forge_ollama").optional(),

@@ -22,6 +22,8 @@ const instructions = z
 	.string()
 	.max(4000)
 	.refine((value) => !value.includes("\0"));
+// Older stored records predate a field; absent values read back as the empty instruction.
+const legacyInstructions = instructions.default("");
 
 const ollamaEndpoint = z
 	.string()
@@ -104,6 +106,7 @@ export const forgeSettingsSchema = z
 		monthlyPlanLocal: z.number().nonnegative(),
 		planningInstructions: instructions,
 		implementationInstructions: instructions,
+		reviewInstructions: legacyInstructions,
 		ciProvider: ciProviderSchema.default(() => ({ kind: "local-act" as const })),
 		gitName: z
 			.string()
@@ -132,6 +135,7 @@ export const defaultForgeSettings: Readonly<ForgeSettings> = {
 	monthlyPlanLocal: 30,
 	planningInstructions: "",
 	implementationInstructions: "",
+	reviewInstructions: "",
 	ciProvider: { kind: "local-act" },
 	gitName: "",
 	gitEmail: "",

@@ -294,6 +294,23 @@ account setup states and project recovery controls. They do not claim production
 ingress authentication or live login. Install the repository's pinned Chromium
 with `pnpm --filter @forge/forge-web exec playwright install chromium` if
 needed. Screenshots/diagnostics live under ignored `artifacts/forge*/`.
+
+### Pre-merge review verification
+
+Run the full sequence from the repository root using the pinned toolchain.
+
+```sh
+nvm use && pnpm check && pnpm test && pnpm test:integration && pnpm build && pnpm test:browser
+```
+
+Use controlled agent and CI fixtures, disposable local Git repositories, and
+browser test fixtures. The checks exercise the [review result and read-only
+protocol](agents.md#pre-merge-review-turns), the [CI and Git merge gate](git-and-ci.md#pre-merge-review-gate),
+and [ticket settings, repair, recovery, and Details](tickets.md#pre-merge-review).
+Keep this verification local and leave live providers and production untouched.
+
+### Optional performance checks
+
 The opt-in measurement
 `FORGE_BENCH_REPOSITORY_TREE=1 pnpm test:integration tests/integration/workspaces.test.ts -t "repository directory listing benchmark"`
 compares the former blocking committed listing with the split listing and

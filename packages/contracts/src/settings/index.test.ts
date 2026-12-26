@@ -5,6 +5,13 @@ import { defaultForgeSettings, forgeSettingsSchema } from "./index.ts";
 
 test("public settings exclude inference routing and model defaults", () => {
 	expect(forgeSettingsSchema.parse(defaultForgeSettings)).toEqual(defaultForgeSettings);
+	expect(defaultForgeSettings.reviewInstructions).toBe("");
+	// Older stored records predate review instructions and load with the empty default.
+	const legacy = forgeSettingsSchema.parse(defaultForgeSettings);
+	expect(legacy.reviewInstructions).toBe("");
+	const { reviewInstructions: _review, ...withoutReview } = defaultForgeSettings;
+	expect(forgeSettingsSchema.parse(withoutReview).reviewInstructions).toBe("");
+	expect(forgeSettingsSchema.safeParse({ ...defaultForgeSettings, reviewInstructions: null }).success).toBe(false);
 	for (const update of [
 		{ inferenceProvider: "openai" },
 		{ ollamaEndpoint: "http://ollama/v1" },
@@ -65,8 +72,24 @@ test("Forge settings require a complete Git identity and bound instructions", ()
 		{ gitName: "Forge", gitEmail: "x@example.com> <y@example.com" },
 		{ localCurrency: "AUD", monthlyPlanLocal: 30, planningInstructions: "x".repeat(4001) },
 		{ implementationInstructions: "x".repeat(4001) },
+		{ reviewInstructions: "x".repeat(4001) },
+		{ reviewInstructions: "Invalid\0text" },
 		{ localCurrency: "AUD", monthlyPlanLocal: 30, planningInstructions: "Invalid\0text" },
 	]) {
 		expect(forgeSettingsSchema.safeParse({ ...defaultForgeSettings, ...update }).success).toBe(false);
 	}
+});
+
+test("review instructions round-trip alongside the other instruction fields", () => {
+	const saved = forgeSettingsSchema.parse({
+		...defaultForgeSettings,
+		planningInstructions: "Check migrations.\nInclude rollback steps.",
+		implementationInstructions: "Run focused tests.",
+		reviewInstructions: "Flag blocking findings.\nSuggest fixes.",
+		gitName: "  Forge Developer  ",
+		gitEmail: " forge@localhost ",
+	});
+	expect(saved.reviewInstructions).toBe("Flag blocking findings.\nSuggest fixes.");
+	expect(forgeSettingsSchema.parse(saved)).toEqual(saved);
+	expect(forgeSettingsSchema.safeParse({ ...saved, reviewInstructions: "x".repeat(4001) }).success).toBe(false);
 });

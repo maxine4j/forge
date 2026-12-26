@@ -18,6 +18,7 @@ import { z } from "zod";
 import type { CodexRequestExecution, ICodexAgentConnection } from "../accounts/codex-connection.ts";
 import { CodexConnectionError, CodexRequestTimeout, CodexRpcError } from "../accounts/codex-connection.ts";
 import { AgentError } from "../agents/errors.ts";
+import type { ManagedRole } from "../agents/types.ts";
 import type { BacklogMcpOptions } from "../backlog-mcp/types.ts";
 import { modelRates } from "../cost/api-pricing.ts";
 import type { UsageScope } from "../cost/types.ts";
@@ -51,6 +52,8 @@ export interface ReconciliationOptions {
 	onActiveOwner?: (owner: string) => void;
 	report?: (reason: ReconciliationFailure) => void;
 }
+/** Every forge_backlog tool mutates the board; a code-review thread must not reach any of them. */
+const reviewDisabledTools = ["create_ticket", "update_ticket", "set_ticket_priority", "create_epic", "update_epic"];
 /** Snapshot of one live successful turn, attached to client subscription events at receipt. */
 export interface ChatCompletionSnapshot {
 	turnId: string;
@@ -76,6 +79,7 @@ export interface ICodexAgentClient {
 		projectId?: string,
 		chatId?: string,
 		execution?: ReconciliationOptions,
+		role?: ManagedRole,
 	): Promise<ExecutionReconciliation>;
 	executionState?(owner?: string): "current" | "terminated" | "unknown";
 	/** Uses persistent Codex history. Failures throw AgentError; requests are never replayed. */
@@ -85,6 +89,7 @@ export interface ICodexAgentClient {
 		projectId?: string,
 		chatId?: string,
 		recordOwner?: CodexRequestExecution["recordOwner"],
+		role?: ManagedRole,
 	): Promise<string>;
 	resume(
 		id: string,
@@ -92,6 +97,7 @@ export interface ICodexAgentClient {
 		provider?: InferenceProvider,
 		projectId?: string,
 		chatId?: string,
+		role?: ManagedRole,
 	): Promise<AgentRuntimeView>;
 	/** Loads stored history without starting or subscribing to a runtime thread. Throws AgentError. */
 	loadHistory(id: string): Promise<AgentRuntimeView>;
@@ -111,6 +117,7 @@ export interface ICodexAgentClient {
 		usage?: UsageScope,
 		recordOwner?: CodexRequestExecution["recordOwner"],
 		feedback?: AgentPreviewFeedbackInput,
+		role?: ManagedRole,
 	): Promise<void>;
 	options(path?: string, provider?: InferenceProvider): Promise<AgentOptions>;
 	files(path: string, query: string): Promise<string[]>;
@@ -196,6 +203,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		projectId?: string,
 		chatId?: string,
 		recordOwner?: CodexRequestExecution["recordOwner"],
+		role?: ManagedRole,
 	): Promise<string> {
 		return this.guard(async () => {
 			path = await this.realpath(path);
@@ -206,7 +214,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 				await this.runtimeRequest(
 					path,
 					"thread/start",
-					this.runtimeOptions(path, provider, projectId, chatId),
+					this.runtimeOptions(path, provider, projectId, chatId, role),
 					recordOwner && { recordOwner },
 				),
 			);
@@ -227,6 +235,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		projectId?: string,
 		chatId?: string,
 		execution?: ReconciliationOptions,
+		role?: ManagedRole,
 	): Promise<ExecutionReconciliation> {
 		let owner = execution?.owner;
 		const unavailable = (reason: ReconciliationFailure): ExecutionReconciliation => {
@@ -257,7 +266,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 						"thread/resume",
 						{
 							threadId: id,
-							...this.runtimeOptions(path, provider, projectId, chatId),
+							...this.runtimeOptions(path, provider, projectId, chatId, role),
 							excludeTurns: true,
 						},
 						execution && {
@@ -348,6 +357,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		provider?: InferenceProvider,
 		projectId?: string,
 		chatId?: string,
+		role?: ManagedRole,
 	): Promise<AgentRuntimeView> {
 		this.resuming.add(id);
 		return this.guard(async () => {
@@ -361,7 +371,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 			const result = threadResponse.parse(
 				await this.runtimeRequest(path, "thread/resume", {
 					threadId: id,
-					...this.runtimeOptions(path, provider, projectId, chatId),
+					...this.runtimeOptions(path, provider, projectId, chatId, role),
 					excludeTurns: true,
 				}),
 			);
@@ -703,6 +713,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		usage?: UsageScope,
 		recordOwner?: CodexRequestExecution["recordOwner"],
 		feedbackInput?: AgentPreviewFeedbackInput,
+		role?: ManagedRole,
 	): Promise<void> {
 		// The hold keeps an in-flight dispatch view out of eviction until the response settles.
 		const release = this.holdThread(id);
@@ -775,14 +786,24 @@ export class CodexAgentClient implements ICodexAgentClient {
 											},
 										}
 									: {}),
-								...(settings
+								...(settings || role === "code-review"
 									? {
-											...(model ? { model } : {}),
-											...(!ollama ? { effort: settings.reasoningEffort ?? null } : {}),
+											...(settings && model ? { model } : {}),
+											...(settings && !ollama
+												? { effort: settings.reasoningEffort ?? null }
+												: {}),
 											approvalPolicy:
-												settings.permissions === "full-access" ? "never" : "on-request",
-											approvalsReviewer:
-												settings.permissions === "approve-for-me" ? "auto_review" : "user",
+												role === "code-review" || settings?.permissions === "full-access"
+													? "never"
+													: "on-request",
+											...(settings
+												? {
+														approvalsReviewer:
+															settings.permissions === "approve-for-me"
+																? "auto_review"
+																: "user",
+													}
+												: {}),
 										}
 									: {}),
 								input: [
@@ -940,18 +961,31 @@ export class CodexAgentClient implements ICodexAgentClient {
 		if (!entry || entry.errors.length || entry.skills.length > 500) throw new Error("Skills unavailable");
 		return entry.skills.filter((skill) => skill.enabled);
 	}
-	private runtimeOptions(path: string, provider?: InferenceProvider, projectId?: string, chatId?: string) {
+	private runtimeOptions(
+		path: string,
+		provider?: InferenceProvider,
+		projectId?: string,
+		chatId?: string,
+		role?: ManagedRole,
+	) {
 		const backlog = projectId ? this.backlogMcp?.(projectId) : undefined;
 		const preview = projectId && chatId ? this.webPreviewMcp?.(chatId) : undefined;
 		return {
 			cwd: path,
-			sandbox: "danger-full-access",
-			approvalPolicy: "on-request",
+			...(role === "code-review"
+				? { sandbox: "read-only" as const, approvalPolicy: "never" as const }
+				: { sandbox: "danger-full-access" as const, approvalPolicy: "on-request" as const }),
 			...(provider?.kind === "ollama" ? { model: provider.model, modelProvider: ollamaProviderId } : {}),
 			config: {
 				features: { multi_agent: false },
 				...(backlog
-					? { "mcp_servers.forge_backlog": { ...backlog, default_tools_approval_mode: "approve" } }
+					? {
+							"mcp_servers.forge_backlog": {
+								...backlog,
+								default_tools_approval_mode: "approve",
+								...(role === "code-review" ? { disabled_tools: reviewDisabledTools } : {}),
+							},
+						}
 					: {}),
 				...(preview
 					? { "mcp_servers.forge_web_preview": { ...preview, default_tools_approval_mode: "approve" } }
@@ -973,6 +1007,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 							},
 						}
 					: {}),
+				...(role === "code-review" ? { web_search: "disabled" } : {}),
 				...(provider?.kind === "ollama"
 					? {
 							web_search: "disabled",

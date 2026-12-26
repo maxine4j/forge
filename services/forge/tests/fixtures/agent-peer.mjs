@@ -60,11 +60,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 			platformOs: "linux",
 		};
 	if (method === "thread/start") {
-		if (
-			params.sandbox !== "danger-full-access"
-			|| params.approvalPolicy !== "on-request"
-			|| !params.cwd.includes("/worktrees/")
-		)
+		const readOnly = params.sandbox === "read-only" && params.approvalPolicy === "never";
+		const implementation = params.sandbox === "danger-full-access" && params.approvalPolicy === "on-request";
+		if ((!readOnly && !implementation) || !params.cwd.includes("/worktrees/"))
 			throw new Error("Unexpected runtime policy");
 		const thread = {
 			id: `codex-${++sequence}`,
@@ -72,6 +70,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 			historyMode: "paginated",
 			status: { type: "idle" },
 			turns: [],
+			readOnly,
 		};
 		threads.set(thread.id, thread);
 		result = { thread, model: "gpt-5.4" };
@@ -132,6 +131,25 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 		thread.turns.push(turn);
 		thread.status = { type: "active" };
 		notify("turn/started", { threadId: thread.id, turn });
+		if (prompt.startsWith("Review the committed changes for ") && prompt.includes("The change under review is")) {
+			if (!thread.readOnly || params.approvalPolicy !== "never")
+				throw new Error("Reviewer turn must be read-only");
+			const area = { score: 95, summary: "The committed changes satisfy this review area." };
+			turn.items.push({
+				id: `answer-${sequence}`,
+				type: "agentMessage",
+				phase: "final_answer",
+				text: JSON.stringify({
+					outcome: "approve",
+					reviewAreas: { correctness: area, maintainability: area, performance: area, security: area },
+				}),
+			});
+			turn.status = "completed";
+			thread.status = { type: "idle" };
+			notify("turn/completed", { threadId: thread.id, turn });
+			write({ id, result: { turn } });
+			return;
+		}
 		const breakdown = (turns) => ({
 			inputTokens: 1000 * turns,
 			cachedInputTokens: 500 * turns,

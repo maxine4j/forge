@@ -33,6 +33,7 @@ const providerReservations = `FROM ticket_workflows w JOIN tickets t ON t.id=w.t
  * Shared by the active-job and Ready reads so their eligibility stays identical.
  */
 const actionableStatePredicate = `(w.record->>'$.state' IN ('queued','running','dispatching','uncertain','merge-queued','quota-wait')
+   OR json_type(w.record,'$.reviewMergeSha')='text'
    OR (w.record->>'$.state'='failed' AND w.record->>'$.mergeCheck.state'='blocked'
        AND w.record->>'$.mergeRetryEligible'=1 AND json_type(w.record,'$.checkPolicy')='object'))`;
 
@@ -277,7 +278,10 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 			 WHERE (t.archivedAt IS NULL OR json_array_length(w.record,'$.manualCleanupThreads')>0)
 			 AND json_extract(w.record,'$.reservation') IS NOT NULL
 			 AND (? IS NULL OR t.id<>?)
-			 AND CASE WHEN CASE WHEN w.record->>'$.state'='resetting'
+			 AND CASE
+			   WHEN w.record->>'$.phase'='code-review' OR w.record->>'$.abandonment.reviewing'=1
+			   THEN COALESCE(w.record->>'$.reviewProviderSnapshot.agentId', t.executionSettings->>'$.reviewerAgentId')
+			   WHEN CASE WHEN w.record->>'$.state'='resetting'
 			   THEN w.record->>'$.abandonment.implementerId' IS NOT NULL
 			     OR w.record->>'$.implementationProviderSnapshot.providerId'=w.record->>'$.reservation'
 			   ELSE w.record->>'$.phase'<>'planning' END
@@ -344,8 +348,9 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 			 WHERE t.status='in-progress' AND t.archivedAt IS NULL AND t.priority<>'P0'
 			   AND w.record->>'$.state'<>'resetting'
 			   AND json_type(w.record,'$.manualMergeSha') IS NULL
+			   AND json_type(w.record,'$.reviewMergeSha') IS NULL
 			   AND json_type(w.record,'$.manualCleanupThreads') IS NULL
-			   AND COALESCE(w.record->>'$.mergeCheck.state','') NOT IN ('waiting','running')
+			   AND (w.record->>'$.phase'='code-review' OR COALESCE(w.record->>'$.mergeCheck.state','') NOT IN ('waiting','running'))
 			 ORDER BY t.priority DESC,t.position DESC,t.number DESC`,
 			[],
 		);
@@ -370,7 +375,12 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 			const value = ticketWorkflowRecordSchema.parse(record);
 			const previous = await this.get(value.ticketId);
 			const at = this.now().toISOString();
-			const threadId = value.phase === "planning" ? value.plannerId : value.implementerId;
+			const threadId =
+				value.phase === "planning"
+					? value.plannerId
+					: value.phase === "code-review"
+						? value.reviewerId
+						: value.implementerId;
 			const attempt = value.turnId && threadId ? `${threadId}:${value.turnId}` : undefined;
 			const workspaceId =
 				value.workspaceId ?? value.abandonment?.workspaceId ?? previous?.abandonment?.workspaceId;

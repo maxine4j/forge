@@ -73,6 +73,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 		},
 		{
 			isMerged: vi.fn(async () => false),
+			reviewBase: vi.fn(),
 			merge: vi.fn(),
 			base: vi.fn(),
 			candidate: vi.fn(),
@@ -754,6 +755,7 @@ test("epic archive cascade and parent-only writes enforce authorization, validat
 		},
 		{
 			isMerged: vi.fn(async () => false),
+			reviewBase: vi.fn(),
 			merge: vi.fn(),
 			base: vi.fn(),
 			candidate: vi.fn(),
@@ -1024,6 +1026,7 @@ test("ticket collection exposes compact subtask progress only for planner-subtas
 		},
 		{
 			isMerged: vi.fn(async () => false),
+			reviewBase: vi.fn(),
 			merge: vi.fn(),
 			base: vi.fn(),
 			candidate: vi.fn(),
@@ -1322,6 +1325,7 @@ test("ticket dependency writes validate references, cycles, archive state, and c
 		},
 		{
 			isMerged: vi.fn(async () => false),
+			reviewBase: vi.fn(),
 			merge: vi.fn(),
 			base: vi.fn(),
 			candidate: vi.fn(),
@@ -1579,7 +1583,7 @@ test("ticket priority and global moves preserve the scheduler's cross-project Re
 			resume: vi.fn(),
 			plan: vi.fn(),
 		},
-		{ isMerged: vi.fn(async () => false), merge: vi.fn(), base: vi.fn(), candidate: vi.fn() },
+		{ isMerged: vi.fn(async () => false), reviewBase: vi.fn(), merge: vi.fn(), base: vi.fn(), candidate: vi.fn() },
 		{ cleanupMerged: vi.fn() },
 		new TicketPrompts(),
 		access,
@@ -1731,7 +1735,7 @@ test("bounded archive pages enforce authorization, query validation, project iso
 			resume: vi.fn(),
 			plan: vi.fn(),
 		},
-		{ isMerged: vi.fn(async () => false), merge: vi.fn(), base: vi.fn(), candidate: vi.fn() },
+		{ isMerged: vi.fn(async () => false), reviewBase: vi.fn(), merge: vi.fn(), base: vi.fn(), candidate: vi.fn() },
 		{ cleanupMerged: vi.fn() },
 		new TicketPrompts(),
 		access,

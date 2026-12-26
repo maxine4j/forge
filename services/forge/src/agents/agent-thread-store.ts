@@ -230,7 +230,7 @@ export class AgentThreadStore implements IAgentThreadStore {
 }
 const recordSchema = agentThreadSchema.extend({
 	managed: z.boolean().optional(),
-	managedRole: z.enum(["planning", "implementation"]).optional(),
+	managedRole: z.enum(["planning", "implementation", "code-review"]).optional(),
 	upstreamRecovery: z.literal(true).optional(),
 	abandoned: z.boolean().optional(),
 	codexId: z.string().min(1).max(256).optional(),

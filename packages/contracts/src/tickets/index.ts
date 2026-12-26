@@ -4,9 +4,11 @@ import { agentSettingsSchema, agentRequestSchema } from "../agents/index.ts";
 import { ticketAssigneeSchema } from "../task-agents/index.ts";
 import { gitShaSchema } from "../workspace.ts";
 import { structuredTicketPlanSchema } from "./plan.ts";
+import { ticketReviewSchema } from "./review.ts";
 export { ticketDiffSchema } from "../repository.ts";
 export type { TicketDiff } from "../repository.ts";
 export * from "./plan.ts";
+export * from "./review.ts";
 
 /** Aggregate scheduler activity; never includes ticket details or provider credentials. */
 export const ticketAgentMetricsSchema = z.strictObject({
@@ -32,6 +34,8 @@ export const ticketExecutionSettingsSchema = agentSettingsSchema.extend({
 	skipPlanning: z.boolean().optional(),
 	acceptRecommendations: z.boolean().optional(),
 	autoApprovePlan: z.boolean().optional(),
+	reviewEnabled: z.boolean().optional(),
+	reviewerAgentId: z.uuid().optional(),
 });
 export type TicketExecutionSettings = z.infer<typeof ticketExecutionSettingsSchema>;
 export function resolveTicketWorkflowPreset(
@@ -39,9 +43,13 @@ export function resolveTicketWorkflowPreset(
 ): z.infer<typeof ticketWorkflowPresetSchema> {
 	return settings?.workflowPreset ?? (settings?.skipPlanning ? "one-shot" : "planner-subtasks");
 }
-export type TicketAgentPhase = "planning" | "implementation";
+export type TicketAgentPhase = "planning" | "implementation" | "code-review";
 export const ticketAgentId = (settings: TicketExecutionSettings | undefined, phase: TicketAgentPhase) =>
-	phase === "planning" ? settings?.plannerAgentId : settings?.implementerAgentId;
+	phase === "planning"
+		? settings?.plannerAgentId
+		: phase === "code-review"
+			? settings?.reviewerAgentId
+			: settings?.implementerAgentId;
 /** Preserve omitted overrides so dispatch can inherit current provider defaults. */
 export function ticketPhaseSettings(settings: TicketExecutionSettings = {}, phase: TicketAgentPhase) {
 	const selection =
@@ -283,8 +291,9 @@ export const ticketWorkflowSchema = z.strictObject({
 	workspaceId: z.uuid().optional(),
 	plannerId: z.uuid().optional(),
 	implementerId: z.uuid().optional(),
+	reviewerId: z.uuid().optional(),
 	previousImplementerIds: z.array(z.uuid()).optional(),
-	phase: z.enum(["planning", "implementation", "review", "rebase"]),
+	phase: z.enum(["planning", "implementation", "review", "rebase", "code-review"]),
 	state: z.enum([
 		"idle",
 		"queued",
@@ -311,6 +320,8 @@ export const ticketWorkflowSchema = z.strictObject({
 	approvedRevision: z.number().int().positive().optional(),
 	completedSubtaskCount: z.number().int().nonnegative().optional(),
 	message: z.string().max(8000).optional(),
+	/** Latest persisted Reviewer outcome; absent for tickets without review. */
+	review: ticketReviewSchema.optional(),
 	baseSha: z
 		.string()
 		.regex(/^[a-f0-9]{40}$/u)

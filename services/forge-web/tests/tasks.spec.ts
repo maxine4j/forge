@@ -4604,6 +4604,131 @@ test("legacy ticket Utils links normalize while preserving other URL components"
 	await expect(ticket.getByRole("tab")).toHaveCount(5);
 });
 
+test("review assignment is optional, retained when disabled, and locked after backlog", async ({ page }) => {
+	const f = await setup(page);
+	const ticket = f.tickets().find(({ id }) => id === "TASK-1")!;
+	const url = `${boardPath}?ticket=TASK-1&tab=details`;
+	await page.goto(url);
+	const settings = page.getByRole("group", { name: "Agent Settings", exact: true });
+	const enabled = settings.getByRole("checkbox", { name: "Enable review agent" });
+	const reviewer = settings.getByRole("combobox", { name: "Reviewer", exact: true });
+	await expect(enabled).not.toBeChecked();
+	await expect(reviewer).toHaveCount(0);
+	await enabled.check();
+	await chooseDropdown(reviewer, projectId);
+	await expect.poll(() => ticket.executionSettings?.reviewerAgentId).toBe(projectId);
+	await enabled.uncheck();
+	await expect.poll(() => ticket.executionSettings?.reviewEnabled).toBe(false);
+	await page.reload();
+	await expect(enabled).not.toBeChecked();
+	await expect(reviewer).toHaveCount(0);
+	await enabled.check();
+	await expect(reviewer).toHaveText("Default agent");
+	await expect.poll(() => ticket.executionSettings?.reviewEnabled).toBe(true);
+	ticket.status = "todo";
+	await page.reload();
+	await expect(enabled).toBeChecked();
+	await expect(reviewer).toHaveText("Default agent");
+	await expect(enabled).toBeDisabled();
+	await expect(reviewer).toBeDisabled();
+});
+
+test("Details shows review results above the plan and on completed One shot tickets", async ({ page }) => {
+	const publish = await mockLiveUpdates(page);
+	const f = await setup(page, false, true);
+	const ticket = f.tickets().find(({ id }) => id === "TASK-1")!;
+	ticket.status = "in-progress";
+	ticket.executionSettings = { reviewEnabled: true, reviewerAgentId: projectId };
+	const candidateSha = "b".repeat(40);
+	const review = {
+		outcome: "request-changes",
+		baseSha: "a".repeat(40),
+		candidateSha,
+		reviewedAt: createdAt,
+		reviewAreas: {
+			correctness: { score: 45, summary: "Fix **the race** in src/main.ts." },
+			maintainability: { score: 80, summary: "The helper is readable." },
+			performance: { score: 100, summary: "The query stays bounded." },
+			security: { score: 90, summary: "Inputs are validated." },
+		},
+	} as const;
+	const workflow = {
+		phase: "code-review",
+		state: "running",
+		workspaceId: projectId,
+		resultSha: candidateSha,
+		plan: { revision: 1, text: "Saved plan" },
+		review: { ...review, superseded: true },
+	} as const;
+	f.setWorkflow(workflow);
+	await page.goto(`${boardPath}?ticket=TASK-1&tab=details`);
+	const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	const details = dialog.getByRole("tabpanel", { name: "Details" });
+	const section = details.getByRole("group", { name: "Review", exact: true });
+	await expect(dialog.getByText("Review in progress", { exact: true })).toBeVisible();
+	await expect(details.locator("fieldset > legend")).toHaveText([
+		"Description",
+		"Review",
+		"Plan",
+		"Fields",
+		"Agent Settings",
+	]);
+	await expect(section).toContainText("Changes requested · Superseded");
+	await expect(section.getByText(candidateSha.slice(0, 12))).toHaveAttribute("title", candidateSha);
+	await expect(section.getByRole("heading")).toHaveText([
+		"Correctness · 45/100",
+		"Maintainability · 80/100",
+		"Performance · 100/100",
+		"Security · 90/100",
+	]);
+	for (const { summary } of Object.values(review.reviewAreas)) {
+		await expect(section.getByText(summary, { exact: true })).toBeVisible();
+	}
+	const actions = dialog.getByRole("button", { name: "Ticket actions" });
+	await actions.click();
+	const merge = dialog.getByRole("button", { name: "Merge branch into main" });
+	await expect(merge).toBeDisabled();
+	await expect(merge).toHaveAccessibleDescription("Forge merges after the configured review passes.");
+	await page.keyboard.press("Escape");
+
+	f.setWorkflow({
+		...workflow,
+		state: "failed",
+		mergeRetryEligible: true,
+		mergeCheck: { state: "blocked", reason: "The Reviewer returned an invalid review." },
+	});
+	await publish("workflow");
+	await expect(dialog.getByRole("alert")).toHaveText("The Reviewer returned an invalid review.");
+	await page.route("**/api/tickets/TASK-1/merge", (route) => {
+		expect(route.request().method()).toBe("POST");
+		return route.fulfill({
+			json: {
+				...workflow,
+				ticketId: ticket.id,
+				phase: "implementation",
+				state: "merge-queued",
+				mergeAttempts: 0,
+			},
+		});
+	});
+	await dialog.getByRole("button", { name: "Retry merge" }).click();
+	await expect(dialog.getByText("Queued to merge", { exact: true })).toBeVisible();
+
+	ticket.status = "done";
+	ticket.executionSettings.workflowPreset = "one-shot";
+	f.setWorkflow({
+		phase: "implementation",
+		state: "idle",
+		plan: undefined,
+		review: { ...review, outcome: "approve" },
+	});
+	await page.reload();
+	await expect(section.getByText("Approved", { exact: true })).toBeVisible();
+	await expect(section).not.toContainText("Superseded");
+	await expect(details.getByRole("group", { name: "Plan", exact: true })).toHaveCount(0);
+	await expect(details.getByRole("combobox", { name: "Planner", exact: true })).toHaveCount(0);
+});
+
 test("ticket actions confirm recovery and refresh Done with Chat unavailable", async ({ page }) => {
 	const publish = await mockLiveUpdates(page);
 	const f = await setup(page, false, true);

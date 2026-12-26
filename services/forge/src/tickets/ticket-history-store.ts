@@ -126,10 +126,19 @@ export function workflowMilestones(
 		});
 	if (["queued", "merge-queued"].includes(next.state) && old && ["failed", "setup-failed"].includes(old.state))
 		add("retry", "queued");
-	if (next.state === "queued" && (old?.state !== "queued" || old?.phase !== next.phase))
+	if (
+		next.phase !== "code-review"
+		&& next.state === "queued"
+		&& (old?.state !== "queued" || old?.phase !== next.phase)
+	)
 		add(attemptType(next, intent), "queued", undefined, undefined, intent?.subtaskNumber);
 	// An automatic report follow-up continues the attempt already spinning; only a fresh attempt opens a row.
-	if (next.state === "dispatching" && old?.state !== "dispatching" && intent?.implementationAttempt !== "continuing")
+	if (
+		next.phase !== "code-review"
+		&& next.state === "dispatching"
+		&& old?.state !== "dispatching"
+		&& intent?.implementationAttempt !== "continuing"
+	)
 		add(attemptType(next, intent), "working", undefined, undefined, intent?.subtaskNumber);
 	if (next.resultSha && next.resultSha !== old?.resultSha && !next.manualCleanupThreads) add("implemented");
 	if (next.state === "merge-queued" && old?.state !== "merge-queued") add("merge-queued", "queued");
@@ -403,7 +412,7 @@ export class TicketHistoryStore implements ITicketHistoryStore, ITicketAgentHist
 			 SELECT h.ticketId,?,h.id,h.status,?,?,?,? FROM ticket_workflows w JOIN ticket_history h ON h.ticketId=w.ticketId
 			 WHERE h.id=(SELECT MAX(id) FROM ticket_history WHERE ticketId=w.ticketId AND type='status')
 			 AND json_extract(w.record,'$.state') IN ('dispatching','running','uncertain')
-			 AND CASE json_extract(w.record,'$.phase') WHEN 'planning' THEN json_extract(w.record,'$.plannerId') ELSE json_extract(w.record,'$.implementerId') END=?
+			 AND CASE json_extract(w.record,'$.phase') WHEN 'planning' THEN json_extract(w.record,'$.plannerId') WHEN 'code-review' THEN json_extract(w.record,'$.reviewerId') ELSE json_extract(w.record,'$.implementerId') END=?
 			 AND (json_extract(w.record,'$.turnId')=? OR (json_extract(w.record,'$.state')='dispatching' AND COALESCE(json_extract(w.record,'$.previousTurnId'),'')<>?))
 			 AND COALESCE((SELECT status FROM ticket_history_agent_states WHERE threadId=? AND turnId=?),'')<>?
 			 AND (?<>'resumed' OR (SELECT status FROM ticket_history_agent_states WHERE threadId=? AND turnId=?)='waiting')

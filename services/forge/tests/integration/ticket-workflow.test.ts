@@ -240,7 +240,7 @@ test("a verified replacement releases a persisted Backlog reservation before wor
 			jobs,
 			tickets,
 			agents,
-			{ merge: vi.fn(), isMerged: vi.fn(), candidate: vi.fn(), base: vi.fn() },
+			{ merge: vi.fn(), isMerged: vi.fn(), reviewBase: vi.fn(), candidate: vi.fn(), base: vi.fn() },
 			{ cleanupMerged: vi.fn() },
 			new TicketPrompts(),
 			access,
@@ -1163,12 +1163,17 @@ async function runTicketLifecycle() {
 		const startTicket = async (
 			description: string,
 			workflowPreset: "planner-implementer" | "planner-subtasks" | "one-shot",
+			reviewEnabled = false,
 		) => {
 			const item = await tickets.create(owner, {
 				projectId: project.id,
 				title: description,
 				description,
-				executionSettings: { ...executionSettings, workflowPreset },
+				executionSettings: {
+					...executionSettings,
+					workflowPreset,
+					...(reviewEnabled && { reviewEnabled, reviewerAgentId: agent.id }),
+				},
 			});
 			await tickets.move(owner, item.id, { status: "todo" });
 			await workflow.tick(owner);
@@ -1289,7 +1294,7 @@ async function runTicketLifecycle() {
 		await assertQuiet();
 
 		const orderedPlanningOffset = rpc.mock.calls.length;
-		const orderedId = await startTicket("TASK94_ORDERED Ordered recovery", "planner-subtasks");
+		const orderedId = await startTicket("TASK94_ORDERED Ordered recovery", "planner-subtasks", true);
 		await expect.poll(() => pollJob(orderedId)).toMatchObject({ phase: "planning", state: "idle" });
 		const orderedPlanning = turns(orderedPlanningOffset);
 		expect(orderedPlanning).toHaveLength(1);
@@ -1382,12 +1387,32 @@ async function runTicketLifecycle() {
 			],
 		]);
 		expect(orderedRetry.context?.prompt).not.toContain(reportIntro);
+		expect(
+			turns(orderedOffset).filter(([, params]) => turnText(params).startsWith("Review the committed changes")),
+		).toHaveLength(0);
 		await expect
 			.poll(async () => {
 				await pollJob(orderedId);
 				return (await ticketStore.get(orderedId))!.status;
 			})
 			.toBe("done");
+		const reviewed = (await jobs.get(orderedId))!;
+		expect(reviewed).toMatchObject({
+			subtaskIndex: 1,
+			workspaceCleaned: true,
+			review: {
+				outcome: "approve",
+				candidateSha: reviewed.resultSha,
+				reviewAreas: { correctness: { score: 95 } },
+			},
+		});
+		const reviewTurns = turns(orderedOffset).filter(([, params]) =>
+			turnText(params).startsWith("Review the committed changes"),
+		);
+		expect(reviewTurns).toHaveLength(1);
+		expect(turnText(reviewTurns[0]![1])).toContain(
+			`base ${reviewed.review!.baseSha} to candidate ${reviewed.resultSha}`,
+		);
 		await assertQuiet();
 		for (const [mode, failure] of [
 			["REPORT", undefined],
@@ -2093,6 +2118,7 @@ test("dependency gating holds the first-position Ready ticket until every prereq
 		};
 		const merges = {
 			isMerged: async () => false,
+			reviewBase: async () => ({ sha: "a".repeat(40), diverged: false }),
 			candidate: async () => "b".repeat(40),
 			merge: async () => ({ status: "merged" as const }),
 			base: async () => "a".repeat(40),
@@ -2329,6 +2355,7 @@ benchmark(
 				agents,
 				{
 					isMerged: async () => false,
+					reviewBase: async () => ({ sha: "a".repeat(40), diverged: false }),
 					candidate: async () => "b".repeat(40),
 					merge: async () => ({ status: "merged" as const }),
 					base: async () => "a".repeat(40),
@@ -2575,6 +2602,7 @@ test("quota reassignment is owner-guarded, Ollama-scoped and settles exactly onc
 			candidate: async () => "b".repeat(40),
 			merge: async () => ({ status: "merged" as const }),
 			base: async () => "a".repeat(40),
+			reviewBase: async () => ({ sha: "a".repeat(40), diverged: false }),
 		};
 		const workflow = new TicketWorkflowService(
 			jobs,

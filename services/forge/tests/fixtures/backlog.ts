@@ -46,7 +46,7 @@ export async function backlogFixture(path: string) {
 			get: vi.fn(),
 			resume: vi.fn(),
 		},
-		{ isMerged: vi.fn(), merge: vi.fn(), candidate: vi.fn(), base: vi.fn() },
+		{ isMerged: vi.fn(), reviewBase: vi.fn(), merge: vi.fn(), candidate: vi.fn(), base: vi.fn() },
 		{ cleanupMerged: vi.fn() },
 		new TicketPrompts(),
 		access,

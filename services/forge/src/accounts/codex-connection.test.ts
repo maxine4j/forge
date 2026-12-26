@@ -345,6 +345,9 @@ describe("CodexConnection", () => {
 			await expect(connection.request(method, { ...params, sandbox: "workspace-write" })).rejects.toThrow(
 				"Invalid Codex operation input",
 			);
+			expect(
+				await connection.request(method, { ...params, sandbox: "read-only", approvalPolicy: "never" }),
+			).toEqual({ thread: { id: "thread" } });
 		}
 		expect(await connection.request("thread/read", { threadId: "thread", includeTurns: true })).toEqual({
 			thread: { id: "thread" },

@@ -29,6 +29,7 @@ export const ticketWorkflowRecordSchema = ticketWorkflowSchema
 	.extend({
 		planningProviderSnapshot: providerSnapshotSchema.optional(),
 		implementationProviderSnapshot: providerSnapshotSchema.optional(),
+		reviewProviderSnapshot: providerSnapshotSchema.optional(),
 		reservation: z.string().min(1).optional(),
 		previousTurnId: z.string().min(1).max(256).optional(),
 		reportRetrySourceTurnId: z.string().min(1).max(256).optional(),
@@ -60,6 +61,8 @@ export const ticketWorkflowRecordSchema = ticketWorkflowSchema
 		cleanupFailed: z.literal(true).optional(),
 		manualMergeSha: ticketWorkflowSchema.shape.resultSha,
 		automaticMergeSha: ticketWorkflowSchema.shape.resultSha,
+		reviewMergeSha: ticketWorkflowSchema.shape.resultSha,
+		reviewBaseSha: ticketWorkflowSchema.shape.resultSha,
 		checkPolicy: z
 			.object({
 				projectId: z.uuid(),
@@ -71,12 +74,16 @@ export const ticketWorkflowRecordSchema = ticketWorkflowSchema
 			.optional(),
 		ciRepairAttempts: z.int().min(0).max(3).optional(),
 		ciRepairPrompt: z.string().max(8000).optional(),
+		reviewRepairAttempts: z.int().min(0).max(3).optional(),
+		reviewRepairPrompt: z.string().max(8000).optional(),
 		manualCleanupThreads: z.array(z.uuid()).optional(),
 		abandonment: z
 			.object({
 				workspaceId: z.string().optional(),
 				plannerId: z.string().optional(),
 				implementerId: z.string().optional(),
+				reviewerId: z.string().optional(),
+				reviewing: z.literal(true).optional(),
 			})
 			.optional(),
 		/** Private scheduling identity of one quota wait; never projected to a notification. */
@@ -122,9 +129,14 @@ export function ticketWorkflowSummary({
 	cleanupFailed: _cleanupFailed,
 	manualMergeSha: _manualMergeSha,
 	automaticMergeSha: _automaticMergeSha,
+	reviewMergeSha: _reviewMergeSha,
+	reviewBaseSha: _reviewBaseSha,
 	checkPolicy: _checkPolicy,
 	ciRepairAttempts: _ciRepairAttempts,
 	ciRepairPrompt: _ciRepairPrompt,
+	reviewProviderSnapshot: _reviewSnapshot,
+	reviewRepairAttempts: _reviewAttempts,
+	reviewRepairPrompt: _reviewRepairPrompt,
 	manualCleanupThreads,
 	abandonment: _abandonment,
 	planningProviderSnapshot,
@@ -151,6 +163,10 @@ export function ticketWorkflowSummary({
 				: Math.min(subtaskIndex ?? 0, subtaskCount);
 	return {
 		...workflow,
+		mergeCheck:
+			workflow.phase === "code-review" && workflow.mergeCheck?.state !== "blocked"
+				? undefined
+				: workflow.mergeCheck,
 		...(subtaskCount > 0 && { completedSubtaskCount }),
 		...(_quotaWait && {
 			quotaWait: {

@@ -366,12 +366,23 @@ Project chat archive membership and the latest recorded owner message or reply a
   provider. Versioned migration runs before scheduler recovery; phase-specific
   snapshots keep inference routing private and immutable once each phase starts.
   Reusable named Agents live in SQLite and reference providers. Tickets store independent
-  Planner and Implementer IDs in their execution-settings JSON. Phase pins preserve the
+  Planner, Implementer, and optional Reviewer IDs in their execution-settings JSON.
+  Phase pins preserve the
   resolved model and thinking level with provider routing before external setup. See [ticket settings](tickets.md#ticket-execution-settings),
   [provider APIs](foundation.md#model-providers), [execution](agents.md#codex-harness-and-lifecycle)
   and [upgrades](development.md#named-provider-upgrades).
 - SQLite stores projects, project foreign keys on globally keyed tickets and epics, plan revisions, PRs, reviews, jobs, execution
   state, Codex identifiers, pipeline runs/jobs/steps, and durable application events.
+- For [ticket pre-merge review](tickets.md#pre-merge-review), the SQLite
+  workflow record retains the latest valid outcome and area summaries and
+  scores with `baseSha`, `candidateSha`, `reviewedAt`, and the optional
+  `superseded` marker. The public workflow returns that result as
+  `workflow.review` and keeps provider credentials private. Review dispatch
+  uses the durable phase and turn identity to reconcile Codex history. Forge
+  records the intended squash SHA before the Git ref update, then checks
+  reachability from main on recovery. The result remains in the workflow after
+  workspace cleanup. See [managed review turns](agents.md#pre-merge-review-turns)
+  and the [Git merge gate](git-and-ci.md#pre-merge-review-gate).
 - SQLite stores each ticket's priority (`P0`–`P4`, defaulting to `P3` for new and
   upgraded rows) and a `ticket_preemptions` table holding the single unsettled
   P0 preemption intent. Workflow saves bind any intent change and the

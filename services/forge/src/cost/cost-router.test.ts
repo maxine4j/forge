@@ -85,7 +85,7 @@ test("cost route uses owner access, removes project routes and returns browser-s
 		expect((await get("/api/tickets/invalid/cost", "owner")).status).toBe(400);
 		expect((await get("/api/tickets/TASK-2/cost", "owner")).status).toBe(404);
 		expect(await (await get("/api/tickets/TASK-1/cost", "owner")).json()).toEqual({
-			phases: ["planning", "implementation", "review", "rebase"].map((phase) => ({
+			phases: ["planning", "implementation", "review", "rebase", "code-review"].map((phase) => ({
 				phase,
 				...summarizeCosts([], []),
 			})),

@@ -249,6 +249,11 @@ The **Agents** tab places **Ticket agents** instructions below the reusable agen
 **Costs** includes **Cost tracking** below the dashboard. **Git** contains the
 GitHub account and Git identity. Billing, ticket instructions and Git identity use
 owner-only `GET/PUT /api/settings`. Saving a tab applies its fields. Instructions accept 4,000 characters each.
+**Review agent instructions** saves `reviewInstructions` with the same
+4,000-character limit and an empty default for new and existing settings.
+Forge applies the saved text when starting a new
+[managed Reviewer thread](agents.md#pre-merge-review-turns) for a ticket that
+has [opted in to review](tickets.md#pre-merge-review).
 Set both Git identity fields or clear both. The public settings contract no longer
 contains inference routing, singleton Ollama configuration or OpenAI defaults.
 

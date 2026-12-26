@@ -1431,6 +1431,36 @@ test("implementer threads omit the saved compaction override", async () => {
 	await f.service.shutdown();
 });
 
+test("code-review threads carry the managed role as the trailing client argument", async () => {
+	const f = setup();
+	const { thread } = await f.service.createTicketThread(
+		owner,
+		projectId,
+		"Reviewer",
+		undefined,
+		undefined,
+		undefined,
+		"code-review",
+	);
+	expect(f.records.get(thread.id)!.managedRole).toBe("code-review");
+	await f.service.dispatch(owner, thread.id, "Review");
+	const startArgs = f.client.start.mock.calls.at(-1) as unknown[];
+	expect(startArgs).toHaveLength(6);
+	expect(startArgs.at(-1)).toBe("code-review");
+	const sendArgs = f.client.send.mock.calls.at(-1);
+	expect(sendArgs?.at(-1)).toBe("code-review");
+	await f.service.resume(owner, thread.id);
+	const resumeArgs = f.client.resume.mock.calls.at(-1) as unknown[];
+	expect(resumeArgs).toHaveLength(6);
+	expect(resumeArgs.at(-1)).toBe("code-review");
+	f.records.get(thread.id)!.status = "uncertain";
+	await f.service.recover(owner);
+	const reconcileArgs = f.client.reconcile.mock.calls.at(-1) as unknown[];
+	expect(reconcileArgs).toHaveLength(6);
+	expect(reconcileArgs.at(-1)).toBe("code-review");
+	await f.service.shutdown();
+});
+
 test("wakes scheduling for managed context and request updates", async () => {
 	const f = setup();
 	const { thread } = await f.service.createTicketThread(owner, projectId, "Implementer");

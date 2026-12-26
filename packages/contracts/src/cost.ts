@@ -12,7 +12,7 @@ export const costRangeSchema = z
 	.regex(/^-[1-9]\d*(?:d|hr)$/u)
 	.refine((range) => Number.isSafeInteger(Number.parseInt(range, 10)));
 
-export const costPhaseSchema = z.enum(["planning", "implementation", "review", "rebase", "chat"]);
+export const costPhaseSchema = z.enum(["planning", "implementation", "review", "rebase", "chat", "code-review"]);
 export const weeklyObservationSchema = z.object({
 	bucketId: z.string(),
 	bucket: z.string(),

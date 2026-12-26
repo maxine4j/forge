@@ -44,7 +44,7 @@ import type { IAgentExecutionTracker } from "./agent-execution-tracker.ts";
 import type { IAgentThreadStore } from "./agent-thread-store.ts";
 import type { IChatViewPresence } from "./chat-view-presence.ts";
 import { AgentCatalogError, AgentError } from "./errors.ts";
-import type { AgentThreadRecord, IChatCompletionRecorder } from "./types.ts";
+import type { AgentThreadRecord, IChatCompletionRecorder, ManagedRole } from "./types.ts";
 
 export type { ChatCompletionDecision, IChatCompletionRecorder } from "./types.ts";
 
@@ -101,7 +101,7 @@ export interface ITicketAgents {
 		workspaceId?: string,
 		allocated?: (workspaceId: string) => Promise<void>,
 		snapshot?: ModelProviderSnapshot,
-		role?: "planning" | "implementation",
+		role?: ManagedRole,
 	): Promise<AgentView>;
 	dispatch(
 		actor: Actor,
@@ -307,7 +307,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		workspaceId?: string,
 		allocated?: (workspaceId: string) => Promise<void>,
 		snapshot?: ModelProviderSnapshot,
-		role?: "planning" | "implementation",
+		role?: ManagedRole,
 	): Promise<AgentView> {
 		return this.createThread(actor, projectId, title, true, workspaceId, allocated, snapshot, role);
 	}
@@ -601,6 +601,8 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		const revision = this.stopRevision;
 		const view = await this.serialize(id, async () => {
 			const record = await this.require(id);
+			// Review threads must reach the runtime with the enforced read-only role.
+			const review = record.managedRole === "code-review";
 			if (Boolean(record.upstreamRecovery) !== Boolean(recovery) || (recovery && record.status !== "idle"))
 				throw new AgentError("agent-conflict");
 			if (record.abandoned || this.abandoning.has(id)) throw new AgentError("agent-conflict");
@@ -669,6 +671,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 						this.runtimeProvider(record),
 						record.projectId,
 						this.previewChatId(record),
+						...(review ? [record.managedRole] : []),
 					);
 					this.rememberIdentity(record.codexId, id);
 					if (!record.managed) record.title = runtime.displayTitle ?? record.title;
@@ -686,7 +689,8 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 						this.runtimeProvider(record),
 						record.projectId,
 						this.previewChatId(record),
-						...(recordOwner ? [recordOwner] : []),
+						...(recordOwner || review ? [recordOwner] : []),
+						...(review ? [record.managedRole] : []),
 					);
 					this.rememberIdentity(record.codexId, id);
 					if (!record.managed) record.title = this.client.read(record.codexId).displayTitle ?? record.title;
@@ -722,6 +726,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 							: { projectId: record.projectId, providerId: record.providerId, phase: "chat" },
 					recordOwner,
 					feedback,
+					...(review ? [record.managedRole] : []),
 				);
 				if (recovery) recovery(this.client.read(record.codexId).turnId);
 				if (!admission) return await this.sync(record);
@@ -784,6 +789,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				this.runtimeProvider(record),
 				record.projectId,
 				this.previewChatId(record),
+				...(record.managedRole === "code-review" ? [record.managedRole] : []),
 			);
 			this.rememberIdentity(record.codexId, id);
 			return this.sync(record);
@@ -1095,6 +1101,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 							record.projectId,
 							this.previewChatId(record),
 							...(cancellation ? [cancellation] : ownership === "current" && owner ? [{ owner }] : []),
+							...(record.managedRole === "code-review" ? [record.managedRole] : []),
 						);
 		if (result.state === "unavailable" || (cancellation?.unverifiedLegacy && result.state !== "active"))
 			throw new AgentError("agent-unavailable");
@@ -1123,7 +1130,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		workspaceId?: string,
 		allocated?: (workspaceId: string) => Promise<void>,
 		snapshot?: ModelProviderSnapshot,
-		role?: "planning" | "implementation",
+		role?: ManagedRole,
 		upstreamRecovery?: true,
 		capacityProviderId?: string,
 	): Promise<AgentView> {

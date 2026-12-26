@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { mkdtemp, rm } from "@forge/backend-infrastructure/file";
 import { expect, test, vi } from "vitest";
 
-import { GitTransport } from "../repositories/git-transport.ts";
+import { GitError, GitTransport } from "../repositories/git-transport.ts";
 import { WorkspaceMergeClient } from "./workspace-merge-client.ts";
 
 test("squash merges the branch tree onto main and advances main with its expected SHA", async () => {
@@ -106,7 +106,7 @@ test("squash merges the branch tree onto main and advances main with its expecte
 		if (args.includes("log")) return "Candidate";
 		if (args.includes("update-ref") && current === main) {
 			current = advanced;
-			throw new Error("Main advanced");
+			throw new GitError({ cause: new Error("Main advanced") }, 1);
 		}
 		if (args.includes("update-ref")) return "";
 		if (args.includes("rev-parse")) {
@@ -121,6 +121,20 @@ test("squash merges the branch tree onto main and advances main with its expecte
 		["-C", "/data/worktrees/test", "update-ref", "--stdin"],
 		expect.stringContaining(`update refs/heads/main ${merged} ${advanced}`),
 	);
+	current = main;
+	run.mockClear();
+	const recordIntent = vi.fn(async (sha: string) => {
+		expect(sha).toBe(merged);
+		expect(run.mock.calls.some(([args]) => args.includes("update-ref"))).toBe(false);
+	});
+	await expect(
+		client.merge({ username: "owner" }, "test", head, undefined, {
+			baseSha: main,
+			recordIntent,
+		}),
+	).resolves.toEqual({ status: "rebase" });
+	expect(recordIntent).toHaveBeenCalledTimes(1);
+	expect(run.mock.calls.filter(([args]) => args.includes("update-ref"))).toHaveLength(1);
 });
 
 test("a candidate the Git history already contains merges without touching refs", async () => {

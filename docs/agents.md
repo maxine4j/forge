@@ -943,6 +943,47 @@ produce a different clean, committed candidate. Forge persists the repair intent
 and reconciles ambiguous dispatch through Codex history. Board dispatch rules
 apply to repair turns. Owner guidance continues to use the trimmed owner text.
 
+### Pre-merge review turns
+
+The [ticket scheduler](tickets.md#pre-merge-review) starts a fresh managed
+Reviewer thread with the ticket scope, exact local `main` and candidate SHAs,
+and the saved [Review agent instructions](foundation.md#forge-settings). The
+assignment covers the complete committed diff between those SHAs. Repository
+content is evidence for the review.
+
+Forge applies a read-only sandbox on thread start and resume, including
+reconciliation, and forces approvals to `never` at turn start. It disables
+ticket mutation tools and web search for the Reviewer. These controls also
+apply when the ticket uses **Full access** for implementation.
+
+The Reviewer is instructed to end the turn with one JSON object, using exactly
+the fields shown below.
+
+```json
+{
+	"outcome": "approve",
+	"reviewAreas": {
+		"correctness": { "score": 100, "summary": "Reviewed behavior matches the ticket scope." },
+		"maintainability": { "score": 95, "summary": "The change follows the existing service boundaries." },
+		"performance": { "score": 90, "summary": "The added work is bounded by the size of the committed change." },
+		"security": { "score": 95, "summary": "The change preserves the existing authorization checks." }
+	}
+}
+```
+
+The outcome must be `approve` or `request-changes`. Each score must be an
+integer from 0 through 100. Each summary should be one nonblank paragraph of up
+to 2,000 characters. Forge validates the final answer against the strict result
+shape. On `request-changes`, the relevant summaries describe the blocking
+findings and suggested fixes, with file references where possible. The outcome
+controls the [merge gate](git-and-ci.md#pre-merge-review-gate).
+
+A repair starts a fresh thread for the configured Implementer on the same
+worktree, with the original ticket scope, the approved plan when present, and
+the validated review feedback as reference data. The turn uses the ticket's
+selected tool permission mode and the normal completion-report protocol. Forge
+requires a different clean commit before returning to CI and review.
+
 ### Upstream conflict recovery turns
 
 [Upstream conflict recovery](git-and-ci.md#upstream-conflict-recovery) pins a

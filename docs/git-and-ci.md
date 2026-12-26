@@ -32,6 +32,9 @@ Divergence and stale refs require owner action. This path bypasses automated reb
 required GitHub Actions checks.
 Restart recovery verifies the recorded squash SHA is reachable from main and records the outcome without updating refs.
 See [workspace safeguards](workspaces.md#ticket-recovery-workspaces).
+Tickets with [pre-merge review](tickets.md#pre-merge-review) use the scheduler
+merge exclusively. Its ref transaction verifies the Reviewer-approved main and
+candidate SHAs before advancing main.
 
 ## CI provider configuration
 
@@ -84,7 +87,7 @@ that SHA to the configured destination. GitHub evaluates the branch and path
 filters on the generated `forge-ci/<run ID>` push. Only a matching GitHub run
 with conclusion `success` authorizes the automatic merge. Changes to the selected
 workflow or destination invalidate earlier authorization. Clearing the workflow
-restores the usual automatic merge path.
+removes the required CI gate. Tickets with review enabled still require approval.
 
 Forge persists the ticket, candidate, policy revision, destination and allocated
 run ID before using the shared pipeline slot. If occupied, the ticket waits for
@@ -95,6 +98,23 @@ missing runs and configuration or transport errors block the ticket. Confirmed
 workflow failures can trigger [managed repairs](agents.md#required-check-repair-turns).
 All submitted attempts remain in [Pipelines](workspaces.md#pipelines), with ticket
 and required-check metadata, job and step results.
+
+### Pre-merge review gate
+
+After the final clean candidate is verified, the scheduler checks it against
+local `main` and queues a rebase if the branches have diverged. It waits
+for any required CI to pass on the verified candidate SHA before starting the
+[Reviewer](agents.md#pre-merge-review-turns). With no required workflow,
+the scheduler proceeds directly to review. A rebase, CI repair, or review repair
+that produces a new candidate goes through the applicable CI and gets a fresh
+review.
+
+Forge persists the validated approval before merging. A retry can reuse it
+when both the candidate tip and local `main` match the saved SHAs and the
+approval still applies. Git verifies both refs atomically when advancing
+`main`. Forge persists the intended squash SHA before the update so startup
+can reconcile a landed merge. The [ticket workflow](tickets.md#pre-merge-review)
+owns retries and recovery.
 
 ### GitHub Actions logs
 

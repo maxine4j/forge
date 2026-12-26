@@ -1,5 +1,11 @@
 import type { AgentView } from "@forge/contracts/agents";
-import { updateTicketSchema, ticketSchema, renderTicketPlan } from "@forge/contracts/tickets";
+import {
+	updateTicketSchema,
+	ticketSchema,
+	renderTicketPlan,
+	ticketReviewAreas,
+	ticketReviewAreaLabels,
+} from "@forge/contracts/tickets";
 import {
 	ticketWorkflowSchema,
 	ticketCheckpointSchema,
@@ -533,6 +539,16 @@ export const TicketDetails = ({
 	const implementationId = job?.implementerId ?? previousImplementers.at(-1);
 	const currentId = implementationId ?? job?.plannerId;
 	const plan = job?.plan;
+	const review = job?.review;
+	const reviewEnabled = settings.reviewEnabled === true;
+	const reviewStatuses: Partial<Record<TicketWorkflow["state"], string>> = {
+		queued: "Review queued",
+		dispatching: "Starting review…",
+		running: "Review in progress",
+		failed: "Review needs attention",
+		uncertain: "Review needs reconciliation",
+	};
+	const reviewStatus = job?.phase === "code-review" ? reviewStatuses[job.state] : undefined;
 	const planMarkdown = plan?.structured ? renderTicketPlan(plan.structured) : plan?.text;
 	const earlierThreads = implementationId
 		? [
@@ -565,7 +581,11 @@ export const TicketDetails = ({
 				: "Agent setup failed."
 			: undefined,
 	);
-	const blocked = !job || (!steering && !["idle", "failed"].includes(job.state)) || ticket.status !== "in-progress";
+	const blocked =
+		!job
+		|| job.phase === "code-review"
+		|| (!steering && !["idle", "failed"].includes(job.state))
+		|| ticket.status !== "in-progress";
 	const implementation = job?.approvedRevision ? (
 		<div className='ticket-implementation-divider' role='separator' aria-label='Plan approved · Implementation'>
 			Plan approved · Implementation
@@ -628,6 +648,7 @@ export const TicketDetails = ({
 	const runUtility = (action: "commit-checkpoint" | "merge-into-main") => {
 		if (utilsDisabled || actionPending.current || !poller.current) return;
 		const checkpoint = action === "commit-checkpoint";
+		if (!checkpoint && reviewEnabled) return;
 		if (
 			!window.confirm(
 				checkpoint
@@ -783,6 +804,8 @@ export const TicketDetails = ({
 						)
 					) : reviewPlan ? (
 						"Plan ready for review"
+					) : reviewStatus ? (
+						reviewStatus
 					) : job?.mergeCheck ? (
 						`Required merge check ${job.mergeCheck.state}`
 					) : job?.state === "merge-queued" ? (
@@ -825,6 +848,8 @@ export const TicketDetails = ({
 										<button
 											className='dropdown-option'
 											type='button'
+											disabled={reviewEnabled}
+											aria-describedby={reviewEnabled ? `${fieldId}-merge-review` : undefined}
 											onClick={() => {
 												closeActions(true);
 												runUtility("merge-into-main");
@@ -832,6 +857,11 @@ export const TicketDetails = ({
 										>
 											Merge branch into main
 										</button>
+										{reviewEnabled && (
+											<p id={`${fieldId}-merge-review`}>
+												Forge merges after the configured review passes.
+											</p>
+										)}
 									</>
 								)}
 								{returnAvailable && (
@@ -971,7 +1001,7 @@ export const TicketDetails = ({
 			)}
 			{canQueueMerge && (
 				<button type='button' disabled={archived || acting} onClick={() => act("merge", {})}>
-					Queue merge
+					{reviewEnabled && job.state === "failed" ? "Retry merge" : "Queue merge"}
 				</button>
 			)}
 			<div className='ticket-fields' {...panel("details")}>
@@ -987,6 +1017,26 @@ export const TicketDetails = ({
 					save={() => void saveDescription()}
 					discard={finishDescriptionEdit}
 				/>
+				{review && (
+					<fieldset className='ticket-detail-section'>
+						<legend>Review</legend>
+						<p>
+							<strong>{review.outcome === "approve" ? "Approved" : "Changes requested"}</strong>
+							{review.superseded && " · Superseded"}
+						</p>
+						<p>
+							Commit <code title={review.candidateSha}>{review.candidateSha.slice(0, 12)}</code>
+						</p>
+						{ticketReviewAreas.map((key) => (
+							<div key={key} style={{ overflowWrap: "anywhere" }}>
+								<h3>
+									{ticketReviewAreaLabels[key]} · {review.reviewAreas[key].score}/100
+								</h3>
+								<p>{review.reviewAreas[key].summary}</p>
+							</div>
+						))}
+					</fieldset>
+				)}
 				{plan && (
 					<div className='ticket-plan-box'>
 						<fieldset className='ticket-detail-section ticket-plan-section'>
