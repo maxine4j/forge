@@ -584,7 +584,8 @@ after first-message allocation returns HTTP 503 with
 `{error: "agent-unavailable", chatId}`. Open that chat and use its resume route
 to reconcile execution or load history. Resume never replays the message.
 The stored provider routes later turns. OpenAI selections use the provider's
-model catalog. Ollama takes an explicit model name and offers Ask and Full access.
+model catalog. Ollama loads the [named provider's model catalog](foundation.md#model-providers)
+before the first message, requires an explicit model name and offers Ask and Full access.
 Bulk stop continues to target ticket executions. The [project Chats route](workspaces.md#project-chats)
 uses the same conversation, composer and request forms as ticket Chat.
 Project chat requests also follow the [global notification lifecycle](#notification-request-lifecycle).

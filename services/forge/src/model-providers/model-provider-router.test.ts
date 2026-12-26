@@ -6,6 +6,7 @@ import type { ModelProvider } from "@forge/contracts/model-providers";
 import Router from "@koa/router";
 import { expect, test } from "vitest";
 
+import { AgentError } from "../agents/errors.ts";
 import { AccessService } from "../auth/access-service.ts";
 import { HttpApplication } from "../http/http-application.ts";
 import { ModelProviderRouter } from "./model-provider-router.ts";
@@ -81,6 +82,7 @@ test("release route validates access and provider before committing and waking",
 test("provider HTTP routes require owner/origin, expose safe records and return explicit selection errors", async () => {
 	const access = new AccessService({ owner: "owner", origin: "https://forge.test" });
 	const values = new Map<string, ModelProvider>();
+	let catalogAvailable = true;
 	const service = new ModelProviderService(
 		{
 			list: async () => [...values.values()].filter((p) => !p.retired),
@@ -91,10 +93,16 @@ test("provider HTTP routes require owner/origin, expose safe records and return 
 		},
 		access,
 		randomUUID,
-		async (p) => ({
-			models: p.kind === "ollama" ? [{ id: p.model, name: p.model, isDefault: true }] : [],
-			skills: [],
-		}),
+		async (p) => {
+			if (p.kind === "openai") return { models: [], skills: [] };
+			if (!catalogAvailable) throw new AgentError("agent-unavailable");
+			expect(p).toEqual({ kind: "ollama", endpoint: "http://ollama/v1" });
+			return {
+				models: [{ id: "qwen:local", name: "qwen:local", isDefault: false }],
+				skills: [],
+				supportsAutoReview: false,
+			};
+		},
 		undefined,
 		undefined,
 		async (p) => {
@@ -219,7 +227,18 @@ test("provider HTTP routes require owner/origin, expose safe records and return 
 			name: "Unlimited",
 			maxHandoffs: null,
 		});
-		expect((await request(`/${provider.id}/model-options`)).status).toBe(400);
+		const catalogPath = `/${provider.id}/model-options`;
+		const catalog = await request(catalogPath);
+		expect(catalog.status).toBe(200);
+		expect(await catalog.json()).toEqual({
+			models: [{ id: "qwen:local", name: "qwen:local", isDefault: false }],
+			skills: [],
+			supportsAutoReview: false,
+		});
+		catalogAvailable = false;
+		const unavailable = await request(catalogPath);
+		expect(unavailable.status).toBe(503);
+		expect(await unavailable.json()).toEqual({ error: "agent-unavailable" });
 		expect((await request(`/${provider.id}`, "DELETE")).status).toBe(204);
 		expect(await (await request("/health")).json()).toEqual([{ providerId: second.id, status: "healthy" }]);
 		expect((await request("", "GET")).status).toBe(200);

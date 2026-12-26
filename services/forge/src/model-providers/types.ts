@@ -1,5 +1,8 @@
-import { inferenceProviderSchema } from "@forge/contracts/settings";
+import { inferenceProviderSchema, type InferenceProvider } from "@forge/contracts/settings";
 import { z } from "zod";
+
+/** Model discovery can run before an Ollama model is selected. */
+export type CatalogProvider = InferenceProvider | { kind: "ollama"; endpoint: string; model?: undefined };
 
 /** Internal routing; public records expose only provider identity. */
 export const providerSnapshotSchema = z.object({

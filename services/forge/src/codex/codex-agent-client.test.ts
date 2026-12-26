@@ -972,6 +972,26 @@ test("live Ollama models replace the saved tag without an app-server round trip"
 	expect(live).toHaveBeenCalledExactlyOnceWith("http://ollama.internal/v1");
 });
 
+test("Ollama discovery lists tags before selection and only falls back to a saved tag", async () => {
+	const models = [{ id: "qwen3:4b", name: "qwen3:4b", isDefault: false }];
+	const live = vi.fn<(endpoint: string) => Promise<AgentOptions["models"]>>().mockResolvedValueOnce(models);
+	live.mockRejectedValue(new Error("Ollama is offline"));
+	const { client, initialize } = setup(undefined, undefined, undefined, undefined, live);
+	const provider = { kind: "ollama", endpoint: "http://ollama.internal/v1" } as const;
+
+	const catalog = await client.options(undefined, provider);
+	expect(catalog).toMatchObject({ models, skills: [], supportsAutoReview: false });
+	expect(catalog.defaultModel).toBeUndefined();
+	await expect(client.options(undefined, provider)).rejects.toMatchObject({ code: "agent-unavailable" });
+	await expect(client.options(undefined, { ...provider, model: "qwen3:4b" })).resolves.toEqual({
+		models: [{ id: "qwen3:4b", name: "qwen3:4b", isDefault: true }],
+		skills: [],
+		defaultModel: "qwen3:4b",
+		supportsAutoReview: false,
+	});
+	expect(initialize).not.toHaveBeenCalled();
+});
+
 test("Ollama options still collect worktree skills for a workspace path", async () => {
 	const live = vi.fn(async (): Promise<AgentOptions["models"]> => [
 		{ id: "llama3:8b", name: "llama3:8b", isDefault: false },

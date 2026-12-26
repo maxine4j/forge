@@ -23,6 +23,7 @@ import type { BacklogMcpOptions } from "../backlog-mcp/types.ts";
 import { modelRates } from "../cost/api-pricing.ts";
 import type { UsageScope } from "../cost/types.ts";
 import type { PrivateMcpOptions } from "../mcp/private-http-listener.ts";
+import type { CatalogProvider } from "../model-providers/types.ts";
 import { codexFailureCause, type IAgentRuntimeMetrics } from "./agent-runtime-metrics.ts";
 import type { ICodexUsageTracker } from "./codex-usage-client.ts";
 import type {
@@ -616,16 +617,19 @@ export class CodexAgentClient implements ICodexAgentClient {
 		this.evictionPending.delete(id);
 		for (const [key, request] of this.pending) if (request.threadId === id) this.pending.delete(key);
 	}
-	async options(path?: string, provider?: InferenceProvider): Promise<AgentOptions> {
+	async options(path?: string, provider?: CatalogProvider): Promise<AgentOptions> {
 		return this.guard(async () => {
 			if (provider?.kind === "ollama") {
 				if (path) await this.connection.initialize();
 				const skills = path ? await this.skills(path) : [];
-				const live = await this.liveOllamaModels(provider);
+				const { endpoint, model } = provider;
+				const live = await this.liveOllamaModels(endpoint);
+				const models = live ?? (model ? [{ id: model, name: model, isDefault: true }] : undefined);
+				if (!models) throw new AgentError("agent-unavailable");
 				return {
-					models: live ?? [{ id: provider.model, name: provider.model, isDefault: true }],
+					models,
 					skills: skills.map(({ name, description }) => ({ name, description })),
-					defaultModel: provider.model,
+					defaultModel: model,
 					supportsAutoReview: false,
 				};
 			}
@@ -672,10 +676,10 @@ export class CodexAgentClient implements ICodexAgentClient {
 			return { models, skills: skills.map(({ name, description }) => ({ name, description })) };
 		});
 	}
-	private async liveOllamaModels(provider: Extract<InferenceProvider, { kind: "ollama" }>) {
-		if (!provider.endpoint || !this.ollamaModels) return undefined;
+	private async liveOllamaModels(endpoint: string) {
+		if (!this.ollamaModels) return undefined;
 		try {
-			return await this.ollamaModels(provider.endpoint);
+			return await this.ollamaModels(endpoint);
 		} catch (err) {
 			this.log.debug({ err }, "Could not read the Ollama model list");
 			return undefined;
