@@ -1270,8 +1270,6 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		try {
 			return await this.serialize(async () => {
 				await this.assertNotPreempting(id);
-				if ((await this.tickets.get(id))?.executionSettings?.reviewEnabled)
-					throw new TicketError("ticket-conflict");
 				const job = await this.inProgress(actor, id);
 				const { workspaceId } = job;
 				if (!workspaceId || !this.recoveryWorkspaces) throw new TicketError("ticket-workspace-invalid");
@@ -1360,7 +1358,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			mergeCheck: undefined,
 			automaticMergeSha: undefined,
 			manualCleanupThreads: mayBeLive
-				? [job.plannerId, job.implementerId, ...(job.previousImplementerIds ?? [])].filter(
+				? [job.plannerId, job.implementerId, ...(job.previousImplementerIds ?? []), job.reviewerId].filter(
 						(id) => id !== undefined,
 					)
 				: [],

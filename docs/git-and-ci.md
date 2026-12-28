@@ -26,15 +26,14 @@ records the exact candidate before atomically verifying the ticket branch tip an
 the expected local main ref. It advances local main by exactly one squashed commit
 — the branch tip's tree with the previous main tip as its parent, authored and
 committed with the Forge identity — using an atomic expected-main compare-and-swap,
-and records that commit's SHA as `mergedSha` on the ticket workflow record. If main
+and returns the candidate as `sha` and the landed commit as `workflow.mergedSha`. If main
 already contains the candidate it records the same result without advancing the ref.
-Divergence and stale refs require owner action. This path bypasses automated rebase, completion reports and
-required GitHub Actions checks.
+Divergence and stale refs require owner action. This path bypasses automated
+rebase, completion reports, required CI and [pre-merge review](tickets.md#pre-merge-review).
+The owner can confirm the action at any review stage, including after changes
+are requested. Forge retains the saved review result.
 Restart recovery verifies the recorded squash SHA is reachable from main and records the outcome without updating refs.
 See [workspace safeguards](workspaces.md#ticket-recovery-workspaces).
-Tickets with [pre-merge review](tickets.md#pre-merge-review) use the scheduler
-merge exclusively. Its ref transaction verifies the Reviewer-approved main and
-candidate SHAs before advancing main.
 
 ## CI provider configuration
 
@@ -87,7 +86,8 @@ that SHA to the configured destination. GitHub evaluates the branch and path
 filters on the generated `forge-ci/<run ID>` push. Only a matching GitHub run
 with conclusion `success` authorizes the automatic merge. Changes to the selected
 workflow or destination invalidate earlier authorization. Clearing the workflow
-removes the required CI gate. Tickets with review enabled still require approval.
+removes the required CI gate. The scheduler still requires approval for
+review-enabled tickets.
 
 Forge persists the ticket, candidate, policy revision, destination and allocated
 run ID before using the shared pipeline slot. If occupied, the ticket waits for
@@ -118,7 +118,7 @@ rejected result, and the Implementer receives those reasons with their evidence.
 Forge persists the computed approval before merging. A retry can reuse it
 when both the candidate tip and local `main` match the saved SHAs and the
 approval still applies. Historical results retain their recorded verdict for
-display. Pending merges require a review with structured findings, even when
+display. Scheduler merges require a review with structured findings, even when
 the saved historical approval matches both SHAs. Git verifies both refs atomically when advancing
 `main`. Forge persists the intended squash SHA before the update so startup
 can reconcile a landed merge. The [ticket workflow](tickets.md#pre-merge-review)

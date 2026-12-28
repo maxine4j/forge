@@ -4720,15 +4720,10 @@ test("Details shows review results above the plan and on completed One shot tick
 	await expect(section.getByRole("heading", { name: "Correctness · 45/100 · Below minimum of 80" })).toBeVisible();
 	await expect(section.getByText("Correctness · High · Blocking")).toBeVisible();
 	await expect(section.getByText("Performance · Low · Advisory")).toBeVisible();
-	const actions = dialog.getByRole("button", { name: "Ticket actions" });
-	await actions.click();
-	const merge = dialog.getByRole("button", { name: "Merge branch into main" });
-	await expect(merge).toBeDisabled();
-	await expect(merge).toHaveAccessibleDescription("Forge merges after the configured review passes.");
-	await page.keyboard.press("Escape");
 
 	f.setWorkflow({
 		...workflow,
+		review,
 		state: "failed",
 		mergeRetryEligible: true,
 		mergeCheck: { state: "blocked", reason: "The Reviewer returned an invalid review." },
@@ -4744,13 +4739,47 @@ test("Details shows review results above the plan and on completed One shot tick
 				phase: "implementation",
 				state: "merge-queued",
 				mergeAttempts: 0,
+				review,
 			},
 		});
 	});
 	await dialog.getByRole("button", { name: "Retry merge" }).click();
 	await expect(dialog.getByText("Queued to merge", { exact: true })).toBeVisible();
 
-	ticket.status = "done";
+	const actions = dialog.getByRole("button", { name: "Ticket actions" });
+	const merge = dialog.getByRole("button", { name: "Merge branch into main" });
+	let mergeCalls = 0;
+	await page.route("**/api/tickets/TASK-1/merge-into-main", (route) => {
+		mergeCalls++;
+		expect(route.request().method()).toBe("POST");
+		expect(route.request().postDataJSON()).toEqual({});
+		ticket.status = "done";
+		const done = { ...workflow, phase: "implementation", state: "idle", review } as const;
+		f.setWorkflow(done);
+		return route.fulfill({
+			json: { sha: candidateSha, workflow: { ...done, ticketId: ticket.id, mergeAttempts: 0 } },
+		});
+	});
+	await expect(section.getByText("Changes requested", { exact: true })).toBeVisible();
+	await actions.click();
+	await expect(merge).toBeEnabled();
+	const confirmation = "Bypass pre-merge review, merge committed work into local main, and mark this ticket Done?";
+	page.once("dialog", async (prompt) => {
+		expect(prompt.message()).toBe(confirmation);
+		await prompt.dismiss();
+	});
+	await merge.click();
+	expect(mergeCalls).toBe(0);
+	await actions.click();
+	page.once("dialog", async (prompt) => {
+		expect(prompt.message()).toBe(confirmation);
+		await prompt.accept();
+	});
+	await merge.click();
+	await expect(dialog.locator(".ticket-status-done")).toHaveText("Done");
+	await expect(section.getByText("Changes requested", { exact: true })).toBeVisible();
+	expect(mergeCalls).toBe(1);
+
 	ticket.executionSettings.workflowPreset = "one-shot";
 	f.setWorkflow({
 		phase: "implementation",

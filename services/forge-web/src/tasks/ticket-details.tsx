@@ -685,12 +685,13 @@ export const TicketDetails = ({
 	const runUtility = (action: "commit-checkpoint" | "merge-into-main") => {
 		if (utilsDisabled || actionPending.current || !poller.current) return;
 		const checkpoint = action === "commit-checkpoint";
-		if (!checkpoint && reviewEnabled) return;
 		if (
 			!window.confirm(
 				checkpoint
 					? "Commit a checkpoint of all changes, including non-ignored untracked files?"
-					: "Merge committed work into local main and mark this ticket Done?",
+					: reviewEnabled
+						? "Bypass pre-merge review, merge committed work into local main, and mark this ticket Done?"
+						: "Merge committed work into local main and mark this ticket Done?",
 			)
 		)
 			return;
@@ -885,8 +886,6 @@ export const TicketDetails = ({
 										<button
 											className='dropdown-option'
 											type='button'
-											disabled={reviewEnabled}
-											aria-describedby={reviewEnabled ? `${fieldId}-merge-review` : undefined}
 											onClick={() => {
 												closeActions(true);
 												runUtility("merge-into-main");
@@ -894,11 +893,6 @@ export const TicketDetails = ({
 										>
 											Merge branch into main
 										</button>
-										{reviewEnabled && (
-											<p id={`${fieldId}-merge-review`}>
-												Forge merges after the configured review passes.
-											</p>
-										)}
 									</>
 								)}
 								{returnAvailable && (

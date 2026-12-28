@@ -16,6 +16,7 @@ import {
 	ticketManualMergeSchema,
 	ticketWorkflowSchema,
 	ticketChatThreadsSchema,
+	type TicketReview,
 } from "@forge/contracts/tickets";
 import { expect, test, vi } from "vitest";
 
@@ -1837,6 +1838,7 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 			title: "Recover work",
 			description: "",
 		});
+		await ticketStore.updateSettings(manual.id, { ...manual.executionSettings, reviewEnabled: true });
 		const workspace = await workspaces.create(owner, project.id, { name: manual.id });
 		const { path: checkout } = await workspaces.resolve(owner, workspace.id);
 		const run = (...args: string[]) => git.run(["-C", checkout, ...args]);
@@ -1922,6 +1924,21 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		);
 		expect((await run("rev-parse", "main")).trim()).toBe(workspace.head);
 		expect((await jobs.get(manual.id))?.state).toBe("uncertain");
+		const area = { score: 90, summary: "No issues found." };
+		const review: TicketReview = {
+			outcome: "request-changes",
+			baseSha: workspace.head!,
+			candidateSha: first.sha,
+			reviewedAt: new Date().toISOString(),
+			reviewAreas: {
+				correctness: { score: 50, summary: "Remove the redundant new.txt file." },
+				maintainability: area,
+				performance: area,
+				security: area,
+			},
+			findings: [],
+		};
+		await jobs.save({ ...(await jobs.get(manual.id))!, review });
 		await files.rm(join(checkout, "new.txt"));
 		const final = ticketCheckpointSchema.parse(await (await post(checkpoint)).json());
 		expect(final.outcome).toBe("committed");
@@ -1934,13 +1951,18 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		const merged = ticketManualMergeSchema.parse(await (await post(land)).json());
 		expect(merged).toMatchObject({
 			sha: final.sha,
-			workflow: { state: "idle", cleanupPending: true, mergedSha: expect.stringMatching(/^[a-f0-9]{40}$/u) },
+			workflow: {
+				state: "idle",
+				cleanupPending: true,
+				mergedSha: expect.stringMatching(/^[a-f0-9]{40}$/u),
+				review,
+			},
 		});
 		const mergedSha = merged.workflow.mergedSha!;
-		expect((await jobs.get(manual.id))?.mergedSha).toBe(mergedSha);
+		expect(await jobs.get(manual.id)).toMatchObject({ mergedSha, review });
 		// The manual merge squashes: one new main commit carrying the branch tree on the previous main tip.
 		expect((await run("rev-parse", "main")).trim()).toBe(mergedSha);
-		expect((await run("rev-parse", `${mergedSha}^`)).trim()).toBe(mainBeforeLand);
+		expect((await run("show", "-s", "--format=%P", mergedSha)).trim()).toBe(mainBeforeLand);
 		expect((await run("rev-parse", `${mergedSha}^{tree}`)).trim()).toBe(
 			(await run("rev-parse", `${final.sha}^{tree}`)).trim(),
 		);
@@ -1955,6 +1977,7 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 		await files.writeFile(join(checkout, "after-merge.txt"), "preserve this\n");
 		await workflow.tick(owner);
 		await expect.poll(async () => (await jobs.get(manual.id))?.cleanupFailed).toBe(true);
+		expect(runtimeUnavailable).not.toHaveBeenCalled();
 		expect(await files.readFile(join(checkout, "after-merge.txt"))).toBe("preserve this\n");
 		expect(await files.readFile(join(checkout, "ignored.txt"))).toBe("keep me\n");
 		expect(await (await getDiff("owner")).json()).toMatchObject({

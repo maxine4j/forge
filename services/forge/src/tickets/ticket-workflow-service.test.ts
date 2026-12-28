@@ -2822,7 +2822,6 @@ test("reviews only after required CI and recovers a recorded squash after a rest
 	const f = requiredCheckFixture();
 	const { ticket, service } = await f.start({ reviewEnabled: true });
 	const current = () => f.jobs.get(ticket.id)!;
-	await expect(service.mergeIntoMain(actor, ticket.id)).rejects.toThrow("ticket-conflict");
 	await service.tick(actor);
 	expect(current().mergeCheck?.state).toBe("running");
 	expect(f.agents.createTicketThread).toHaveBeenCalledTimes(1);
@@ -2847,12 +2846,39 @@ test("reviews only after required CI and recovers a recorded squash after a rest
 	});
 	await restarted.tick(actor);
 	expect(current().reviewMergeSha).toBe(squash);
+	await expect(restarted.mergeIntoMain(actor, ticket.id)).rejects.toThrow("ticket-conflict");
 	await f.restart().tick(actor);
 	expect(f.merges.isMerged).toHaveBeenCalledWith(actor, current().workspaceId, squash, undefined);
 	expect(f.submitRequired).toHaveBeenCalledTimes(1);
 	expect(f.merges.merge).toHaveBeenCalledTimes(1);
 	expect(ticket.status).toBe("done");
 	expect(current()).toMatchObject({ workspaceCleaned: true, review: { outcome: "approve" }, mergedSha: squash });
+});
+
+test("an owner can merge after changes are requested without waiting for a repair", async () => {
+	const f = requiredCheckFixture();
+	f.policy.requiredWorkflowPath = null;
+	const { ticket, service } = await f.start({ reviewEnabled: true });
+	const current = () => f.jobs.get(ticket.id)!;
+	await service.tick(actor);
+	await service.tick(actor);
+	f.agents.finalAnswer.mockResolvedValueOnce(reviewAnswer(79));
+	f.complete(current().reviewerId!);
+	await service.tick(actor);
+	const review = current().review;
+	expect(review?.outcome).toBe("request-changes");
+	expect(f.merges.merge).not.toHaveBeenCalled();
+	expect(ticket.status).toBe("in-progress");
+	await expect(service.mergeIntoMain(actor, ticket.id)).resolves.toMatchObject({
+		sha: "b".repeat(40),
+		workflow: { state: "idle", review },
+	});
+	expect(ticket.status).toBe("done");
+	const dispatches = f.agents.dispatch.mock.calls.length;
+	await service.tick(actor);
+	expect(f.agents.dispatch).toHaveBeenCalledTimes(dispatches);
+	expect(f.merges.merge).toHaveBeenCalledOnce();
+	expect(current().review).toEqual(review);
 });
 
 test.each(["unchanged", "exhausted"] as const)("review repair stops for owner guidance when %s", async (failure) => {
@@ -3139,17 +3165,21 @@ test.each(["running", "uncertain"] as const)("manual utilities run without runti
 	const ticket = f.create();
 	ticket.status = "in-progress";
 	const implementerId = "93cff870-33b7-4e99-aa02-04cd72dafeb0";
+	const reviewerId = state === "running" ? "de94c443-1230-4130-a1dd-77773d201958" : undefined;
+	if (reviewerId) ticket.executionSettings = { reviewEnabled: true };
 	f.jobs.set(ticket.id, {
 		ticketId: ticket.id,
-		phase: "implementation",
+		phase: reviewerId ? "code-review" : "implementation",
 		state,
 		mergeAttempts: 0,
 		workspaceId: "work",
 		implementerId,
+		reviewerId,
 		reservation: "provider",
 	});
 	f.agents.get.mockRejectedValue(new Error("Runtime unavailable"));
-	f.agents.stopTicket.mockRejectedValue(new Error("Runtime unavailable"));
+	if (reviewerId) f.agents.stopTicket.mockResolvedValue(false);
+	else f.agents.stopTicket.mockRejectedValue(new Error("Runtime unavailable"));
 	await expect(f.service.commitCheckpoint(actor, ticket.id)).resolves.toEqual({
 		outcome: "committed",
 		sha: "b".repeat(40),
@@ -3165,6 +3195,8 @@ test.each(["running", "uncertain"] as const)("manual utilities run without runti
 	expect(ticket.status).toBe("done");
 	expect(f.jobs.get(ticket.id)?.reservation).toBe("provider");
 	await f.service.tick(actor);
+	const threads = reviewerId ? [implementerId, reviewerId] : [implementerId];
+	expect(f.agents.stopTicket).toHaveBeenCalledWith(actor, threads);
 	expect(f.cleanup).not.toHaveBeenCalled();
 	expect(f.jobs.get(ticket.id)?.reservation).toBe("provider");
 	f.agents.stopTicket.mockResolvedValue(true);
@@ -3172,7 +3204,7 @@ test.each(["running", "uncertain"] as const)("manual utilities run without runti
 	await vi.waitFor(() =>
 		expect(f.jobs.get(ticket.id)).toMatchObject({ workspaceCleaned: true, reservation: undefined }),
 	);
-	expect(f.agents.stopTicket).toHaveBeenCalledWith(actor, [implementerId]);
+	expect(f.agents.stopTicket).toHaveBeenLastCalledWith(actor, threads);
 	expect(f.cleanup).toHaveBeenCalledOnce();
 });
 

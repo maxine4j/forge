@@ -26,7 +26,10 @@ tip, squash-merges it onto local main as a single Forge-identity commit, records
 that commit's SHA and marks the ticket Done. Both actions work while Chat or the model provider
 is unavailable, including when an execution is still recorded as running.
 For tickets with [pre-merge review](#pre-merge-review) enabled, the scheduler
-owns the merge and **Merge into main** is disabled in Ticket actions.
+requires approval on the verified candidate for its own merge. The owner can
+confirm **Merge branch into main** at any review stage, including after
+**Changes requested**, without waiting for repair attempts to finish. Forge
+lands the current committed tip and keeps the saved review result visible.
 
 If local main has diverged, update the ticket branch before retrying.
 After an interrupted merge, Forge checks the recorded SHA against local main.
@@ -861,8 +864,8 @@ three automatic CI repairs per implementation attempt, independently of the
 rebase budget. An unchanged repair commit, exhausted repairs, or an infrastructure
 failure leaves the ticket blocked. The owner can send follow-up guidance or use
 the merge retry action where eligible. A retry after infrastructure failure can
-check the same verified commit. **Ticket actions → Merge** is available as an
-owner override for tickets without pre-merge review.
+check the same verified commit. **Ticket actions → Merge branch into main** is
+available as an [owner override](#recovering-ticket-work-from-ticket-actions).
 
 ### Pre-merge review
 
@@ -891,7 +894,9 @@ CI and review again. Forge queues up to three automatic review repairs per
 workflow attempt, independently of CI repair and rebase budgets. An unchanged
 repair or fourth rejection leaves the ticket In progress. Send follow-up
 guidance in Chat to continue. For malformed responses or failed Reviewer turns,
-use **Retry merge** to start a fresh review once the candidate is eligible.
+use **Retry merge** to start a fresh review once the candidate is eligible. The
+retry follows the scheduler's CI and review gates. To bypass review, use
+**Ticket actions → Merge branch into main** and confirm the owner override.
 
 Details shows the latest valid result in **Review** above the plan, including
 on tickets without a plan. It shows **Approved** or **Changes requested**, the
@@ -901,7 +906,7 @@ Current-format reviews show each finding's area, severity and blocking or
 advisory status, and flag scores below 80. Historical reviews keep their recorded
 verdict. Forge marks a result **Superseded** when it detects that the result
 no longer applies to the pending candidate, base, or merge gate. The result survives
-reloads and later failed review attempts. The final approval remains visible
+reloads and later failed review attempts. The saved verdict remains visible
 after merge and worktree cleanup. See [review persistence](architecture.md#persistent-resources).
 
 ### Merge persistence and cleanup
