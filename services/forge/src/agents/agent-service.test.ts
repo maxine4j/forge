@@ -1449,7 +1449,7 @@ test("preview revisions are projected and invalidated only for standalone projec
 	await service.shutdown();
 });
 
-test("implementer threads omit the saved compaction override", async () => {
+test("Implementer runtime setup binds the durable thread and omits the saved compaction override", async () => {
 	const f = setup(undefined, () => ({ kind: "openai", compactionThresholdTokens: 8000 }));
 	const { thread } = await f.service.createTicketThread(
 		owner,
@@ -1461,7 +1461,15 @@ test("implementer threads omit the saved compaction override", async () => {
 		"implementation",
 	);
 	await f.service.dispatch(owner, thread.id, "Work");
-	expect(f.client.start).toHaveBeenCalledWith(expect.any(String), { kind: "openai" }, projectId, undefined);
+	const binding = { role: "implementation", threadId: thread.id };
+	expect(f.client.start).toHaveBeenCalledWith(
+		expect.any(String),
+		{ kind: "openai" },
+		projectId,
+		undefined,
+		undefined,
+		binding,
+	);
 	await f.service.resume(owner, thread.id);
 	expect(f.client.resume).toHaveBeenCalledWith(
 		expect.any(String),
@@ -1469,6 +1477,7 @@ test("implementer threads omit the saved compaction override", async () => {
 		{ kind: "openai" },
 		projectId,
 		undefined,
+		binding,
 	);
 	f.records.get(thread.id)!.status = "uncertain";
 	await f.service.recover(owner, { ticketThreadIds: new Set([thread.id]) });
@@ -1478,6 +1487,8 @@ test("implementer threads omit the saved compaction override", async () => {
 		{ kind: "openai" },
 		projectId,
 		undefined,
+		undefined,
+		binding,
 	);
 	expect((await f.service.get(owner, thread.id)).compactionThresholdTokens).toBe(8000);
 	await f.service.shutdown();
@@ -1508,7 +1519,8 @@ test("code-review threads carry the managed role as the trailing client argument
 	f.records.get(thread.id)!.status = "uncertain";
 	await f.service.recover(owner, { ticketThreadIds: new Set([thread.id]) });
 	const reconcileArgs = f.client.reconcile.mock.calls.at(-1) as unknown[];
-	expect(reconcileArgs).toHaveLength(6);
+	expect(reconcileArgs).toHaveLength(7);
+	expect(reconcileArgs[5]).toBeUndefined();
 	expect(reconcileArgs.at(-1)).toBe("code-review");
 	await f.service.shutdown();
 });
@@ -1562,6 +1574,8 @@ test("legacy managed role is resolved before recovery reconciles its provider", 
 		{ kind: "openai" },
 		projectId,
 		undefined,
+		undefined,
+		{ role: "implementation", threadId: thread.id },
 	);
 	expect(f.records.get(thread.id)?.managedRole).toBe("implementation");
 });

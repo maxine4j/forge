@@ -80,6 +80,12 @@ import { PushDispatcher } from "./push/push-dispatcher.ts";
 import { PushRouter } from "./push/push-router.ts";
 import { PushStore } from "./push/push-store.ts";
 import { WebPushSender } from "./push/web-push-sender.ts";
+import { remoteTestCompletionHandler } from "./remote-tests/completion.ts";
+import { RemoteTestLogs } from "./remote-tests/logs.ts";
+import { RemoteTestMcpListener } from "./remote-tests/mcp.ts";
+import { RemoteTestService } from "./remote-tests/service.ts";
+import { RemoteTestSnapshot } from "./remote-tests/snapshot.ts";
+import { RemoteTestStore } from "./remote-tests/store.ts";
 import { GitDiffClient } from "./repositories/git-diff-client.ts";
 import { GitTransport } from "./repositories/git-transport.ts";
 import { RepositoryBrowserClient } from "./repositories/repository-browser-client.ts";
@@ -265,6 +271,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	}
 	let backlogMcp: BacklogMcpListener | undefined;
 	let previewMcp: WebPreviewMcpListener | undefined;
+	let remoteTestsMcp: RemoteTestMcpListener | undefined;
 	const agentClient = new CodexAgentClient(
 		connection,
 		files.realpath,
@@ -278,6 +285,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		(chatId) => previewMcp?.options(chatId),
 		ollamaModelReader(fetch, sleep),
 		runtimeMetrics,
+		(threadId) => remoteTestsMcp?.options(threadId),
 	);
 	const settingsStore = new SettingsStore(database);
 	await settingsStore.initialize();
@@ -296,14 +304,15 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	await ticketStore.initialize();
 	const ticketHistory = new TicketHistoryStore(database);
 	const identity = () => settings.gitIdentity();
-	const git = options.git ?? new GitTransport(sleep, { identity });
+	const localGit = new GitTransport(sleep, { identity });
+	const git = options.git ?? localGit;
 	const githubGit = new GitTransport(sleep, {
 		identity,
 		githubConfigDirectory: join(config.dataDirectory, "github"),
 	});
 	let recovery = Promise.resolve();
 	lifecycle.register(async () => {
-		await Promise.all([git.close(), githubGit.close()]);
+		await Promise.all([...new Set([git, localGit, githubGit])].map((transport) => transport.close()));
 		await recovery.catch(() => {});
 	});
 	const differences = new GitDiffClient(git);
@@ -652,6 +661,42 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 	);
 	await notifications.initialize();
 	const actor = { username: config.owner };
+	const remoteTestStore = new RemoteTestStore(database);
+	await remoteTestStore.initialize();
+	if (!lifecycle.isOpen()) return;
+	const remoteTests = new RemoteTestService({
+		dataDirectory: config.dataDirectory,
+		git: localGit,
+		store: remoteTestStore,
+		github: githubActions,
+		snapshots: new RemoteTestSnapshot(localGit, files),
+		logs: new RemoteTestLogs(processes, sleep),
+		provider: () => settings.current().ciProvider,
+		id: randomUUID,
+		now,
+		sleep,
+		onCompletion: remoteTestCompletionHandler(actor, remoteTestStore, workflow),
+	});
+	const remoteTestListener = new RemoteTestMcpListener(
+		{
+			resolveScope: (threadId) =>
+				agents.remoteTestScope(actor, threadId, { tickets: ticketStore, workflows: workflowStore }),
+			remoteTests,
+		},
+		randomUUID,
+	);
+	const remoteTestsListening = remoteTestListener.listen();
+	let remoteTestsClosing: Promise<void> | undefined;
+	const closeRemoteTests = () =>
+		(remoteTestsClosing ??= remoteTestsListening
+			.catch(() => {})
+			.then(async () => {
+				await Promise.all([remoteTestListener.close(), remoteTests.shutdown()]);
+			}));
+	lifecycle.register(closeRemoteTests);
+	await remoteTestsListening;
+	if (!lifecycle.isOpen()) return;
+	remoteTestsMcp = remoteTestListener;
 	const backlog = new BacklogMcpListener({ actor, tickets, epics }, randomUUID);
 	const backlogListening = backlog.listen();
 	lifecycle.register(async () => {
@@ -690,6 +735,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		await upstreamRecovery.recover(actor);
 		await agents.recover(actor, agentRecovery);
 		await workflow.recover(actor);
+		if (lifecycle.isOpen()) await remoteTests.recover();
 	})();
 	lifecycle.register(async () => {
 		await upstreamRecovery.close();
@@ -842,6 +888,7 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 				})(),
 			),
 	);
+	lifecycle.register(closeRemoteTests);
 	// Lifecycle runs in reverse registration order. Drain ticks before HTTP teardown closes AgentService.
 	const workflowAbort = new AbortController();
 	const workflowLoop = (async () => {

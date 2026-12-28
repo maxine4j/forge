@@ -149,6 +149,20 @@ and transports before closing SQLite. See [agent tools](agents.md#project-backlo
 [write rules](tickets.md#agent-backlog-writes) and
 [verification](development.md#backlog-mcp-verification).
 
+### Private remote test MCP
+
+The [Implementer tools](agents.md#implementer-remote-test-tools) use a
+private loopback listener and process-local bearers tied to durable Forge
+thread IDs. Forge initializes the SQLite job store and opens the listener
+before supplying runtime options to Implementers. Local snapshot refs and
+SQLite dispatch checkpoints let Forge resume observation after agent and
+ticket recovery. Shutdown closes MCP admission and stops local observation
+before the agent, Git and database dependencies close.
+
+The service reuses GitHub Actions dispatch and run matching. Its durable job
+and steering decisions live separately from pipeline runs and merge checks.
+See the [snapshot and runner contract](git-and-ci.md#implementer-remote-tests).
+
 ### Standalone web preview
 
 The [standalone web preview tool](agents.md#standalone-web-preview-tool) uses

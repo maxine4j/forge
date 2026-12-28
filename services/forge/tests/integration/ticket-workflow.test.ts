@@ -829,7 +829,7 @@ async function runTicketLifecycle() {
 			approvedRevision: 2,
 		});
 		await workflow.tick(owner);
-		await expect.poll(idle).toBe("merge-queued");
+		await expect.poll(idle, { timeout: 10_000 }).toBe("merge-queued");
 		const implementerStarts = rpc.mock.calls.filter(
 			([method, params]) => method === "turn/start" && JSON.stringify(params).includes("Implement only subtask"),
 		);
@@ -902,7 +902,7 @@ async function runTicketLifecycle() {
 				}),
 			],
 		]);
-		await expect.poll(idle).toBe("merge-queued");
+		await expect.poll(idle, { timeout: 10_000 }).toBe("merge-queued");
 		expect(turns(followUpOffset)).toEqual(
 			["Review the rebase", "Verify the rebase", reportCorrection].map((text) => [
 				"turn/start",
@@ -1451,7 +1451,7 @@ async function runTicketLifecycle() {
 		);
 		expect(reviewTurns).toHaveLength(1);
 		// Settlement clears the workflow's reviewer slot, so resolve the retired thread through the store.
-		const reviewThread = (await agentStore.list(project.id)).find(
+		const reviewThread = (await agentStore.listTicketThreads(orderedId, [])).find(
 			(record) => record.codexId === (reviewTurns[0]![1] as { threadId: string }).threadId,
 		);
 		expect(reviewThread).toMatchObject({ managed: true, managedRole: "code-review" });

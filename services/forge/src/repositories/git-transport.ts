@@ -30,10 +30,14 @@ export interface IGitBinaryTransport extends IGitTransport {
 	/** Same process/time/output bounds; preserves bytes for binary-aware callers. */
 	runBytes(arguments_: string[], input?: string): Promise<Buffer>;
 }
+export interface IGitAlternateIndexTransport extends IGitBinaryTransport {
+	/** Uses the standard Git process bounds and sets GIT_INDEX_FILE for this command only. */
+	runWithIndex(indexPath: string, arguments_: string[], input?: string | Buffer): Promise<Buffer>;
+}
 export interface IGitRuntime extends IGitBinaryTransport {
 	close(): Promise<void>;
 }
-export class GitTransport implements IGitRuntime {
+export class GitTransport implements IGitRuntime, IGitAlternateIndexTransport {
 	private readonly log = createLogger(GitTransport.name);
 	private readonly active = new Set<() => Promise<void>>();
 	private closing: Promise<void> | undefined;
@@ -50,6 +54,17 @@ export class GitTransport implements IGitRuntime {
 		}
 	}
 	async runBytes(arguments_: string[], input?: string, signal?: AbortSignal): Promise<Buffer> {
+		return this.execute(arguments_, input, signal);
+	}
+	async runWithIndex(indexPath: string, arguments_: string[], input?: string | Buffer): Promise<Buffer> {
+		return this.execute(arguments_, input, undefined, indexPath);
+	}
+	private async execute(
+		arguments_: string[],
+		input?: string | Buffer,
+		signal?: AbortSignal,
+		indexPath?: string,
+	): Promise<Buffer> {
 		if (this.closing || signal?.aborted) throw new GitError();
 		if (input !== undefined && Buffer.byteLength(input) > 1048576) throw new GitError();
 		let child;
@@ -85,6 +100,7 @@ export class GitTransport implements IGitRuntime {
 						GIT_CONFIG_GLOBAL: "/dev/null",
 						GIT_TERMINAL_PROMPT: "0",
 						GIT_ASKPASS: "/bin/false",
+						...(indexPath === undefined ? {} : { GIT_INDEX_FILE: indexPath }),
 						...(identity && {
 							GIT_AUTHOR_NAME: identity.name,
 							GIT_AUTHOR_EMAIL: identity.email,

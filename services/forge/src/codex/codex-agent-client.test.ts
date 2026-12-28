@@ -16,6 +16,7 @@ const setup = (
 	previewMcp?: (chatId: string) => PrivateMcpOptions,
 	ollamaModels?: (endpoint: string) => Promise<AgentOptions["models"]>,
 	runtimeMetrics?: AgentRuntimeMetrics,
+	remoteTestsMcp?: (threadId: string) => PrivateMcpOptions | undefined,
 ) => {
 	let notify: (method: string, params: unknown) => void = () => {};
 	let request: (id: string | number, method: string, params: unknown) => boolean = () => false;
@@ -96,6 +97,7 @@ const setup = (
 			previewMcp,
 			ollamaModels,
 			runtimeMetrics,
+			remoteTestsMcp,
 		),
 		initialize,
 		rpc,
@@ -275,6 +277,54 @@ test("reserved MCP options accompany start, resume and recovery with fresh proje
 	await client.start(path, undefined, projectId);
 	expect(rpc.mock.lastCall?.[1]).not.toHaveProperty(["config", "mcp_servers.forge_web_preview"]);
 	expect(preview.mock.calls).toEqual([[chatId], [chatId], [chatId]]);
+});
+
+test("remote test configuration uses the durable Implementer ID on start, resume and recovery", async () => {
+	let revision = 0;
+	const remote = vi.fn((threadId: string): PrivateMcpOptions | undefined => ({
+		url: "http://127.0.0.1:12345/mcp",
+		http_headers: { Authorization: `Bearer ${threadId}-${++revision}` },
+		enabled: true,
+		required: false,
+	}));
+	const { client, rpc, notify } = setup(undefined, undefined, undefined, undefined, undefined, undefined, remote);
+	const path = "/data/worktrees/one";
+	const project = "project-one";
+	const thread = "forge-thread-one";
+	const implementer = { role: "implementation" as const, threadId: thread };
+	const provider = { kind: "openai" as const, compactionThresholdTokens: 10000 };
+	const id = await client.start(path, provider, project, undefined, undefined, implementer);
+	await client.resume(id, path, provider, project, undefined, implementer);
+	notify("connection/lost", {});
+	await client.reconcile(id, path, provider, project, undefined, undefined, implementer);
+	const runtimeCalls = rpc.mock.calls.filter(([method]) => ["thread/start", "thread/resume"].includes(method));
+	expect(runtimeCalls).toHaveLength(3);
+	for (const [index, [, params]] of runtimeCalls.entries())
+		expect(params).toMatchObject({
+			config: {
+				model_auto_compact_token_limit: 10000,
+				"mcp_servers.forge_remote_tests": {
+					url: "http://127.0.0.1:12345/mcp",
+					http_headers: { Authorization: `Bearer ${thread}-${index + 1}` },
+					enabled: true,
+					required: false,
+					default_tools_approval_mode: "approve",
+				},
+			},
+		});
+	const remoteConfig = ["config", "mcp_servers.forge_remote_tests"];
+	for (const role of ["planning", "code-review", undefined] as const) {
+		await client.start(path, undefined, project, undefined, undefined, role);
+		expect(rpc.mock.lastCall?.[1]).not.toHaveProperty(remoteConfig);
+	}
+	await client.start(path, undefined, project, "standalone");
+	expect(rpc.mock.lastCall?.[1]).not.toHaveProperty(remoteConfig);
+	await client.start(path, undefined, project, undefined, undefined, "implementation");
+	expect(rpc.mock.lastCall?.[1]).not.toHaveProperty(remoteConfig);
+	expect(remote.mock.calls).toEqual([[thread], [thread], [thread]]);
+	remote.mockReturnValueOnce(undefined);
+	await client.start(path, undefined, project, undefined, undefined, implementer);
+	expect(rpc.mock.lastCall?.[1]).not.toHaveProperty(remoteConfig);
 });
 
 test("code-review role enforces read-only runtime options at start, resume and recovery", async () => {

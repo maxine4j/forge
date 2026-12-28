@@ -134,6 +134,37 @@ with **Open in GitHub** at the run and job levels. A startup migration
 historical act `diagnostics.jsonl` files and strips copied log output from legacy
 stored repair prompts while preserving repair instructions and run references.
 
+## Implementer remote tests
+
+[Managed Implementers](agents.md#implementer-remote-test-tools) can submit
+one outstanding Bash command per thread to the configured GitHub Actions
+repository. Forge creates a synthetic commit parented to the worktree's
+captured HEAD. The snapshot includes committed files, staged and unstaged
+changes, deletions and non-ignored untracked files. Working files take
+precedence over the index. Capture preserves the local worktree, index and
+branch tip. Sparse checkouts, unresolved index conflicts, submodules and
+embedded Git repositories are unsupported.
+
+Forge adds a generated workflow at a collision-checked path and pushes a
+create-only `forge-remote-tests/<jobId>` branch. The destination's visibility
+applies to the whole snapshot. Other workflows eligible for that push may run.
+Forge retains the branch under the [GitHub Actions branch policy](#github-actions-dispatch-and-recovery).
+Remote tests have their own job records and cannot satisfy required merge
+checks.
+
+The command runs at the repository root on GitHub-hosted `ubuntu-24.04` with
+Docker available, a pinned checkout, read-only contents permissions and
+checkout credential persistence disabled. The command supplies any project
+setup. The runner has 45 minutes and Forge has 60 minutes including queueing
+and observation.
+
+Forge observes the matching push run and attempt, then uses the linked
+account's `gh` CLI to read the matched job log. The wrapper frames combined
+stdout and stderr and records the exact Bash exit code. Forge removes runner
+timestamps and the surrounding setup and annotations. Forge persists the job
+metadata and exit code and downloads output on demand as a 64 KiB tail with a
+truncation flag. Expired logs can leave the saved exit code available.
+
 ## Manual local pipelines
 
 Discovery, validation, request and saved run failures use the application-wide

@@ -30,7 +30,12 @@ import { z } from "zod";
 
 import type { IAccessService } from "../auth/access-service.ts";
 import type { Actor } from "../auth/types.ts";
-import type { ICodexAgentClient, ReconciliationFailure, ReconciliationOptions } from "../codex/codex-agent-client.ts";
+import type {
+	CodexThreadRole,
+	ICodexAgentClient,
+	ReconciliationFailure,
+	ReconciliationOptions,
+} from "../codex/codex-agent-client.ts";
 import type { IAgentPerformance } from "../codex/performance-telemetry.ts";
 import type { AgentRuntimeMetadata, AgentRuntimeView, TurnContextSample } from "../codex/types.ts";
 import type { TicketUsageScope } from "../cost/types.ts";
@@ -38,7 +43,10 @@ import { ModelProviderError } from "../model-providers/errors.ts";
 import { inferenceConfiguration, type IModelProviderService } from "../model-providers/model-provider-service.ts";
 import type { ModelProviderSnapshot } from "../model-providers/types.ts";
 import type { IProjectService } from "../projects/project-service.ts";
+import type { RemoteTestScope } from "../remote-tests/service.ts";
 import type { ITicketAgentHistory } from "../tickets/ticket-history-store.ts";
+import type { ITicketStore } from "../tickets/ticket-store.ts";
+import type { ITicketWorkflowStore } from "../tickets/ticket-workflow-store.ts";
 import type { WebPreviewState } from "../web-preview/preview-state.ts";
 import { WorkspaceError, WorktreeRecoveryError } from "../workspaces/errors.ts";
 import type { WorkspaceLocation } from "../workspaces/types.ts";
@@ -562,10 +570,70 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				throw new AgentError("agent-conflict");
 			const location = await this.workspaces.resolve(actor, record.workspaceId);
 			if (location.workspace.projectId !== record.projectId) throw new AgentError("agent-conflict");
-			if (this.abandoning.has(id)) throw new AgentError("agent-conflict");
+			if (this.stopping || this.abandoning.has(id) || this.preempting.has(id))
+				throw new AgentError("agent-conflict");
 			await this.client.steer(record.codexId, turnId, text.trim(), location.path);
 			return this.sync(record);
 		});
+	}
+	async remoteTestScope(
+		actor: Actor,
+		id: string,
+		{
+			tickets,
+			workflows,
+		}: {
+			tickets: Pick<ITicketStore, "get">;
+			workflows: Pick<ITicketWorkflowStore, "get" | "preemption">;
+		},
+	): Promise<RemoteTestScope | undefined> {
+		this.authorize(actor);
+		const record = await this.store.get(id);
+		if (
+			!record?.managed
+			|| record.upstreamRecovery
+			|| record.abandoned
+			|| !record.codexId
+			|| (record.managedRole ?? (await this.store.role?.(id))) !== "implementation"
+		)
+			return;
+		// Older managed threads used the generated ticket title before ownership was stored separately.
+		const ticketId =
+			record.ticketOwnership?.ticketId ?? /^(TASK-[1-9]\d{0,14}) implementation$/u.exec(record.title)?.[1];
+		if (!ticketId) return;
+		const location = await this.workspaces.resolve(actor, record.workspaceId).catch(() => undefined);
+		if (!location || location.workspace.status !== "ready" || location.workspace.projectId !== record.projectId)
+			return;
+		const [ticket, workflow, preemption] = await Promise.all([
+			tickets.get(ticketId),
+			workflows.get(ticketId),
+			workflows.preemption(),
+		]);
+		if (
+			ticket?.status !== "in-progress"
+			|| ticket.archivedAt
+			|| workflow?.implementerId !== id
+			|| workflow.workspaceId !== record.workspaceId
+			|| (workflow.executionRepositoryId ?? ticket.projectId) !== record.projectId
+			|| (workflow.phase !== "implementation" && workflow.phase !== "rebase")
+			|| (workflow.state !== "running" && workflow.state !== "dispatching")
+			|| workflow.context?.stage === "report"
+			|| workflow.reportRetrySourceTurnId
+			|| preemption?.ticketId === ticketId
+			|| this.stopping
+			|| this.abandoning.has(id)
+			|| this.preempting.has(id)
+		)
+			return;
+		const runtime = this.client.readMetadata?.(record.codexId) ?? this.client.read(record.codexId);
+		if (
+			(runtime.status !== "running" && runtime.status !== "waiting")
+			|| !runtime.turnId
+			|| runtime.turnId === workflow.previousTurnId
+			|| (workflow.turnId && runtime.turnId !== workflow.turnId)
+		)
+			return;
+		return { threadId: id, ticketId, projectId: record.projectId, worktreePath: location.path };
 	}
 	async plan(actor: Actor, id: string, turnId: string): Promise<string | undefined> {
 		this.authorize(actor);
@@ -639,6 +707,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			const record = await this.require(id);
 			// Review threads must reach the runtime with the enforced read-only role.
 			const review = record.managedRole === "code-review";
+			const runtimeRole = this.runtimeRole(record);
 			if (Boolean(record.upstreamRecovery) !== Boolean(recovery) || (recovery && record.status !== "idle"))
 				throw new AgentError("agent-conflict");
 			if (record.abandoned || this.abandoning.has(id)) throw new AgentError("agent-conflict");
@@ -717,7 +786,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 						this.runtimeProvider(record),
 						record.projectId,
 						this.previewChatId(record),
-						...(review ? [record.managedRole] : []),
+						...runtimeRole,
 					);
 					this.rememberIdentity(record.codexId, id);
 					if (!record.managed) record.title = runtime.displayTitle ?? record.title;
@@ -735,8 +804,8 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 						this.runtimeProvider(record),
 						record.projectId,
 						this.previewChatId(record),
-						...(recordOwner || review ? [recordOwner] : []),
-						...(review ? [record.managedRole] : []),
+						...(recordOwner || runtimeRole.length ? [recordOwner] : []),
+						...runtimeRole,
 					);
 					this.rememberIdentity(record.codexId, id);
 					if (!record.managed) record.title = this.client.read(record.codexId).displayTitle ?? record.title;
@@ -843,7 +912,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				this.runtimeProvider(record),
 				record.projectId,
 				this.previewChatId(record),
-				...(record.managedRole === "code-review" ? [record.managedRole] : []),
+				...this.runtimeRole(record),
 			);
 			this.rememberIdentity(record.codexId, id);
 			const view = await this.sync(record);
@@ -1144,6 +1213,8 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	) {
 		const owner = record.managed ? record.executionOwner : undefined;
 		const ownership = owner ? this.client.executionState?.(owner) : undefined;
+		const execution = cancellation ?? (ownership === "current" && owner ? { owner } : undefined);
+		const runtimeRole = this.runtimeRole(record);
 		if (!cancellation && owner && ownership === "unknown") throw new AgentError("agent-unavailable");
 		const path = cancellation
 			? cancellation.path
@@ -1162,8 +1233,8 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 							this.runtimeProvider(record),
 							record.projectId,
 							this.previewChatId(record),
-							...(cancellation ? [cancellation] : ownership === "current" && owner ? [{ owner }] : []),
-							...(record.managedRole === "code-review" ? [record.managedRole] : []),
+							...(execution || runtimeRole.length ? [execution] : []),
+							...runtimeRole,
 						);
 		if (result.state === "unavailable" || (cancellation?.unverifiedLegacy && result.state !== "active"))
 			throw new AgentError("agent-unavailable");
@@ -1258,6 +1329,11 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	}
 	private previewChatId(record: AgentThreadRecord): string | undefined {
 		return !record.managed && record.projectId ? record.id : undefined;
+	}
+	private runtimeRole(record: AgentThreadRecord): [] | [CodexThreadRole] {
+		if (!record.managed || record.upstreamRecovery) return [];
+		if (record.managedRole === "implementation") return [{ role: "implementation", threadId: record.id }];
+		return record.managedRole === "code-review" ? ["code-review"] : [];
 	}
 	/** A new Codex turn starts the client-observed prefill clock; the same turn keeps its original start. */
 	private turnStart(previous: AgentThreadRecord, updated: AgentThreadRecord): AgentThreadRecord {

@@ -37,6 +37,7 @@ const remoteJob = runStatus.extend({
 const runPage = z.object({ total_count: z.int().nonnegative(), workflow_runs: z.array(remoteRun) });
 const jobPage = z.object({ total_count: z.int().nonnegative(), jobs: z.array(remoteJob) });
 export type RemoteRun = PipelineRun & { remoteRun: NonNullable<PipelineRun["remoteRun"]> };
+type RemoteTestCheckpoint = (run: RemoteRun, deadlineExceeded?: boolean) => Promise<void>;
 
 function state(value: z.infer<typeof runStatus>): PipelineRun["state"] {
 	if (["queued", "requested", "waiting", "pending"].includes(value.status)) return "pending";
@@ -69,6 +70,21 @@ export class GithubActionsProvider {
 	}
 
 	async execute(run: RemoteRun, dispatch: boolean, shutdown: AbortSignal): Promise<void> {
+		await this.executeRun(run, dispatch, shutdown, (current) => this.store.save(current));
+		if (run.finishedAt !== null) await this.store.cleaned(run.id);
+	}
+
+	executeRemoteTest(run: RemoteRun, shutdown: AbortSignal, checkpoint: RemoteTestCheckpoint): Promise<void> {
+		return this.executeRun(run, run.remoteRun.pushPhase === "pending", shutdown, checkpoint, true);
+	}
+
+	private async executeRun(
+		run: RemoteRun,
+		dispatch: boolean,
+		shutdown: AbortSignal,
+		checkpoint: RemoteTestCheckpoint,
+		remoteTest = false,
+	): Promise<void> {
 		const deadline = Date.parse(run.remoteRun.deadlineAt);
 		const timeout = new AbortController();
 		const timer = new AbortController();
@@ -83,12 +99,12 @@ export class GithubActionsProvider {
 		let conclusion: z.infer<typeof remoteRun> | undefined;
 		let failure: string | undefined;
 		try {
-			if (dispatch && !signal.aborted) failure = await this.push(run, signal);
+			if (dispatch && !signal.aborted) failure = await this.push(run, signal, checkpoint, remoteTest);
 			let delay = 10_000;
 			while (!failure && !signal.aborted && remaining() > 0) {
 				let wait = 10_000;
 				try {
-					const observed = conclusion ?? (await this.observe(run, signal));
+					const observed = conclusion ?? (await this.observe(run, signal, checkpoint, remoteTest));
 					if (observed) {
 						const currentState = state(observed);
 						if (observed.status === "completed") conclusion = observed;
@@ -96,10 +112,10 @@ export class GithubActionsProvider {
 							run.state = currentState;
 							if (currentState === "running")
 								run.startedAt ??= observed.run_started_at ?? this.now().toISOString();
-							await this.store.save(run);
+							await checkpoint(run);
 						}
 						run.jobs = await this.jobs(run, signal);
-						await this.store.save(run);
+						await checkpoint(run);
 						if (conclusion) break;
 					}
 					delay = 10_000;
@@ -115,7 +131,7 @@ export class GithubActionsProvider {
 				}
 				await this.sleep(Math.max(0, Math.min(wait, remaining())), signal).catch(() => {});
 			}
-			if (shutdown.aborted && !conclusion) return;
+			if (shutdown.aborted && (remoteTest || !conclusion)) return;
 			run.remoteRun.conclusion = conclusion?.conclusion ?? undefined;
 			run.state = conclusion ? state(conclusion) : "failed";
 			run.startedAt ??= conclusion?.run_started_at ?? null;
@@ -127,7 +143,9 @@ export class GithubActionsProvider {
 				: (failure
 					?? (run.remoteRun.runId === undefined
 						? "No matching GitHub Actions run appeared before the deadline."
-						: "GitHub Actions exceeded the pipeline deadline."));
+						: remoteTest
+							? "GitHub Actions exceeded the remote test deadline."
+							: "GitHub Actions exceeded the pipeline deadline."));
 			for (const job of run.jobs) {
 				if (job.state === "running" || job.state === "pending") {
 					job.state = "interrupted";
@@ -140,18 +158,24 @@ export class GithubActionsProvider {
 					}
 				}
 			}
-			await this.store.save(run);
-			await this.store.cleaned(run.id);
+			await checkpoint(run, !conclusion && !failure && (timeout.signal.aborted || remaining() <= 0));
 		} finally {
 			timer.abort();
 		}
 	}
 
-	private async push(run: RemoteRun, signal: AbortSignal): Promise<string | undefined> {
+	private async push(
+		run: RemoteRun,
+		signal: AbortSignal,
+		checkpoint: RemoteTestCheckpoint,
+		remoteTest: boolean,
+	): Promise<string | undefined> {
 		const remote = run.remoteRun;
 		const ref = `refs/heads/${remote.branch}`;
+		// Once this checkpoint is durable, recovery only observes the saved identity.
 		remote.pushPhase = "pushing";
-		await this.store.save(run);
+		await checkpoint(run);
+		if (signal.aborted) return undefined;
 		try {
 			const output = await this.git.run(
 				[
@@ -169,24 +193,32 @@ export class GithubActionsProvider {
 				undefined,
 				signal,
 			);
-			if (
-				!output.split("\n").some((line) => {
-					const [flag, refspec] = line.split("\t");
-					return flag === "*" && refspec === `${run.commit}:${ref}`;
-				})
-			)
-				return "The generated GitHub Actions branch already exists or its creation could not be verified.";
+			const update = output
+				.split("\n")
+				.map((line) => line.split("\t"))
+				.find(([, refspec]) => refspec === `${run.commit}:${ref}`);
+			if (remoteTest && update?.[0] === "=") return "The generated GitHub Actions branch already exists.";
+			if (update?.[0] !== "*")
+				return remoteTest
+					? undefined
+					: "The generated GitHub Actions branch already exists or its creation could not be verified.";
 		} catch (error) {
 			if (error instanceof GitError && error.leaseRejected)
 				return "The generated GitHub Actions branch already exists.";
+			if (remoteTest) return undefined;
 			return "The selected commit could not be pushed to the GitHub Actions repository.";
 		}
 		remote.pushPhase = "pushed";
-		await this.store.save(run);
+		await checkpoint(run);
 		return undefined;
 	}
 
-	private async observe(run: RemoteRun, signal: AbortSignal) {
+	private async observe(
+		run: RemoteRun,
+		signal: AbortSignal,
+		checkpoint: RemoteTestCheckpoint,
+		originalAttempt: boolean,
+	) {
 		const remote = run.remoteRun;
 		const base = `repos/${remote.repository}/actions/runs`;
 		const matches = (candidate: z.infer<typeof remoteRun>) =>
@@ -195,16 +227,17 @@ export class GithubActionsProvider {
 			&& candidate.event === "push"
 			&& candidate.head_branch === remote.branch
 			&& candidate.head_sha === run.commit;
-		if (remote.runId !== undefined) {
+		const readAttempt = async () => {
 			const candidate = await this.client.read(
 				`${base}/${remote.runId}/attempts/${remote.attempt}`,
 				remoteRun,
 				signal,
 			);
 			if (!matches(candidate) || candidate.id !== remote.runId || candidate.run_attempt !== remote.attempt)
-				throw new GithubReadError();
+				throw new GithubReadError(originalAttempt);
 			return candidate;
-		}
+		};
+		if (remote.runId !== undefined) return readAttempt();
 		const query = new URLSearchParams({
 			branch: remote.branch,
 			event: "push",
@@ -216,9 +249,10 @@ export class GithubActionsProvider {
 			const candidate = result.workflow_runs.find(matches);
 			if (candidate) {
 				remote.runId = candidate.id;
-				remote.attempt = candidate.run_attempt;
-				await this.store.save(run);
-				return candidate;
+				// Run listings can report the latest rerun. A remote test belongs to its original push.
+				remote.attempt = originalAttempt ? 1 : candidate.run_attempt;
+				await checkpoint(run);
+				return remote.attempt === candidate.run_attempt ? candidate : readAttempt();
 			}
 			if (result.total_count <= page * 100 || result.workflow_runs.length < 100) break;
 		}

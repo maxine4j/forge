@@ -77,6 +77,8 @@ function displayTitle(value?: string | null): string | undefined {
 	);
 }
 
+export type CodexThreadRole = ManagedRole | { role: "implementation"; threadId: string };
+
 export interface ICodexAgentClient {
 	reconcile(
 		id?: string,
@@ -85,7 +87,7 @@ export interface ICodexAgentClient {
 		projectId?: string,
 		chatId?: string,
 		execution?: ReconciliationOptions,
-		role?: ManagedRole,
+		role?: CodexThreadRole,
 	): Promise<ExecutionReconciliation>;
 	executionState?(owner?: string): "current" | "terminated" | "unknown";
 	/** Uses persistent Codex history. Failures throw AgentError; requests are never replayed. */
@@ -95,7 +97,7 @@ export interface ICodexAgentClient {
 		projectId?: string,
 		chatId?: string,
 		recordOwner?: CodexRequestExecution["recordOwner"],
-		role?: ManagedRole,
+		role?: CodexThreadRole,
 	): Promise<string>;
 	resume(
 		id: string,
@@ -103,7 +105,7 @@ export interface ICodexAgentClient {
 		provider?: InferenceProvider,
 		projectId?: string,
 		chatId?: string,
-		role?: ManagedRole,
+		role?: CodexThreadRole,
 	): Promise<AgentRuntimeView>;
 	/** Loads stored history without starting or subscribing to a runtime thread. Throws AgentError. */
 	loadHistory(id: string): Promise<AgentRuntimeView>;
@@ -195,6 +197,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		private readonly webPreviewMcp?: (chatId: string) => PrivateMcpOptions | undefined,
 		private readonly ollamaModels?: (endpoint: string) => Promise<AgentOptions["models"]>,
 		private readonly runtimeMetrics?: IAgentRuntimeMetrics,
+		private readonly remoteTestsMcp?: (threadId: string) => PrivateMcpOptions | undefined,
 	) {
 		this.initialEpoch = connection.executionEpoch();
 		connection.subscribe((method, params) => this.notification(method, params));
@@ -209,7 +212,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		projectId?: string,
 		chatId?: string,
 		recordOwner?: CodexRequestExecution["recordOwner"],
-		role?: ManagedRole,
+		role?: CodexThreadRole,
 	): Promise<string> {
 		return this.guard(async () => {
 			path = await this.realpath(path);
@@ -241,7 +244,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		projectId?: string,
 		chatId?: string,
 		execution?: ReconciliationOptions,
-		role?: ManagedRole,
+		role?: CodexThreadRole,
 	): Promise<ExecutionReconciliation> {
 		let owner = execution?.owner;
 		const unavailable = (reason: ReconciliationFailure): ExecutionReconciliation => {
@@ -363,7 +366,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		provider?: InferenceProvider,
 		projectId?: string,
 		chatId?: string,
-		role?: ManagedRole,
+		role?: CodexThreadRole,
 	): Promise<AgentRuntimeView> {
 		this.resuming.add(id);
 		return this.guard(async () => {
@@ -998,10 +1001,11 @@ export class CodexAgentClient implements ICodexAgentClient {
 		provider?: InferenceProvider,
 		projectId?: string,
 		chatId?: string,
-		role?: ManagedRole,
+		role?: CodexThreadRole,
 	) {
 		const backlog = projectId ? this.backlogMcp?.(projectId) : undefined;
 		const preview = projectId && chatId ? this.webPreviewMcp?.(chatId) : undefined;
+		const remoteTests = projectId && typeof role === "object" ? this.remoteTestsMcp?.(role.threadId) : undefined;
 		return {
 			cwd: path,
 			...(role === "code-review"
@@ -1021,6 +1025,9 @@ export class CodexAgentClient implements ICodexAgentClient {
 					: {}),
 				...(preview
 					? { "mcp_servers.forge_web_preview": { ...preview, default_tools_approval_mode: "approve" } }
+					: {}),
+				...(remoteTests
+					? { "mcp_servers.forge_remote_tests": { ...remoteTests, default_tools_approval_mode: "approve" } }
 					: {}),
 				...(provider?.compactionThresholdTokens !== undefined
 					? { model_auto_compact_token_limit: provider.compactionThresholdTokens }

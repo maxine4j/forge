@@ -30,6 +30,7 @@ import type { Actor } from "../auth/types.ts";
 import { ModelProviderError } from "../model-providers/errors.ts";
 import { type IModelProviderService } from "../model-providers/model-provider-service.ts";
 import type { PipelineService } from "../pipelines/pipeline-service.ts";
+import type { RemoteTestCompletion } from "../remote-tests/service.ts";
 import type { ITaskAgents } from "../task-agents/task-agent-service.ts";
 import { WorkspaceError, WorktreeRecoveryError } from "../workspaces/errors.ts";
 import type { ITicketMergeClient } from "../workspaces/workspace-merge-client.ts";
@@ -771,6 +772,36 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			await this.store.save(next);
 			this.wake();
 			return this.summary(next);
+		});
+	}
+	async steerRemoteTestCompletion(
+		actor: Actor,
+		{ ticketId, threadId, projectId }: Pick<RemoteTestCompletion, "ticketId" | "threadId" | "projectId">,
+		text: string,
+	): Promise<void> {
+		this.access.assertOwner(actor);
+		await this.serialize(async () => {
+			const ticket = await this.tickets.get(ticketId);
+			if (ticket?.status !== "in-progress" || ticket.archivedAt) return;
+			if ((await this.store.preemption())?.ticketId === ticketId) return;
+			const job = await this.store.get(ticketId);
+			if (
+				job?.implementerId !== threadId
+				|| (job.executionRepositoryId ?? ticket.projectId) !== projectId
+				|| (job.phase !== "implementation" && job.phase !== "rebase")
+				|| job.state !== "running"
+				|| !job.turnId
+				|| job.turnId === job.previousTurnId
+				|| job.context?.stage === "report"
+				|| job.reportRetrySourceTurnId
+			)
+				return;
+			try {
+				await this.agents.steer(actor, threadId, job.turnId, text);
+			} catch (err) {
+				if (!(err instanceof AgentError) || (err.code !== "agent-conflict" && err.code !== "agent-not-found"))
+					throw err;
+			}
 		});
 	}
 	async message(

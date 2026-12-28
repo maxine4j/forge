@@ -20,7 +20,7 @@ import { ticketPlanGuidance, ticketSinglePlanGuidance } from "./ticket-plan-form
 import type { TicketWorkflowRecord } from "./types.ts";
 
 type TicketInstructions = Pick<ForgeSettings, "planningInstructions" | "implementationInstructions">
-	& Partial<Pick<ForgeSettings, "reviewInstructions">>;
+	& Partial<Pick<ForgeSettings, "reviewInstructions" | "ciProvider">>;
 const completionInstruction =
 	"Report complete only when the full assignment is finished and the required changes are committed. Assess the full assignment even when the latest request is a diagnostic or recovery instruction.";
 const handoverInstruction =
@@ -267,7 +267,17 @@ export class TicketPrompts implements ITicketPrompts {
 	}
 
 	assignment(ticket: Ticket, job: TicketWorkflowRecord): string {
-		return this.withRecommendations(ticket, this.scope(ticket, job));
+		const scope = this.scope(ticket, job);
+		const remoteTests =
+			!job.message
+			&& (job.phase === "implementation" || job.phase === "rebase")
+			&& this.instructions?.().ciProvider?.kind === "github-actions";
+		return this.withRecommendations(
+			ticket,
+			remoteTests
+				? `${scope}\n\nFor expensive checks that need Docker, use forge_remote_tests.run_command. Continue useful work while Forge monitors the job. After the completion message, use forge_remote_tests.get_logs with the job ID to read the output.`
+				: scope,
+		);
 	}
 
 	private withRecommendations(ticket: Ticket, prompt: string): string {

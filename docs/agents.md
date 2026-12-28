@@ -44,6 +44,35 @@ See [backlog write rules](tickets.md#agent-backlog-writes),
 [listener lifecycle](architecture.md#private-backlog-mcp) and
 [credential-free verification](development.md#backlog-mcp-verification).
 
+## Implementer remote test tools
+
+Forge configures the private `forge_remote_tests` MCP server on managed
+Implementer thread start, resume and recovery. Its bearer is scoped to the
+durable Forge thread. `run_command({ command })` requires a current
+[implementation or rebase assignment](tickets.md#implementer-completion-and-handover)
+with an active turn and ready worktree. Forge accepts nonblank Bash text up to
+8 KiB and returns a job ID after capturing the worktree. The configured GitHub
+Actions repository receives the snapshot under its existing visibility and
+workflow settings.
+
+Submit expensive checks and continue useful work while Forge monitors the job.
+On completion Forge can steer only the originating thread's active
+implementation or rebase turn, using its expected turn ID. The message gives
+the job ID, status and exit code when available. Each job gets at most one
+delivery attempt. Settled or otherwise ineligible threads can still look up
+the result. Completion never starts a turn.
+
+`get_logs({ jobId })` is scoped to the submitting thread and remains available
+after its turn settles. The result contains `status`, `exitCode`, `output`,
+`truncated` and `detail`. Pending jobs have empty output and a null exit code.
+Terminal output is limited to a 64 KiB tail. A null exit code or unavailable log
+can be accompanied by a detail message. If the GitHub Actions destination is
+unconfigured or unavailable, submission returns a tool error and local testing
+remains available.
+
+See [snapshot, runner and log handling](git-and-ci.md#implementer-remote-tests)
+and [service lifecycle](architecture.md#private-remote-test-mcp).
+
 ## Standalone web preview tool
 
 The private `forge_web_preview` MCP server provides `open_web_page` with a
