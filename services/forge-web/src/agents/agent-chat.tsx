@@ -10,7 +10,7 @@ import { ticketWorkflowSchema, type TicketWorkflow } from "@forge/contracts/tick
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { ResourcePoller } from "../api/resource-poller.ts";
-import { ProjectChatCapacityError, type IWorkspaceApi } from "../api/workspace-api.ts";
+import { ProjectChatCapacityError, WorkspaceApiError, type IWorkspaceApi } from "../api/workspace-api.ts";
 import { useErrorState, useFailureToast } from "../toasts/toasts.tsx";
 import {
 	buildPreviewFeedbackPayload,
@@ -157,7 +157,8 @@ export const Conversation = ({
 	const resetCursor = useRef(() => {});
 	const acting = useRef(false);
 	const [loadingHistory, setLoadingHistory] = useState(true);
-	const [historyFailed, setHistoryFailed] = useState(false);
+	const [historyError, setHistoryError] = useState<string>();
+	const historyFailed = !!historyError;
 	const historyNeeded = useRef(true);
 	const retryHistory = useRef(false);
 	const recoveryBlocked = useRef(false);
@@ -223,20 +224,22 @@ export const Conversation = ({
 						// A history response replaces the live transcript; the next read is a fresh snapshot.
 						cursor = undefined;
 						historyNeeded.current = false;
-						setHistoryFailed(false);
+						setHistoryError(undefined);
 						setError("");
 					}
 					lastItems = recovered.items;
 					return recovered;
-				} catch (error) {
+				} catch (cause) {
 					recoveryBlocked.current = true;
 					if (!signal.aborted) {
-						setHistoryFailed(true);
-						setError(
-							retry && error instanceof Error
-								? error.message
-								: "Could not load chat history. Retry loading history, or create a new chat if recovery keeps failing. This chat’s work is retained.",
-						);
+						const worktreeError = cause instanceof WorkspaceApiError && cause.code === "worktree-recovery";
+						setHistoryError(worktreeError ? cause.message : "Conversation history is unavailable.");
+						if (!worktreeError)
+							setError(
+								retry && cause instanceof Error
+									? cause.message
+									: "Could not load chat history. Retry loading history, or create a new chat if recovery keeps failing. This chat’s work is retained.",
+							);
 					}
 					return value;
 				}
@@ -245,7 +248,7 @@ export const Conversation = ({
 				snapshots?.set(id, value);
 				setView(value);
 				setLoadingHistory(false);
-				if (messagePath && !recoveryBlocked.current) setHistoryFailed(false);
+				if (messagePath && !recoveryBlocked.current) setHistoryError(undefined);
 			},
 			(message) => {
 				setLoadingHistory(false);
@@ -300,6 +303,12 @@ export const Conversation = ({
 		};
 	}, [api, id, snapshots, setError, messagePath]);
 	useEffect(() => {
+		if (!messagePath || blocked || !recoveryBlocked.current) return;
+		recoveryBlocked.current = false;
+		historyNeeded.current = true;
+		poller.current?.refresh();
+	}, [blocked, messagePath]);
+	useEffect(() => {
 		selection.current = selected;
 		if (!selected) return;
 		historyNeeded.current = true;
@@ -311,7 +320,7 @@ export const Conversation = ({
 		lastRecovery.current = recoveryRevision;
 		historyNeeded.current = true;
 		recoveryBlocked.current = false;
-		setHistoryFailed(false);
+		setHistoryError(undefined);
 		setError("");
 		poller.current?.refresh();
 	}, [recoveryRevision, setError]);
@@ -417,7 +426,9 @@ export const Conversation = ({
 					{notices}
 					{(historyFailed || (ticketChat && !view && !loadingHistory)) && (
 						<>
-							{ticketChat && <p role='status'>Conversation history is unavailable.</p>}
+							{ticketChat && (
+								<p role='status'>{historyError ?? "Conversation history is unavailable."}</p>
+							)}
 							<button
 								type='button'
 								disabled={busy || loadingHistory}

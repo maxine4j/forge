@@ -23,7 +23,7 @@ import type { IAccessService } from "../auth/access-service.ts";
 import type { Actor } from "../auth/types.ts";
 import type { IProjectService } from "../projects/project-service.ts";
 import { TicketError } from "../tickets/errors.ts";
-import { WorkspaceError } from "./errors.ts";
+import { WorkspaceError, WorktreeRecoveryError } from "./errors.ts";
 import type { TicketMergeLocation, WorkspaceLocation, WorkspaceRecord } from "./types.ts";
 import type { IWorkspaceClient } from "./workspace-client.ts";
 import type { IWorkspaceDiffClient } from "./workspace-diff-client.ts";
@@ -39,12 +39,12 @@ export interface IWorkspaceService {
 	): Promise<Workspace>;
 	/** Reports unverifiable checkouts as failed without changing their stored state. */
 	list(actor: Actor, projectId: string): Promise<Workspace[]>;
-	get(actor: Actor, id: string): Promise<Workspace>;
+	get(actor: Actor, id: string, includeHead?: boolean): Promise<Workspace>;
 	rename(actor: Actor, id: string, input: CreateWorkspace): Promise<Workspace>;
 	/** Archives only. Working files, commits, branch and durable identity are retained. */
 	archive(actor: Actor, id: string): Promise<Workspace>;
 	retry(actor: Actor, id: string): Promise<Workspace>;
-	resolve(actor: Actor, id: string): Promise<WorkspaceLocation>;
+	resolve(actor: Actor, id: string, ticketProjectId?: string): Promise<WorkspaceLocation>;
 	tree(actor: Actor, id: string, path: string): Promise<WorkspaceTree>;
 	readFile(actor: Actor, id: string, path: string): Promise<WorkspaceFile>;
 	createFile(actor: Actor, id: string, input: CreateWorkspaceFile): Promise<WorkspaceFile>;
@@ -154,9 +154,12 @@ export class WorkspaceService implements IWorkspaceService, IMergedWorkspaceClea
 			),
 		);
 	}
-	async get(actor: Actor, id: string): Promise<Workspace> {
+	async get(actor: Actor, id: string, includeHead = true): Promise<Workspace> {
 		this.access.assertOwner(actor);
-		return this.serialize(async () => this.publicWorkspace(await this.require(id)));
+		return this.serialize(async () => {
+			const record = await this.require(id);
+			return includeHead ? this.publicWorkspace(record) : record;
+		});
 	}
 	async rename(actor: Actor, id: string, input: CreateWorkspace): Promise<Workspace> {
 		this.access.assertOwner(actor);
@@ -214,10 +217,14 @@ export class WorkspaceService implements IWorkspaceService, IMergedWorkspaceClea
 			return this.prepare(intent);
 		});
 	}
-	async resolve(actor: Actor, id: string): Promise<WorkspaceLocation> {
+	async resolve(actor: Actor, id: string, ticketProjectId?: string): Promise<WorkspaceLocation> {
 		this.access.assertOwner(actor);
 		return this.serialize(async () => {
 			const record = await this.ready(id);
+			if (ticketProjectId && record.projectId !== ticketProjectId)
+				throw new WorktreeRecoveryError("The task worktree belongs to a different repository.");
+			if (ticketProjectId && this.client.recoverTicketCheckout)
+				return { workspace: record, path: await this.client.recoverTicketCheckout(record) };
 			return { workspace: await this.publicWorkspace(record), path: await this.client.location(record) };
 		});
 	}

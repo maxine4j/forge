@@ -16,8 +16,13 @@ import type { InferenceProvider } from "@forge/contracts/settings";
 import { z } from "zod";
 
 import type { CodexRequestExecution, ICodexAgentConnection } from "../accounts/codex-connection.ts";
-import { CodexConnectionError, CodexRequestTimeout, CodexRpcError } from "../accounts/codex-connection.ts";
-import { AgentError } from "../agents/errors.ts";
+import {
+	CodexConnectionError,
+	CodexRequestNotSent,
+	CodexRequestTimeout,
+	CodexRpcError,
+} from "../accounts/codex-connection.ts";
+import { AgentError, TurnDispatchRejected } from "../agents/errors.ts";
 import type { ManagedRole } from "../agents/types.ts";
 import type { BacklogMcpOptions } from "../backlog-mcp/types.ts";
 import { modelRates } from "../cost/api-pricing.ts";
@@ -746,6 +751,8 @@ export class CodexAgentClient implements ICodexAgentClient {
 				const model = settings?.model ?? this.models.get(id);
 				if (usage?.phase === "chat") this.chatThreads.add(id);
 				if (usage?.phase === "planning" && !model) throw new AgentError("agent-unavailable");
+				const prior = usage?.phase !== "chat" && usage ? { ...view } : undefined;
+				const wasSettled = this.settled.has(id);
 				view.status = "running";
 				this.settled.delete(id);
 				delete view.turnId;
@@ -860,6 +867,27 @@ export class CodexAgentClient implements ICodexAgentClient {
 						view.turnFailure = "usage-limit";
 						this.settled.add(id);
 						this.syncEligible(id);
+					} else if (
+						prior
+						&& !view.turnId
+						&& (cause instanceof TurnDispatchRejected
+							|| cause instanceof CodexRequestNotSent
+							|| (cause instanceof CodexRpcError && [-32601, -32602].includes(cause.code)))
+					) {
+						Object.assign(view, prior);
+						if (wasSettled) this.settled.add(id);
+						this.syncEligible(id);
+						this.emit(id);
+						throw cause instanceof TurnDispatchRejected
+							? cause
+							: new TurnDispatchRejected(
+									cause instanceof CodexRequestNotSent
+										? "The Codex connection became unavailable before Forge could send the turn."
+										: cause.code === -32601
+											? "Codex rejected the dispatch because it does not support starting turns."
+											: "Codex rejected the turn start parameters.",
+									{ cause },
+								);
 					} else view.status = "uncertain";
 					this.emit(id);
 					throw cause;
@@ -1062,7 +1090,10 @@ export class CodexAgentClient implements ICodexAgentClient {
 		params: unknown,
 		execution?: CodexRequestExecution,
 	): Promise<unknown> {
-		if (this.releasedWorktrees.has(path)) throw new AgentError("agent-unavailable");
+		if (this.releasedWorktrees.has(path)) {
+			if (method === "turn/start") throw new TurnDispatchRejected("The worktree was released before dispatch.");
+			throw new AgentError("agent-unavailable");
+		}
 		const pending = this.runtimeRequests.get(path) ?? new Set<Promise<unknown>>();
 		this.runtimeRequests.set(path, pending);
 		const request = execution

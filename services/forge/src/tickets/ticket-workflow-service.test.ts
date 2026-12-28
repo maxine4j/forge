@@ -1323,6 +1323,64 @@ test("explicit reconcile requests workspace recovery and surfaces errors while l
 	expect(f.agents.dispatch).toHaveBeenCalledOnce();
 });
 
+test.each(["unsent", "ambiguous", "active"] as const)(
+	"reconciliation handles a retry with a previously completed turn and %s dispatch",
+	async (outcome) => {
+		const f = fixture();
+		const ticket = f.create();
+		await f.service.move(actor, ticket, { status: "todo" });
+		await f.service.tick(actor);
+		const running = f.jobs.get(ticket.id)!;
+		const id = running.plannerId!;
+		const plan = { revision: 1, text: "Keep this plan" };
+		f.complete(id);
+		f.jobs.set(ticket.id, {
+			...running,
+			state: "uncertain",
+			plan,
+			previousTurnId: running.turnId,
+			turnId: undefined,
+			dispatchUnsent: outcome === "unsent" ? true : undefined,
+			message: "Do not replay",
+		});
+		if (outcome === "active") {
+			f.agents.resume.mockImplementationOnce(async () => {
+				const view = f.views.get(id)!;
+				view.thread = { ...view.thread, status: "running", turnId: "new-turn" };
+				return structuredClone(view);
+			});
+		}
+		f.agents.plan.mockClear();
+		if (outcome === "ambiguous")
+			await expect(f.service.recover(actor, ticket.id)).rejects.toThrow("ticket-unavailable");
+		else await f.service.recover(actor, ticket.id);
+		await f.service.tick(actor);
+		expect(f.agents.dispatch).toHaveBeenCalledOnce();
+		expect(f.agents.plan).not.toHaveBeenCalled();
+		expect(f.jobs.get(ticket.id)).toMatchObject({ plan, workspaceId: running.workspaceId, plannerId: id });
+		if (outcome === "unsent") {
+			expect(f.jobs.get(ticket.id)).toMatchObject({
+				state: "failed",
+				executionError: expect.stringContaining("before sending"),
+			});
+			await f.service.message(actor, ticket, "Fresh follow-up");
+			await f.service.tick(actor);
+			expect(f.agents.dispatch).toHaveBeenCalledTimes(2);
+			expect(f.agents.dispatch.mock.calls[1]?.slice(1, 3)).toEqual([
+				id,
+				expect.stringContaining("Fresh follow-up"),
+			]);
+		} else {
+			await expect(f.service.message(actor, ticket, "Duplicate")).rejects.toThrow("ticket-conflict");
+			expect(f.jobs.get(ticket.id)).toMatchObject(
+				outcome === "active"
+					? { state: "running", turnId: "new-turn" }
+					: { state: "uncertain", executionError: expect.stringContaining("could not verify") },
+			);
+		}
+	},
+);
+
 test("startup restarts an interrupted planning execution and an explicit reconcile still fails it", async () => {
 	const f = fixture();
 	const ticket = f.create();
@@ -5774,7 +5832,7 @@ test("generic interruptions, non-OpenAI pins, archived waits, and stale turns st
 	// A usage-limit failure recorded for a different turn is stale evidence, not this interruption.
 	f.jobs.set(local.id, { ...f.jobs.get(local.id)!, state: "running", turnId: "turn-stale" });
 	await f.service.tick(actor);
-	expect(f.jobs.get(local.id)?.state).toBe("failed");
+	expect(f.jobs.get(local.id)?.state).toBe("uncertain");
 	expect(readQuotaWindows).not.toHaveBeenCalled();
 	// An archived ticket's wait is no longer eligible, so the scheduler makes no quota request.
 	const archivedTicket = f.create("TASK-3");

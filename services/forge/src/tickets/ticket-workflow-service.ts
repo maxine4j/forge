@@ -1,5 +1,5 @@
 import { createLogger } from "@forge/backend-infrastructure/logger";
-import { resolveAgentSettings, type AgentOptions } from "@forge/contracts/agents";
+import { resolveAgentSettings, type AgentOptions, type AgentThread } from "@forge/contracts/agents";
 import { defaultMaxHandoffs } from "@forge/contracts/model-providers";
 import type { TaskAgent } from "@forge/contracts/task-agents";
 import {
@@ -24,13 +24,14 @@ import type {
 } from "@forge/contracts/tickets";
 
 import type { ITicketAgents } from "../agents/agent-service.ts";
-import { AgentCatalogError, AgentError } from "../agents/errors.ts";
+import { AgentCatalogError, AgentError, TurnDispatchRejected } from "../agents/errors.ts";
 import type { IAccessService } from "../auth/access-service.ts";
 import type { Actor } from "../auth/types.ts";
 import { ModelProviderError } from "../model-providers/errors.ts";
 import { type IModelProviderService } from "../model-providers/model-provider-service.ts";
 import type { PipelineService } from "../pipelines/pipeline-service.ts";
 import type { ITaskAgents } from "../task-agents/task-agent-service.ts";
+import { WorkspaceError, WorktreeRecoveryError } from "../workspaces/errors.ts";
 import type { ITicketMergeClient } from "../workspaces/workspace-merge-client.ts";
 import type {
 	IMergedWorkspaceCleanup,
@@ -94,6 +95,16 @@ const archiveBlockedStates: TicketWorkflowRecord["state"][] = [
 ];
 /** Interval between quota recovery reads while at least one ticket waits on Codex quota. */
 const quotaCheckIntervalMs = 15 * 60_000;
+const dispatchUnverified =
+	"Forge could not verify whether the dispatch started a new turn. Reconcile execution before sending more work.";
+const dispatchNotSent = "Forge stopped before sending the dispatch to Codex. Send follow-up guidance to retry.";
+const workspaceFailure = (error: WorkspaceError) =>
+	error instanceof WorktreeRecoveryError ? error.message : "The task worktree could not be verified.";
+const isCurrentSettledTurn = (job: TicketWorkflowRecord, thread: AgentThread) =>
+	["completed", "failed", "interrupted"].includes(thread.status)
+	&& !!thread.turnId
+	&& thread.turnId !== job.previousTurnId
+	&& (!job.turnId || thread.turnId === job.turnId);
 /** The reported window durations that identify the Codex 5-hour and weekly rate limits. */
 const quotaWindowLabel = (minutes?: number): "five-hour" | "weekly" | undefined =>
 	minutes === 300 ? "five-hour" : minutes === 10080 ? "weekly" : undefined;
@@ -806,6 +817,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				...job,
 				state: "queued",
 				message: text.trim(),
+				executionError: undefined,
 				ciRepairPrompt: undefined,
 				reviewRepairPrompt: undefined,
 				reviewRepairAttempts: job.state === "failed" ? undefined : job.reviewRepairAttempts,
@@ -964,6 +976,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		if (!["interrupted", "failed"].includes(view.thread.status ?? "")) return false;
 		// A failure recorded for another turn is stale evidence and must not enter quota recovery.
 		if (job.turnId && view.thread.turnId && job.turnId !== view.thread.turnId) return false;
+		if (view.thread.turnId && view.thread.turnId === job.previousTurnId) return false;
 		const ticket = await this.tickets.get(job.ticketId);
 		if (!ticket || ticket.archivedAt || ticket.status !== "in-progress") return false;
 		const pin = job.phase === "planning" ? job.planningProviderSnapshot : job.implementationProviderSnapshot;
@@ -1075,6 +1088,18 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				return;
 			}
 			this.log.error({ err, ticketId: ticket.id }, "Ticket execution needs attention");
+			if (dispatched && (err instanceof TurnDispatchRejected || err instanceof WorkspaceError)) {
+				const message = err instanceof TurnDispatchRejected ? err.message : workspaceFailure(err);
+				if (job.phase === "code-review") await this.failReview(job, message);
+				else
+					await this.store.save({
+						...job,
+						state: threadIdFor(job) ? "failed" : "setup-failed",
+						dispatchUnsent: undefined,
+						executionError: message,
+					});
+				return;
+			}
 			// A rejected dispatch may carry the structured usage-limit rejection on the phase thread.
 			const threadId = job.phase === "planning" ? job.plannerId : job.implementerId;
 			if (job.phase !== "code-review" && dispatched && threadId) {
@@ -1141,6 +1166,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 					}),
 				...(job.state === "merge-queued" && job.resultSha ? { mergeRetryEligible: true as const } : {}),
 				providerSelectionError: err instanceof ModelProviderError || undefined,
+				executionError: state === "uncertain" ? dispatchUnverified : undefined,
 			});
 		}
 	}
@@ -1184,11 +1210,16 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				}
 				if (!["running", "dispatching", "uncertain"].includes(job.state)) continue;
 				const id = threadIdFor(job);
-				await this.store.save({ ...job, state: "uncertain" });
+				await this.store.save({
+					...job,
+					state: "uncertain",
+					executionError: job.executionError ?? dispatchUnverified,
+				});
 				if (!id) {
 					if (ticketId) throw new TicketError("ticket-unavailable");
 					continue;
 				}
+				let settled = false;
 				try {
 					if (ticketId) {
 						await this.agents.resume(actor, id, { retry: true });
@@ -1199,7 +1230,10 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 					}
 					const view = await this.agents.get(actor, id);
 					const thread = view.thread;
-					if (["interrupted", "failed"].includes(thread.status)) {
+					if (await this.recoverUnsent(actor, job, id, thread)) continue;
+					settled = isCurrentSettledTurn(job, thread);
+					if (settled && ["interrupted", "failed"].includes(thread.status)) {
+						await this.agents.verifyTicketWorkspace?.(actor, id);
 						if (job.phase === "code-review") {
 							await this.observe(actor, job);
 							continue;
@@ -1218,14 +1252,25 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 						continue;
 					}
 					await this.agents.resume(actor, id);
-					await this.observe(actor, { ...job, state: "uncertain" });
+					await this.observe(actor, { ...job, state: "uncertain", executionError: undefined });
 				} catch (err) {
 					this.log.error({ err, ticketId: job.ticketId }, "Could not reconcile ticket execution");
-					if (err instanceof TicketError && err.code === "ticket-conflict")
+					if (err instanceof WorkspaceError && settled) await this.failWorkspace(job, err);
+					else if (settled && err instanceof TicketError && err.code === "ticket-conflict")
 						await this.store.save({ ...job, state: "failed" });
-					else if (ticketId) {
-						if (err instanceof AgentError) throw new TicketError("ticket-unavailable", { cause: err });
-						throw err;
+					else {
+						await this.store.save({
+							...job,
+							state: "uncertain",
+							executionError:
+								err instanceof WorktreeRecoveryError
+									? `${err.message} ${dispatchUnverified}`
+									: dispatchUnverified,
+						});
+						if (ticketId) {
+							if (err instanceof AgentError) throw new TicketError("ticket-unavailable", { cause: err });
+							throw err;
+						}
 					}
 				}
 			}
@@ -1781,7 +1826,6 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				if (phase === "implementation") job.handoffPredecessorId = undefined;
 				await this.store.save(job);
 			}
-			if (!job.baseSha && job.workspaceId) job.baseSha = await this.merges.base(actor, job.workspaceId);
 			if (finalizing) {
 				// Hold the source thread's view while its context sample still protects report recovery.
 				const release = this.agents.holdThread?.(id) ?? (() => {});
@@ -1802,6 +1846,10 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				}
 			}
 			const currentThread = (await this.agents.get(actor, id)).thread;
+			if (["running", "waiting", "creating", "uncertain"].includes(currentThread.status)) {
+				await this.store.save({ ...job, state: "uncertain", executionError: dispatchUnverified });
+				return;
+			}
 			const priorTurn = currentThread.turnId;
 			const continuation = job.incompleteRetry?.pendingSourceTurnId;
 			if (
@@ -1882,12 +1930,19 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			if (job.phase === "rebase" && !job.reportRetrySourceTurnId) job.mergeRetryEligible = undefined;
 			job.turnId = undefined;
 			job.state = "dispatching";
+			job.executionError = undefined;
+			job.dispatchUnsent = true;
 			const retryBeforeDispatch = job.incompleteRetry;
 			if (continuation && retryBeforeDispatch)
 				job.incompleteRetry = { threadId: id, attempts: retryBeforeDispatch.attempts + 1 };
 			await this.store.save(job, undefined, this.dispatchHistory(job, current, automaticFollowUp));
 			let view;
 			try {
+				await this.agents.verifyTicketWorkspace?.(actor, id);
+				if (!job.baseSha && job.workspaceId) job.baseSha = await this.merges.base(actor, job.workspaceId);
+				// A crash before this write proves the dispatch never left Forge.
+				await this.store.save({ ...job, dispatchUnsent: undefined });
+				job.dispatchUnsent = undefined;
 				view = await this.agents.dispatch(
 					actor,
 					id,
@@ -1934,6 +1989,41 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				? "reviewProviderSnapshot"
 				: "implementationProviderSnapshot";
 	}
+	private async recoverUnsent(
+		actor: Actor,
+		job: TicketWorkflowRecord,
+		id: string,
+		thread: AgentThread,
+	): Promise<boolean> {
+		if (
+			!job.dispatchUnsent
+			|| job.turnId
+			|| ["running", "waiting", "creating", "uncertain"].includes(thread.status)
+			|| (thread.turnId && thread.turnId !== job.previousTurnId)
+		)
+			return false;
+		let reason = dispatchNotSent;
+		try {
+			await this.agents.verifyTicketWorkspace?.(actor, id);
+		} catch (error) {
+			if (!(error instanceof WorkspaceError)) throw error;
+			reason = workspaceFailure(error);
+		}
+		const failed = { ...job, dispatchUnsent: undefined, executionError: reason };
+		if (job.phase === "code-review") await this.failReview(failed, reason);
+		else await this.store.save({ ...failed, state: "failed" });
+		return true;
+	}
+	private async failWorkspace(job: TicketWorkflowRecord, error: WorkspaceError): Promise<void> {
+		if (job.phase === "code-review") await this.failReview(job, workspaceFailure(error));
+		else
+			await this.store.save({
+				...job,
+				state: "failed",
+				dispatchUnsent: undefined,
+				executionError: workspaceFailure(error),
+			});
+	}
 	private initialPhase(
 		ticket: Pick<Ticket, "executionSettings">,
 		job?: TicketWorkflowRecord,
@@ -1965,16 +2055,36 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			await this.store.save(job);
 		}
 		const { thread, requests, turnFailure } = await this.agents.get(actor, id);
+		if (await this.recoverUnsent(actor, job, id, thread)) return;
+		if (isCurrentSettledTurn(job, thread)) {
+			try {
+				await this.agents.verifyTicketWorkspace?.(actor, id);
+			} catch (error) {
+				if (!(error instanceof WorkspaceError)) throw error;
+				await this.failWorkspace(job, error);
+				return;
+			}
+		}
 		if (job.phase === "code-review") {
 			if (thread.status === "uncertain") {
-				await this.store.save({ ...job, state: "uncertain" });
+				await this.store.save({
+					...job,
+					state: "uncertain",
+					executionError: job.executionError ?? dispatchUnverified,
+				});
 			} else if (thread.status === "running" || thread.status === "waiting") {
 				if (
 					thread.turnId
 					&& thread.turnId !== job.previousTurnId
 					&& (!job.turnId || (job.turnId === thread.turnId && job.state !== "running"))
 				)
-					await this.store.save({ ...job, state: "running", turnId: thread.turnId });
+					await this.store.save({
+						...job,
+						state: "running",
+						turnId: thread.turnId,
+						dispatchUnsent: undefined,
+						executionError: undefined,
+					});
 			} else if (
 				thread.status === "completed"
 				&& thread.turnId
@@ -1982,18 +2092,53 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				&& (!job.turnId || job.turnId === thread.turnId)
 			) {
 				await this.settleReview(actor, job, id, thread.turnId);
-			} else {
+			} else if (
+				thread.turnId
+				&& thread.turnId !== job.previousTurnId
+				&& (!job.turnId || thread.turnId === job.turnId)
+			) {
 				await this.failReview(job, "The Reviewer turn did not complete. Retry merge to start a fresh review.");
+			} else {
+				await this.store.save({
+					...job,
+					state: "uncertain",
+					executionError: job.executionError ?? dispatchUnverified,
+				});
 			}
 			return;
 		}
 		const emergencyReport = job.context?.stage === "report";
 		const finalizing = emergencyReport || !!job.reportRetrySourceTurnId;
 		if (thread.status === "uncertain") {
-			await this.store.save({ ...job, state: "uncertain" });
+			await this.store.save({
+				...job,
+				state: "uncertain",
+				executionError: job.executionError ?? dispatchUnverified,
+			});
 			return;
 		}
-		if (["interrupted", "failed"].includes(thread.status)) {
+		if (!job.turnId && !thread.turnId && thread.status === "failed" && turnFailure === "usage-limit") {
+			if (!(await this.classifyQuotaFailure(job, { thread, turnFailure })))
+				await this.store.save({
+					...job,
+					state: "failed",
+					executionError: "Codex rejected the dispatch because its usage limit was reached.",
+				});
+			return;
+		}
+		const terminalFailure = ["interrupted", "failed"].includes(thread.status);
+		if (
+			(!thread.turnId && (!terminalFailure || job.previousTurnId))
+			|| (thread.turnId && (thread.turnId === job.previousTurnId || (job.turnId && thread.turnId !== job.turnId)))
+		) {
+			await this.store.save({
+				...job,
+				state: "uncertain",
+				executionError: job.executionError ?? dispatchUnverified,
+			});
+			return;
+		}
+		if (terminalFailure) {
 			// A confirmed usage-limit interruption waits on quota instead of consuming failure handling.
 			if (await this.classifyQuotaFailure(job, { thread, turnFailure })) return;
 			const sample =
@@ -2022,14 +2167,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			});
 			return;
 		}
-		if (!thread.turnId || thread.turnId === job.previousTurnId || (job.turnId && thread.turnId !== job.turnId)) {
-			if (thread.status !== "running" && thread.status !== "waiting") {
-				if (job.context?.stage === "report" && thread.turnId === job.previousTurnId)
-					await this.store.save({ ...job, state: "failed", contextFailure: "report" });
-				else await this.store.save({ ...job, state: "uncertain" });
-			}
-			return;
-		}
+		if (!thread.turnId) return;
 		if (thread.status === "running" || thread.status === "waiting") {
 			if (work && !finalizing && job.context?.stage === "work") {
 				const sample = await this.agents.contextSample?.(actor, id, thread.turnId);
@@ -2066,7 +2204,13 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				}
 			}
 			if (job.state !== "running" || !job.turnId)
-				await this.store.save({ ...job, state: "running", turnId: thread.turnId });
+				await this.store.save({
+					...job,
+					state: "running",
+					turnId: thread.turnId,
+					dispatchUnsent: undefined,
+					executionError: undefined,
+				});
 			return;
 		}
 		if (thread.status !== "completed") {
@@ -2255,6 +2399,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				reviewerId: undefined,
 				turnId: undefined,
 				previousTurnId: undefined,
+				dispatchUnsent: undefined,
 				checkPolicy: undefined,
 			},
 			reason,

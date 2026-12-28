@@ -64,6 +64,15 @@ export class WorkspaceApi implements IWorkspaceApi {
 			}
 			const error = typeof value === "object" && value !== null && "error" in value ? value.error : undefined;
 			if (
+				error === "worktree-recovery"
+				&& typeof value === "object"
+				&& value !== null
+				&& "message" in value
+				&& typeof value.message === "string"
+			) {
+				throw new WorkspaceApiError(value.message, error);
+			}
+			if (
 				response.status === 409
 				&& error === "upstream-sync-conflict"
 				&& value

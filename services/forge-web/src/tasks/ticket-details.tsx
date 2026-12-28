@@ -729,6 +729,7 @@ export const TicketDetails = ({
 	const activity = job && headerActivity[job.state];
 	const chatAlerts = (
 		<>
+			{job?.executionError && <p role='alert'>{job.executionError}</p>}
 			{job?.state === "quota-wait" && <p role='alert'>{quotaWaitDetails(job.quotaWait?.windows)}</p>}
 			{job?.completionFailure && (
 				<p role='alert'>
@@ -1040,6 +1041,7 @@ export const TicketDetails = ({
 				</button>
 			)}
 			<div className='ticket-fields' {...panel("details")}>
+				{job?.executionError && <p role='alert'>{job.executionError}</p>}
 				<InlineTicketDescription
 					markdown
 					value={ticket.description}

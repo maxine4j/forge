@@ -14,7 +14,7 @@ import { DiskUsageError } from "../settings/disk-usage-service.ts";
 import { SettingsError } from "../settings/settings-service.ts";
 import { TaskAgentError } from "../task-agents/task-agent-service.ts";
 import { TicketError } from "../tickets/errors.ts";
-import { WorkspaceError } from "../workspaces/errors.ts";
+import { WorkspaceError, WorktreeRecoveryError } from "../workspaces/errors.ts";
 import type { IStaticAssets } from "./static-assets.ts";
 
 export interface IHttpApplication {
@@ -94,7 +94,10 @@ export class HttpApplication implements IHttpApplication {
 									: err.code === "file-unsupported"
 										? 415
 										: 503;
-					ctx.body = { error: err.code };
+					ctx.body =
+						err instanceof WorktreeRecoveryError
+							? { error: "worktree-recovery", message: err.message }
+							: { error: err.code };
 				} else if (err instanceof AccessDeniedError) {
 					ctx.status = 403;
 					ctx.body = { error: "access-denied" };

@@ -913,6 +913,11 @@ after merge and worktree cleanup. See [review persistence](architecture.md#persi
 
 Board moves and workflow changes are transactional. Dispatch intent is durable and
 ambiguous turns are reconciled against Codex history without replaying input.
+If Forge can prove a dispatch was never sent or Codex rejected the turn start,
+the workflow records a retryable failure and its cause. The saved plan, branch
+and chat remain available for owner follow-up. Without that proof, a missing turn
+ID and the previous completed turn leave the attempt uncertain. A newly observed
+active turn keeps its execution lock. See [task worktree recovery](workspaces.md#task-worktree-recovery).
 Setup failures can be retried explicitly. Failed agent turns accept owner feedback
 when the conversation is idle. Failed Git merges can be retried against the same
 verified candidate. After recording Done, Forge removes the clean

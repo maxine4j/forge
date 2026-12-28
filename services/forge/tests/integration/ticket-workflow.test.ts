@@ -580,6 +580,8 @@ async function runTicketLifecycle() {
 		await workflow.recover(owner, ticket.id);
 		await workflow.tick(owner);
 		const planning = (await jobs.get(ticket.id))!;
+		const planningCheckout = await workspaces.resolve(owner, planning.workspaceId!);
+		await git.run(["-C", planningCheckout.path, "switch", "--detach", "HEAD"]);
 		expect(planning.plannerId).toBe(preparedPlanner);
 		const planningCall = turns().at(-1)!;
 		expect(planningCall).toEqual([
@@ -597,6 +599,9 @@ async function runTicketLifecycle() {
 			return (await jobs.get(ticket.id))?.state;
 		};
 		await expect.poll(idle).toBe("idle");
+		expect((await git.run(["-C", planningCheckout.path, "symbolic-ref", "HEAD"])).trim()).toBe(
+			`refs/heads/${planningCheckout.workspace.branch}`,
+		);
 		expect((await jobs.get(ticket.id))?.plan?.revision).toBe(1);
 		expect((await jobs.get(ticket.id))?.plan?.structured?.subtasks[1]).toMatchObject({
 			number: 2,
@@ -632,6 +637,26 @@ async function runTicketLifecycle() {
 			}),
 		]);
 		defaults = { defaultModel: "gpt-5.4", defaultReasoningEffort: "medium" };
+		const { path: retryPath } = planningCheckout;
+		const planBeforeRetry = (await jobs.get(ticket.id))!.plan;
+		const previousTurn = (await agents.get(owner, planning.plannerId!)).thread.turnId;
+		await git.run(["-C", retryPath, "switch", "--detach", "HEAD"]);
+		await files.writeFile(join(retryPath, "local-notes"), "Preserve these notes");
+		const beforeRejectedRetry = turns().length;
+		await workflow.message(owner, (await ticketStore.get(ticket.id))!, "Rejected feedback");
+		await workflow.tick(owner);
+		expect(await jobs.get(ticket.id)).toMatchObject({
+			state: "failed",
+			previousTurnId: previousTurn,
+			executionError: expect.stringContaining("local changes"),
+			plan: planBeforeRetry,
+		});
+		expect(turns()).toHaveLength(beforeRejectedRetry);
+		expect(await files.readFile(join(retryPath, "local-notes"))).toBe("Preserve these notes");
+		await files.rm(join(retryPath, "local-notes"));
+		const resumedPlanning = await agents.resume(owner, planning.plannerId!);
+		expect(resumedPlanning.thread.turnId).toBe(previousTurn);
+		expect(resumedPlanning.items.length).toBeGreaterThan(0);
 		await workflow.message(owner, (await ticketStore.get(ticket.id))!, "Include filtering");
 		dispatch = "stopped";
 		await workflow.tick(owner);

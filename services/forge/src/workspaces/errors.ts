@@ -15,3 +15,11 @@ export class WorkspaceError extends Error {
 		this.name = "WorkspaceError";
 	}
 }
+
+/** A checked, owner-facing explanation. Never include raw Git output or paths. */
+export class WorktreeRecoveryError extends WorkspaceError {
+	constructor(message: string, options?: ErrorOptions) {
+		super("workspace-unavailable", options);
+		this.message = message;
+	}
+}

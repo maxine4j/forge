@@ -40,17 +40,18 @@ import type { ModelProviderSnapshot } from "../model-providers/types.ts";
 import type { IProjectService } from "../projects/project-service.ts";
 import type { ITicketAgentHistory } from "../tickets/ticket-history-store.ts";
 import type { WebPreviewState } from "../web-preview/preview-state.ts";
+import { WorkspaceError, WorktreeRecoveryError } from "../workspaces/errors.ts";
 import type { WorkspaceLocation } from "../workspaces/types.ts";
 import type { IAgentExecutionTracker } from "./agent-execution-tracker.ts";
 import type { IAgentThreadStore } from "./agent-thread-store.ts";
 import type { IChatViewPresence } from "./chat-view-presence.ts";
-import { AgentCatalogError, AgentError } from "./errors.ts";
+import { AgentCatalogError, AgentError, TurnDispatchRejected } from "./errors.ts";
 import type { AgentThreadRecord, IChatCompletionRecorder, ManagedRole, TicketThreadOwnership } from "./types.ts";
 
 export type { ChatCompletionDecision, IChatCompletionRecorder } from "./types.ts";
 
 export interface IAgentWorkspaces {
-	get(actor: Actor, id: string): Promise<Workspace>;
+	get(actor: Actor, id: string, includeHead?: boolean): Promise<Workspace>;
 	create(
 		actor: Actor,
 		projectId: string,
@@ -58,7 +59,7 @@ export interface IAgentWorkspaces {
 		allocated?: (workspaceId: string) => Promise<void>,
 	): Promise<Workspace>;
 	retry(actor: Actor, id: string): Promise<Workspace>;
-	resolve(actor: Actor, id: string): Promise<WorkspaceLocation>;
+	resolve(actor: Actor, id: string, ticketProjectId?: string): Promise<WorkspaceLocation>;
 	tree(actor: Actor, id: string, path: string): Promise<WorkspaceTree>;
 }
 export interface IAgentService {
@@ -95,6 +96,7 @@ export interface ITicketAgents {
 	preemptTicket(actor: Actor, id: string): Promise<boolean>;
 	catalogOptions(actor: Actor, threadId?: string): Promise<AgentOptions>;
 	assertRepositoryReady(actor: Actor, id: string): Promise<void>;
+	verifyTicketWorkspace?(actor: Actor, id: string): Promise<void>;
 	steer(actor: Actor, id: string, turnId: string, text: string): Promise<AgentView>;
 	createTicketThread(
 		actor: Actor,
@@ -528,6 +530,20 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		const { pinned, ...selection } = settings ?? {};
 		return this.execute(actor, id, text, selection, ticket, allowed, pinned);
 	}
+	async verifyTicketWorkspace(actor: Actor, id: string): Promise<void> {
+		this.authorize(actor);
+		await this.serialize(id, async () => {
+			const record = await this.require(id);
+			if (!record.managed) throw new AgentError("agent-conflict");
+			await this.ticketLocation(actor, record);
+		});
+	}
+	private async ticketLocation(actor: Actor, record: Pick<AgentThreadRecord, "projectId" | "workspaceId">) {
+		const location = await this.workspaces.resolve(actor, record.workspaceId, record.projectId);
+		if (location.workspace.projectId !== record.projectId)
+			throw new WorktreeRecoveryError("The task worktree belongs to a different repository.");
+		return location;
+	}
 	async steer(actor: Actor, id: string, turnId: string, text: string): Promise<AgentView> {
 		this.authorize(actor);
 		if (!agentMessageSchema.safeParse({ text }).success) throw new AgentError("invalid-request");
@@ -680,7 +696,17 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				record.model = selection.data.model;
 				record.reasoningEffort = selection.data.reasoningEffort;
 				record.permissions = selection.data.permissions;
-				const location = await this.workspaces.resolve(actor, record.workspaceId);
+				const location = ticket
+					? await this.ticketLocation(actor, record).catch((cause: unknown) => {
+							if (!(cause instanceof WorkspaceError)) throw cause;
+							throw new TurnDispatchRejected(
+								cause instanceof WorktreeRecoveryError
+									? cause.message
+									: "The task worktree could not be verified.",
+								{ cause },
+							);
+						})
+					: await this.workspaces.resolve(actor, record.workspaceId);
 				if (!record.managed && location.workspace.projectId !== record.projectId)
 					throw new AgentError("agent-conflict");
 				contactedRuntime = true;
@@ -751,6 +777,10 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				if (recovery) recovery(this.client.read(record.codexId).turnId);
 				if (!admission) return await this.sync(record);
 			} catch (cause) {
+				if (ticket && cause instanceof TurnDispatchRejected && contactedRuntime) {
+					await this.sync(record);
+					throw cause;
+				}
 				if (record.capacityProviderId && !mayHaveActiveTurn) {
 					record.status = previousStatus;
 					await this.saveExecution(record, record);
@@ -796,7 +826,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			}
 			const workspace =
 				!record.abandoned && (record.managed || input?.retry)
-					? await this.workspaces.get(actor, record.workspaceId)
+					? await this.workspaces.get(actor, record.workspaceId, false)
 					: undefined;
 			if (record.abandoned || (record.managed && workspace?.status === "archived")) {
 				await this.client.loadHistory(record.codexId);
@@ -804,7 +834,9 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				return this.view(record);
 			}
 			if (input?.retry && workspace?.status === "failed") await this.workspaces.retry(actor, record.workspaceId);
-			const location = await this.workspaces.resolve(actor, record.workspaceId);
+			const location = record.managed
+				? await this.ticketLocation(actor, record)
+				: await this.workspaces.resolve(actor, record.workspaceId);
 			await this.client.resume(
 				record.codexId,
 				location.path,
@@ -1171,10 +1203,13 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		if (!input.success) throw new AgentError("invalid-request");
 		const id = this.generateId();
 		return this.serialize(id, async () => {
-			if (workspaceId && managed && (await this.workspaces.get(actor, workspaceId)).status === "failed")
+			if (workspaceId && managed && (await this.workspaces.get(actor, workspaceId, false)).status === "failed")
 				await this.workspaces.retry(actor, workspaceId);
 			const workspace = workspaceId
-				? (await this.workspaces.resolve(actor, workspaceId)).workspace
+				? (managed && !upstreamRecovery
+						? await this.ticketLocation(actor, { projectId, workspaceId })
+						: await this.workspaces.resolve(actor, workspaceId)
+					).workspace
 				: await this.workspaces.create(actor, projectId, { name: input.data }, allocated);
 			if (workspace.projectId !== projectId) throw new AgentError("agent-conflict");
 			const record: AgentThreadRecord = {

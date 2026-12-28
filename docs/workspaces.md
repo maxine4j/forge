@@ -670,3 +670,14 @@ summaries when path or untracked-content limits are reached.
 Prevent silent editor/agent overwrites with file-version checks and an explicit
 pause/edit/resume workflow. Do not promise full language-server, debugger,
 extension-marketplace, or collaborative-editing support for the initial version.
+
+## Task worktree recovery
+
+Forge verifies the managed checkout when a ticket turn settles and before
+resuming or dispatching work. Under the workspace write guard it can reattach a
+detached HEAD to the existing task branch when the linked checkout belongs to
+the task and repository, is clean, has no Git operation in progress, and HEAD
+matches the task branch tip. The branch must be available in that checkout.
+Reattachment updates HEAD while preserving the commit, index and working files.
+If a check fails, Forge preserves the checkout and reports the blocker in the
+ticket and Chat. See [ticket execution recovery](tickets.md#merge-persistence-and-cleanup).

@@ -17,7 +17,7 @@ import type { TicketCheckpoint } from "@forge/contracts/tickets";
 import type { IGitTransport } from "../repositories/git-transport.ts";
 import type { IRepositoryClient } from "../repositories/repository-client.ts";
 import { TicketError } from "../tickets/errors.ts";
-import { WorkspaceError } from "./errors.ts";
+import { WorkspaceError, WorktreeRecoveryError } from "./errors.ts";
 import type { IWorkspaceFiles, WorkspaceRecord } from "./types.ts";
 
 export interface IWorkspaceClient {
@@ -35,6 +35,7 @@ export interface IWorkspaceClient {
 	removeAbandoned(record: WorkspaceRecord): Promise<void>;
 	/** Verified internal runtime path; never a public response field. */
 	location(record: WorkspaceRecord, requireIdle?: boolean): Promise<string>;
+	recoverTicketCheckout?(record: WorkspaceRecord): Promise<string>;
 	head(record: WorkspaceRecord): Promise<string>;
 	tree(record: WorkspaceRecord, path: string): Promise<WorkspaceTree>;
 	read(record: WorkspaceRecord, path: string): Promise<WorkspaceFile>;
@@ -164,22 +165,94 @@ export class WorkspaceClient implements IWorkspaceClient {
 	}
 	async verify(record: WorkspaceRecord, requireIdle = false): Promise<void> {
 		await this.boundary(async () => {
-			this.validateRecord(record);
-			await this.repositories.verify(record.projectId);
-			await this.requireDirectory(join(this.dataDirectory, "worktrees"));
-			await this.requireClaim(record);
-			await this.base(record);
-			await this.requireDirectory(this.path(record));
-			const metadata = await this.files.lstat(join(this.path(record), ".git"));
-			if (!metadata.isFile() || metadata.isSymbolicLink()) throw new Error("Not an owned linked worktree");
-			const common = (
-				await this.git.run(["-C", this.path(record), "rev-parse", "--path-format=absolute", "--git-common-dir"])
-			).trim();
-			if (resolve(common) !== (await this.files.realpath(this.repository(record))))
-				throw new Error("Worktree repository changed");
+			await this.verifyOwnership(record);
 			if (requireIdle) await this.assertGitIdle(this.path(record));
 			const branch = await this.currentBranch(record);
 			if (branch !== `refs/heads/${record.branch}`) throw new Error("Worktree identity changed");
+		});
+	}
+	private async verifyOwnership(record: WorkspaceRecord): Promise<void> {
+		this.validateRecord(record);
+		await this.repositories.verify(record.projectId);
+		await this.requireDirectory(join(this.dataDirectory, "worktrees"));
+		await this.requireClaim(record);
+		await this.base(record);
+		const path = this.path(record);
+		await this.requireDirectory(path);
+		const metadata = await this.files.lstat(join(path, ".git"));
+		if (!metadata.isFile() || metadata.isSymbolicLink()) throw new Error("Not an owned linked worktree");
+		const common = (
+			await this.git.run(["-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"])
+		).trim();
+		if (resolve(common) !== (await this.files.realpath(this.repository(record))))
+			throw new Error("Worktree repository changed");
+	}
+	async recoverTicketCheckout(record: WorkspaceRecord): Promise<string> {
+		return this.boundary(async () => {
+			await this.verifyOwnership(record);
+			const path = this.path(record);
+			const git = (...args: string[]) => this.git.run(["--no-optional-locks", "-C", path, ...args]);
+			const branch = `refs/heads/${record.branch}`;
+			const attached = (await git("rev-parse", "--symbolic-full-name", "HEAD")).trim();
+			if (attached === branch) return path;
+			if (attached !== "HEAD")
+				throw new WorktreeRecoveryError(
+					"The task worktree is attached to a different branch. Reattach the task branch.",
+				);
+			try {
+				await this.assertGitIdle(path);
+			} catch (cause) {
+				if (!(cause instanceof TicketError)) throw cause;
+				throw new WorktreeRecoveryError("A Git operation is in progress. Finish or abort it before retrying.", {
+					cause,
+				});
+			}
+			const registeredPath = await this.files.realpath(path);
+			const gitDir = (await git("rev-parse", "--absolute-git-dir")).trim();
+			const backlink = (await this.files.readFile(join(gitDir, "gitdir")))?.trim();
+			if (!backlink || resolve(gitDir, backlink) !== join(registeredPath, ".git"))
+				throw new WorktreeRecoveryError("The repository links this Git metadata to a different checkout.");
+			const worktrees = (await git("worktree", "list", "--porcelain", "-z"))
+				.split("\0\0")
+				.map((entry) => entry.split("\0"));
+			if (!worktrees.some(([entry]) => entry === `worktree ${registeredPath}` || entry === `worktree ${path}`))
+				throw new WorktreeRecoveryError(
+					"The task checkout is missing from the repository’s linked worktree list.",
+				);
+			const refs = await git("for-each-ref", "--format=%(refname)%00%(objectname)%00%(worktreepath)", branch);
+			const tip = refs
+				.split("\n")
+				.map((line) => line.split("\0"))
+				.find(([ref]) => ref === branch);
+			if (!tip)
+				throw new WorktreeRecoveryError("The task branch is missing. Restore the branch before retrying.");
+			if (tip[2] || worktrees.some((entry) => entry.includes(`branch ${branch}`)))
+				throw new WorktreeRecoveryError(
+					"The task branch is checked out elsewhere. Release it before retrying.",
+				);
+			const head = gitShaSchema.parse((await git("rev-parse", "--verify", "HEAD")).trim());
+			if (head !== tip[1])
+				throw new WorktreeRecoveryError(
+					"Detached HEAD differs from the task branch tip. Review both commits before reattaching the task branch.",
+				);
+			if ((await git("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")).trim())
+				throw new WorktreeRecoveryError(
+					"The detached task worktree has local changes. Preserve them before reattaching the task branch.",
+				);
+			// Compare both refs in one transaction, and change only HEAD. Checkout hooks,
+			// index refreshes and file updates are unnecessary at this exact commit.
+			try {
+				await this.git.run(
+					["-C", path, "update-ref", "--stdin"],
+					`start\nverify ${branch} ${head}\nsymref-update HEAD ${branch} oid ${head}\nprepare\ncommit\n`,
+				);
+			} catch (cause) {
+				throw new WorktreeRecoveryError(
+					"Git could not reattach HEAD. Check whether HEAD or the task branch changed or is locked, then retry.",
+					{ cause },
+				);
+			}
+			return path;
 		});
 	}
 	async location(record: WorkspaceRecord, requireIdle = false): Promise<string> {

@@ -2,7 +2,7 @@ import type { AgentOptions } from "@forge/contracts/agents";
 import { expect, test, vi } from "vitest";
 
 import type { ICodexAgentConnection } from "../accounts/codex-connection.ts";
-import { CodexRpcError } from "../accounts/codex-connection.ts";
+import { CodexRequestNotSent, CodexRpcError } from "../accounts/codex-connection.ts";
 import type { BacklogMcpOptions } from "../backlog-mcp/types.ts";
 import { SqliteDatabase } from "../database/sqlite-database.ts";
 import type { PrivateMcpOptions } from "../mcp/private-http-listener.ts";
@@ -1609,6 +1609,27 @@ test("classifies a confirmed turn/start usage-limit rejection without a started 
 	expect(client.read(id)).toMatchObject({ status: "running" });
 	expect(client.read(id).turnFailure).toBeUndefined();
 });
+test.each([new CodexRpcError(-32602, "invalid params"), new CodexRequestNotSent()])(
+	"a rejected managed turn/start retains the previous completed turn and accepts a follow-up",
+	async (failure) => {
+		const { client, rpc, notify } = setup();
+		const path = "/data/worktrees/one";
+		const id = await client.start(path);
+		const usage = { phase: "implementation" as const, ticketId: "TASK-1", projectId: "project" };
+		await client.send(id, path, "First", undefined, usage);
+		notify("turn/completed", {
+			threadId: id,
+			turn: { id: "turn-1", status: "completed", items: [] },
+		});
+		rpc.mockRejectedValueOnce(failure);
+		await expect(client.send(id, path, "Rejected", undefined, usage)).rejects.toThrow(
+			/rejected|before Forge could send/,
+		);
+		expect(client.read(id)).toMatchObject({ status: "completed", turnId: "turn-1" });
+		await client.send(id, path, "Follow-up", undefined, usage);
+		expect(client.read(id)).toMatchObject({ status: "running" });
+	},
+);
 test("generic and rate-limit turn/start rejections stay uncertain without quota state", async () => {
 	const { client, rpc } = setup();
 	const id = await client.start("/data/worktrees/one");

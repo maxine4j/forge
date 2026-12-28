@@ -32,6 +32,7 @@ export const ticketWorkflowRecordSchema = ticketWorkflowSchema
 		reviewProviderSnapshot: providerSnapshotSchema.optional(),
 		reservation: z.string().min(1).optional(),
 		previousTurnId: z.string().min(1).max(256).optional(),
+		dispatchUnsent: z.literal(true).optional(),
 		reportRetrySourceTurnId: z.string().min(1).max(256).optional(),
 		invalidReportCount: z.number().int().min(0).optional(),
 		reportDiagnostics: z.array(z.string().min(1).max(400)).max(reportDiagnosticLimit).optional(),
@@ -118,6 +119,7 @@ export type TicketPreemption = z.infer<typeof ticketPreemptionSchema>;
 /** One public projection for workflow reads and notification payloads. */
 export function ticketWorkflowSummary({
 	previousTurnId: _previous,
+	dispatchUnsent: _dispatchUnsent,
 	reportRetrySourceTurnId: _retry,
 	invalidReportCount: _invalidReportCount,
 	reportDiagnostics: _reportDiagnostics,

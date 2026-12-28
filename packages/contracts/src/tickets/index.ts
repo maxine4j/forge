@@ -291,6 +291,7 @@ export const ticketWorkflowSchema = z.strictObject({
 		})
 		.optional(),
 	providerSelectionError: z.boolean().optional(),
+	executionError: z.string().min(1).max(500).optional(),
 	contextFailure: z.enum(["telemetry", "headroom", "checkpoint", "report", "no-progress"]).optional(),
 	completionFailure: z.enum(["incomplete", "invalid-report", "handoff-loop"]).optional(),
 	/** Finite handoff limit captured when a handoff-loop failure stopped progression; absent on legacy failures. */

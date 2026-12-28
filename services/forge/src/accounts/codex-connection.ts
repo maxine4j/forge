@@ -14,6 +14,8 @@ export class CodexConnectionError extends Error {
 		this.name = "CodexConnectionError";
 	}
 }
+/** The request failed before the transport attempted a write. */
+export class CodexRequestNotSent extends CodexConnectionError {}
 export class CodexRequestTimeout extends Error {
 	constructor() {
 		super("Codex request deadline exceeded");
@@ -246,11 +248,15 @@ export class CodexConnection implements ICodexAgentConnection {
 		const parsed = schema.safeParse(params);
 		if (!parsed.success) throw new Error("Invalid Codex operation input");
 		const { handle, owner } = this;
-		if (!handle || !owner || !this.initialization) throw new CodexConnectionError();
-		await this.initialization;
-		if (execution?.owner && execution.owner !== owner) throw new CodexConnectionError();
-		if (execution?.recordOwner) await execution.recordOwner(owner);
-		if (this.handle !== handle || this.owner !== owner) throw new CodexConnectionError();
+		if (!handle || !owner || !this.initialization) throw new CodexRequestNotSent();
+		try {
+			await this.initialization;
+			if (execution?.owner && execution.owner !== owner) throw new CodexConnectionError();
+			if (execution?.recordOwner) await execution.recordOwner(owner);
+			if (this.handle !== handle || this.owner !== owner) throw new CodexConnectionError();
+		} catch (cause) {
+			throw new CodexRequestNotSent({ cause });
+		}
 		return this.send(method, parsed.data);
 	}
 	subscribe(listener: AccountNotification): () => void {
@@ -330,7 +336,7 @@ export class CodexConnection implements ICodexAgentConnection {
 		const handle = this.handle;
 		const quotaRead = method === "account/rateLimits/read";
 		if (!handle || this.pending.size >= 32 || (quotaRead && this.expiredQuotaRequests.size >= 32))
-			return Promise.reject(new CodexConnectionError());
+			return Promise.reject(new CodexRequestNotSent());
 		const id = ++this.sequence;
 		return new Promise((resolve, reject) => {
 			const timer = new AbortController();

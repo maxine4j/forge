@@ -71,6 +71,83 @@ const setup = async (release?: (path: string) => Promise<void>) => {
 	return { root, db, git, store, client, service, project, projects, access };
 };
 
+test("ticket checkout recovery reattaches at the exact tip and preserves the index and files", async () => {
+	const { git, service, project } = await setup();
+	const workspace = await service.create(owner, project.id, { name: "Ticket" });
+	const { path } = await service.resolve(owner, workspace.id, project.id);
+	const run = (...args: string[]) => git.run(["-C", path, ...args]);
+	const ref = `refs/heads/${workspace.branch}`;
+	expect((await run("symbolic-ref", "HEAD")).trim()).toBe(ref);
+	await files.writeFile(join(path, "change"), "Keep this change\n");
+	await run("add", "change");
+	await run("-c", "user.name=Owner", "-c", "user.email=owner@example.com", "commit", "-m", "Implement");
+	const head = (await run("rev-parse", "HEAD")).trim();
+	await run("switch", "--detach", "HEAD^");
+	await run("switch", "--detach", head);
+	const index = join((await run("rev-parse", "--absolute-git-dir")).trim(), "index");
+	const before = await files.readFileBytes(index);
+	await expect(service.resolve(owner, workspace.id, randomUUID())).rejects.toThrow("different repository");
+	expect((await run("rev-parse", "--symbolic-full-name", "HEAD")).trim()).toBe("HEAD");
+	await expect(service.resolve(owner, workspace.id, project.id)).resolves.toMatchObject({ path });
+	expect((await run("symbolic-ref", "HEAD")).trim()).toBe(ref);
+	expect((await run("rev-parse", "HEAD")).trim()).toBe(head);
+	expect(await files.readFileBytes(index)).toEqual(before);
+	expect(await files.readFile(join(path, "change"))).toBe("Keep this change\n");
+});
+
+test.each([
+	["wrong tip", "differs from the task branch tip"],
+	["missing branch", "task branch is missing"],
+	["local changes", "has local changes"],
+	["Git operation", "Git operation is in progress"],
+	["checked out elsewhere", "checked out elsewhere"],
+	["wrong branch", "attached to a different branch"],
+])("ticket checkout recovery preserves an unsafe checkout with %s", async (scenario, message) => {
+	const { git, service, project, root } = await setup();
+	const workspace = await service.create(owner, project.id, { name: "Ticket" });
+	const { path } = await service.resolve(owner, workspace.id);
+	const run = (...args: string[]) => git.run(["-C", path, ...args]);
+	const ref = `refs/heads/${workspace.branch}`;
+	await run("switch", "--detach", "HEAD");
+	const head = (await run("rev-parse", "HEAD")).trim();
+	switch (scenario) {
+		case "wrong tip":
+			await run(
+				"-c",
+				"user.name=Owner",
+				"-c",
+				"user.email=owner@example.com",
+				"commit",
+				"--allow-empty",
+				"-m",
+				"Other",
+			);
+			break;
+		case "missing branch":
+			await run("update-ref", "-d", ref);
+			break;
+		case "local changes":
+			await files.writeFile(join(path, "untracked"), "Keep this file");
+			break;
+		case "Git operation":
+			await files.writeFile(
+				join((await run("rev-parse", "--absolute-git-dir")).trim(), "CHERRY_PICK_HEAD"),
+				head,
+			);
+			break;
+		case "checked out elsewhere":
+			await run("worktree", "add", join(root, "other-checkout"), workspace.branch);
+			break;
+		case "wrong branch":
+			await run("switch", "-c", "other-branch");
+			break;
+	}
+	const before = await run("rev-parse", "HEAD", "--symbolic-full-name", "HEAD");
+	await expect(service.resolve(owner, workspace.id, project.id)).rejects.toThrow(message);
+	expect(await run("rev-parse", "HEAD", "--symbolic-full-name", "HEAD")).toBe(before);
+	if (scenario === "local changes") expect(await files.readFile(join(path, "untracked"))).toBe("Keep this file");
+});
+
 test("cleanup awaits runtime release and retains the checkout if closure fails", async () => {
 	let fail = true;
 	let released = "";
