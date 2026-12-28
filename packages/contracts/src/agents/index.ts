@@ -23,6 +23,8 @@ export const agentSettingsSchema = z.strictObject({
 	permissions: z.enum(["ask", "approve-for-me", "full-access"]).optional(),
 });
 export const agentMessageSchema = agentSettingsSchema.extend({ text: z.string().trim().min(1).max(8000) });
+export const agentResumeSchema = z.strictObject({ retry: z.literal(true).optional() });
+export type AgentResume = z.infer<typeof agentResumeSchema>;
 export const createProjectChatSchema = agentMessageSchema.extend({ providerId: z.uuid() });
 export type CreateProjectChat = z.infer<typeof createProjectChatSchema>;
 export const projectChatCapacitySchema = z.strictObject({

@@ -22,6 +22,7 @@ import { SqliteDatabase } from "../database/sqlite-database.ts";
 import type { IProjectService } from "../projects/project-service.ts";
 import { NotificationStore } from "../tickets/notification-store.ts";
 import { WebPreviewState } from "../web-preview/preview-state.ts";
+import { WorkspaceError } from "../workspaces/errors.ts";
 import { AgentExecutionTracker } from "./agent-execution-tracker.ts";
 import {
 	AgentService,
@@ -1318,6 +1319,48 @@ test("scheduler prompts can carry a full approved plan beyond the public message
 	const { thread } = await service.createTicketThread(owner, projectId, "Ticket");
 	await service.dispatch(owner, thread.id, "x".repeat(28000));
 	expect(client.send).toHaveBeenCalledOnce();
+	await service.shutdown();
+});
+
+test("explicit chat recovery retries the existing workspace and settles an uncertain turn without replay", async () => {
+	const { service, client, records, views, workspaces } = setup();
+	const { thread } = await service.createTicketThread(owner, projectId, "Recover ticket");
+	const workspace = await workspaces.get(owner, thread.workspaceId);
+	const location = await workspaces.resolve(owner, workspace.id);
+	let ready = false;
+	vi.mocked(workspaces.get).mockImplementation(async () => ({ ...workspace, status: ready ? "ready" : "failed" }));
+	vi.mocked(workspaces.resolve).mockImplementation(async () => {
+		if (!ready) throw new WorkspaceError("workspace-unavailable");
+		return location;
+	});
+	vi.mocked(workspaces.retry).mockImplementation(async () => {
+		ready = true;
+		return workspace;
+	});
+	Object.assign(records.get(thread.id)!, { status: "uncertain", codexId: "persisted" });
+	const history: AgentRuntimeView = {
+		status: "uncertain",
+		items: [{ id: "answer", role: "assistant", text: "Saved work" }],
+		requests: [],
+		truncated: false,
+	};
+	client.resume.mockImplementation(async (id) => {
+		views.set(id, history);
+		return history;
+	});
+
+	await expect(service.resume(owner, thread.id)).rejects.toThrow("workspace-unavailable");
+	expect(workspaces.retry).not.toHaveBeenCalled();
+	expect(client.resume).not.toHaveBeenCalled();
+
+	await expect(service.resume(owner, thread.id, { retry: true })).resolves.toMatchObject({
+		thread: { id: thread.id, status: "interrupted", workspaceId: workspace.id },
+		items: history.items,
+	});
+	expect(workspaces.retry).toHaveBeenCalledExactlyOnceWith(owner, workspace.id);
+	expect(client.reconcile).toHaveBeenCalledOnce();
+	expect(client.start).not.toHaveBeenCalled();
+	expect(client.send).not.toHaveBeenCalled();
 	await service.shutdown();
 });
 

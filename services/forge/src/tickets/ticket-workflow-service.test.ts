@@ -18,6 +18,7 @@ import { modelProviderHealth } from "../model-providers/model-provider-health.ts
 import { ModelProviderService, type IModelProviderService } from "../model-providers/model-provider-service.ts";
 import type { RequiredPipelineInput } from "../pipelines/pipeline-service.ts";
 import { TaskAgentService, type ITaskAgents } from "../task-agents/task-agent-service.ts";
+import { WorkspaceError } from "../workspaces/errors.ts";
 import { BoardConcurrencyService } from "./board-concurrency-service.ts";
 import type { WorkflowHistoryIntent } from "./ticket-history-store.ts";
 import { parseTicketPlan } from "./ticket-plan-format.ts";
@@ -1300,6 +1301,26 @@ test("startup restarts an execution interrupted by a Forge restart", async () =>
 	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "running", turnId: "turn-2" });
 	expect(f.agents.dispatch).toHaveBeenCalledTimes(2);
 	expect(f.agents.dispatch.mock.calls.at(-1)?.[1]).toBe(id);
+});
+
+test("explicit reconcile requests workspace recovery and surfaces errors while leaving execution uncertain", async () => {
+	const f = fixture();
+	const ticket = f.create();
+	await f.service.move(actor, ticket, { status: "todo" });
+	await f.service.tick(actor);
+	const job = f.jobs.get(ticket.id)!;
+	const id = job.plannerId!;
+	f.jobs.set(ticket.id, { ...job, state: "uncertain" });
+	f.views.get(id)!.thread.status = "uncertain";
+	f.agents.resume.mockRejectedValueOnce(new WorkspaceError("workspace-unavailable"));
+	await expect(f.service.recover(actor, ticket.id)).rejects.toThrow("workspace-unavailable");
+	expect(f.agents.resume).toHaveBeenLastCalledWith(actor, id, { retry: true });
+	expect(f.jobs.get(ticket.id)?.state).toBe("uncertain");
+
+	f.views.get(id)!.thread.status = "running";
+	await f.service.recover(actor, ticket.id);
+	expect(f.jobs.get(ticket.id)?.state).toBe("running");
+	expect(f.agents.dispatch).toHaveBeenCalledOnce();
 });
 
 test("startup restarts an interrupted planning execution and an explicit reconcile still fails it", async () => {
@@ -4913,7 +4934,7 @@ test("an ambiguous follow-up cannot recover the previous plan as a new revision"
 	await f.service.message(actor, ticket, "Revise");
 	f.agents.dispatch.mockRejectedValueOnce(new Error("Lost connection"));
 	await f.service.tick(actor);
-	await f.service.recover(actor, ticket.id);
+	await expect(f.service.recover(actor, ticket.id)).rejects.toThrow("ticket-unavailable");
 	expect(f.jobs.get(ticket.id)).toMatchObject({ state: "uncertain", plan: { revision: 1 } });
 	await expect(f.service.approve(actor, ticket, 1)).rejects.toThrow("ticket-conflict");
 });

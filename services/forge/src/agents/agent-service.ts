@@ -19,6 +19,7 @@ import {
 	type AgentPerformance,
 	type AgentPreview,
 	type AgentReply,
+	type AgentResume,
 	type AgentTurnFailure,
 	type CreateProjectChat,
 	type ProjectChatSummary,
@@ -80,7 +81,7 @@ export interface IAgentService {
 	): Promise<AgentView>;
 	options(actor: Actor, id: string): Promise<AgentOptions>;
 	files(actor: Actor, id: string, query: string): Promise<string[]>;
-	resume(actor: Actor, id: string): Promise<AgentView>;
+	resume(actor: Actor, id: string, input?: AgentResume): Promise<AgentView>;
 	interrupt(actor: Actor, id: string): Promise<AgentView>;
 	reply(actor: Actor, id: string, input: AgentReply): Promise<AgentView>;
 	subscribe(actor: Actor, id: string, listener: () => void): Promise<() => void>;
@@ -118,7 +119,7 @@ export interface ITicketAgents {
 	/** Ref-counts protection for a settled managed view while a consumer reads its outcome. Returns an idempotent release. */
 	holdThread?(id: string): () => void;
 	get(actor: Actor, id: string): Promise<AgentView>;
-	resume(actor: Actor, id: string): Promise<AgentView>;
+	resume(actor: Actor, id: string, input?: AgentResume): Promise<AgentView>;
 }
 type TicketStopReason =
 	| ReconciliationFailure
@@ -758,7 +759,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		if (!view) throw new AgentError("agent-capacity");
 		return view;
 	}
-	async resume(actor: Actor, id: string): Promise<AgentView> {
+	async resume(actor: Actor, id: string, input?: AgentResume): Promise<AgentView> {
 		this.authorize(actor);
 		return this.serialize(id, async () => {
 			const record = await this.require(id);
@@ -774,14 +775,16 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				}
 				return this.view(record);
 			}
-			if (
-				record.abandoned
-				|| (record.managed && (await this.workspaces.get(actor, record.workspaceId)).status === "archived")
-			) {
+			const workspace =
+				!record.abandoned && (record.managed || input?.retry)
+					? await this.workspaces.get(actor, record.workspaceId)
+					: undefined;
+			if (record.abandoned || (record.managed && workspace?.status === "archived")) {
 				await this.client.loadHistory(record.codexId);
 				this.rememberIdentity(record.codexId, id);
 				return this.view(record);
 			}
+			if (input?.retry && workspace?.status === "failed") await this.workspaces.retry(actor, record.workspaceId);
 			const location = await this.workspaces.resolve(actor, record.workspaceId);
 			await this.client.resume(
 				record.codexId,
@@ -792,7 +795,10 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				...(record.managedRole === "code-review" ? [record.managedRole] : []),
 			);
 			this.rememberIdentity(record.codexId, id);
-			return this.sync(record);
+			const view = await this.sync(record);
+			if (!input?.retry || view.thread.status !== "uncertain") return view;
+			await this.reconcile(actor, await this.require(id));
+			return this.view(await this.require(id));
 		});
 	}
 	async interrupt(actor: Actor, id: string): Promise<AgentView> {

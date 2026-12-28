@@ -4749,6 +4749,67 @@ test("Details shows review results above the plan and on completed One shot tick
 	await expect(details.getByRole("combobox", { name: "Planner", exact: true })).toHaveCount(0);
 });
 
+for (const action of ["Reconcile execution", "Retry loading history"] as const) {
+	test(`${action} restores ticket chat after an automatic resume fails`, async ({ page }) => {
+		const f = await setup(page, false, true);
+		const ticket = f.tickets().find(({ id }) => id === "TASK-1")!;
+		ticket.status = "in-progress";
+		const threadId = "123e4567-e89b-42d3-a456-426614174010";
+		const workflow = {
+			ticketId: ticket.id,
+			phase: "implementation",
+			state: "uncertain",
+			implementerId: threadId,
+			workspaceId: projectId,
+			mergeAttempts: 0,
+		} satisfies TicketWorkflow;
+		f.setWorkflow(workflow);
+		let recovered = false;
+		const resumeRequests: unknown[] = [];
+		const view = () => ({
+			thread: {
+				id: threadId,
+				projectId,
+				workspaceId: projectId,
+				title: "Implementation",
+				createdAt,
+				status: recovered ? "interrupted" : "uncertain",
+			},
+			items: recovered ? [{ id: "saved", role: "assistant", text: "Work before the restart" }] : [],
+			requests: [],
+			truncated: false,
+		});
+		const recover = () => {
+			recovered = true;
+			const updated = { ...workflow, state: "failed" } as const;
+			f.setWorkflow(updated);
+			return updated;
+		};
+		await page.route(`**/api/agents/${threadId}/updates`, (route) =>
+			route.fulfill({ json: { kind: "snapshot", cursor: null, view: view() } }),
+		);
+		await page.route(`**/api/agents/${threadId}/resume`, (route) => {
+			const input = route.request().postDataJSON();
+			resumeRequests.push(input);
+			if (input.retry) recover();
+			return recovered
+				? route.fulfill({ json: view() })
+				: route.fulfill({ status: 503, json: { error: "workspace-unavailable" } });
+		});
+		await page.route("**/api/tickets/TASK-1/reconcile", (route) => route.fulfill({ json: recover() }));
+
+		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+		const ticketDialog = page.getByRole("dialog", { name: "TASK-1" });
+		await ticketDialog.getByRole("tab", { name: "Chat" }).click();
+		await expect(ticketDialog.getByRole("button", { name: "Retry loading history" })).toBeVisible();
+		expect(resumeRequests).toEqual([{}]);
+		await ticketDialog.getByRole("button", { name: action, exact: true }).click();
+		await expect(ticketDialog.getByText("Work before the restart", { exact: true })).toBeVisible();
+		await expect(ticketDialog.getByRole("button", { name: "Retry loading history" })).toHaveCount(0);
+		expect(resumeRequests).toEqual([{}, action === "Reconcile execution" ? {} : { retry: true }]);
+	});
+}
+
 test("ticket actions confirm recovery and refresh Done with Chat unavailable", async ({ page }) => {
 	const publish = await mockLiveUpdates(page);
 	const f = await setup(page, false, true);

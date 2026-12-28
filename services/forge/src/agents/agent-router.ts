@@ -3,6 +3,7 @@ import { PassThrough } from "node:stream";
 import type { ISleep } from "@forge/backend-infrastructure/sleep";
 import {
 	agentReplySchema,
+	agentResumeSchema,
 	agentViewSchema,
 	agentOptionsSchema,
 	agentFilesSchema,
@@ -190,10 +191,14 @@ export class AgentRouter {
 			if (!input.success) throw new AgentError("invalid-request");
 			ctx.body = agentViewSchema.parse(await this.service.reply(ctx.state.actor, ctx.params["id"]!, input.data));
 		});
-		for (const operation of ["resume", "interrupt"] as const)
-			router.post(`/api/agents/:id/${operation}`, async (ctx) => {
-				ctx.body = agentViewSchema.parse(await this.service[operation](ctx.state.actor, ctx.params["id"]!));
-			});
+		router.post("/api/agents/:id/resume", async (ctx) => {
+			const input = agentResumeSchema.safeParse(ctx.request.body ?? {});
+			if (!input.success) throw new AgentError("invalid-request");
+			ctx.body = agentViewSchema.parse(await this.service.resume(ctx.state.actor, ctx.params["id"]!, input.data));
+		});
+		router.post("/api/agents/:id/interrupt", async (ctx) => {
+			ctx.body = agentViewSchema.parse(await this.service.interrupt(ctx.state.actor, ctx.params["id"]!));
+		});
 		router.get("/api/agents/:id/events", async (ctx) => {
 			if (this.closed) throw new AgentError("agent-unavailable");
 			const stream = new PassThrough();

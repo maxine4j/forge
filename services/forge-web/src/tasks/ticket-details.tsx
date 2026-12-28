@@ -322,6 +322,7 @@ export const TicketDetails = ({
 	const [feedbackPending, setFeedbackPending] = useState(false);
 	const [utility, setUtility] = useState<{ pending?: string; success?: string; error?: string }>({});
 	const [acting, setActing] = useState(false);
+	const [recoveryRevision, setRecoveryRevision] = useState(0);
 	const dismissal = useDialogDismissal(busy || acting || returnPending);
 	const archiveDismissal = useDialogDismissal(busy);
 	const returnDismissal = useDialogDismissal(returnPending || busy);
@@ -993,7 +994,11 @@ export const TicketDetails = ({
 
 			{job?.state === "uncertain" && (
 				<div className='ticket-recovery'>
-					<button type='button' disabled={archived || acting} onClick={() => act("reconcile", {})}>
+					<button
+						type='button'
+						disabled={archived || acting}
+						onClick={() => act("reconcile", {}, () => setRecoveryRevision((revision) => revision + 1))}
+					>
 						Reconcile execution
 					</button>
 				</div>
@@ -1183,6 +1188,7 @@ export const TicketDetails = ({
 						suppressFailureToast={job?.state === "quota-wait"}
 						agentName={ticket.assignee?.name}
 						selected={tab === "chat"}
+						recoveryRevision={recoveryRevision}
 						messagePath={`tickets/${ticket.id}/messages`}
 						blocked={blocked || savingSettings}
 						steer={steering}

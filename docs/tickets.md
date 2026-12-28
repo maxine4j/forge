@@ -12,6 +12,12 @@ turns available for [startup reconciliation](agents.md#interactive-agents).
 Startup skips agent records for other board statuses unless a recorded
 cancellation or manual merge still needs to settle an execution before cleanup.
 
+**Reconcile execution** on an uncertain ticket retries a failed workspace before
+resuming its existing thread. If the workspace or execution still cannot be
+recovered, Forge shows the error and retains the uncertain execution for another
+attempt. Reconciliation preserves the branch and chat and does not replay
+previous input. See [chat recovery](agents.md#interactive-agents).
+
 Open **Ticket actions** in an unarchived In progress ticket with an assigned workspace.
 **Commit checkpoint** saves tracked changes, deletions, and non-ignored untracked
 files on the ticket branch. Forge displays the commit SHA and returns that same SHA

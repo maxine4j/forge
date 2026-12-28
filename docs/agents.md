@@ -522,7 +522,7 @@ Browser-safe schemas are exported from `@forge/contracts/agents`:
 | `GET /api/agents/:id/updates`         | Incremental transcript updates. Without `?cursor=` or after a rejected/expired/wrong-chat/stale cursor it returns `{kind:"snapshot",cursor,view}`; with a current cursor it returns `{kind:"snapshot",...}` or `{kind:"delta",base,cursor,metadata,removed,upserts}`. Malformed cursor syntax is `invalid-request` (400). |
 | `GET /api/agents/:id/options`         | Runtime models `{id,name,isDefault}` and enabled worktree skills `{name,description}`; no internal skill paths.                                                                                                                                                                                                           |
 | `GET /api/agents/:id/files?query=…`   | At most 100 relative file paths from the chat's verified worktree. Empty query lists root files through the workspace tree API; nonempty query uses runtime fuzzy search. Query bounded to 500 characters.                                                                                                                |
-| `POST /api/agents/:id/resume`         | History loading and reconciliation; never sends input.                                                                                                                                                                                                                                                                    |
+| `POST /api/agents/:id/resume`         | Load history without sending input. An explicit `{ retry: true }` also retries a failed workspace and checks an unresolved execution against Codex.                                                                                                                                                                       |
 | `POST /api/agents/:id/interrupt`      | Requests interruption of the known active turn.                                                                                                                                                                                                                                                                           |
 | `POST /api/agents/:id/replies`        | `{requestId,decision: "accept"/"decline"}` or `{requestId,answers:{questionId:text}}`.                                                                                                                                                                                                                                    |
 | `GET /api/agents/:id/events`          | Authorized SSE invalidations (`data: changed`); read the current view after each notification/reconnect.                                                                                                                                                                                                                  |
@@ -627,8 +627,10 @@ and untouched empty chats need no resume. Sidebar chats hide the internal
 `uncertain` status and recover only when selected. The conversation shows a
 history loading indicator and blocks sending until recovery completes. Ticket Chat
 shows a [composer placeholder](tickets.md#ticket-chat) while the initial view loads.
-Recovery failures show a retry action;
-failed recovery requires an explicit retry. Drafts survive recovery.
+Recovery failures show **Retry loading history**. This explicit retry verifies
+and reopens a failed workspace before resuming the same thread. Startup and
+automatic history loading leave failed workspace records for explicit recovery.
+Drafts survive recovery. See [Reconcile execution](tickets.md#recovering-ticket-work-from-ticket-actions).
 Truncation is visible. The [thread event stream](#interactive-agents) drives
 serialized, coalesced snapshot reads while connected. Periodic reads provide a
 fallback during a disconnect. If the browser stops retrying a failed

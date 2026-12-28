@@ -50,6 +50,7 @@ export const Conversation = ({
 	id,
 	api,
 	selected,
+	recoveryRevision = 0,
 	messagePath,
 	blocked = false,
 	readOnly = false,
@@ -77,6 +78,7 @@ export const Conversation = ({
 	id: string;
 	api: IWorkspaceApi;
 	selected: boolean;
+	recoveryRevision?: number;
 	messagePath?: string;
 	blocked?: boolean;
 	readOnly?: boolean;
@@ -220,7 +222,9 @@ export const Conversation = ({
 	const [loadingHistory, setLoadingHistory] = useState(true);
 	const [historyFailed, setHistoryFailed] = useState(false);
 	const historyNeeded = useRef(true);
+	const retryHistory = useRef(false);
 	const recoveryBlocked = useRef(false);
+	const lastRecovery = useRef(recoveryRevision);
 	const selection = useRef(selected);
 	useEffect(() => {
 		let events: EventSource | undefined;
@@ -263,12 +267,20 @@ export const Conversation = ({
 				if (signal.aborted) return value;
 				if (!selection.current || recoveryBlocked.current) return value;
 				const status = value.thread.status;
-				const recover = historyNeeded.current || status === "uncertain";
+				const retry = retryHistory.current;
+				const recover = historyNeeded.current || retry || status === "uncertain";
 				historyNeeded.current = false;
-				if (!recover || ["idle", "creating", "running", "waiting"].includes(status)) return value;
+				retryHistory.current = false;
+				if (!recover || (!retry && ["idle", "creating", "running", "waiting"].includes(status))) return value;
 				setLoadingHistory(true);
 				try {
-					const recovered = await api.read(`agents/${id}/resume`, agentViewSchema, "POST", {}, signal);
+					const recovered = await api.read(
+						`agents/${id}/resume`,
+						agentViewSchema,
+						"POST",
+						retry ? { retry: true } : {},
+						signal,
+					);
 					if (recovered.thread.status === "uncertain") throw new Error("History recovery incomplete");
 					if (!signal.aborted) {
 						// A history response replaces the live transcript; the next read is a fresh snapshot.
@@ -279,12 +291,14 @@ export const Conversation = ({
 					}
 					lastItems = recovered.items;
 					return recovered;
-				} catch {
+				} catch (error) {
 					recoveryBlocked.current = true;
 					if (!signal.aborted) {
 						setHistoryFailed(true);
 						setError(
-							"Could not load chat history. Retry loading history, or create a new chat if recovery keeps failing. This chat’s work is retained.",
+							retry && error instanceof Error
+								? error.message
+								: "Could not load chat history. Retry loading history, or create a new chat if recovery keeps failing. This chat’s work is retained.",
 						);
 					}
 					return value;
@@ -354,6 +368,15 @@ export const Conversation = ({
 		recoveryBlocked.current = false;
 		poller.current?.refresh();
 	}, [selected]);
+	useEffect(() => {
+		if (lastRecovery.current === recoveryRevision) return;
+		lastRecovery.current = recoveryRevision;
+		historyNeeded.current = true;
+		recoveryBlocked.current = false;
+		setHistoryFailed(false);
+		setError("");
+		poller.current?.refresh();
+	}, [recoveryRevision, setError]);
 	const act = (suffix: string, body: object | (() => Promise<object>), sent = false, onSent?: () => void) => {
 		if (acting.current || !poller.current || readOnly) return;
 		acting.current = true;
@@ -455,7 +478,7 @@ export const Conversation = ({
 							disabled={busy || loadingHistory}
 							onClick={() => {
 								recoveryBlocked.current = false;
-								historyNeeded.current = true;
+								retryHistory.current = true;
 								setLoadingHistory(true);
 								setError("");
 								poller.current?.refresh();

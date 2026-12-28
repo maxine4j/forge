@@ -1123,12 +1123,22 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				if (!["running", "dispatching", "uncertain"].includes(job.state)) continue;
 				const id = threadIdFor(job);
 				await this.store.save({ ...job, state: "uncertain" });
-				if (!id) continue;
+				if (!id) {
+					if (ticketId) throw new TicketError("ticket-unavailable");
+					continue;
+				}
 				try {
+					if (ticketId) {
+						await this.agents.resume(actor, id, { retry: true });
+						await this.observe(actor, { ...job, state: "uncertain" });
+						if ((await this.record(job.ticketId)).state === "uncertain")
+							throw new TicketError("ticket-unavailable");
+						continue;
+					}
 					const view = await this.agents.get(actor, id);
 					const thread = view.thread;
 					if (["interrupted", "failed"].includes(thread.status)) {
-						if (ticketId || job.phase === "code-review") {
+						if (job.phase === "code-review") {
 							await this.observe(actor, job);
 							continue;
 						}
@@ -1151,6 +1161,10 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 					this.log.error({ err, ticketId: job.ticketId }, "Could not reconcile ticket execution");
 					if (err instanceof TicketError && err.code === "ticket-conflict")
 						await this.store.save({ ...job, state: "failed" });
+					else if (ticketId) {
+						if (err instanceof AgentError) throw new TicketError("ticket-unavailable", { cause: err });
+						throw err;
+					}
 				}
 			}
 		});
