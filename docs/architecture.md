@@ -374,10 +374,11 @@ Project chat archive membership and the latest recorded owner message or reply a
 - SQLite stores projects, project foreign keys on globally keyed tickets and epics, plan revisions, PRs, reviews, jobs, execution
   state, Codex identifiers, pipeline runs/jobs/steps, and durable application events.
 - For [ticket pre-merge review](tickets.md#pre-merge-review), the SQLite
-  workflow record retains the latest valid outcome and area summaries and
-  scores with `baseSha`, `candidateSha`, `reviewedAt`, and the optional
+  workflow record retains the latest valid outcome, area summaries and scores,
+  and structured findings with `baseSha`, `candidateSha`, `reviewedAt`, and the optional
   `superseded` marker. The public workflow returns that result as
-  `workflow.review` and keeps provider credentials private. Review dispatch
+  `workflow.review` and keeps provider credentials private. Historical results
+  omit findings and retain their recorded outcome. Review dispatch
   uses the durable phase and turn identity to reconcile Codex history. Forge
   records the intended squash SHA before the Git ref update, then checks
   reachability from main on recovery. The result remains in the workflow after

@@ -2751,13 +2751,50 @@ function requiredCheckFixture() {
 	return { ...f, restart, runs, policy, destination, finish, start, submitRequired };
 }
 
-function reviewAnswer(outcome: "approve" | "request-changes") {
-	const area = { score: 91, summary: "Check src/search.ts for empty queries." };
+const reviewFindingSummary = "In src/search.ts, submitting an empty query crashes search.";
+
+function reviewAnswer(score = 91, findings: unknown[] = []) {
+	const area = { score, summary: "Check src/search.ts for empty queries." };
 	return JSON.stringify({
-		outcome,
-		reviewAreas: { correctness: area, maintainability: area, performance: area, security: area },
+		findings,
+		reviewAreas: {
+			correctness: area,
+			maintainability: { ...area, score: 91 },
+			performance: { ...area, score: 91 },
+			security: { ...area, score: 91 },
+		},
 	});
 }
+
+test.each([
+	{ score: 79, reason: "Correctness scored 79/100 (minimum 80)." },
+	{ score: 80 },
+	{ score: 95, severity: "Low", disposition: "advisory" },
+	{ score: 95, severity: "High", disposition: "blocking", reason: "Correctness · High · Blocking" },
+	{ score: 95, severity: "Critical", disposition: "advisory", reason: "Correctness · Critical · Blocking" },
+])("review gate evaluates $score with $severity $disposition", async ({ score, severity, disposition, reason }) => {
+	const f = requiredCheckFixture();
+	f.policy.requiredWorkflowPath = null;
+	const { ticket, service } = await f.start({ reviewEnabled: true });
+	const current = () => f.jobs.get(ticket.id)!;
+	await service.tick(actor);
+	await service.tick(actor);
+	const findings = severity ? [{ area: "correctness", severity, disposition, summary: reviewFindingSummary }] : [];
+	f.agents.finalAnswer.mockResolvedValueOnce(reviewAnswer(score, findings));
+	f.complete(current().reviewerId!);
+	await service.tick(actor);
+	expect(current().review?.outcome).toBe(reason ? "request-changes" : "approve");
+	if (severity === "Critical") expect(current().review?.findings?.[0]?.disposition).toBe("blocking");
+	await service.tick(actor);
+	if (reason) {
+		expect(f.merges.merge).not.toHaveBeenCalled();
+		expect(f.agents.dispatch.mock.lastCall?.[2]).toContain(reason);
+		expect(f.agents.dispatch.mock.lastCall?.[2]).toContain(severity ? reviewFindingSummary : "empty queries");
+	} else {
+		expect(ticket.status).toBe("done");
+		expect(current().review?.findings).toEqual(findings);
+	}
+});
 
 test("reviews only after required CI and recovers a recorded squash after a restart", async () => {
 	const f = requiredCheckFixture();
@@ -2773,7 +2810,7 @@ test("reviews only after required CI and recovers a recorded squash after a rest
 	await service.tick(actor);
 	const reviewer = current().reviewerId!;
 	expect(f.agents.dispatch.mock.lastCall?.[2]).toContain(`base ${"a".repeat(40)} to candidate ${"b".repeat(40)}`);
-	f.agents.finalAnswer.mockResolvedValueOnce(reviewAnswer("approve"));
+	f.agents.finalAnswer.mockResolvedValueOnce(reviewAnswer());
 	f.complete(reviewer);
 	const restarted = f.restart();
 	await restarted.recover(actor);
@@ -2823,9 +2860,17 @@ test.each(["unchanged", "exhausted"] as const)("review repair stops for owner gu
 		await tick();
 		await tick();
 		expect(current().reviewProviderSnapshot?.agentId).toBe(reviewer.id);
+		if (repairs) {
+			expect(f.agents.dispatch.mock.lastCall?.[2]).toContain("Use the prior review as evidence");
+			expect(f.agents.dispatch.mock.lastCall?.[2]).toContain(reviewFindingSummary);
+		}
 		const previousImplementer = current().implementerId;
 		const workspace = current().workspaceId;
-		f.agents.finalAnswer.mockResolvedValueOnce(reviewAnswer("request-changes"));
+		f.agents.finalAnswer.mockResolvedValueOnce(
+			reviewAnswer(91, [
+				{ area: "correctness", severity: "High", disposition: "blocking", summary: reviewFindingSummary },
+			]),
+		);
 		f.complete(current().reviewerId!);
 		await tick();
 		expect(current().review?.outcome).toBe("request-changes");
@@ -2834,7 +2879,7 @@ test.each(["unchanged", "exhausted"] as const)("review repair stops for owner gu
 		expect(current().workspaceId).toBe(workspace);
 		expect(current().implementerId).not.toBe(previousImplementer);
 		expect(current().implementationProviderSnapshot?.agentId).toBe(implementer.id);
-		expect(f.agents.dispatch.mock.lastCall?.[2]).toContain("Check src/search.ts for empty queries.");
+		expect(f.agents.dispatch.mock.lastCall?.[2]).toContain(reviewFindingSummary);
 		expect(f.agents.dispatch.mock.lastCall?.[5]).toMatchObject({ permissions: "full-access" });
 		if (failure !== "unchanged") f.merges.candidate.mockResolvedValue(String(repairs + 1).repeat(40));
 		f.complete(current().implementerId!);
@@ -2874,19 +2919,20 @@ test("a malformed review retries in a fresh thread and cancellation stops the ac
 	expect(f.merges.merge).not.toHaveBeenCalled();
 });
 
-test.each(["matching", "diverged"] as const)("merge retry with a %s reviewed base", async (base) => {
+test.each(["matching", "diverged", "historical"] as const)("merge retry with a %s review", async (base) => {
 	const f = requiredCheckFixture();
 	f.policy.requiredWorkflowPath = null;
 	const { ticket, service } = await f.start({ reviewEnabled: true });
 	const current = () => f.jobs.get(ticket.id)!;
 	await service.tick(actor);
 	await service.tick(actor);
-	f.agents.finalAnswer.mockResolvedValueOnce(reviewAnswer("approve"));
+	f.agents.finalAnswer.mockResolvedValueOnce(reviewAnswer());
 	f.complete(current().reviewerId!);
 	await service.tick(actor);
 	f.merges.merge.mockRejectedValueOnce(new Error("Git unavailable"));
 	await service.tick(actor);
 	expect(current()).toMatchObject({ state: "failed", mergeRetryEligible: true, review: { outcome: "approve" } });
+	if (base === "historical") delete current().review!.findings;
 	await service.queueMerge(actor, ticket);
 	if (base === "diverged") f.merges.reviewBase.mockResolvedValue({ sha: "c".repeat(40), diverged: true });
 	await service.tick(actor);
@@ -2894,6 +2940,20 @@ test.each(["matching", "diverged"] as const)("merge retry with a %s reviewed bas
 		expect(ticket.status).toBe("done");
 		expect(f.agents.createTicketThread).toHaveBeenCalledTimes(2);
 		expect(f.merges.merge).toHaveBeenCalledTimes(2);
+	} else if (base === "historical") {
+		expect(current()).toMatchObject({
+			phase: "code-review",
+			state: "queued",
+			review: { outcome: "approve", superseded: true },
+		});
+		expect(f.merges.merge).toHaveBeenCalledTimes(1);
+		await service.tick(actor);
+		f.agents.finalAnswer.mockResolvedValueOnce(reviewAnswer());
+		f.complete(current().reviewerId!);
+		await service.tick(actor);
+		await service.tick(actor);
+		expect(ticket.status).toBe("done");
+		expect(current().review?.findings).toEqual([]);
 	} else {
 		expect(current()).toMatchObject({ phase: "rebase", state: "queued", review: { superseded: true } });
 		expect(f.merges.merge).toHaveBeenCalledTimes(1);

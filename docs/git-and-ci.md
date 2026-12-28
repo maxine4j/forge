@@ -109,9 +109,17 @@ the scheduler proceeds directly to review. A rebase, CI repair, or review repair
 that produces a new candidate goes through the applicable CI and gets a fresh
 review.
 
-Forge persists the validated approval before merging. A retry can reuse it
+Forge approves when all four scores are at least 80 and no finding blocks.
+Severity describes impact and disposition controls the gate. Forge always
+records Critical findings as blocking. Advisory findings can appear on an
+approval. Ticket Details identifies the findings and scores that blocked a
+rejected result, and the Implementer receives those reasons with their evidence.
+
+Forge persists the computed approval before merging. A retry can reuse it
 when both the candidate tip and local `main` match the saved SHAs and the
-approval still applies. Git verifies both refs atomically when advancing
+approval still applies. Historical results retain their recorded verdict for
+display. Pending merges require a review with structured findings, even when
+the saved historical approval matches both SHAs. Git verifies both refs atomically when advancing
 `main`. Forge persists the intended squash SHA before the update so startup
 can reconcile a landed merge. The [ticket workflow](tickets.md#pre-merge-review)
 owns retries and recovery.

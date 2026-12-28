@@ -876,7 +876,8 @@ and required CI. See the [Git merge gate](git-and-ci.md#pre-merge-review-gate).
 
 A rejection starts a fresh thread for the configured Implementer on the same
 worktree with the original scope, approved plan when present, and review
-feedback. Completed subtasks stay complete. The Implementer must report
+feedback identifying the blocking findings and scores below the merge
+threshold. Completed subtasks stay complete. The Implementer must report
 completion and produce a different clean commit, which goes through required
 CI and review again. Forge queues up to three automatic review repairs per
 workflow attempt, independently of CI repair and rebase budgets. An unchanged
@@ -887,8 +888,11 @@ use **Retry merge** to start a fresh review once the candidate is eligible.
 Details shows the latest valid result in **Review** above the plan, including
 on tickets without a plan. It shows **Approved** or **Changes requested**, the
 reviewed candidate commit, and each summary beneath its **Correctness**,
-**Maintainability**, **Performance**, or **Security** heading and score out of 100. An outdated result is marked **Superseded** when Forge detects that it
-no longer applies to the pending candidate or base. The result survives
+**Maintainability**, **Performance**, or **Security** heading and score out of 100.
+Current-format reviews show each finding's area, severity and blocking or
+advisory status, and flag scores below 80. Historical reviews keep their recorded
+verdict. Forge marks a result **Superseded** when it detects that the result
+no longer applies to the pending candidate, base, or merge gate. The result survives
 reloads and later failed review attempts. The final approval remains visible
 after merge and worktree cleanup. See [review persistence](architecture.md#persistent-resources).
 

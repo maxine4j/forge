@@ -5,6 +5,7 @@ import {
 	renderTicketPlan,
 	ticketReviewAreas,
 	ticketReviewAreaLabels,
+	ticketReviewMinimumScore,
 } from "@forge/contracts/tickets";
 import {
 	ticketWorkflowSchema,
@@ -1036,10 +1037,26 @@ export const TicketDetails = ({
 							<div key={key} style={{ overflowWrap: "anywhere" }}>
 								<h3>
 									{ticketReviewAreaLabels[key]} · {review.reviewAreas[key].score}/100
+									{review.findings
+										&& review.reviewAreas[key].score < ticketReviewMinimumScore
+										&& ` · Below minimum of ${ticketReviewMinimumScore}`}
 								</h3>
 								<p>{review.reviewAreas[key].summary}</p>
 							</div>
 						))}
+						{!!review.findings?.length && (
+							<ul aria-label='Review findings'>
+								{review.findings.map(({ area, severity, disposition, summary }, index) => (
+									<li key={index} style={{ overflowWrap: "anywhere" }}>
+										<strong>
+											{ticketReviewAreaLabels[area]} · {severity} ·{" "}
+											{disposition === "blocking" ? "Blocking" : "Advisory"}
+										</strong>
+										<p>{summary}</p>
+									</li>
+								))}
+							</ul>
+						)}
 					</fieldset>
 				)}
 				{plan && (

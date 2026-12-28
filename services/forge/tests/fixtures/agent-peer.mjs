@@ -140,7 +140,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 				type: "agentMessage",
 				phase: "final_answer",
 				text: JSON.stringify({
-					outcome: "approve",
+					findings: [],
 					reviewAreas: { correctness: area, maintainability: area, performance: area, security: area },
 				}),
 			});

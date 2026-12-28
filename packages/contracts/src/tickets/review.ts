@@ -26,12 +26,6 @@ export const ticketReviewAreasSchema = z.strictObject({
 });
 export type TicketReviewAreas = z.infer<typeof ticketReviewAreasSchema>;
 
-export const ticketReviewResponseSchema = z.strictObject({
-	outcome: ticketReviewOutcomeSchema,
-	reviewAreas: ticketReviewAreasSchema,
-});
-export type TicketReviewResponse = z.infer<typeof ticketReviewResponseSchema>;
-
 /** Display order and headings of the four quality areas. */
 export const ticketReviewAreas = ["correctness", "maintainability", "performance", "security"] as const;
 export type TicketReviewAreaKey = (typeof ticketReviewAreas)[number];
@@ -42,8 +36,26 @@ export const ticketReviewAreaLabels: Readonly<Record<TicketReviewAreaKey, string
 	security: "Security",
 };
 
+export const ticketReviewMinimumScore = 80;
+
+export const ticketReviewFindingSchema = z.strictObject({
+	area: z.enum(ticketReviewAreas),
+	severity: z.enum(["Critical", "High", "Medium", "Low"]),
+	disposition: z.enum(["blocking", "advisory"]),
+	summary: ticketReviewSummarySchema,
+});
+
+export const ticketReviewResponseSchema = z.strictObject({
+	reviewAreas: ticketReviewAreasSchema,
+	findings: z.array(ticketReviewFindingSchema),
+});
+export type TicketReviewResponse = z.infer<typeof ticketReviewResponseSchema>;
+
 /** Persisted review bound to the reviewed candidate and the local main commit it was taken against. */
 export const ticketReviewSchema = ticketReviewResponseSchema.extend({
+	outcome: ticketReviewOutcomeSchema,
+	/** Absent on results recorded before Forge computed the verdict. */
+	findings: ticketReviewResponseSchema.shape.findings.optional(),
 	/** Pinned local `main` commit the reviewed diff was taken against. */
 	baseSha: gitShaSchema,
 	/** Candidate branch commit the Reviewer judged. */

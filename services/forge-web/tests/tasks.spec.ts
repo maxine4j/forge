@@ -4684,6 +4684,26 @@ test("Details shows review results above the plan and on completed One shot tick
 	for (const { summary } of Object.values(review.reviewAreas)) {
 		await expect(section.getByText(summary, { exact: true })).toBeVisible();
 	}
+	await expect(section).not.toContainText("Below minimum");
+	f.setWorkflow({
+		...workflow,
+		review: {
+			...review,
+			findings: [
+				{
+					area: "correctness",
+					severity: "High",
+					disposition: "blocking",
+					summary: "Concurrent saves lose edits.",
+				},
+				{ area: "performance", severity: "Low", disposition: "advisory", summary: "Reuse the computed label." },
+			],
+		},
+	});
+	await publish("workflow");
+	await expect(section.getByRole("heading", { name: "Correctness · 45/100 · Below minimum of 80" })).toBeVisible();
+	await expect(section.getByText("Correctness · High · Blocking")).toBeVisible();
+	await expect(section.getByText("Performance · Low · Advisory")).toBeVisible();
 	const actions = dialog.getByRole("button", { name: "Ticket actions" });
 	await actions.click();
 	const merge = dialog.getByRole("button", { name: "Merge branch into main" });

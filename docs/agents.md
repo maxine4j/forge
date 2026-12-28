@@ -962,26 +962,39 @@ the fields shown below.
 
 ```json
 {
-	"outcome": "approve",
 	"reviewAreas": {
 		"correctness": { "score": 100, "summary": "Reviewed behavior matches the ticket scope." },
 		"maintainability": { "score": 95, "summary": "The change follows the existing service boundaries." },
 		"performance": { "score": 90, "summary": "The added work is bounded by the size of the committed change." },
 		"security": { "score": 95, "summary": "The change preserves the existing authorization checks." }
-	}
+	},
+	"findings": []
 }
 ```
 
-The outcome must be `approve` or `request-changes`. Each score must be an
-integer from 0 through 100. Each summary should be one nonblank paragraph of up
-to 2,000 characters. Forge validates the final answer against the strict result
-shape. On `request-changes`, the relevant summaries describe the blocking
-findings and suggested fixes, with file references where possible. The outcome
-controls the [merge gate](git-and-ci.md#pre-merge-review-gate).
+Each score must be an integer from 0 through 100. Each finding supplies an
+`area` matching a review area key, a `severity` of `Critical`, `High`,
+`Medium`, or `Low`, a `disposition` of `blocking` or `advisory`, and a
+`summary` with evidence. Area and finding summaries must be nonblank and at
+most 2,000 characters. An empty findings list is valid.
+
+Review the ticket's acceptance criteria and the supported workflows the diff
+changes. Block only for a demonstrable violation of an explicit acceptance
+criterion, a material regression in a supported workflow, or a credible risk
+to security, data integrity, or availability. Cite affected code and explain
+the conditions, evidence, and user impact. Treat speculative edge cases, style
+preferences, minor inefficiencies, and optional hardening as advisory. Explain
+scores below 80 with specific evidence.
+
+Forge computes the verdict using the [merge gate](git-and-ci.md#pre-merge-review-gate).
+The next Reviewer receives the prior rejection as reference and should accept
+a repair that follows an offered option unless a concrete failure or unmet
+requirement remains.
 
 A repair starts a fresh thread for the configured Implementer on the same
 worktree, with the original ticket scope, the approved plan when present, and
-the validated review feedback as reference data. The turn uses the ticket's
+the blocking findings and below-minimum scores with their evidence as
+reference data. The turn uses the ticket's
 selected tool permission mode and the normal completion-report protocol. Forge
 requires a different clean commit before returning to CI and review.
 
