@@ -26,7 +26,9 @@ export interface IAgentThreadStore {
 	insert(record: AgentThreadRecord): Promise<void>;
 	update(record: AgentThreadRecord, observedAt?: string, acquireCapacity?: boolean): Promise<void>;
 	get(id: string): Promise<AgentThreadRecord | undefined>;
+	/** Standalone project chats, including archived chats. */
 	list(projectId: string): Promise<AgentThreadRecord[]>;
+	listForRecovery(ticketThreadIds: ReadonlySet<string>): Promise<AgentThreadRecord[]>;
 	archive(id: string): Promise<void>;
 	archived(projectId: string): Promise<string[]>;
 	touch(id: string, at: string): Promise<void>;
@@ -144,11 +146,35 @@ export class AgentThreadStore implements IAgentThreadStore {
 	async list(projectId: string): Promise<AgentThreadRecord[]> {
 		return this.guard(async () =>
 			(
-				await this.database.all("SELECT record FROM agent_threads WHERE projectId=? ORDER BY rowid DESC", [
-					projectId,
-				])
+				await this.database.all(
+					"SELECT record FROM agent_threads WHERE projectId=? AND COALESCE(record->>'$.managed',0)=0 ORDER BY rowid DESC",
+					[projectId],
+				)
 			).map((row) => this.parse(row)),
 		);
+	}
+	async listForRecovery(ticketThreadIds: ReadonlySet<string>): Promise<AgentThreadRecord[]> {
+		return this.guard(async () => {
+			const records: AgentThreadRecord[] = [];
+			const ids = JSON.stringify([...ticketThreadIds]);
+			const pageSize = 500;
+			let cursor = 0;
+			for (;;) {
+				const rows = await this.database.all(
+					`SELECT rowid AS cursor, record FROM agent_threads
+					 WHERE rowid > ? AND (
+					   id IN (SELECT value FROM json_each(?))
+					   OR ((COALESCE(record->>'$.managed',0)=0 OR record->>'$.upstreamRecovery'=1)
+					       AND record->>'$.status' IN ('creating','running','waiting','uncertain'))
+					 )
+					 ORDER BY rowid LIMIT ?`,
+					[cursor, ids, pageSize],
+				);
+				records.push(...rows.map((row) => this.parse(row)));
+				if (rows.length < pageSize) return records;
+				cursor = z.object({ cursor: z.int() }).parse(rows.at(-1)).cursor;
+			}
+		});
 	}
 	async archive(id: string): Promise<void> {
 		await this.guard(async () => {

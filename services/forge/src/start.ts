@@ -684,17 +684,11 @@ export const start = async (lifecycle: ILifecycle, options: StartOptions = {}): 
 		sleep,
 	);
 	upstreamSync = new UpstreamSyncService(upstreamSyncClient, store, access, repositories, upstreamRecovery);
-	await agents.seed(actor);
+	const agentRecovery = await workflowStore.agentRecoveryThreads();
+	await agents.seed(actor, agentRecovery.ticketThreadIds);
 	const startupRecovery = (async () => {
 		await upstreamRecovery.recover(actor);
-		const resetting = new Set(
-			(await workflowStore.listResetting()).flatMap((job) =>
-				job.state === "resetting"
-					? [job.abandonment?.plannerId, job.abandonment?.implementerId].filter((id): id is string => !!id)
-					: [],
-			),
-		);
-		await agents.recover(actor, resetting);
+		await agents.recover(actor, agentRecovery);
 		await workflow.recover(actor);
 	})();
 	lifecycle.register(async () => {

@@ -255,6 +255,13 @@ const setup = (
 		},
 		get: async (key: string) => structuredClone(records.get(key)),
 		list: async () => [...records.values()],
+		listForRecovery: async (ticketThreadIds: ReadonlySet<string>) =>
+			[...records.values()].filter(
+				(record) =>
+					ticketThreadIds.has(record.id)
+					|| ((!record.managed || record.upstreamRecovery)
+						&& ["creating", "running", "waiting", "uncertain"].includes(record.status)),
+			),
 		archive: async (id: string) => {
 			archived.add(id);
 		},
@@ -1055,8 +1062,9 @@ test.each(["old-container/old-process", undefined])(
 		const state = vi.fn<NonNullable<ICodexAgentClient["executionState"]>>(() => "unknown");
 		f.client.executionState = state;
 		f.client.reconcile.mockResolvedValue({ state: "unavailable" });
-		await f.service.seed(owner);
-		await f.service.recover(owner, new Set([record.id]));
+		const stopping = new Set([record.id]);
+		await f.service.seed(owner, stopping);
+		await f.service.recover(owner, { ticketThreadIds: stopping, stopping });
 		expect(f.client.reconcile).not.toHaveBeenCalled();
 		const report = vi.fn();
 		expect(await f.service.stopTicket(owner, [record.id], report)).toBe(false);
@@ -1419,7 +1427,7 @@ test("implementer threads omit the saved compaction override", async () => {
 		undefined,
 	);
 	f.records.get(thread.id)!.status = "uncertain";
-	await f.service.recover(owner);
+	await f.service.recover(owner, { ticketThreadIds: new Set([thread.id]) });
 	expect(f.client.reconcile).toHaveBeenCalledWith(
 		expect.any(String),
 		expect.any(String),
@@ -1454,7 +1462,7 @@ test("code-review threads carry the managed role as the trailing client argument
 	expect(resumeArgs).toHaveLength(6);
 	expect(resumeArgs.at(-1)).toBe("code-review");
 	f.records.get(thread.id)!.status = "uncertain";
-	await f.service.recover(owner);
+	await f.service.recover(owner, { ticketThreadIds: new Set([thread.id]) });
 	const reconcileArgs = f.client.reconcile.mock.calls.at(-1) as unknown[];
 	expect(reconcileArgs).toHaveLength(6);
 	expect(reconcileArgs.at(-1)).toBe("code-review");
@@ -1503,7 +1511,7 @@ test("legacy managed role is resolved before recovery reconciles its provider", 
 	await f.service.dispatch(owner, thread.id, "Work");
 	f.records.get(thread.id)!.status = "uncertain";
 	f.store.role.mockResolvedValue("implementation");
-	await f.service.recover(owner);
+	await f.service.recover(owner, { ticketThreadIds: new Set([thread.id]) });
 	expect(f.client.reconcile).toHaveBeenCalledWith(
 		expect.any(String),
 		expect.any(String),

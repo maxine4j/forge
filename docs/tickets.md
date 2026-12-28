@@ -9,6 +9,8 @@ branch and provider pin. Explicit stops and recorded execution failures still
 wait for owner recovery. During graceful shutdown, Forge stops scheduling and
 drains the current scheduler tick before closing AgentService, leaving active
 turns available for [startup reconciliation](agents.md#interactive-agents).
+Startup skips agent records for other board statuses unless a recorded
+cancellation or manual merge still needs to settle an execution before cleanup.
 
 Open **Ticket actions** in an unarchived In progress ticket with an assigned workspace.
 **Commit checkpoint** saves tracked changes, deletions, and non-ignored untracked

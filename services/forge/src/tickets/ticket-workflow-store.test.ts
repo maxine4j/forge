@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,6 +11,69 @@ import { AgentQueueStore } from "./agent-queue-store.ts";
 import { TicketStore } from "./ticket-store.ts";
 import { TicketWorkflowStore } from "./ticket-workflow-store.ts";
 import { ticketWorkflowSummary, type TicketWorkflowRecord } from "./types.ts";
+
+test("startup selects In progress threads and outstanding settlement without reading inactive tickets", async () => {
+	const db = new SqliteDatabase(":memory:");
+	await db.initialize();
+	try {
+		const projects = new ProjectStore(db);
+		const tickets = new TicketStore(db);
+		const workflows = new TicketWorkflowStore(db);
+		await projects.initialize();
+		await tickets.initialize();
+		await workflows.initialize();
+		const projectId = "123e4567-e89b-42d3-a456-426614174000";
+		const createdAt = "2026-12-28T00:00:00.000Z";
+		await projects.insert({ id: projectId, name: "Project", status: "ready", createdAt });
+		const active = { plannerId: randomUUID(), implementerId: randomUUID(), reviewerId: randomUUID() };
+		for (const status of ["in-progress", "todo", "backlog", "done"] as const) {
+			const ticket = await tickets.insert({ projectId, title: status, description: "" }, createdAt);
+			await workflows.save(
+				{
+					ticketId: ticket.id,
+					phase: "implementation",
+					state: "idle",
+					mergeAttempts: 0,
+					...(status === "in-progress" ? active : { implementerId: randomUUID() }),
+				},
+				{ status },
+			);
+		}
+		const resetting = await tickets.insert(
+			{ projectId, title: "Returning to Backlog", description: "" },
+			createdAt,
+		);
+		const resetReviewer = randomUUID();
+		await workflows.save(
+			{
+				ticketId: resetting.id,
+				phase: "implementation",
+				state: "resetting",
+				mergeAttempts: 0,
+				abandonment: { reviewerId: resetReviewer },
+			},
+			{ status: "backlog" },
+		);
+		const cleanup = await tickets.insert({ projectId, title: "Merged", description: "" }, createdAt);
+		const cleanupImplementer = randomUUID();
+		await workflows.save(
+			{
+				ticketId: cleanup.id,
+				phase: "implementation",
+				state: "idle",
+				mergeAttempts: 0,
+				manualCleanupThreads: [cleanupImplementer],
+			},
+			{ status: "done" },
+		);
+		expect(await workflows.agentRecoveryThreads()).toEqual({
+			ticketThreadIds: new Set([...Object.values(active), resetReviewer, cleanupImplementer]),
+			stopping: new Set([resetReviewer, cleanupImplementer]),
+		});
+	} finally {
+		await db.close();
+	}
+});
 
 test("queue duration survives dispatch deferral and preserves the final provider and retry cause", async () => {
 	const database = new SqliteDatabase(":memory:");

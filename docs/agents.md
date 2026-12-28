@@ -415,7 +415,10 @@ state without submitting a message. An ambiguous thread creation with no known C
 cannot be retried; create a new chat, retaining the old worktree. Untouched empty
 chats remain usable across restarts.
 
-Startup seeds every persisted tracked execution before accepting submissions.
+Before accepting submissions, startup seeds active standalone and upstream
+recovery executions, threads for unarchived In progress tickets, and threads
+still awaiting [ticket cancellation or merge cleanup](tickets.md#recovering-ticket-work-from-ticket-actions).
+Forge reads these records in bounded batches. Other ticket chats load on demand.
 Background reconciliation resumes thread metadata without loading conversation
 items: history pagination failures cannot prevent execution recovery. Confirmed active
 turns remain tracked and are not interrupted at startup. Confirmed idle threads

@@ -255,6 +255,40 @@ export class TicketWorkflowStore implements ITicketWorkflowStore {
 			[],
 		);
 	}
+	/** Threads that the board still owns at startup, including work it must stop before cleanup. */
+	async agentRecoveryThreads(): Promise<{ ticketThreadIds: Set<string>; stopping: Set<string> }> {
+		const ticketThreadIds = new Set<string>();
+		const stopping = new Set<string>();
+		const pageSize = 500;
+		for (let offset = 0; ; offset += pageSize) {
+			const jobs = await this.read(
+				`SELECT w.record FROM ticket_workflows w JOIN tickets t ON t.id=w.ticketId
+				 WHERE (t.archivedAt IS NULL AND (t.status='in-progress' OR w.record->>'$.state'='resetting'))
+				    OR json_array_length(w.record,'$.manualCleanupThreads') > 0
+				 ORDER BY w.ticketId LIMIT ? OFFSET ?`,
+				[pageSize, offset],
+			);
+			for (const job of jobs) {
+				if (job.state === "resetting") {
+					const { plannerId, implementerId, reviewerId } = job.abandonment ?? {};
+					for (const id of [plannerId, implementerId, reviewerId]) if (id) stopping.add(id);
+				} else if (job.manualCleanupThreads) {
+					for (const id of job.manualCleanupThreads) stopping.add(id);
+				} else {
+					for (const id of [
+						job.plannerId,
+						job.implementerId,
+						job.reviewerId,
+						...(job.previousImplementerIds ?? []),
+					])
+						if (id) ticketThreadIds.add(id);
+				}
+			}
+			if (jobs.length < pageSize) break;
+		}
+		for (const id of stopping) ticketThreadIds.add(id);
+		return { ticketThreadIds, stopping };
+	}
 	async countReservations(providerId: string, excludingTicketId?: string): Promise<number> {
 		const rows = await this.database.all(
 			`SELECT COUNT(*) AS count ${providerReservations} AND (? IS NULL OR t.id<>?)`,

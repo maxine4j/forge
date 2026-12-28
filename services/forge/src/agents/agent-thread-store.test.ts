@@ -93,8 +93,9 @@ test("persists thread identities and approvals; startup makes execution uncertai
 			id: "123e4567-e89b-42d3-a456-426614174010",
 			capacityProviderId: "123e4567-e89b-42d3-a456-426614174011",
 		};
-		expect(await store.list(id)).toEqual([record]);
+		expect(await store.list(id)).toEqual([]);
 		await store.insert(standalone);
+		expect(await store.list(id)).toEqual([standalone]);
 		await store.archive(standalone.id);
 		expect(await store.archived(id)).toEqual([standalone.id]);
 		await store.touch(standalone.id, "2026-11-04T00:00:00.000Z");
@@ -129,6 +130,22 @@ test("persists thread identities and approvals; startup makes execution uncertai
 		await expect(store.update({ ...record, id: "123e4567-e89b-42d3-a456-426614174001" })).rejects.toThrow(
 			"agent-not-found",
 		);
+		await db.run(
+			`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1001)
+			 INSERT INTO agent_threads(id,projectId,workspaceId,record)
+			 SELECT printf('123e4567-e89b-42d3-a456-%012d',i), ?, ?,
+			        json_set(?, '$.id', printf('123e4567-e89b-42d3-a456-%012d',i), '$.status', 'uncertain')
+			 FROM n`,
+			[id, id, JSON.stringify({ ...record, requests: [] })],
+		);
+		const candidateIds = new Set(
+			Array.from({ length: 500 }, (_, i) => `123e4567-e89b-42d3-a456-${String(i + 1).padStart(12, "0")}`),
+		);
+		await store.update({ ...standalone, status: "uncertain", requests: [] });
+		const recovery = await store.listForRecovery(candidateIds);
+		expect(new Set(recovery.map(({ id }) => id))).toEqual(new Set([...candidateIds, standalone.id]));
+		expect(recovery).toHaveLength(501);
+		expect((await store.list(id)).map((thread) => thread.id)).toEqual([standalone.id]);
 	} finally {
 		await db.close();
 		await rm(root, { recursive: true, force: true });

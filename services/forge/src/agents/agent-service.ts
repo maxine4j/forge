@@ -1015,11 +1015,9 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		this.listeners.clear();
 	}
 	/** Reserve persisted active executions before HTTP accepts messages; no runtime RPCs. */
-	async seed(actor: Actor): Promise<void> {
+	async seed(actor: Actor, ticketThreadIds: ReadonlySet<string> = new Set()): Promise<void> {
 		this.authorize(actor);
-		const records = (
-			await Promise.all((await this.projects.list(actor)).map((project) => this.store.list(project.id)))
-		).flat();
+		const records = await this.store.listForRecovery(ticketThreadIds);
 		for (const record of records) {
 			if (
 				!record.managed
@@ -1040,16 +1038,23 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		}
 	}
 	/** Background reconciliation never replays a turn; unavailable executions remain tracked. */
-	async recover(actor: Actor, resetting: ReadonlySet<string> = new Set()): Promise<void> {
+	async recover(
+		actor: Actor,
+		{
+			ticketThreadIds = new Set<string>(),
+			stopping = new Set<string>(),
+		}: {
+			ticketThreadIds?: ReadonlySet<string>;
+			stopping?: ReadonlySet<string>;
+		} = {},
+	): Promise<void> {
 		this.authorize(actor);
-		const records = (
-			await Promise.all((await this.projects.list(actor)).map((project) => this.store.list(project.id)))
-		).flat();
+		const records = await this.store.listForRecovery(ticketThreadIds);
 		for (const record of records) {
 			if (
 				record.upstreamRecovery
 				|| record.abandoned
-				|| resetting.has(record.id)
+				|| stopping.has(record.id)
 				|| record.status !== "uncertain"
 				|| (this.ticketOnly && !record.managed && !record.capacityProviderId && !record.capacityClaimReleased)
 			)

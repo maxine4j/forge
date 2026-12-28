@@ -301,7 +301,7 @@ test("a verified replacement releases a persisted Backlog reservation before wor
 			plan,
 		});
 		expect(ticket.status).toBe("backlog");
-		await run.agents.seed(owner);
+		await run.agents.seed(owner, (await run.jobs.agentRecoveryThreads()).ticketThreadIds);
 		await run.workflow.recover(owner, ticket.id);
 		expect(await run.capacity(providerId, 1)).toBe(false);
 		expect(cleanupAbandoned).not.toHaveBeenCalled();
@@ -312,8 +312,9 @@ test("a verified replacement releases a persisted Backlog reservation before wor
 			db = await open();
 			run = coldStart(replacement);
 			await run.records.recover();
-			await run.agents.seed(owner);
-			await run.agents.recover(owner, new Set([agentId]));
+			const recovery = await run.jobs.agentRecoveryThreads();
+			await run.agents.seed(owner, recovery.ticketThreadIds);
+			await run.agents.recover(owner, recovery);
 			await run.workflow.recover(owner, ticket.id);
 		};
 		await restart();
@@ -513,8 +514,9 @@ async function runTicketLifecycle() {
 				() => new Date(),
 				pool,
 			);
-			await agents.seed(owner);
-			await agents.recover(owner);
+			const recovery = await jobs.agentRecoveryThreads();
+			await agents.seed(owner, recovery.ticketThreadIds);
+			await agents.recover(owner, recovery);
 			workflow = workflowService(agents);
 			tickets = new TicketService(
 				ticketStore,
