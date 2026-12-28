@@ -940,9 +940,10 @@ Browser contracts are exported from `@forge/contracts/tickets`:
 | `POST /api/tickets/:id/clear-plan`                                  | Clear plan and approval on a settled Backlog ticket; returns workflow. Idempotent.                                                                                                  |
 | `GET /api/tickets/:id/model-options?phase=planning\|implementation` | Optional phase selects that phase's thread, routing snapshot or configured provider. Omission uses the current phase. Independent of repository readiness.                          |
 | `GET /api/tickets/:id/workflow`                                     | Current plan revision, phase, execution state and Forge conversation/workspace IDs.                                                                                                 |
+| `GET /api/tickets/:id/chat-threads`                                 | Owner-only ticket conversation index: Forge thread ID, phase, creation time when known, and optional subtask and handoff-predecessor metadata.                                      |
 | `GET /api/tickets/:id/diff`                                         | Owner-only, no-store ticket change set and local checkout comparison; see [ticket diff review](workspaces.md#ticket-diff-review).                                                   |
 | `POST /api/tickets/:id/approve`                                     | Approve the current idle plan with `{revision}`.                                                                                                                                    |
-| `POST /api/tickets/:id/messages`                                    | Queue feedback, or steer implementation/rebase with `{text,expectedTurnId}`.                                                                                                        |
+| `POST /api/tickets/:id/messages`                                    | Queue feedback, or steer implementation/rebase with `{text,expectedTurnId}`; Chat adds optional `expectedThreadId`, and a mismatch with the routed thread returns 409.              |
 | `POST /api/tickets/:id/merge`                                       | Queue a legacy review candidate or retry a failed merge.                                                                                                                            |
 | `POST /api/tickets/:id/reconcile`                                   | Reconcile uncertain execution, retry failed setup, or retry pending abandonment cleanup.                                                                                            |
 | `POST /api/tickets/:id/reassign-quota`                              | Reassign one quota wait with `{agentId, expectedThreadId?, expectedTurnId?}`; requires an eligible Ollama-capable replacement and a matching interruption identity, otherwise 409.  |
@@ -985,10 +986,25 @@ Chat places Approve plan beneath the plan, aligned to the right edge of its
 message content, for both conversation plans and saved-plan fallback rendering.
 
 Successful approval inserts a persistent **Plan approved · Implementation** divider,
-with queued/setup status until the implementer starts. The current thread loads first.
-At the top of the transcript, **Load more** prepends one earlier thread at a time,
-newest first, with planning and previous implementation transcripts above the divider.
-Only the current thread receives [live updates](agents.md#following-chat-activity).
+with queued/setup status until the implementer starts. Chat opens at the ticket's
+thread list: plain, non-clickable headings appear for Planner, Implementer and
+Reviewer in workflow order, omitting empty phases. Rows are native buttons sorted
+oldest first by creation time, with the persisted workflow order for legacy
+references lacking timestamps and the Forge thread ID as the final tie-breaker.
+Implementation subtask threads form their own groups ordered by plan revision and
+subtask number, placed at the group's first attempt among the direct Implementer
+rows; ticket-level handoffs render directly under Implementer and subtask handoffs
+nest one level deeper inside their group. Confirmed successors are labeled
+**Handoff**. Every known attempt is selectable, including replaced Planners,
+earlier Implementers and settled Reviewers; legacy records without grouping
+metadata stay discoverable, and a missing transcript keeps its row visible with
+**Back to threads** to return. Opening a row mounts exactly one transcript keyed
+by its Forge thread ID, and returning to the list restores focus to the
+originating row. Reading position, follow state and history recovery stay within
+the selected transcript, the ticket-level draft survives row and tab changes, and
+the index refreshes on workflow invalidation while Chat is open. Only the
+selected current thread receives [live updates](agents.md#following-chat-activity);
+historical and completed conversations render without mutation controls.
 Codex owns separate threads in the same worktree. The fresh implementer receives
 the saved plan. Direct implementation can start without planner history or a
 plan approval divider.
@@ -1012,8 +1028,10 @@ A follow-up on a settled implementation or rebase thread sends only the trimmed
 owner text on the same thread, including after scheduler restart. Forge requests
 a missing or invalid report separately after settlement. Steering is serialized with ticket completion
 and merge transitions. Stale turns, completed tickets and merge-queued submissions
-are rejected. Failed or ambiguous steering is never replayed automatically; the
-browser retains its draft and refreshes status. Planning messages remain limited
+are rejected. Ticket messages from Chat also carry the selected thread's
+`expectedThreadId`; a mismatch with the routed thread returns 409 instead of
+steering a successor. Failed or ambiguous steering is never replayed automatically;
+the browser retains its draft and refreshes status. Planning messages remain limited
 to idle/failed turns. Queued, dispatching and uncertain execution disable sending.
 Structured input and permission requests retain their dedicated
 reply controls. See the [agent protocol contract](agents.md#interactive-agents).

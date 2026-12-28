@@ -621,7 +621,8 @@ scheduler runs, and cancellation holds capacity until execution settles.
 See [reservation behavior](tickets.md#agentic-ticket-board) and
 [startup migration](development.md#named-provider-upgrades).
 
-Opening ticket Chat automatically loads the current thread and reconciles
+Opening ticket Chat shows the ticket's [thread list](tickets.md#ticket-chat);
+selecting a row opens exactly one transcript and reconciles
 recoverable execution state. Running or waiting chats retain their live activity,
 and untouched empty chats need no resume. Sidebar chats hide the internal
 `uncertain` status and recover only when selected. The conversation shows a
@@ -655,10 +656,10 @@ activation and visible focus; reduced-motion preferences use a static highlight.
 Initial history loading, identical polling snapshots, status changes and local
 tool expansion do not mark activity unseen. State belongs to each conversation in
 browser memory. Ticket tabs retain the paused reading position. A new current
-thread opens at its latest activity. The **Load more** button at the top of ticket
-chat prepends one earlier thread per click, newest first. Prepending preserves the
-visible reading position in a scrollable transcript. Loaded transcripts are cached
-in browser memory. The current thread subscribes to live updates.
+thread opens at its latest activity. Chat opens at the [thread list](tickets.md#ticket-chat)
+and mounts one transcript per selection; the reading position and follow state
+stay within the selected transcript, and loaded transcripts are cached in browser
+memory. The selected current thread subscribes to live updates.
 
 The conversation follows the Codex desktop layout: right-aligned user bubbles,
 unboxed agent text and consecutive tool calls in one initially collapsed group.
@@ -935,6 +936,7 @@ conflict. See the [board contract](tickets.md#quota-recovery-pending).
 
 Managed Implementer work, including rebase and owner-guided turns, requires a single JSON completion report. Ordinary assignments and report-only requests advertise complete, incomplete and handover. Forge accepts the legacy spelling for either the status or the note field. See the [report format](tickets.md#implementer-completion-and-handover). Forge requires an explicit complete verdict for the full assignment before advancing a subtask or queuing a merge. A valid incomplete report can trigger up to three automatic work follow-ups over the lifetime of the same chat, including reports from ordinary clarifications; after that, owner guidance is required. Emergency steering requests an immediate complete or handover report. Every valid handoff starts a successor on the same worktree, including after research or with uncommitted work. The pinned provider's [max handoffs limit](foundation.md#model-providers) sets the boundary: with no intervening progress, the Nth consecutive handoff report makes the ticket fail with the `handoff-loop` completion failure, is flagged for attention, and requires owner guidance, which resumes work on a fresh Implementer thread. N is the provider's saved limit (1, 2, 3, 4, 5 or 10) and defaults to 3; `null` (Unlimited) never stops on the count, and an edit to the provider applies from the next report without resetting the count. The same limit also bounds consecutive invalid completion reports: the Nth consecutive invalid report fails the ticket with the `invalid-report` completion failure and queues no correction; a valid report or owner guidance resets that count.
 Each accepted handoff records a checked history row numbered with the consecutive accepted-handoff count captured at write time; rejected handoffs and owner-driven reassignments carry no number. See [ticket history](tickets.md#ticket-history).
+Each handoff successor starts its own row in the ticket's [chat thread list](tickets.md#ticket-chat), labeled **Handoff** after its predecessor thread.
 
 Forge reads the completed turn's marked final answer. If Codex supplies no marked answer, Forge checks the terminal item of that same turn when it is a completed assistant message. The report validator accepts a single JSON object, a reply consisting of one JSON code fence, or a standalone JSON object on the last nonblank line. When headroom permits, Forge requests a bounded number of consecutive report-only corrections on the same thread, each identifying the violated validation rules and asking the agent to put the JSON object on the final line of the response without Markdown fences or trailing text. See [ticket completion and handover](tickets.md#implementer-completion-and-handover) and [implementation context handover](tickets.md#implementation-context-handover).
 
@@ -956,6 +958,8 @@ Reviewer thread with the ticket scope, exact local `main` and candidate SHAs,
 and the saved [Review agent instructions](foundation.md#forge-settings). The
 assignment covers the complete committed diff between those SHAs. Repository
 content is evidence for the review.
+The Reviewer thread appears as its own row in the ticket's
+[chat thread list](tickets.md#ticket-chat) and is read-only once settled.
 
 Forge applies a read-only sandbox on thread start and resume, including
 reconciliation, and forces approvals to `never` at turn start. It disables

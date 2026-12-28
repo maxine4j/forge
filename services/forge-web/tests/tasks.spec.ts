@@ -313,6 +313,8 @@ const openChatPreview = async (page: Page, events = (route: Route) => route.abor
 	await page.route("**/api/agents/*/events", events);
 	await page.goto(`${boardPath}?ticket=TASK-1&tab=chat`);
 	const chat = page.getByRole("dialog", { name: "TASK-1", exact: true });
+	const firstThread = chat.getByRole("button", { name: /^Attempt 1( · Handoff)?$/ });
+	await firstThread.click();
 	await expect(chat.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
 	return chat;
 };
@@ -1871,6 +1873,7 @@ const setup = async (
 			}
 			if (
 				path.endsWith("/workflow")
+				|| path.endsWith("/chat-threads")
 				|| path.endsWith("/messages")
 				|| path.endsWith("/approve")
 				|| path.endsWith("/clear-plan")
@@ -1888,25 +1891,36 @@ const setup = async (
 					delete tickets[0]!.needsAttention;
 					tickets[0]!.agentStatus = "queued";
 				}
-				return route.fulfill({
-					json: {
-						ticketId: path.split("/")[3],
-						phase: review || approved ? "implementation" : "planning",
-						state: review ? "running" : approved ? "queued" : "idle",
-						mergeAttempts: 0,
-						...(review ? { implementerId: threadId } : {}),
-						...(agentic && !planCleared
-							? {
-									plannerId: threadId,
-									plan: {
-										revision: 1,
-										text: "## Search plan\n\n1. Add **filtering**.\n\n<script>unsafe</script>",
-									},
-								}
-							: {}),
-						...workflowOverride,
-					},
-				});
+				const workflow: TicketWorkflow = {
+					ticketId: path.split("/")[3]!,
+					phase: review || approved ? "implementation" : "planning",
+					state: review ? "running" : approved ? "queued" : "idle",
+					mergeAttempts: 0,
+					...(review ? { implementerId: threadId } : {}),
+					...(agentic && !planCleared
+						? {
+								plannerId: threadId,
+								plan: {
+									revision: 1,
+									text: "## Search plan\n\n1. Add **filtering**.\n\n<script>unsafe</script>",
+								},
+							}
+						: {}),
+					...workflowOverride,
+				};
+				if (path.endsWith("/chat-threads")) {
+					const rows = new Map();
+					for (const [id, phase] of [
+						[workflow.plannerId, "planning"],
+						...(workflow.previousImplementerIds ?? []).map((id) => [id, "implementation"]),
+						[workflow.implementerId, "implementation"],
+						[workflow.reviewerId, "code-review"],
+					]) {
+						if (id) rows.set(id, { id, phase, createdAt });
+					}
+					return route.fulfill({ json: [...rows.values()] });
+				}
+				return route.fulfill({ json: workflow });
 			}
 			if (path.startsWith("/api/agents/")) {
 				if (path.endsWith("/events"))
@@ -2239,6 +2253,7 @@ for (const conversationPlan of [false, true]) {
 			const f = await setup(page, false, true, false, conversationPlan);
 			await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 			const chat = page.getByRole("tabpanel", { name: "Chat", exact: true });
+			await chat.getByRole("button", { name: "Attempt 1", exact: true }).click();
 			const approve = chat.getByRole("button", { name: "Approve plan", exact: true });
 			await expect(approve).toBeVisible();
 			const article = chat
@@ -4076,6 +4091,7 @@ test("ticket Details retains settings and Chat supports skill and file completio
 	await expect(panel.getByRole("combobox", { name: "Agent input", exact: true })).toBeDisabled();
 	await expect(panel.getByRole("combobox", { name: "Permissions", exact: true })).toBeDisabled();
 	await panel.getByRole("tab", { name: "Chat", exact: true }).click();
+	await panel.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	const message = panel.getByRole("textbox", { name: "Message", exact: true });
 	await message.fill("Use $rev");
 	await panel.getByRole("option", { name: /review.*Review changes/ }).click();
@@ -4801,6 +4817,7 @@ for (const action of ["Reconcile execution", "Retry loading history"] as const) 
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const ticketDialog = page.getByRole("dialog", { name: "TASK-1" });
 		await ticketDialog.getByRole("tab", { name: "Chat" }).click();
+		await ticketDialog.getByRole("button", { name: "Attempt 1", exact: true }).click();
 		await expect(ticketDialog.getByRole("button", { name: "Retry loading history" })).toBeVisible();
 		expect(resumeRequests).toEqual([{}]);
 		await ticketDialog.getByRole("button", { name: action, exact: true }).click();
@@ -5105,6 +5122,7 @@ for (const threshold of [64000, undefined, 128000, 256000]) {
 		fixture.setContext({ used: 32000, max: 128000 }, threshold);
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const modal = page.getByRole("dialog", { name: "TASK-1" });
+		await modal.getByRole("button", { name: "Attempt 1", exact: true }).click();
 		const ring = modal.getByRole("button", { name: "Context window" });
 		await expect(ring).toBeVisible();
 		await ring.focus();
@@ -5125,6 +5143,7 @@ test("ticket chat context gauge refreshes after compaction", async ({ page }) =>
 	fixture.setContext({ used: 80000, max: 128000 }, 64000);
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const modal = page.getByRole("dialog", { name: "TASK-1" });
+	await modal.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	const ring = modal.getByRole("button", { name: "Context window" });
 	await ring.focus();
 	await expect(modal.getByRole("tooltip")).toContainText("125% used");
@@ -5145,6 +5164,7 @@ test("ticket chat context gauge requires a sample", async ({ page }) => {
 	const fixture = await setup(page, false, true);
 	fixture.setContext(undefined, 64000);
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	await page.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Context window" })).toHaveCount(0);
 });
 
@@ -5164,6 +5184,7 @@ for (const implementation of [false, true]) {
 		await setup(page, false, true, implementation, false, true);
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const modal = page.getByRole("dialog", { name: "TASK-1" });
+		await modal.getByRole("button", { name: "Attempt 1", exact: true }).click();
 		const stat = modal.getByRole("button", { name: "Inference speed: 20.0 tokens/s", exact: true });
 		await expect(stat).toBeVisible();
 		await stat.hover();
@@ -5185,6 +5206,7 @@ test("unassigned ticket chat performance tooltip omits the agent row", async ({ 
 	await setup(page, false, true, false, false, true);
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const modal = page.getByRole("dialog", { name: "TASK-1" });
+	await modal.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await modal.getByRole("button", { name: "Inference speed: 20.0 tokens/s", exact: true }).hover();
 	const rows = await tooltipRows(modal.getByRole("tooltip"));
 	expect(rows).not.toHaveProperty("Agent:");
@@ -5197,6 +5219,7 @@ test("assigned ticket chat performance tooltip shows the agent and identity rows
 	fixture.setThread({ providerName: "OpenAI", model: "gpt-5", reasoningEffort: "high" });
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const modal = page.getByRole("dialog", { name: "TASK-1" });
+	await modal.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await modal.getByRole("button", { name: "Inference speed: 20.0 tokens/s", exact: true }).hover();
 	expect(await tooltipRows(modal.getByRole("tooltip"))).toMatchObject({
 		"Agent:": "Maxine",
@@ -5214,6 +5237,7 @@ test("prefilling ticket chat counts model-request time from the turn start", asy
 	fixture.setThread({ status: "waiting", turnStartedAt: await page.evaluate(() => Date.now()) });
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const modal = page.getByRole("dialog", { name: "TASK-1" });
+	await modal.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	const stat = modal.getByRole("button", { name: "Inference speed: Prefilling...", exact: true });
 	await expect(stat).toBeVisible();
 	await stat.hover();
@@ -5340,6 +5364,7 @@ test("Ticket Chat shows context recovery guidance and accepts retry", async ({ p
 	const panel = page.getByRole("dialog");
 	await panel.getByRole("tab", { name: "Chat", exact: true }).click();
 	await expect(panel.getByRole("alert")).toContainText("worktree checkpoint could not be verified");
+	await panel.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await panel.getByLabel("Message", { exact: true }).fill("Please continue");
 	await panel.getByRole("button", { name: "Send message", exact: true }).click();
 	await expect.poll(fixture.messages).toBe(1);
@@ -5385,6 +5410,7 @@ for (const captured of [
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const panel = page.getByRole("dialog");
 		await panel.getByRole("tab", { name: "Chat", exact: true }).click();
+		await panel.getByRole("button", { name: "Attempt 1", exact: true }).click();
 		const sentence =
 			limit === undefined
 				? "Progression stopped after reaching the configured handoff limit."
@@ -5472,6 +5498,7 @@ test("quota wait keeps the ticket Pending and replaces the generic failure toast
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const failedPanel = page.getByRole("dialog");
 	await failedPanel.getByRole("tab", { name: "Chat", exact: true }).click();
+	await failedPanel.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await expect(page.locator(".forge-toast-viewport").getByText("Codex could not complete this turn.")).toBeVisible();
 });
 
@@ -5558,6 +5585,7 @@ for (const size of [
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		const panel = page.getByRole("dialog");
 		await panel.getByRole("tab", { name: "Chat", exact: true }).click();
+		await panel.getByRole("button", { name: "Attempt 1", exact: true }).click();
 		const message = panel.getByLabel("Message", { exact: true });
 		await expect(message).toBeVisible();
 		const visibleLines = await message.evaluate((element) => {
@@ -5603,10 +5631,12 @@ test("ticket message drafts survive closing and reopening", async ({ page }) => 
 	await setup(page, false, true);
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	await page.getByRole("tab", { name: "Chat", exact: true }).click();
+	await page.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await page.getByLabel("Message", { exact: true }).fill("Keep this feedback");
 	await page.getByRole("button", { name: "Close ticket", exact: true }).click();
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	await page.getByRole("tab", { name: "Chat", exact: true }).click();
+	await page.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await expect(page.getByLabel("Message", { exact: true })).toHaveValue("Keep this feedback");
 });
 
@@ -5614,6 +5644,7 @@ test("combined chat has one set of live execution controls", async ({ page }) =>
 	await setup(page, false, true, true);
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const chat = page.getByRole("tabpanel", { name: "Chat", exact: true });
+	await chat.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	const interrupt = chat.getByRole("button", { name: "Interrupt", exact: true });
 	await expect(interrupt).toBeEnabled();
 	await expect(chat.locator(".agent-composer").getByRole("button", { name: "Interrupt", exact: true })).toBeVisible();
@@ -5630,14 +5661,14 @@ test("combined chat has one set of live execution controls", async ({ page }) =>
 	expect((await request).postDataJSON()).toEqual({});
 });
 
-test("one ticket timeline retains revisions, approval, drafts and history through steering and completion", async ({
-	page,
-}) => {
+test("ticket thread navigation isolates history, preserves drafts and follows selected execution", async ({ page }) => {
 	const publish = await mockLiveUpdates(page);
 	await setup(page, false, true);
 	const planner = "123e4567-e89b-42d3-a456-426614174010";
 	const implementer = "123e4567-e89b-42d3-a456-426614174011";
 	const previous = "123e4567-e89b-42d3-a456-426614174012";
+	const reviewer = "123e4567-e89b-42d3-a456-426614174013";
+	const priorPlanner = "123e4567-e89b-42d3-a456-426614174014";
 	let phase = "planning";
 	let state = "idle";
 	let revision = 1;
@@ -5647,11 +5678,8 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 	let resumes = 0;
 	let reject = false;
 	let rejectEarlier = true;
+	let reviewText = "Review started";
 	const previousRequests: string[] = [];
-	let releaseEarlier = () => {};
-	const earlierHeld = new Promise<void>((resolve) => {
-		releaseEarlier = resolve;
-	});
 	let releaseFeedback: (() => void) | undefined;
 	const feedbackHeld = new Promise<void>((resolve) => {
 		releaseFeedback = resolve;
@@ -5691,11 +5719,39 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 		ticketId: "TASK-1",
 		plannerId: planner,
 		...(started ? { implementerId: implementer, previousImplementerIds: [previous] } : {}),
+		...(phase === "code-review" ? { reviewerId: reviewer } : {}),
 		phase,
 		state,
 		mergeAttempts: 0,
-		plan: { revision, text: plans[revision - 1]!.text, ...(revision === 2 ? { structured } : {}) },
+		plan: {
+			revision,
+			sourceThreadId: planner,
+			text: plans[revision - 1]!.text,
+			...(revision === 2 ? { structured } : {}),
+		},
 		...(phase !== "planning" ? { approvedRevision: revision } : {}),
+	});
+	await page.route("**/api/tickets/TASK-1/chat-threads", (route) => {
+		const subtask = { revision: 2, number: 1, title: "Search" };
+		return route.fulfill({
+			json: [
+				{ id: priorPlanner, phase: "planning", createdAt: "2024-01-01T00:00:00Z" },
+				{ id: planner, phase: "planning", createdAt },
+				...(started
+					? [
+							{ id: previous, phase: "implementation", createdAt, subtask },
+							{
+								id: implementer,
+								phase: "implementation",
+								createdAt: "2026-11-04T00:00:00.000Z",
+								subtask,
+								predecessorId: previous,
+							},
+						]
+					: []),
+				...(phase === "code-review" ? [{ id: reviewer, phase: "code-review", createdAt }] : []),
+			],
+		});
 	});
 	await page.route("**/api/tickets/TASK-1/{workflow,messages,approve}", async (route) => {
 		const path = new URL(route.request().url()).pathname;
@@ -5721,11 +5777,27 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 			previousRequests.push(path);
 			if (path.endsWith("/resume")) {
 				if (rejectEarlier) return route.fulfill({ status: 503, json: {} });
-				await earlierHeld;
 			}
 		}
 		if (path.endsWith("/events"))
 			return route.fulfill({ contentType: "text/event-stream", body: "data: changed\n\n" });
+		if (path.includes(reviewer) || path.includes(priorPlanner)) {
+			const isReview = path.includes(reviewer);
+			const view = {
+				thread: {
+					id: isReview ? reviewer : priorPlanner,
+					projectId,
+					workspaceId: planner,
+					title: "Ticket",
+					createdAt,
+					status: isReview && !done ? "running" : "completed",
+				},
+				items: [{ id: "note", role: "assistant", text: isReview ? reviewText : "Old planning transcript" }],
+				requests: [],
+				truncated: false,
+			};
+			return route.fulfill({ json: path.endsWith("/updates") ? { kind: "snapshot", cursor: null, view } : view });
+		}
 		const planning = path.includes(planner);
 		const historical = planning || path.includes(previous);
 		if (!historical && path.endsWith("/resume")) {
@@ -5770,7 +5842,7 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 							},
 						]
 					: activity,
-			// A stale planner callback must never acquire live controls in the combined view.
+			// A stale request in an older transcript stays observational.
 			requests:
 				historical && phase !== "planning"
 					? [{ id: "historical-request", kind: "command", description: "Old approval", questions: [] }]
@@ -5789,6 +5861,18 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 	const interrupt = modal.getByRole("button", { name: "Interrupt", exact: true });
 	await expect(modal.getByRole("tab")).toHaveCount(5);
 	await expect(modal.getByRole("tab", { name: "Chat", exact: true })).toHaveAttribute("aria-selected", "true");
+	const chat = modal.getByRole("tabpanel", { name: "Chat" });
+	const back = chat.getByRole("button", { name: "Back to threads" });
+	const planningRows = chat.getByRole("button", { name: /^Attempt/ });
+	await expect(chat.getByRole("heading")).toHaveText(["Planner"]);
+	await planningRows.first().press("Enter");
+	await expect(back).toBeFocused();
+	await expect(chat.getByText("Old planning transcript")).toBeVisible();
+	await expect(chat.getByRole("button", { name: "Approve plan" })).toHaveCount(0);
+	await expect(message).toHaveCount(0);
+	await back.press("Enter");
+	await expect(planningRows.first()).toBeFocused();
+	await planningRows.nth(1).press("Enter");
 	await expect(modal.getByRole("heading", { name: "Initial plan" })).toBeVisible();
 	await message.fill("Include filtering");
 	await message.press("Enter");
@@ -5833,77 +5917,52 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 	await modal.getByRole("button", { name: "Approve plan" }).click();
 	await expect(modal.getByRole("separator", { name: "Plan approved · Implementation" })).toHaveCount(1);
 	await expect(modal.getByText("Implementation: queued", { exact: true })).toBeVisible();
-	await expect(send).toBeDisabled();
-	await expect(message).toHaveValue("Retain this draft across approval");
-	await history.evaluate((element) => {
-		element.scrollTop = 80;
-	});
+	await expect(message).toHaveCount(0);
 	started = true;
 	state = "running";
 	activity.push({ id: "working", role: "assistant", text: "Implementing filtering" });
 	for (let i = 0; i < 25; i++) activity.push({ id: `current-${i}`, role: "assistant", text: `Current message ${i}` });
 	await publish("workflow");
-	await expect(send).toBeEnabled();
-	await expect(interrupt).toHaveCount(0);
-	await expect(modal.getByText("Current message 24", { exact: true })).toBeInViewport();
-	await expect(latest).toHaveCount(0);
-	await expect(message).toHaveValue("Retain this draft across approval");
-	await expect(message).toHaveCount(1);
-	await expect(history).toHaveCount(1);
-	await expect(modal.getByRole("separator")).toHaveCount(1);
-	await expect(modal.getByText("Retained planning message 0", { exact: true })).toHaveCount(0);
-	await expect(modal.getByText("Previous implementation transcript", { exact: true })).toHaveCount(0);
+	await expect(chat.getByRole("heading", { name: "Revised plan" })).toBeAttached();
+	await expect(chat.getByText("Implementing filtering", { exact: true })).toHaveCount(0);
 	expect(previousRequests).toEqual([]);
-	const loadMore = modal.getByRole("button", { name: "Load more", exact: true });
-	await expect(loadMore).not.toBeInViewport();
-	await history.evaluate((element) => {
-		element.scrollTop = 0;
-	});
-	await expect(loadMore).toBeInViewport();
-	await loadMore.click();
-	await expect(modal.getByText("Could not load earlier messages. Try again.")).toBeVisible();
+
+	await back.click();
+	await expect(chat.getByRole("heading")).toHaveText(["Planner", "Implementer", "Subtask 1 · Search"]);
+	const previousRow = chat.locator(`[data-thread-id="${previous}"]`);
+	const handoff = chat.getByRole("button", { name: "Attempt 2 · Handoff" });
+	await expect(handoff.locator("..")).toHaveClass("ticket-thread-handoff");
+	await previousRow.press("Enter");
+	await expect(back).toBeFocused();
+	await expect(chat.getByText("Conversation history is unavailable.")).toBeVisible();
 	rejectEarlier = false;
-	const currentMessage = modal.getByText("Implementing filtering", { exact: true });
-	await loadMore.click();
-	await expect(modal.getByRole("button", { name: "Loading…", exact: true })).toBeDisabled();
-	const beforePrepend = (await currentMessage.boundingBox())!.y;
-	releaseEarlier();
-	await expect(modal.getByText("Previous implementation transcript", { exact: true })).toBeAttached();
-	await expect
-		.poll(async () => Math.abs((await currentMessage.boundingBox())!.y - beforePrepend))
-		.toBeLessThanOrEqual(1);
-	const restoredJson = modal.getByRole("button", { name: "▸ result: {1}" });
-	await expect(restoredJson).toBeAttached();
-	await restoredJson.click();
-	await expect(modal.getByText("count", { exact: true })).toBeVisible();
-	await expect(latest).not.toHaveClass(/agent-scroll-unseen/);
-	await expect(modal.getByText("Retained planning message 0", { exact: true })).toHaveCount(0);
-	await history.evaluate((element) => {
-		element.scrollTop = 0;
-	});
-	await loadMore.click();
-	await expect(modal.getByText("Retained planning message 0", { exact: true })).toBeAttached();
-	await expect(
-		history.getByText(/^(Retained planning message 0|Previous implementation transcript|Implementing filtering)$/),
-	).toHaveText(["Retained planning message 0", "Previous implementation transcript", "Implementing filtering"]);
-	await expect(loadMore).toHaveCount(0);
-	expect(previousRequests).toEqual([
-		`/api/agents/${previous}`,
-		`/api/agents/${previous}/resume`,
-		`/api/agents/${previous}`,
-		`/api/agents/${previous}/resume`,
-	]);
-	await expect(modal.getByText("Some history or output was omitted.", { exact: true })).toHaveCount(0);
-	await expect(modal.getByRole("button", { name: "Allow once" })).toHaveCount(0);
+	await chat.getByRole("button", { name: "Retry loading history" }).click();
+	await expect(chat.getByText("Previous implementation transcript", { exact: true })).toBeAttached();
+	await expect(chat.getByText("Implementing filtering", { exact: true })).toHaveCount(0);
+	await expect(chat.getByText("Retained planning message 0", { exact: true })).toHaveCount(0);
+	await expect(chat.getByRole("button", { name: "Allow once" })).toHaveCount(0);
+	await expect(message).toHaveCount(0);
+	await back.press("Enter");
+	await expect(previousRow).toBeFocused();
+	await handoff.click();
+	await expect(send).toBeEnabled();
+	await expect(chat.getByText("Current message 24", { exact: true })).toBeInViewport();
+	await expect(message).toHaveValue("Retain this draft across approval");
+	await expect(chat.getByRole("separator")).toHaveCount(0);
+	await history.evaluate((element) => (element.scrollTop = 60));
+	await expect(latest).toBeVisible();
+	await back.click();
+	await chat.locator(`[data-thread-id="${planner}"]`).click();
+	await expect.poll(() => history.evaluate((element) => element.scrollTop)).toBe(80);
+	await expect(chat.getByRole("separator", { name: "Plan approved · Implementation" })).toHaveCount(1);
+	await back.click();
+	await handoff.click();
+	await expect.poll(() => history.evaluate((element) => element.scrollTop)).toBe(60);
+
 	reject = true;
 	await send.click();
 	await expect(page.getByRole("alert")).toBeVisible();
 	await expect(message).toHaveValue("Retain this draft across approval");
-	await modal.getByRole("button", { name: "Close ticket" }).click();
-	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
-	await expect(message).toHaveValue("Retain this draft across approval");
-	await expect(modal.getByText("Previous implementation transcript", { exact: true })).toBeAttached();
-	expect(previousRequests).toHaveLength(4);
 	reject = false;
 	await send.click();
 	await expect(message).toHaveValue("");
@@ -5911,10 +5970,8 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 	expect(submissions.at(-1)).toEqual({
 		text: "Retain this draft across approval",
 		expectedTurnId: "implementation-turn",
+		expectedThreadId: implementer,
 	});
-	await expect(modal.getByText("Retain this draft across approval", { exact: true })).toBeAttached();
-	await latest.click();
-	await expect(modal.getByText("Retain this draft across approval", { exact: true })).toBeInViewport();
 	const submitted = submissions.length;
 	const recovered = resumes;
 	await message.fill("Keep this draft through recovery");
@@ -5922,37 +5979,42 @@ test("one ticket timeline retains revisions, approval, drafts and history throug
 	await expect.poll(() => resumes).toBeGreaterThan(recovered);
 	await expect(message).toHaveValue("Keep this draft through recovery");
 	expect(submissions).toHaveLength(submitted);
-	state = "merge-queued";
-	done = true;
+
+	phase = "code-review";
 	await publish("workflow");
-	await expect(send).toBeDisabled();
-	await page.route("**/api/tickets", (route) =>
+	await expect(message).toHaveCount(0);
+	await expect(chat.getByText("Implementing filtering", { exact: true })).toBeAttached();
+	await back.click();
+	await expect(chat.getByRole("heading")).toHaveText(["Planner", "Implementer", "Subtask 1 · Search", "Reviewer"]);
+	await chat.locator(`[data-thread-id="${reviewer}"]`).click();
+	await expect(chat.getByText("Review started")).toBeVisible();
+	reviewText = "Review approved";
+	await expect(chat.getByText("Review approved")).toBeVisible();
+	await expect(interrupt).toHaveCount(0);
+	await expect(message).toHaveCount(0);
+	done = true;
+	state = "idle";
+	await page.route("**/api/tickets/TASK-1", (route) =>
 		route.fulfill({
-			json: [
-				{
-					id: "TASK-1",
-					projectId,
-					title: "First task",
-					description: "Scope",
-					status: "done",
-					createdAt,
-				},
-			],
+			json: { id: "TASK-1", projectId, title: "First task", description: "Scope", status: "done", createdAt },
 		}),
 	);
-	await publish("board");
-	await expect(message).toBeDisabled();
-	await expect(modal.getByRole("button", { name: "Interrupt" })).toHaveCount(0);
-	await expect(modal.getByRole("heading", { name: "Revised plan" })).toBeAttached();
-	await expect(modal.getByRole("separator")).toHaveCount(1);
+	await modal.getByRole("button", { name: "Close ticket" }).click();
+	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	await expect(back).toHaveCount(0);
+	await chat.locator(`[data-thread-id="${reviewer}"]`).click();
+	await expect(chat.getByText("Review approved")).toBeVisible();
+	await expect(message).toHaveCount(0);
 });
 
 test("ticket input drafts survive closing and reopening", async ({ page }) => {
 	await setup(page, false, true, true);
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	await page.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await page.getByLabel("Which files?", { exact: true }).fill("Only search files");
 	await page.getByRole("button", { name: "Close ticket", exact: true }).click();
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
+	await page.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await expect(page.getByLabel("Which files?", { exact: true })).toHaveValue("Only search files");
 });
 
@@ -6940,11 +7002,13 @@ test("assistant Markdown tables survive streaming and reopening ticket Chat", as
 	);
 	await page.goto(`${boardPath}?ticket=TASK-1&tab=chat`);
 	const chat = page.getByRole("dialog", { name: "TASK-1", exact: true }).getByRole("tabpanel", { name: "Chat" });
+	await chat.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await updates.complete(chat.getByLabel("Conversation history", { exact: true }));
 	await expectChatTable(page, chat);
 	const planCells = chat.getByRole("table").filter({ hasText: "Plan step" }).locator("tbody td");
 	await expect(planCells).toHaveText(["Verify", "Codex"]);
 	await updates.reload();
+	await chat.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await expectChatTable(page, chat);
 	await expect(planCells).toHaveText(["Verify", "Codex"]);
 });
@@ -6998,6 +7062,7 @@ test("closing a linked ticket restores the source ticket chat", async ({ page })
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const source = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await source.getByRole("tab", { name: "Chat", exact: true }).click();
+	await source.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	const draft = source.getByRole("textbox", { name: "Message", exact: true });
 	await draft.fill("Keep ticket chat draft");
 	const history = source.getByLabel("Conversation history");
@@ -7009,6 +7074,7 @@ test("closing a linked ticket restores the source ticket chat", async ({ page })
 	await expect(target).toBeVisible();
 	await target.getByRole("button", { name: "Close ticket" }).click();
 	await expect(source.getByRole("tab", { name: "Chat", exact: true })).toHaveAttribute("aria-selected", "true");
+	await source.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await expect(draft).toHaveValue("Keep ticket chat draft");
 	await expect.poll(() => history.evaluate((element) => element.scrollTop)).toBe(40);
 });
@@ -7018,6 +7084,7 @@ test("resizing retains mounted ticket drafts, active section and chat reading st
 	await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 	const ticket = page.getByRole("dialog", { name: "TASK-1", exact: true });
 	await ticket.getByRole("tab", { name: "Chat", exact: true }).click();
+	await ticket.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await ticket.getByRole("textbox", { name: "Message", exact: true }).fill("Keep chat draft");
 	const messages = ticket.getByLabel("Conversation history", { exact: true });
 	await expect.poll(() => messages.evaluate((element) => element.scrollTop)).toBeGreaterThan(80);
@@ -7109,9 +7176,10 @@ test("ticket chat loading keeps the header controls and shows a composer skeleto
 	const chat = ticket.getByRole("tabpanel", { name: "Chat" });
 	const loadingPill = chat.getByRole("status").filter({ hasText: "Loading history…" });
 	const composerSkeleton = chat.locator(".composer-skeleton");
+	workflowResponse.resolve();
+	await chat.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await expect(loadingPill).toBeVisible();
 	await expect(composerSkeleton).toBeVisible();
-	workflowResponse.resolve();
 	const transcript = chat.getByLabel("Conversation history");
 	await expect(transcript).toBeVisible();
 	await expect(transcript).toHaveText("");
@@ -7256,9 +7324,10 @@ test("archived ticket chat retains history and disables input and execution", as
 	);
 	await page.goto(`${boardPath}?ticket=TASK-9`);
 	const modal = page.getByRole("dialog", { name: "TASK-9" });
+	await modal.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await expect(modal.getByRole("tab", { name: "Chat", exact: true })).toHaveAttribute("aria-selected", "true");
 	await expect(modal.getByText("Planning message 0: implement search with tests.", { exact: true })).toBeAttached();
-	await expect(modal.getByLabel("Message", { exact: true })).toBeDisabled();
+	await expect(modal.getByLabel("Message", { exact: true })).toHaveCount(0);
 	const ring = modal.getByRole("button", { name: "Context window" });
 	await ring.focus();
 	await expect(modal.getByRole("tooltip")).toContainText("32,000 of 64,000 tokens");
@@ -7288,6 +7357,7 @@ for (const width of [390, 820, 1280]) {
 		const fixture = await setup(page, false, true);
 		await page.getByRole("button", { name: "TASK-1 First task", exact: true }).click();
 		await page.getByRole("tab", { name: "Chat", exact: true }).click();
+		await page.getByRole("button", { name: "Attempt 1", exact: true }).click();
 		void fixture;
 		await page.route("**/messages", (route) =>
 			route.fulfill({ status: 503, json: { error: "agent-unavailable" } }),

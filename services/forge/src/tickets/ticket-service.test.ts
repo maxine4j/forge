@@ -80,6 +80,7 @@ const fixture = () => {
 		new AccessService({ owner: "owner", origin: "https://forge.example.com" }),
 		() => now,
 		{
+			chatThreads: vi.fn(),
 			agentMetrics: vi.fn(),
 			options: vi.fn(),
 			clearPlan: vi.fn(),

@@ -43,6 +43,7 @@ export const ticketWorkflowRecordSchema = ticketWorkflowSchema
 			})
 			.optional(),
 		handoffAttempts: z.number().int().min(0).optional(),
+		handoffPredecessorId: z.uuid().optional(),
 		subtaskIndex: z.number().int().nonnegative().optional(),
 		turnId: z.string().min(1).max(256).optional(),
 		context: z
@@ -122,6 +123,7 @@ export function ticketWorkflowSummary({
 	reportDiagnostics: _reportDiagnostics,
 	incompleteRetry: _incompleteRetry,
 	handoffAttempts: _handoffAttempts,
+	handoffPredecessorId: _handoffPredecessor,
 	handoffFailureLimit: _handoffFailureLimit,
 	subtaskIndex,
 	turnId: _turn,
@@ -182,6 +184,7 @@ export function ticketWorkflowSummary({
 			&& _handoffFailureLimit !== undefined && { handoffFailureLimit: _handoffFailureLimit }),
 		plan: workflow.plan && {
 			revision: workflow.plan.revision,
+			...(workflow.plan.sourceThreadId && { sourceThreadId: workflow.plan.sourceThreadId }),
 			text: workflow.plan.text,
 			...(workflow.plan.structured && { structured: workflow.plan.structured }),
 		},

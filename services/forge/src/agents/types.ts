@@ -1,7 +1,9 @@
 import type { AgentContextWindow, AgentThread, AgentRequest } from "@forge/contracts/agents";
 import type { InferenceProvider } from "@forge/contracts/settings";
+import type { TicketChatThread } from "@forge/contracts/tickets";
 /** Private role of a managed thread; "code-review" threads run with enforced read-only tool access. */
 export type ManagedRole = "planning" | "implementation" | "code-review";
+export type TicketThreadOwnership = Pick<TicketChatThread, "subtask" | "predecessorId"> & { ticketId: string };
 export interface AgentThreadRecord extends AgentThread {
 	codexId?: string;
 	/** Private dispatch owner. Null means there was no dispatch and absent predates ownership tracking. */
@@ -9,6 +11,7 @@ export interface AgentThreadRecord extends AgentThread {
 	requests: AgentRequest[];
 	managed?: boolean;
 	managedRole?: ManagedRole;
+	ticketOwnership?: TicketThreadOwnership;
 	upstreamRecovery?: true;
 	abandoned?: boolean;
 	contextWindow?: AgentContextWindow;

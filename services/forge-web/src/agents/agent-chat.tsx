@@ -19,7 +19,7 @@ import {
 } from "../workspace/preview-feedback.tsx";
 import { AgentActivity } from "./agent-activity.tsx";
 import { AgentChanges } from "./agent-changes.tsx";
-import { AgentComposer, ComposerSkeleton, type ChatExecutionSelection } from "./agent-composer.tsx";
+import { AgentComposer, ComposerSkeleton, ContextWindow, type ChatExecutionSelection } from "./agent-composer.tsx";
 import { AgentPerformanceStat } from "./agent-performance.tsx";
 import { RequestCard } from "./request-card.tsx";
 
@@ -29,8 +29,6 @@ export type ConversationScroll = {
 	unseen?: boolean;
 	activity?: Map<string, string>;
 };
-type EarlierThread = { id: string; planText?: string; planMarkdown?: string };
-
 /** Applies one incremental transcript update: drop removed/replaced ids, then insert upserts by final index. */
 const withDelta = (items: AgentItem[], updates: Extract<AgentUpdates, { kind: "delta" }>): AgentItem[] => {
 	const dropped = new Set(updates.removed);
@@ -58,8 +56,6 @@ export const Conversation = ({
 	drafts,
 	workflowChanged,
 	draftKey = id,
-	earlier,
-	prefix,
 	suffix,
 	steer = false,
 	planText,
@@ -86,8 +82,6 @@ export const Conversation = ({
 	drafts?: Map<string, string>;
 	workflowChanged?: (job: TicketWorkflow) => void;
 	draftKey?: string;
-	earlier?: { threads: EarlierThread[]; snapshots: Map<string, AgentView> };
-	prefix?: ReactNode;
 	suffix?: ReactNode;
 	steer?: boolean;
 	planText?: string;
@@ -119,14 +113,6 @@ export const Conversation = ({
 	const [capacity, setCapacity] = useState<ProjectChatCapacityError>();
 	const messages = useRef<HTMLDivElement>(null);
 	const content = useRef<HTMLDivElement>(null);
-	const earlierContent = useRef<HTMLDivElement>(null);
-	const loadMoreButton = useRef<HTMLButtonElement>(null);
-	const earlierRequest = useRef<AbortController>(undefined);
-	const prepend = useRef<{ height: number; wasShort: boolean }>(undefined);
-	const [earlierViews, setEarlierViews] = useState(() => new Map(earlier?.snapshots));
-	const [loadingEarlier, setLoadingEarlier] = useState(false);
-	const [earlierFailed, setEarlierFailed] = useState(false);
-	const nextEarlier = earlier?.threads.findLast(({ id }) => !earlierViews.has(id));
 	const scrollState = scrollStates?.get(id);
 	const position = useRef<ConversationScroll>(scrollState ?? { top: 0, follow: true });
 	const [following, setFollowing] = useState(scrollState?.follow ?? true);
@@ -156,18 +142,6 @@ export const Conversation = ({
 			element.scrollTop = position.current.follow ? element.scrollHeight : position.current.top;
 	};
 	useLayoutEffect(() => {
-		const viewport = messages.current;
-		const anchor = prepend.current;
-		prepend.current = undefined;
-		if (!anchor || !earlierContent.current || !viewport?.clientHeight) return;
-		if (anchor.wasShort && viewport.scrollHeight > viewport.clientHeight) {
-			position.current.follow = false;
-			setFollowing(false);
-		} else if (!position.current.follow) {
-			position.current.top += earlierContent.current.getBoundingClientRect().height - anchor.height;
-		}
-	}, [earlierViews]);
-	useLayoutEffect(() => {
 		scroll();
 	});
 	useEffect(() => {
@@ -176,43 +150,6 @@ export const Conversation = ({
 		if (messages.current) observer.observe(messages.current);
 		return () => observer.disconnect();
 	}, []);
-	useEffect(() => () => earlierRequest.current?.abort(), []);
-	const loadEarlier = async () => {
-		if (!earlier || !nextEarlier || earlierRequest.current) return;
-		const request = new AbortController();
-		const { signal } = request;
-		earlierRequest.current = request;
-		setLoadingEarlier(true);
-		setEarlierFailed(false);
-		try {
-			const path = `agents/${nextEarlier.id}`;
-			let snapshot = await api.read(path, agentViewSchema, "GET", undefined, signal);
-			if (!signal.aborted && !["idle", "creating", "running", "waiting"].includes(snapshot.thread.status))
-				snapshot = await api.read(`${path}/resume`, agentViewSchema, "POST", {}, signal);
-			if (signal.aborted) return;
-			if (snapshot.thread.status === "uncertain") throw new Error("History recovery incomplete");
-			const viewport = messages.current;
-			if (viewport?.clientHeight && earlierContent.current) {
-				position.current.top = viewport.scrollTop;
-				prepend.current = {
-					height: earlierContent.current.getBoundingClientRect().height,
-					wasShort: viewport.scrollHeight <= viewport.clientHeight,
-				};
-			}
-			if (
-				document.activeElement === loadMoreButton.current
-				&& earlier.threads.every(({ id }) => id === nextEarlier.id || earlierViews.has(id))
-			)
-				viewport?.focus({ preventScroll: true });
-			earlier.snapshots.set(nextEarlier.id, snapshot);
-			setEarlierViews((previous) => new Map(previous).set(nextEarlier.id, snapshot));
-		} catch {
-			if (!signal.aborted) setEarlierFailed(true);
-		} finally {
-			earlierRequest.current = undefined;
-			if (!signal.aborted) setLoadingEarlier(false);
-		}
-	};
 	const [, setError] = useErrorState();
 	const [busy, setBusy] = useState(false);
 	const [reconnecting, setReconnecting] = useState(false);
@@ -308,6 +245,7 @@ export const Conversation = ({
 				snapshots?.set(id, value);
 				setView(value);
 				setLoadingHistory(false);
+				if (messagePath && !recoveryBlocked.current) setHistoryFailed(false);
 			},
 			(message) => {
 				setLoadingHistory(false);
@@ -316,7 +254,7 @@ export const Conversation = ({
 			{
 				interval: () => (selection.current && events?.readyState !== EventSource.OPEN ? 5000 : false),
 				retryInterval: 5000,
-				notifyAfterReadFailures: 3,
+				notifyAfterReadFailures: messagePath ? 1 : 3,
 			},
 		);
 		poller.current = resource;
@@ -360,7 +298,7 @@ export const Conversation = ({
 			poller.current = undefined;
 			resetCursor.current = () => {};
 		};
-	}, [api, id, snapshots, setError]);
+	}, [api, id, snapshots, setError, messagePath]);
 	useEffect(() => {
 		selection.current = selected;
 		if (!selected) return;
@@ -391,7 +329,10 @@ export const Conversation = ({
 					if (signal.aborted) return;
 					let value: AgentView;
 					if (suffix === "messages" && messagePath) {
-						const job = await api.read(messagePath, ticketWorkflowSchema, "POST", payload);
+						const job = await api.read(messagePath, ticketWorkflowSchema, "POST", {
+							...payload,
+							expectedThreadId: id,
+						});
 						workflowChanged?.(job);
 						value = await api.read(`agents/${id}`, agentViewSchema);
 					} else value = await api.read(`agents/${id}/${suffix}`, agentViewSchema, "POST", payload);
@@ -399,7 +340,7 @@ export const Conversation = ({
 					resetCursor.current();
 					if (sent) {
 						setDraft("");
-						drafts?.delete(draftKey);
+						if (drafts && drafts.get(draftKey) === draft) drafts.delete(draftKey);
 						onSent?.();
 					}
 					return value;
@@ -435,7 +376,7 @@ export const Conversation = ({
 		&& (!(steer || projectChat) || !view?.requests.length)
 		&& (steer ? status === "running" : !["creating", "running", "waiting", "uncertain"].includes(status));
 	const eligiblePlanAction =
-		!busy && !blocked && !loadingHistory && !historyFailed && status === "completed" && planAction;
+		!readOnly && !busy && !blocked && !loadingHistory && !historyFailed && status === "completed" && planAction;
 	const displayStatus = status === "uncertain" ? (historyFailed ? "unavailable" : "loading") : status;
 	const failureNotice =
 		view?.turnFailure === "provider-request"
@@ -444,7 +385,9 @@ export const Conversation = ({
 				? "This turn exceeded the model's context window. Try a shorter prompt or start a new chat."
 				: "Codex could not complete this turn.";
 	useFailureToast(
-		selected && status === "failed" && !suppressFailureToast ? failureNotice : undefined,
+		selected && status === "failed" && !suppressFailureToast && !(ticketChat && readOnly)
+			? failureNotice
+			: undefined,
 		view?.thread.turnId,
 	);
 	const heading = !ticketChat && (
@@ -472,20 +415,23 @@ export const Conversation = ({
 					{loadingHistory && <p role='status'>Loading history…</p>}
 					{!ticketChat && view?.truncated && <p>Some history or output was omitted.</p>}
 					{notices}
-					{historyFailed && (
-						<button
-							type='button'
-							disabled={busy || loadingHistory}
-							onClick={() => {
-								recoveryBlocked.current = false;
-								retryHistory.current = true;
-								setLoadingHistory(true);
-								setError("");
-								poller.current?.refresh();
-							}}
-						>
-							Retry loading history
-						</button>
+					{(historyFailed || (ticketChat && !view && !loadingHistory)) && (
+						<>
+							{ticketChat && <p role='status'>Conversation history is unavailable.</p>}
+							<button
+								type='button'
+								disabled={busy || loadingHistory}
+								onClick={() => {
+									recoveryBlocked.current = false;
+									retryHistory.current = true;
+									setLoadingHistory(true);
+									setError("");
+									poller.current?.refresh();
+								}}
+							>
+								Retry loading history
+							</button>
+						</>
 					)}
 				</div>
 				<div
@@ -508,38 +454,6 @@ export const Conversation = ({
 					aria-label='Conversation history'
 				>
 					<div ref={content}>
-						{earlier?.threads.length ? (
-							<div ref={earlierContent} className='agent-earlier-history'>
-								{nextEarlier && (
-									<div className='agent-load-more'>
-										<button
-											ref={loadMoreButton}
-											type='button'
-											aria-disabled={loadingEarlier}
-											onClick={loadEarlier}
-										>
-											{loadingEarlier ? "Loading…" : "Load more"}
-										</button>
-										{earlierFailed && (
-											<p role='status'>Could not load earlier messages. Try again.</p>
-										)}
-									</div>
-								)}
-								{earlier.threads.map(({ id, planText, planMarkdown }) => {
-									const snapshot = earlierViews.get(id);
-									if (!snapshot) return null;
-									return (
-										<AgentActivity
-											key={id}
-											items={withSavedPlan(snapshot.items, planText)}
-											planText={planText}
-											planMarkdown={planMarkdown}
-										/>
-									);
-								})}
-							</div>
-						) : undefined}
-						{prefix}
 						{view
 							&& !messagePath
 							&& !loadingHistory
@@ -617,14 +531,20 @@ export const Conversation = ({
 							view={view}
 							agentName={agentName}
 						/>
+						{ticketChat && readOnly && view.contextWindow && (
+							<ContextWindow
+								{...view.contextWindow}
+								compactionThresholdTokens={view.compactionThresholdTokens}
+							/>
+						)}
 					</div>
 				)}
 			</div>
 			{view && !transcriptOnly && feedbackDraft && (
 				<PreviewFeedbackCarousel chatId={id} draft={feedbackDraft} disabled={busy || readOnly} />
 			)}
-			{ticketChat && loadingHistory && !view && !transcriptOnly && <ComposerSkeleton />}
-			{view && !transcriptOnly && (
+			{ticketChat && !readOnly && loadingHistory && !view && !transcriptOnly && <ComposerSkeleton />}
+			{view && !transcriptOnly && !(ticketChat && readOnly) && (
 				<AgentComposer
 					id={id}
 					api={api}

@@ -2347,6 +2347,7 @@ const fixture = (
 	const pool = new AgentExecutionTracker();
 	let intent: TicketPreemption | undefined;
 	const agents = {
+		listTicketThreads: vi.fn(async () => []),
 		stopTicket: vi.fn<ITicketAgents["stopTicket"]>(async () => true),
 		preemptTicket: vi.fn<ITicketAgents["preemptTicket"]>(async () => true),
 		assertRepositoryReady: vi.fn(async () => {}),
@@ -3312,6 +3313,7 @@ test("unclaimed Ready returns while paused and revalidates edited scope", async 
 		expect.any(Function),
 		undefined,
 		"planning",
+		expect.objectContaining({ ticketId: ticket.id }),
 	);
 	expect(f.agents.dispatch.mock.calls[0]?.[2]).toContain("Updated scope");
 });
@@ -3449,7 +3451,7 @@ test.each(["planning", "implementation", "review", "rebase"] as const)(
 		await f.service.recover(actor, ticket.id);
 		expect(f.jobs.get(ticket.id)).toEqual({
 			ticketId: ticket.id,
-			plan: { revision: 2, text: "Saved plan" },
+			plan: { revision: 2, text: "Saved plan", sourceThreadId: original.plannerId },
 			mergeAttempts: 0,
 			phase: "planning",
 			approvedRevision: undefined,
@@ -3467,6 +3469,7 @@ test.each(["planning", "implementation", "review", "rebase"] as const)(
 			expect.any(Function),
 			undefined,
 			"implementation",
+			expect.objectContaining({ ticketId: ticket.id }),
 		);
 		expect(f.jobs.get(ticket.id)?.workspaceId).not.toBe(original.workspaceId);
 		expect(f.agents.dispatch.mock.calls.at(-1)?.[2]).toContain("Saved plan");
@@ -3634,6 +3637,7 @@ test("execution records the first reference and reuses it and its workspace for 
 		expect.any(Function),
 		undefined,
 		"planning",
+		expect.objectContaining({ ticketId: ticket.id }),
 	);
 	f.complete(job.plannerId!, "# Plan");
 	await f.service.tick(actor);
@@ -3650,6 +3654,7 @@ test("execution records the first reference and reuses it and its workspace for 
 		expect.any(Function),
 		undefined,
 		"implementation",
+		expect.objectContaining({ ticketId: ticket.id }),
 	);
 	expect(f.jobs.get(ticket.id)?.workspaceId).toBe(job.workspaceId);
 	await expect(f.service.update(actor, ticket.id, { title: "Locked", description: "", projectId })).rejects.toThrow(
@@ -4319,6 +4324,7 @@ test.each([
 			insert: update,
 			update,
 			get: async (id) => structuredClone(records.get(id)),
+			listTicketThreads: async () => [],
 			list: async () => [...records.values()],
 			listForRecovery: vi.fn(),
 			archive: async () => {},

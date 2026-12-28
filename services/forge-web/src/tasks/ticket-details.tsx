@@ -18,7 +18,7 @@ import {
 	type EpicSummary,
 	type TicketExecutionSettings,
 } from "@forge/contracts/tickets";
-import { useEffect, useRef, useState, useId } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useId } from "react";
 import { useLocation } from "react-router";
 
 import { Conversation } from "../agents/agent-chat.tsx";
@@ -36,6 +36,7 @@ import { EpicIcon } from "./epic-icon.tsx";
 import { InlineTicketDescription, InlineTicketTitle } from "./inline-ticket-fields.tsx";
 import { ProjectSelection } from "./project-selection.tsx";
 import { TicketAgentSettings } from "./ticket-agent-settings.tsx";
+import { TicketChatThreads, useTicketChatThreads } from "./ticket-chat-threads.tsx";
 import { TicketCost } from "./ticket-cost.tsx";
 import { dependencyRowLabel, TicketDependenciesField, TicketDependencyList } from "./ticket-dependencies.tsx";
 import { TicketDiffPanel } from "./ticket-diff.tsx";
@@ -67,7 +68,6 @@ const handoffLoopAlert = (limit?: number): string =>
 		: `Progression stopped after reaching the configured limit of ${limit} consecutive handoff${limit === 1 ? "" : "s"}.`;
 export interface TicketReadingState {
 	snapshots: Map<string, AgentView>;
-	earlierSnapshots: Map<string, AgentView>;
 	scroll: Map<string, { top: number; follow: boolean }>;
 	tab?: TicketTab;
 	descriptionDraft?: string;
@@ -303,7 +303,6 @@ export const TicketDetails = ({
 	const [state] = useState<TicketReadingState>(() => {
 		const saved: TicketReadingState = reading.get(ticket.id) ?? {
 			snapshots: new Map<string, AgentView>(),
-			earlierSnapshots: new Map<string, AgentView>(),
 			scroll: new Map(),
 		};
 		reading.set(ticket.id, saved);
@@ -318,6 +317,14 @@ export const TicketDetails = ({
 	const { section, setTab } = useTicketSection(fieldId);
 	const poller = useRef<ResourcePoller<TicketWorkflow> | undefined>(undefined);
 	const [job, setJob] = useState<TicketWorkflow>();
+	const [selectedThread, setSelectedThread] = useState<string>();
+	const chatPanel = useRef<HTMLDivElement>(null);
+	const backToThreads = useRef<HTMLButtonElement>(null);
+	const focusThread = useRef<string>(undefined);
+	const openThread = (id: string) => {
+		focusThread.current = id;
+		setSelectedThread(id);
+	};
 	const [workflowUnavailable, setWorkflowUnavailable] = useState(false);
 	const [feedbackPending, setFeedbackPending] = useState(false);
 	const [utility, setUtility] = useState<{ pending?: string; success?: string; error?: string }>({});
@@ -542,10 +549,18 @@ export const TicketDetails = ({
 			poller.current = undefined;
 		};
 	}, [api, ticket.id, setError]);
-	const previousImplementers = job?.previousImplementerIds ?? [];
-	const implementationId = job?.implementerId ?? previousImplementers.at(-1);
-	const currentId = implementationId ?? job?.plannerId;
+	const currentId =
+		job?.phase === "planning" ? job.plannerId : job?.phase === "code-review" ? job.reviewerId : job?.implementerId;
 	const plan = job?.plan;
+	const selectedPlan = !!selectedThread && selectedThread === (plan?.sourceThreadId ?? job?.plannerId);
+	const currentSelection =
+		!!selectedThread
+		&& selectedThread === currentId
+		&& !archived
+		&& ticket.status === "in-progress"
+		&& !workflowUnavailable;
+	const actionable =
+		currentSelection && job?.phase !== "code-review" && !["resetting", "merge-queued"].includes(job!.state);
 	const review = job?.review;
 	const reviewEnabled = settings.reviewEnabled === true;
 	const reviewStatuses: Partial<Record<TicketWorkflow["state"], string>> = {
@@ -557,12 +572,6 @@ export const TicketDetails = ({
 	};
 	const reviewStatus = job?.phase === "code-review" ? reviewStatuses[job.state] : undefined;
 	const planMarkdown = plan?.structured ? renderTicketPlan(plan.structured) : plan?.text;
-	const earlierThreads = implementationId
-		? [
-				...(job?.plannerId ? [{ id: job.plannerId, planText: plan?.text, planMarkdown }] : []),
-				...previousImplementers.filter((id) => id !== currentId).map((id) => ({ id })),
-			]
-		: [];
 	const reviewPlan =
 		ticket.status === "in-progress"
 		&& job?.phase === "planning"
@@ -571,7 +580,28 @@ export const TicketDetails = ({
 		&& !feedbackPending
 			? plan
 			: undefined;
-	const tab = section ?? state.tab ?? (currentId || job?.state === "queued" ? "chat" : "details");
+	const tab =
+		section
+		?? state.tab
+		?? (currentId || job?.plannerId || job?.previousImplementerIds?.length || job?.state === "queued"
+			? "chat"
+			: "details");
+	const { threads, unavailable: threadsUnavailable } = useTicketChatThreads(api, ticket.id, tab === "chat");
+	useLayoutEffect(() => {
+		if (tab !== "chat" || !focusThread.current) return;
+		if (selectedThread) {
+			backToThreads.current?.focus();
+			focusThread.current = undefined;
+		} else {
+			const row = chatPanel.current?.querySelector<HTMLButtonElement>(
+				`[data-thread-id="${focusThread.current}"]`,
+			);
+			if (row) {
+				row.focus();
+				focusThread.current = undefined;
+			}
+		}
+	}, [selectedThread, tab, threads]);
 	useEffect(() => {
 		if (section || !job || navigation.modal?.owner !== "ticket") return;
 		const next = new URLSearchParams(location.search);
@@ -1098,7 +1128,15 @@ export const TicketDetails = ({
 							</div>
 							{approvePlan && (
 								<div className='ticket-plan-actions'>
-									<button type='button' onClick={() => setTab("chat")}>
+									<button
+										type='button'
+										onClick={() => {
+											if (!job?.plannerId) return;
+											openThread(job.plannerId);
+											setTab("chat");
+										}}
+										disabled={!job?.plannerId}
+									>
 										Request changes
 									</button>
 									{approvePlan}
@@ -1175,52 +1213,71 @@ export const TicketDetails = ({
 					</p>
 				)}
 			</div>
-			<div className='ticket-chat' {...panel("chat")}>
-				{!currentId && chatAlerts}
-				{currentId ? (
-					<Conversation
-						key={currentId}
-						snapshots={snapshots}
-						scrollStates={state.scroll}
-						id={currentId}
-						api={api}
-						notices={chatAlerts}
-						suppressFailureToast={job?.state === "quota-wait"}
-						agentName={ticket.assignee?.name}
-						selected={tab === "chat"}
-						recoveryRevision={recoveryRevision}
-						messagePath={`tickets/${ticket.id}/messages`}
-						blocked={blocked || savingSettings}
-						steer={steering}
-						readOnly={
-							archived
-							|| ticket.status !== "in-progress"
-							|| (!job?.implementerId && job?.phase !== "planning")
-						}
-						draftKey={`ticket:${ticket.id}`}
-						drafts={drafts}
-						planText={!implementationId ? plan?.text : undefined}
-						planMarkdown={!implementationId ? planMarkdown : undefined}
-						feedbackPending={job?.phase === "planning" ? setFeedbackPending : undefined}
-						planAction={approvePlan && <div className='ticket-chat-plan-actions'>{approvePlan}</div>}
-						earlier={{ threads: earlierThreads, snapshots: state.earlierSnapshots }}
-						prefix={implementationId ? implementation : undefined}
-						suffix={!implementationId ? implementation : undefined}
-						workflowChanged={(value) => {
-							setJob(value);
-							refreshBoard();
-						}}
-					/>
-				) : !job && !workflowUnavailable ? (
-					<TicketChatLoading />
+			<div ref={chatPanel} className='ticket-chat' {...panel("chat")}>
+				{selectedThread ? (
+					<>
+						<div className='ticket-thread-navigation'>
+							<button
+								type='button'
+								ref={backToThreads}
+								onClick={() => {
+									focusThread.current = selectedThread;
+									setSelectedThread(undefined);
+								}}
+							>
+								Back to threads
+							</button>
+						</div>
+						<Conversation
+							key={selectedThread}
+							snapshots={snapshots}
+							scrollStates={state.scroll}
+							id={selectedThread}
+							api={api}
+							notices={currentSelection ? chatAlerts : undefined}
+							suppressFailureToast={job?.state === "quota-wait"}
+							agentName={ticket.assignee?.name}
+							selected={tab === "chat"}
+							recoveryRevision={selectedThread === currentId ? recoveryRevision : 0}
+							messagePath={`tickets/${ticket.id}/messages`}
+							blocked={blocked || savingSettings}
+							steer={actionable && steering}
+							readOnly={!actionable}
+							draftKey={`ticket:${ticket.id}`}
+							drafts={drafts}
+							planText={selectedPlan ? plan?.text : undefined}
+							planMarkdown={selectedPlan ? planMarkdown : undefined}
+							feedbackPending={actionable && job?.phase === "planning" ? setFeedbackPending : undefined}
+							planAction={
+								actionable
+								&& job?.phase === "planning"
+								&& approvePlan && <div className='ticket-chat-plan-actions'>{approvePlan}</div>
+							}
+							suffix={selectedPlan ? implementation : undefined}
+							workflowChanged={(value) => {
+								setJob(value);
+								refreshBoard();
+							}}
+						/>
+					</>
 				) : (
-					<p>
-						{ticket.status === "backlog"
-							? plan
-								? "Move this ticket to Ready for development to implement the saved plan."
-								: "Move this ticket to Ready for development to queue execution."
-							: "Waiting for a ticket agent to start."}
-					</p>
+					<>
+						{chatAlerts}
+						{threadsUnavailable && <p role='status'>Could not load ticket threads. Retrying…</p>}
+						{threads?.length ? (
+							<TicketChatThreads threads={threads} openThread={openThread} />
+						) : !threads ? (
+							tab === "chat" && !threadsUnavailable && <p role='status'>Loading threads…</p>
+						) : (
+							<p>
+								{ticket.status === "backlog"
+									? plan
+										? "Move this ticket to Ready for development to implement the saved plan."
+										: "Move this ticket to Ready for development to queue execution."
+									: "Waiting for a ticket agent to start."}
+							</p>
+						)}
+					</>
 				)}
 			</div>
 			<div className='ticket-diff' {...panel("diff")}>

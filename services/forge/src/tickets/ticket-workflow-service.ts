@@ -11,6 +11,7 @@ import {
 	type TicketExecutionSettings,
 	type TicketAgentMetrics,
 	type TicketQuotaReassign,
+	type TicketChatThread,
 } from "@forge/contracts/tickets";
 import type {
 	BoardSettings,
@@ -72,6 +73,17 @@ function threadIdFor(job: TicketWorkflowRecord | undefined, phase = agentPhase(j
 	return phase === "planning" ? job?.plannerId : phase === "code-review" ? job?.reviewerId : job?.implementerId;
 }
 
+function chatSubtask(ticket: Ticket, job: TicketWorkflowRecord): TicketChatThread["subtask"] {
+	const subtask = assignedSubtask(ticket, job);
+	const revision = job.approvedRevision ?? job.plan?.revision;
+	if (subtask && revision) return { revision, number: subtask.number, title: subtask.title };
+	return undefined;
+}
+
+function planWithSource(job: TicketWorkflowRecord): TicketWorkflow["plan"] {
+	return job.plan && { ...job.plan, sourceThreadId: job.plan.sourceThreadId ?? job.plannerId };
+}
+
 /** Workflow states with live or unsettled work that block archiving. */
 const archiveBlockedStates: TicketWorkflowRecord["state"][] = [
 	"running",
@@ -120,6 +132,7 @@ export interface ITicketWorkflowService {
 		tickets: readonly Ticket[],
 	): Promise<Map<string, Pick<Ticket, "assignee" | "canReturnToBacklog" | "resetting">>>;
 	get(actor: Actor, id: string): Promise<TicketWorkflow>;
+	chatThreads(actor: Actor, ticket: Ticket): Promise<TicketChatThread[]>;
 	boardSummary(
 		actor: Actor,
 	): Promise<Map<string, Pick<Ticket, "agentStatus" | "needsAttention" | "subtaskProgress">>>;
@@ -138,6 +151,7 @@ export interface ITicketWorkflowService {
 		text: string,
 		expectedTurnId?: string,
 		revision?: number,
+		expectedThreadId?: string,
 	): Promise<TicketWorkflow>;
 	tick(actor: Actor): Promise<void>;
 	recover(actor: Actor, id?: string): Promise<void>;
@@ -270,6 +284,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 			{
 				...job,
 				implementerId: undefined,
+				handoffPredecessorId: job.implementerId ?? job.handoffPredecessorId,
 				previousImplementerIds: [
 					...(job.previousImplementerIds ?? []),
 					...(job.implementerId ? [job.implementerId] : []),
@@ -490,7 +505,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				const hasResources = Object.values(abandonment).some(Boolean);
 				const next: TicketWorkflowRecord = {
 					ticketId: job.ticketId,
-					plan: job.plan,
+					plan: planWithSource(job),
 					review: job.review && { ...job.review, superseded: true },
 					phase: input.status === "todo" ? this.initialPhase(current, job) : "planning",
 					mergeAttempts: 0,
@@ -607,6 +622,48 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		if (!(await this.tickets.get(id))) throw new TicketError("ticket-not-found");
 		return this.summary(await this.record(id));
 	}
+	async chatThreads(actor: Actor, ticket: Ticket): Promise<TicketChatThread[]> {
+		this.access.assertOwner(actor);
+		const job = await this.store.get(ticket.id);
+		const rows = new Map<string, TicketChatThread>();
+		const add = (id: string | undefined, phase: TicketAgentPhase) => {
+			if (id) rows.set(id, { id, phase });
+		};
+		add(job?.plan?.sourceThreadId, "planning");
+		add(job?.abandonment?.plannerId, "planning");
+		add(job?.plannerId, "planning");
+		for (const id of job?.previousImplementerIds ?? []) add(id, "implementation");
+		add(job?.abandonment?.implementerId, "implementation");
+		add(job?.implementerId, "implementation");
+		add(job?.abandonment?.reviewerId, "code-review");
+		add(job?.reviewerId, "code-review");
+		const legacySubtask = job && chatSubtask(ticket, job);
+		if (job?.implementerId && legacySubtask) rows.get(job.implementerId)!.subtask = legacySubtask;
+		const titles = new Map<string, TicketAgentPhase>(
+			(["planning", "implementation", "code-review"] as const).map((phase) => [`${ticket.id} ${phase}`, phase]),
+		);
+		for (const record of await this.agents.listTicketThreads(actor, ticket.id, [...rows.keys()])) {
+			const { id, ticketOwnership } = record;
+			if (
+				!record.managed
+				|| record.upstreamRecovery
+				|| (ticketOwnership && ticketOwnership.ticketId !== ticket.id)
+			) {
+				rows.delete(id);
+				continue;
+			}
+			const phase = record.managedRole ?? rows.get(id)?.phase ?? titles.get(record.title);
+			if (!phase) continue;
+			rows.set(id, {
+				id,
+				phase,
+				createdAt: record.createdAt,
+				subtask: ticketOwnership ? ticketOwnership.subtask : rows.get(id)?.subtask,
+				predecessorId: ticketOwnership?.predecessorId,
+			});
+		}
+		return [...rows.values()];
+	}
 	async boardSummary(
 		actor: Actor,
 	): Promise<Map<string, Pick<Ticket, "agentStatus" | "needsAttention" | "subtaskProgress">>> {
@@ -711,6 +768,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		text: string,
 		expectedTurnId?: string,
 		revision?: number,
+		expectedThreadId?: string,
 	): Promise<TicketWorkflow> {
 		this.access.assertOwner(actor);
 		return this.serialize(async () => {
@@ -723,6 +781,8 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				throw new TicketError("ticket-conflict");
 			if (job.phase === "code-review") throw new TicketError("ticket-conflict");
 			const threadId = threadIdFor(job);
+			if (expectedThreadId !== undefined && expectedThreadId !== threadId)
+				throw new TicketError("ticket-conflict");
 			if (expectedTurnId) {
 				if (
 					!threadId
@@ -834,9 +894,11 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				reservation: undefined,
 			};
 			if (job.phase === "planning") {
+				next.plan = planWithSource(job);
 				next.plannerId = undefined;
 				next.planningProviderSnapshot = undefined;
 			} else {
+				next.handoffPredecessorId = job.implementerId ?? job.handoffPredecessorId;
 				next.implementerId = undefined;
 				next.implementationProviderSnapshot = undefined;
 				next.previousImplementerIds = [
@@ -1707,12 +1769,19 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 					},
 					job[snapshotKey],
 					phase,
+					{
+						ticketId: current.id,
+						subtask: phase === "implementation" ? chatSubtask(current, job) : undefined,
+						predecessorId: phase === "implementation" ? job.handoffPredecessorId : undefined,
+					},
 				);
 				id = view.thread.id;
 				if (phase === "planning") job.plannerId = id;
 				else if (phase === "code-review") job.reviewerId = id;
 				else job.implementerId = id;
 				job.workspaceId = view.thread.workspaceId;
+				if (phase === "implementation") job.handoffPredecessorId = undefined;
+				await this.store.save(job);
 			}
 			if (!job.baseSha && job.workspaceId) job.baseSha = await this.merges.base(actor, job.workspaceId);
 			if (finalizing) {
@@ -2088,6 +2157,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 						...job,
 						handoffAttempts: attempts,
 						implementerId: undefined,
+						handoffPredecessorId: id,
 						previousImplementerIds: [...(job.previousImplementerIds ?? []), id],
 						turnId: undefined,
 						previousTurnId: undefined,
@@ -2126,7 +2196,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				await this.store.save({ ...job, state: "failed" });
 				return;
 			}
-			const plan = { revision: (job.plan?.revision ?? 0) + 1, text, structured };
+			const plan = { revision: (job.plan?.revision ?? 0) + 1, text, structured, sourceThreadId: id };
 			if (settings?.autoApprovePlan && resolveTicketWorkflowPreset(settings) !== "one-shot") {
 				await this.store.save(this.approvedTransition({ ...job, plan }, plan.revision), undefined, {
 					planApproved: true,

@@ -1,6 +1,7 @@
 import { agentContextWindowSchema, agentThreadSchema, agentRequestSchema } from "@forge/contracts/agents";
 import type { ModelProvider } from "@forge/contracts/model-providers";
 import { inferenceProviderSchema } from "@forge/contracts/settings";
+import { ticketChatSubtaskSchema, ticketIdSchema } from "@forge/contracts/tickets";
 import { z } from "zod";
 
 import type { IDatabase } from "../database/sqlite-database.ts";
@@ -29,6 +30,7 @@ export interface IAgentThreadStore {
 	/** Standalone project chats, including archived chats. */
 	list(projectId: string): Promise<AgentThreadRecord[]>;
 	listForRecovery(ticketThreadIds: ReadonlySet<string>): Promise<AgentThreadRecord[]>;
+	listTicketThreads(ticketId: string, references: string[]): Promise<AgentThreadRecord[]>;
 	archive(id: string): Promise<void>;
 	archived(projectId: string): Promise<string[]>;
 	touch(id: string, at: string): Promise<void>;
@@ -176,6 +178,27 @@ export class AgentThreadStore implements IAgentThreadStore {
 			}
 		});
 	}
+	async listTicketThreads(ticketId: string, references: string[]): Promise<AgentThreadRecord[]> {
+		return this.guard(async () =>
+			(
+				await this.database.all(
+					`SELECT record FROM agent_threads
+				WHERE id IN (SELECT value FROM json_each(?))
+				OR (json_extract(record,'$.managed')=1 AND json_extract(record,'$.upstreamRecovery') IS NULL
+				AND (json_extract(record,'$.ticketOwnership.ticketId')=?
+				OR (json_extract(record,'$.ticketOwnership') IS NULL AND json_extract(record,'$.title') IN (?,?,?))))
+				ORDER BY rowid`,
+					[
+						JSON.stringify(references),
+						ticketId,
+						`${ticketId} planning`,
+						`${ticketId} implementation`,
+						`${ticketId} code-review`,
+					],
+				)
+			).map((row) => this.parse(row)),
+		);
+	}
 	async archive(id: string): Promise<void> {
 		await this.guard(async () => {
 			await this.database.run("INSERT OR IGNORE INTO archived_project_chats(id) VALUES(?)", [id]);
@@ -257,6 +280,13 @@ export class AgentThreadStore implements IAgentThreadStore {
 const recordSchema = agentThreadSchema.extend({
 	managed: z.boolean().optional(),
 	managedRole: z.enum(["planning", "implementation", "code-review"]).optional(),
+	ticketOwnership: z
+		.strictObject({
+			ticketId: ticketIdSchema,
+			subtask: ticketChatSubtaskSchema.optional(),
+			predecessorId: z.uuid().optional(),
+		})
+		.optional(),
 	upstreamRecovery: z.literal(true).optional(),
 	abandoned: z.boolean().optional(),
 	codexId: z.string().min(1).max(256).optional(),

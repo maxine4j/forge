@@ -255,6 +255,7 @@ const setup = (
 			records.set(record.id, structuredClone(record));
 		},
 		get: async (key: string) => structuredClone(records.get(key)),
+		listTicketThreads: async () => [],
 		list: async () => [...records.values()],
 		listForRecovery: async (ticketThreadIds: ReadonlySet<string>) =>
 			[...records.values()].filter(

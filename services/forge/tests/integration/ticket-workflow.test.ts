@@ -15,6 +15,7 @@ import {
 	ticketHistorySchema,
 	ticketManualMergeSchema,
 	ticketWorkflowSchema,
+	ticketChatThreadsSchema,
 } from "@forge/contracts/tickets";
 import { expect, test, vi } from "vitest";
 
@@ -282,6 +283,7 @@ test("a verified replacement releases a persisted Backlog reservation before wor
 			workspaceId,
 			managed: true,
 			managedRole: "implementation",
+			ticketOwnership: { ticketId: ticket.id },
 			title: "Canceled execution",
 			createdAt,
 			status: "uncertain",
@@ -328,6 +330,9 @@ test("a verified replacement releases a persisted Backlog reservation before wor
 		cleanupAbandoned.mockResolvedValue(undefined);
 		await run.workflow.recover(owner, ticket.id);
 		expect(await run.jobs.get(ticket.id)).toMatchObject({ state: "idle", plan });
+		expect(await run.workflow.chatThreads(owner, ticket)).toEqual([
+			{ id: agentId, phase: "implementation", createdAt },
+		]);
 		expect(resolveWorkspace).not.toHaveBeenCalled();
 		expect(rpc).not.toHaveBeenCalled();
 		expect(spawn).not.toHaveBeenCalled();
@@ -1333,8 +1338,14 @@ async function runTicketLifecycle() {
 		expectAssignment(secondScope);
 		const steeringOffset = rpc.mock.calls.length;
 		const orderedTicket = (await ticketStore.get(orderedId))!;
+		const orderedRows = await workflow.chatThreads(owner, orderedTicket);
+		expect(orderedRows.filter(({ phase }) => phase === "implementation").map(({ subtask }) => subtask)).toEqual([
+			{ revision: 1, number: 1, title: "Search" },
+			{ revision: 1, number: 2, title: "Filter" },
+		]);
 		await expect(workflow.message(owner, orderedTicket, "Stale", "old-turn")).rejects.toThrow("ticket-conflict");
 		await workflow.message(owner, orderedTicket, "  $review the changes  ", ordered.turnId);
+		expect(await workflow.chatThreads(owner, orderedTicket)).toEqual(orderedRows);
 		await expect.poll(async () => (await agents!.get(owner, ordered.implementerId!)).thread.status).toBe("waiting");
 		await expect(workflow.message(owner, orderedTicket, "Waiting", ordered.turnId)).rejects.toThrow(
 			"agent-conflict",
@@ -1413,10 +1424,20 @@ async function runTicketLifecycle() {
 			turnText(params).startsWith("Review the committed changes"),
 		);
 		expect(reviewTurns).toHaveLength(1);
+		// Settlement clears the workflow's reviewer slot, so resolve the retired thread through the store.
+		const reviewThread = (await agentStore.list(project.id)).find(
+			(record) => record.codexId === (reviewTurns[0]![1] as { threadId: string }).threadId,
+		);
+		expect(reviewThread).toMatchObject({ managed: true, managedRole: "code-review" });
+		const settledRows = await workflow.chatThreads(owner, (await ticketStore.get(orderedId))!);
+		expect(settledRows.filter(({ phase }) => phase === "code-review").map(({ id }) => id)).toEqual([
+			reviewThread!.id,
+		]);
 		expect(turnText(reviewTurns[0]![1])).toContain(
 			`base ${reviewed.review!.baseSha} to candidate ${reviewed.resultSha}`,
 		);
 		await assertQuiet();
+		expect(await workflow.chatThreads(owner, (await ticketStore.get(orderedId))!)).toEqual(settledRows);
 		for (const [mode, failure] of [
 			["REPORT", undefined],
 			["UNKNOWN", "telemetry"],
@@ -1705,6 +1726,12 @@ async function runTicketLifecycle() {
 		const loopThreads = turns(handoffOffset).map(([, params]) => (params as { threadId: string }).threadId);
 		expect(loopThreads).toHaveLength(3);
 		expect(new Set(loopThreads).size).toBe(3);
+		const loopRows = await workflow.chatThreads(owner, (await ticketStore.get(handoffId))!);
+		expect(loopRows.map(({ predecessorId }) => predecessorId)).toEqual([
+			undefined,
+			loopRows[0]!.id,
+			loopRows[1]!.id,
+		]);
 		for (const [method, params] of turns(handoffOffset))
 			expect(method === "turn/start" && turnText(params)).toContain("TASK134_HANDOFF_LOOP");
 		const resumed = await workflow.message(owner, (await ticketStore.get(handoffId))!, "  Finish the work  ");
@@ -1767,6 +1794,7 @@ test("owner recovery uses real Git and SQLite without the agent runtime", async 
 			throw new Error("Agent runtime unavailable");
 		});
 		const agents = {
+			listTicketThreads: runtimeUnavailable,
 			stopTicket: runtimeUnavailable,
 			preemptTicket: runtimeUnavailable,
 			catalogOptions: runtimeUnavailable,
@@ -2080,6 +2108,7 @@ test("dependency gating holds the first-position Ready ticket until every prereq
 		const views = new Map<string, AgentView>();
 		const titles: string[] = [];
 		const agents: ITicketAgents = {
+			listTicketThreads: async () => [],
 			stopTicket: async () => true,
 			preemptTicket: async () => true,
 			assertRepositoryReady: async () => {},
@@ -2314,6 +2343,7 @@ benchmark(
 			});
 			const views = new Map<string, AgentView>();
 			const agents: ITicketAgents = {
+				listTicketThreads: async () => [],
 				stopTicket: async () => true,
 				preemptTicket: async () => true,
 				assertRepositoryReady: async () => {},
@@ -2584,6 +2614,7 @@ test("quota reassignment is owner-guarded, Ollama-scoped and settles exactly onc
 			models: [{ providerId: localProvider.id, model: "local-model" }],
 		});
 		const agents: ITicketAgents = {
+			listTicketThreads: async () => [],
 			stopTicket: async () => true,
 			preemptTicket: async () => true,
 			assertRepositoryReady: async () => {},
@@ -2715,6 +2746,7 @@ test("quota reassignment is owner-guarded, Ollama-scoped and settles exactly onc
 		expect(committed).toMatchObject({
 			state: "queued",
 			quotaReassignmentAgentId: localAgent.id,
+			handoffPredecessorId: cloudSmart.id,
 		});
 		expect(committed?.quotaWait).toBeUndefined();
 		expect(committed?.reservation).toBeUndefined();
@@ -2726,6 +2758,21 @@ test("quota reassignment is owner-guarded, Ollama-scoped and settles exactly onc
 		expect((await reassign(impl.id, { agentId: localAgent.id, ...identity })).status).toBe(409);
 		expect((await historyStore.read(impl.id)).events.filter(({ type }) => type === "handed-off")).toHaveLength(1);
 		expect((await jobs.get(impl.id))?.quotaReassignmentAgentId).toBe(localAgent.id);
+		const threadIndex = (username = "owner") =>
+			fetch(`http://127.0.0.1:${address.port}/api/tickets/${impl.id}/chat-threads`, {
+				headers: { "x-webauth-user": username },
+			});
+		expect((await threadIndex("intruder")).status).toBe(403);
+		expect(ticketChatThreadsSchema.parse(await (await threadIndex()).json())).toEqual([
+			{ id: cloudSmart.id, phase: "implementation" },
+		]);
+		await jobs.save({ ...committed!, state: "idle", implementerId: localAgent.id });
+		const staleMessage = await fetch(`http://127.0.0.1:${address.port}/api/tickets/${impl.id}/messages`, {
+			method: "POST",
+			headers: { "x-webauth-user": "owner", origin: "https://forge.example", "content-type": "application/json" },
+			body: JSON.stringify({ text: "Stale composer", expectedThreadId: cloudSmart.id }),
+		});
+		expect(staleMessage.status).toBe(409);
 
 		// A retired Ollama-capable agent is no longer a valid target.
 		const retired = await taskAgents.save(owner, {

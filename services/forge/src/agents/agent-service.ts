@@ -45,7 +45,7 @@ import type { IAgentExecutionTracker } from "./agent-execution-tracker.ts";
 import type { IAgentThreadStore } from "./agent-thread-store.ts";
 import type { IChatViewPresence } from "./chat-view-presence.ts";
 import { AgentCatalogError, AgentError } from "./errors.ts";
-import type { AgentThreadRecord, IChatCompletionRecorder, ManagedRole } from "./types.ts";
+import type { AgentThreadRecord, IChatCompletionRecorder, ManagedRole, TicketThreadOwnership } from "./types.ts";
 
 export type { ChatCompletionDecision, IChatCompletionRecorder } from "./types.ts";
 
@@ -88,6 +88,7 @@ export interface IAgentService {
 	shutdown(): Promise<void>;
 }
 export interface ITicketAgents {
+	listTicketThreads(actor: Actor, ticketId: string, references: string[]): Promise<AgentThreadRecord[]>;
 	/** Reconciles and interrupts only these managed threads. True requires confirmed settlement. */
 	stopTicket(actor: Actor, ids: string[], report?: (id: string, reason: TicketStopReason) => void): Promise<boolean>;
 	/** Requests interruption of one preempted managed thread, keeping it usable. True requires confirmed settlement. */
@@ -103,6 +104,7 @@ export interface ITicketAgents {
 		allocated?: (workspaceId: string) => Promise<void>,
 		snapshot?: ModelProviderSnapshot,
 		role?: ManagedRole,
+		ticketOwnership?: TicketThreadOwnership,
 	): Promise<AgentView>;
 	dispatch(
 		actor: Actor,
@@ -309,8 +311,25 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		allocated?: (workspaceId: string) => Promise<void>,
 		snapshot?: ModelProviderSnapshot,
 		role?: ManagedRole,
+		ticketOwnership?: TicketThreadOwnership,
 	): Promise<AgentView> {
-		return this.createThread(actor, projectId, title, true, workspaceId, allocated, snapshot, role);
+		return this.createThread(
+			actor,
+			projectId,
+			title,
+			true,
+			workspaceId,
+			allocated,
+			snapshot,
+			role,
+			undefined,
+			undefined,
+			ticketOwnership,
+		);
+	}
+	async listTicketThreads(actor: Actor, ticketId: string, references: string[]): Promise<AgentThreadRecord[]> {
+		this.authorize(actor);
+		return this.store.listTicketThreads(ticketId, references);
 	}
 	async createRecoveryThread(
 		actor: Actor,
@@ -1144,6 +1163,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 		role?: ManagedRole,
 		upstreamRecovery?: true,
 		capacityProviderId?: string,
+		ticketOwnership?: TicketThreadOwnership,
 	): Promise<AgentView> {
 		this.authorize(actor);
 		if (this.ticketOnly && !snapshot) throw new ModelProviderError("provider-required");
@@ -1168,6 +1188,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 				requests: [],
 				managed,
 				managedRole: role,
+				ticketOwnership,
 				upstreamRecovery,
 				provider: snapshot?.configuration ?? this.provider(),
 				providerId: snapshot?.providerId,
@@ -1215,6 +1236,7 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 			executionOwner: _executionOwner,
 			managed: _managed,
 			managedRole: _role,
+			ticketOwnership: _ticketOwnership,
 			upstreamRecovery: _upstreamRecovery,
 			provider: _provider,
 			abandoned: _abandoned,

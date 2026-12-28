@@ -168,9 +168,24 @@ export const moveTicketSchema = z.strictObject({
 export const approveTicketPlanSchema = z.strictObject({ revision: z.number().int().positive() });
 export const ticketMessageSchema = z.strictObject({
 	text: z.string().trim().min(1).max(8000),
+	expectedThreadId: z.uuid().optional(),
 	expectedTurnId: z.string().min(1).max(256).optional(),
 	revision: z.number().int().positive().optional(),
 });
+export const ticketChatSubtaskSchema = z.strictObject({
+	revision: z.int().positive(),
+	number: z.int().positive(),
+	title: structuredTicketPlanSchema.shape.subtasks.element.shape.title,
+});
+export const ticketChatThreadSchema = z.strictObject({
+	id: z.uuid(),
+	phase: z.enum(["planning", "implementation", "code-review"]),
+	createdAt: z.iso.datetime().optional(),
+	subtask: ticketChatSubtaskSchema.optional(),
+	predecessorId: z.uuid().optional(),
+});
+export const ticketChatThreadsSchema = z.array(ticketChatThreadSchema);
+export type TicketChatThread = z.infer<typeof ticketChatThreadSchema>;
 export const ticketSchema = z.strictObject({
 	epicId: epicIdSchema.nullable().optional(),
 	executionSettings: ticketExecutionSettingsSchema.optional(),
@@ -316,6 +331,7 @@ export const ticketWorkflowSchema = z.strictObject({
 	plan: z
 		.strictObject({
 			revision: z.number().int().positive(),
+			sourceThreadId: z.uuid().optional(),
 			text: z.string().min(1).max(32000),
 			structured: structuredTicketPlanSchema.optional(),
 		})

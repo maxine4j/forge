@@ -35,6 +35,7 @@ export async function backlogFixture(path: string) {
 		jobs,
 		ticketStore,
 		{
+			listTicketThreads: async () => [],
 			stopTicket: vi.fn(),
 			preemptTicket: vi.fn(),
 			assertRepositoryReady: vi.fn(),

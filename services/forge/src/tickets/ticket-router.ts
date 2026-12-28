@@ -21,6 +21,7 @@ import {
 	ticketDiffSchema,
 	ticketPrioritySchema,
 	ticketQuotaReassignSchema,
+	ticketChatThreadsSchema,
 } from "@forge/contracts/tickets";
 import { ticketNotificationsSchema } from "@forge/contracts/tickets";
 import Router from "@koa/router";
@@ -102,6 +103,10 @@ export class TicketRouter implements IHttpRouter {
 			const ticket = await this.service.get(ctx.state.actor, ctx.params["id"]!);
 			ctx.body = ticketWorkflowSchema.parse(await this.workflow.get(ctx.state.actor, ticket.id));
 		});
+		router.get("/api/tickets/:id/chat-threads", async (ctx) => {
+			const ticket = await this.service.get(ctx.state.actor, ctx.params["id"]!);
+			ctx.body = ticketChatThreadsSchema.parse(await this.workflow.chatThreads(ctx.state.actor, ticket));
+		});
 		router.post("/api/tickets/:id/messages", async (ctx) => {
 			const input = ticketMessageSchema.safeParse(ctx.request.body);
 			if (!input.success) throw new TicketError("invalid-request");
@@ -113,6 +118,7 @@ export class TicketRouter implements IHttpRouter {
 					input.data.text,
 					input.data.expectedTurnId,
 					input.data.revision,
+					input.data.expectedThreadId,
 				),
 			);
 		});

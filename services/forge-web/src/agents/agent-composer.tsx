@@ -26,7 +26,7 @@ export type ProjectComposerSettings = {
 
 const number = new Intl.NumberFormat("en-AU");
 
-const ContextWindow = ({
+export const ContextWindow = ({
 	used,
 	max,
 	compactionThresholdTokens,

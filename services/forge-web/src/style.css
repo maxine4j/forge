@@ -779,29 +779,6 @@
 	padding: 24px max(4px, calc((100% - 760px) / 2)) 32px;
 	scrollbar-width: thin;
 }
-.agent-earlier-history {
-	display: flow-root;
-}
-.agent-load-more {
-	text-align: center;
-	color: #8b949e;
-	font-size: 13px;
-}
-.agent-load-more button,
-.agent-load-more button:hover:not(:disabled) {
-	background: transparent;
-	border: 0;
-	color: #58a6ff;
-	font-weight: 400;
-}
-.agent-load-more button:hover,
-.agent-load-more button:focus-visible {
-	text-decoration: underline;
-}
-.agent-load-more button[aria-disabled="true"] {
-	color: #8b949e;
-	cursor: default;
-}
 .agent-message {
 	padding: 4px 0;
 	margin-bottom: 24px;
@@ -2340,6 +2317,29 @@
 .ticket-fields,
 .ticket-utils {
 	overflow: auto;
+}
+.ticket-thread-list {
+	overflow: auto;
+	padding: 4px 8px 16px;
+}
+.ticket-thread-list h3,
+.ticket-thread-list h4 {
+	margin: 12px 0 6px;
+}
+.ticket-thread-list ul {
+	list-style: none;
+	padding: 0;
+	margin: 0;
+}
+.ticket-thread-list li + li {
+	margin-top: 4px;
+}
+.ticket-thread-list .ticket-thread-subtask,
+.ticket-thread-list .ticket-thread-handoff {
+	padding-inline-start: 16px;
+}
+.ticket-thread-navigation {
+	padding: 4px 8px;
 }
 .ticket-utils {
 	overflow-wrap: anywhere;

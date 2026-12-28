@@ -60,6 +60,7 @@ test("ticket HTTP create/read/edit/move persists and rejects invalid requests wi
 		workflowStore,
 		store,
 		{
+			listTicketThreads: async () => [],
 			stopTicket,
 			preemptTicket: vi.fn(async () => true),
 			assertRepositoryReady: vi.fn(async () => {}),
@@ -742,6 +743,7 @@ test("epic archive cascade and parent-only writes enforce authorization, validat
 		workflowStore,
 		store,
 		{
+			listTicketThreads: async () => [],
 			stopTicket: vi.fn(async () => true),
 			preemptTicket: vi.fn(async () => true),
 			assertRepositoryReady: vi.fn(async () => {}),
@@ -1013,6 +1015,7 @@ test("ticket collection exposes compact subtask progress only for planner-subtas
 		workflowStore,
 		store,
 		{
+			listTicketThreads: async () => [],
 			stopTicket: vi.fn(async () => true),
 			preemptTicket: vi.fn(async () => true),
 			assertRepositoryReady: vi.fn(async () => {}),
@@ -1312,6 +1315,7 @@ test("ticket dependency writes validate references, cycles, archive state, and c
 		workflowStore,
 		store,
 		{
+			listTicketThreads: async () => [],
 			stopTicket: vi.fn(async () => true),
 			preemptTicket: vi.fn(async () => true),
 			assertRepositoryReady: vi.fn(async () => {}),
@@ -1572,6 +1576,7 @@ test("ticket priority and global moves preserve the scheduler's cross-project Re
 		workflowStore,
 		store,
 		{
+			listTicketThreads: async () => [],
 			stopTicket: vi.fn(async () => true),
 			preemptTicket: vi.fn(async () => true),
 			assertRepositoryReady: vi.fn(async () => {}),
@@ -1724,6 +1729,7 @@ test("bounded archive pages enforce authorization, query validation, project iso
 		workflowStore,
 		store,
 		{
+			listTicketThreads: async () => [],
 			stopTicket: vi.fn(async () => true),
 			preemptTicket: vi.fn(async () => true),
 			assertRepositoryReady: vi.fn(async () => {}),
