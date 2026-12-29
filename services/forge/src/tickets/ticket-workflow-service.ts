@@ -144,7 +144,7 @@ export interface ITicketWorkflowService {
 		tickets: readonly Ticket[],
 	): Promise<Map<string, Pick<Ticket, "assignee" | "canReturnToBacklog" | "resetting">>>;
 	get(actor: Actor, id: string): Promise<TicketWorkflow>;
-	chatThreads(actor: Actor, ticket: Ticket): Promise<TicketChatThread[]>;
+	chatThreads(actor: Actor, ticket: Ticket, includePreviews?: boolean): Promise<TicketChatThread[]>;
 	boardSummary(
 		actor: Actor,
 	): Promise<Map<string, Pick<Ticket, "agentStatus" | "needsAttention" | "subtaskProgress">>>;
@@ -634,7 +634,7 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		if (!(await this.tickets.get(id))) throw new TicketError("ticket-not-found");
 		return this.summary(await this.record(id));
 	}
-	async chatThreads(actor: Actor, ticket: Ticket): Promise<TicketChatThread[]> {
+	async chatThreads(actor: Actor, ticket: Ticket, includePreviews = false): Promise<TicketChatThread[]> {
 		this.access.assertOwner(actor);
 		const job = await this.store.get(ticket.id);
 		const rows = new Map<string, TicketChatThread>();
@@ -654,7 +654,9 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 		const titles = new Map<string, TicketAgentPhase>(
 			(["planning", "implementation", "code-review"] as const).map((phase) => [`${ticket.id} ${phase}`, phase]),
 		);
-		for (const record of await this.agents.listTicketThreads(actor, ticket.id, [...rows.keys()])) {
+		const records = await this.agents.listTicketThreads(actor, ticket.id, [...rows.keys()]);
+		const visible = [];
+		for (const record of records) {
 			const { id, ticketOwnership } = record;
 			if (
 				!record.managed
@@ -672,7 +674,22 @@ export class TicketWorkflowService implements ITicketWorkflowService {
 				createdAt: record.createdAt,
 				subtask: ticketOwnership ? ticketOwnership.subtask : rows.get(id)?.subtask,
 				predecessorId: ticketOwnership?.predecessorId,
+				...(includePreviews && {
+					status: record.status,
+					model: record.model,
+					providerName: record.providerName,
+				}),
 			});
+			visible.push(record);
+		}
+		if (includePreviews && this.agents.ticketThreadPreview) {
+			for (let offset = 0; offset < visible.length; offset += 4) {
+				await Promise.all(
+					visible.slice(offset, offset + 4).map(async (record) => {
+						rows.get(record.id)!.preview = await this.agents.ticketThreadPreview!(record);
+					}),
+				);
+			}
 		}
 		return [...rows.values()];
 	}

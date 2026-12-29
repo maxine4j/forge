@@ -13,6 +13,7 @@ import {
 	type AgentPreviewFeedbackInput,
 } from "@forge/contracts/agents";
 import type { InferenceProvider } from "@forge/contracts/settings";
+import type { TicketChatThread } from "@forge/contracts/tickets";
 import { z } from "zod";
 
 import type { CodexRequestExecution, ICodexAgentConnection } from "../accounts/codex-connection.ts";
@@ -78,6 +79,21 @@ function displayTitle(value?: string | null): string | undefined {
 }
 
 export type CodexThreadRole = ManagedRole | { role: "implementation"; threadId: string };
+type ChatPreview = NonNullable<TicketChatThread["preview"]>;
+
+function appendPreview(preview: ChatPreview, item: AgentItem) {
+	if (item.role === "activity") return;
+	const text = item.text.replace(/[\s\p{Cc}\p{Bidi_Control}]+/gu, " ").trim();
+	if (text) {
+		const excerpt = text.slice(0, text.length > 240 ? 239 : 240).replace(/[\uD800-\uDBFF]$/u, "");
+		preview.push({ role: item.role, text: text.length > 240 ? `${excerpt}…` : excerpt });
+	}
+}
+
+const historyItemPageSchema = z.object({
+	data: z.array(z.object({ turnId: z.string(), item: z.unknown() })).max(20),
+	nextCursor: z.string().nullable(),
+});
 
 export interface ICodexAgentClient {
 	reconcile(
@@ -109,6 +125,7 @@ export interface ICodexAgentClient {
 	): Promise<AgentRuntimeView>;
 	/** Loads stored history without starting or subscribing to a runtime thread. Throws AgentError. */
 	loadHistory(id: string): Promise<AgentRuntimeView>;
+	readChatPreview?(id: string): Promise<ChatPreview>;
 	read(id: string): AgentRuntimeView;
 	/** Non-item runtime fields; never clones transcript items. Throws AgentError. */
 	readMetadata?(id: string): AgentRuntimeMetadata;
@@ -462,6 +479,34 @@ export class CodexAgentClient implements ICodexAgentClient {
 		);
 		if (thread.id !== id) throw new Error("Codex thread identity mismatch");
 		return thread;
+	}
+	/** Reads only recent conversation text and leaves the runtime transcript cache untouched. */
+	async readChatPreview(id: string): Promise<ChatPreview> {
+		const preview: ChatPreview = [];
+		const live = this.views.get(id);
+		if (live) {
+			for (let index = live.items.length - 1; index >= 0 && preview.length < 3; index--)
+				appendPreview(preview, live.items[index]!);
+			return preview.reverse();
+		}
+		return this.guard(async () => {
+			await this.connection.initialize();
+			let cursor: string | undefined;
+			for (let pages = 0; pages < 3; pages++) {
+				const page = await this.historyItemPage(id, cursor);
+				for (const entry of page.data) {
+					const raw = z.object({ type: z.string() }).parse(entry.item);
+					if (!["userMessage", "agentMessage", "plan"].includes(raw.type)) continue;
+					const view: AgentRuntimeView = { status: "idle", items: [], requests: [], truncated: false };
+					this.item(view, entry.item);
+					appendPreview(preview, view.items[0]!);
+					if (preview.length === 3) return preview.reverse();
+				}
+				if (page.nextCursor === null || page.nextCursor === cursor) break;
+				cursor = page.nextCursor;
+			}
+			return preview.reverse();
+		});
 	}
 	private async refreshChatTitle(id: string, view: AgentRuntimeView): Promise<void> {
 		const previous = view.displayTitle;
@@ -1176,19 +1221,7 @@ export class CodexAgentClient implements ICodexAgentClient {
 		let cursor: string | undefined;
 		let characters = 0;
 		for (let pages = 0; pages < 25; pages++) {
-			const page = z
-				.object({
-					data: z.array(z.object({ turnId: z.string(), item: z.unknown() })).max(20),
-					nextCursor: z.string().nullable(),
-				})
-				.parse(
-					await this.connection.request("thread/items/list", {
-						threadId: thread.id,
-						limit: 20,
-						sortDirection: "desc",
-						...(cursor ? { cursor } : {}),
-					}),
-				);
+			const page = await this.historyItemPage(thread.id, cursor);
 			for (const entry of page.data) {
 				const status = turns.get(entry.turnId);
 				if (!status) {
@@ -1231,6 +1264,16 @@ export class CodexAgentClient implements ICodexAgentClient {
 		view.truncated = true;
 		view.items = newest.reverse();
 		return view;
+	}
+	private async historyItemPage(id: string, cursor?: string) {
+		return historyItemPageSchema.parse(
+			await this.connection.request("thread/items/list", {
+				threadId: id,
+				limit: 20,
+				sortDirection: "desc",
+				...(cursor ? { cursor } : {}),
+			}),
+		);
 	}
 	private finishTools(view: AgentRuntimeView, status: AgentRuntimeView["status"]): void {
 		if (status !== "completed" && status !== "failed" && status !== "interrupted") return;

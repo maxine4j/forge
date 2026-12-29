@@ -586,7 +586,11 @@ export const TicketDetails = ({
 		?? (currentId || job?.plannerId || job?.previousImplementerIds?.length || job?.state === "queued"
 			? "chat"
 			: "details");
-	const { threads, unavailable: threadsUnavailable } = useTicketChatThreads(api, ticket.id, tab === "chat");
+	const { threads, unavailable: threadsUnavailable } = useTicketChatThreads(
+		api,
+		ticket.id,
+		tab === "chat" && !selectedThread,
+	);
 	useLayoutEffect(() => {
 		if (tab !== "chat" || !focusThread.current) return;
 		if (selectedThread) {

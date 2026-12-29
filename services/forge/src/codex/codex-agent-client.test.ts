@@ -790,6 +790,41 @@ test("reads paginated history without resuming or needing a working directory", 
 	expect(rpc.mock.calls.map(([method]) => method)).toEqual(["thread/read", "thread/turns/list", "thread/items/list"]);
 });
 
+test("reads bounded ticket chat excerpts in order without loading a transcript", async () => {
+	const { client, rpc } = setup();
+	rpc.mockResolvedValueOnce({
+		data: [
+			{ turnId: "turn", item: { id: "latest", type: "agentMessage", text: "Latest\nmessage" } },
+			{ turnId: "turn", item: { id: "tool", type: "commandExecution", aggregatedOutput: "Tool output" } },
+		],
+		nextCursor: "older",
+	});
+	rpc.mockResolvedValueOnce({
+		data: [
+			{ turnId: "turn", item: { id: "progress", type: "agentMessage", text: "a".repeat(300) } },
+			{
+				turnId: "turn",
+				item: { id: "prompt", type: "userMessage", content: [{ type: "text", text: "Prompt" }] },
+			},
+			{ turnId: "older", item: { id: "older", type: "agentMessage", text: "Older answer" } },
+		],
+		nextCursor: "oldest",
+	});
+	await expect(client.readChatPreview("codex-1")).resolves.toEqual([
+		{ role: "user", text: "Prompt" },
+		{ role: "assistant", text: `${"a".repeat(239)}…` },
+		{ role: "assistant", text: "Latest message" },
+	]);
+	expect(rpc.mock.calls.map(([method]) => method)).toEqual(["thread/items/list", "thread/items/list"]);
+	expect(rpc).toHaveBeenLastCalledWith("thread/items/list", {
+		threadId: "codex-1",
+		limit: 20,
+		sortDirection: "desc",
+		cursor: "older",
+	});
+	expect(() => client.read("codex-1")).toThrow("agent-unavailable");
+});
+
 test("loads a preview, prefers the Codex name, and accepts a name update after settlement", async () => {
 	const { client, rpc, notify } = setup();
 	const thread = {

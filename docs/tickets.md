@@ -962,6 +962,10 @@ Browser contracts are exported from `@forge/contracts/tickets`:
 
 ### Ticket chat
 
+The owner-only `GET /api/tickets/:id/chat-threads?preview=true` index includes
+known execution status, model and provider metadata, and up to three recent
+conversation excerpts per thread.
+
 Ticket conversations reuse the private agent read, resume, interrupt, reply and
 SSE APIs. Idle and failed ticket messages dispatch through the scheduler. Mutations require owner access and exact-origin
 checks. Transition conflicts return 409. Board and ticket details refresh while
@@ -998,7 +1002,9 @@ message content, for both conversation plans and saved-plan fallback rendering.
 Successful approval inserts a persistent **Plan approved · Implementation** divider,
 with queued/setup status until the implementer starts. Chat opens at the ticket's
 thread list: plain, non-clickable headings appear for Planner, Implementer and
-Reviewer in workflow order, omitting empty phases. Rows are native buttons sorted
+Reviewer in workflow order, omitting empty phases. Full-width cards show attempt
+status with a labeled icon, creation time, model and provider when known, and up
+to three recent prompt or assistant excerpts in chronological order. Cards are native buttons sorted
 oldest first by creation time, with the persisted workflow order for legacy
 references lacking timestamps and the Forge thread ID as the final tie-breaker.
 Implementation subtask threads form their own groups ordered by plan revision and
@@ -1012,7 +1018,7 @@ metadata stay discoverable, and a missing transcript keeps its row visible with
 by its Forge thread ID, and returning to the list restores focus to the
 originating row. Reading position, follow state and history recovery stay within
 the selected transcript, the ticket-level draft survives row and tab changes, and
-the index refreshes on workflow invalidation while Chat is open. Only the
+the index refreshes on workflow and chat invalidation while the list is visible. Only the
 selected current thread receives [live updates](agents.md#following-chat-activity);
 historical and completed conversations render without mutation controls.
 Codex owns separate threads in the same worktree. The fresh implementer receives

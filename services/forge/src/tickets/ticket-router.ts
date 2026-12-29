@@ -105,7 +105,9 @@ export class TicketRouter implements IHttpRouter {
 		});
 		router.get("/api/tickets/:id/chat-threads", async (ctx) => {
 			const ticket = await this.service.get(ctx.state.actor, ctx.params["id"]!);
-			ctx.body = ticketChatThreadsSchema.parse(await this.workflow.chatThreads(ctx.state.actor, ticket));
+			ctx.body = ticketChatThreadsSchema.parse(
+				await this.workflow.chatThreads(ctx.state.actor, ticket, ctx.query["preview"] === "true"),
+			);
 		});
 		router.post("/api/tickets/:id/messages", async (ctx) => {
 			const input = ticketMessageSchema.safeParse(ctx.request.body);

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { agentSettingsSchema, agentRequestSchema } from "../agents/index.ts";
+import { agentSettingsSchema, agentRequestSchema, agentStatusSchema } from "../agents/index.ts";
 import { maxHandoffLimitSchema } from "../model-providers/index.ts";
 import { ticketAssigneeSchema } from "../task-agents/index.ts";
 import { gitShaSchema } from "../workspace.ts";
@@ -183,6 +183,18 @@ export const ticketChatThreadSchema = z.strictObject({
 	createdAt: z.iso.datetime().optional(),
 	subtask: ticketChatSubtaskSchema.optional(),
 	predecessorId: z.uuid().optional(),
+	status: agentStatusSchema.optional(),
+	model: agentSettingsSchema.shape.model,
+	providerName: z.string().optional(),
+	preview: z
+		.array(
+			z.strictObject({
+				role: z.enum(["user", "assistant"]),
+				text: z.string().min(1).max(240),
+			}),
+		)
+		.max(3)
+		.optional(),
 });
 export const ticketChatThreadsSchema = z.array(ticketChatThreadSchema);
 export type TicketChatThread = z.infer<typeof ticketChatThreadSchema>;

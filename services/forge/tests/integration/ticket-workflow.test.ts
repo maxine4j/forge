@@ -1459,6 +1459,13 @@ async function runTicketLifecycle() {
 		expect(settledRows.filter(({ phase }) => phase === "code-review").map(({ id }) => id)).toEqual([
 			reviewThread!.id,
 		]);
+		const previewRows = ticketChatThreadsSchema.parse(
+			await workflow.chatThreads(owner, (await ticketStore.get(orderedId))!, true),
+		);
+		expect(previewRows.find(({ id }) => id === reviewThread!.id)).toMatchObject({
+			status: "completed",
+			preview: expect.arrayContaining([expect.objectContaining({ role: "assistant" })]),
+		});
 		expect(turnText(reviewTurns[0]![1])).toContain(
 			`base ${reviewed.review!.baseSha} to candidate ${reviewed.resultSha}`,
 		);

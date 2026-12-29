@@ -5760,21 +5760,28 @@ test("ticket thread navigation isolates history, preserves drafts and follows se
 		},
 		...(phase !== "planning" ? { approvedRevision: revision } : {}),
 	});
-	await page.route("**/api/tickets/TASK-1/chat-threads", (route) => {
+	await page.route("**/api/tickets/TASK-1/chat-threads?preview=true", (route) => {
 		const subtask = { revision: 2, number: 1, title: "Search" };
 		return route.fulfill({
 			json: [
-				{ id: priorPlanner, phase: "planning", createdAt: "2024-01-01T00:00:00Z" },
+				{ id: priorPlanner, phase: "planning", createdAt: "2024-01-01T00:00:00Z", status: "completed" },
 				{ id: planner, phase: "planning", createdAt },
 				...(started
 					? [
-							{ id: previous, phase: "implementation", createdAt, subtask },
+							{ id: previous, phase: "implementation", createdAt, subtask, status: "failed" },
 							{
 								id: implementer,
 								phase: "implementation",
 								createdAt: "2026-11-04T00:00:00.000Z",
 								subtask,
 								predecessorId: previous,
+								status: done ? "completed" : "running",
+								model: "test-model",
+								providerName: "Test provider",
+								preview: [
+									{ role: "user", text: "Add filtering" },
+									{ role: "assistant", text: "Implementing filtering" },
+								],
 							},
 						]
 					: []),
@@ -5961,6 +5968,19 @@ test("ticket thread navigation isolates history, preserves drafts and follows se
 	const previousRow = chat.locator(`[data-thread-id="${previous}"]`);
 	const handoff = chat.getByRole("button", { name: "Attempt 2 · Handoff" });
 	await expect(handoff.locator("..")).toHaveClass("ticket-thread-handoff");
+	await expect(handoff.getByText("In progress", { exact: true })).toBeVisible();
+	await expect(handoff.locator(".loading-spinner")).toBeVisible();
+	await expect(handoff.getByText("Test provider · test-model")).toBeVisible();
+	await expect(handoff.locator("time")).toHaveAttribute("datetime", "2026-11-04T00:00:00.000Z");
+	await expect(handoff.locator(".ticket-thread-preview-line")).toHaveText([
+		"PromptAdd filtering",
+		"ImplementerImplementing filtering",
+	]);
+	await expect(previousRow.getByText("Failed", { exact: true })).toBeVisible();
+	await expect(
+		chat.locator(`[data-thread-id="${priorPlanner}"]`).getByText("Completed", { exact: true }),
+	).toBeVisible();
+	expect(previousRequests).toEqual([]);
 	await previousRow.press("Enter");
 	await expect(back).toBeFocused();
 	await expect(chat.getByText("Conversation history is unavailable.")).toBeVisible();

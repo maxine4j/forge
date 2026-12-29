@@ -2320,11 +2320,22 @@
 }
 .ticket-thread-list {
 	overflow: auto;
-	padding: 4px 8px 16px;
+	padding: 4px 8px 20px;
 }
-.ticket-thread-list h3,
+.ticket-thread-list section + section {
+	margin-block-start: 20px;
+	padding-block-start: 6px;
+	border-block-start: 1px solid #30363d;
+}
+.ticket-thread-list h3 {
+	margin: 10px 0 8px;
+	font-size: 0.95rem;
+}
 .ticket-thread-list h4 {
 	margin: 12px 0 6px;
+	color: #b1bac4;
+	font-size: 0.85rem;
+	overflow-wrap: anywhere;
 }
 .ticket-thread-list ul {
 	list-style: none;
@@ -2332,11 +2343,105 @@
 	margin: 0;
 }
 .ticket-thread-list li + li {
-	margin-top: 4px;
+	margin-top: 8px;
 }
 .ticket-thread-list .ticket-thread-subtask,
 .ticket-thread-list .ticket-thread-handoff {
-	padding-inline-start: 16px;
+	padding-inline-start: clamp(8px, 2vw, 16px);
+	border-inline-start: 1px solid #30363d;
+}
+.ticket-thread-card {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 4px 12px;
+	width: 100%;
+	padding: 10px 12px;
+	border: 1px solid #30363d;
+	border-radius: 8px;
+	background: #161b22;
+	text-align: start;
+}
+.ticket-thread-card:hover:not(:disabled) {
+	border-color: #6e7681;
+	background: #1c2128;
+}
+.ticket-thread-card:focus-visible {
+	outline: 2px solid #79c0ff;
+	outline-offset: -2px;
+}
+.ticket-thread-card-title {
+	grid-column: 1;
+	font-size: 0.9rem;
+	font-weight: 600;
+}
+.ticket-thread-card-body {
+	grid-column: 1;
+	display: grid;
+	gap: 8px;
+	min-width: 0;
+	color: #9ba6b3;
+	font-size: 0.78rem;
+}
+.ticket-thread-card-metadata {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 5px 10px;
+	overflow-wrap: anywhere;
+}
+.ticket-thread-status {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 2px 7px;
+	border-radius: 20px;
+	background: #242c36;
+	color: #b1bac4;
+}
+.ticket-thread-status[data-tone="running"] {
+	background: #182e49;
+	color: #79c0ff;
+}
+.ticket-thread-status[data-tone="completed"] {
+	background: #1a3428;
+	color: #7ee787;
+}
+.ticket-thread-status[data-tone="failed"] {
+	background: #422326;
+	color: #ff7b72;
+}
+.ticket-thread-status[data-tone="attention"] {
+	background: #352c19;
+	color: #e3b341;
+}
+.ticket-thread-status .loading-spinner {
+	border-color: #314e72;
+	border-block-start-color: currentColor;
+}
+.ticket-thread-preview {
+	display: grid;
+	gap: 2px;
+	padding-block-start: 6px;
+	border-block-start: 1px solid #30363d;
+}
+.ticket-thread-preview-line {
+	display: grid;
+	grid-template-columns: 6em minmax(0, 1fr);
+	gap: 6px;
+	color: #c9d1d9;
+}
+.ticket-thread-preview-line > :first-child {
+	color: #9ba6b3;
+}
+.ticket-thread-preview-line > :last-child {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.ticket-thread-chevron {
+	grid-area: 1 / 2 / 3;
+	color: #8b949e;
 }
 .ticket-thread-navigation {
 	padding: 4px 8px;

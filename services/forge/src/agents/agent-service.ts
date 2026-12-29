@@ -26,6 +26,7 @@ import {
 	type AgentPreviewFeedbackInput,
 } from "@forge/contracts/agents";
 import type { InferenceProvider } from "@forge/contracts/settings";
+import type { TicketChatThread } from "@forge/contracts/tickets";
 import { z } from "zod";
 
 import type { IAccessService } from "../auth/access-service.ts";
@@ -98,6 +99,7 @@ export interface IAgentService {
 }
 export interface ITicketAgents {
 	listTicketThreads(actor: Actor, ticketId: string, references: string[]): Promise<AgentThreadRecord[]>;
+	ticketThreadPreview?(record: AgentThreadRecord): Promise<TicketChatThread["preview"]>;
 	/** Reconciles and interrupts only these managed threads. True requires confirmed settlement. */
 	stopTicket(actor: Actor, ids: string[], report?: (id: string, reason: TicketStopReason) => void): Promise<boolean>;
 	/** Requests interruption of one preempted managed thread, keeping it usable. True requires confirmed settlement. */
@@ -340,6 +342,15 @@ export class AgentService implements IAgentService, ITicketAgents, IAgentStop {
 	async listTicketThreads(actor: Actor, ticketId: string, references: string[]): Promise<AgentThreadRecord[]> {
 		this.authorize(actor);
 		return this.store.listTicketThreads(ticketId, references);
+	}
+	async ticketThreadPreview(record: AgentThreadRecord) {
+		if (!record.codexId) return [];
+		try {
+			return await this.client.readChatPreview?.(record.codexId);
+		} catch (err) {
+			if (!(err instanceof AgentError) || err.code !== "agent-unavailable") throw err;
+			return undefined;
+		}
 	}
 	async createRecoveryThread(
 		actor: Actor,

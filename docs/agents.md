@@ -650,8 +650,11 @@ scheduler runs, and cancellation holds capacity until execution settles.
 See [reservation behavior](tickets.md#agentic-ticket-board) and
 [startup migration](development.md#named-provider-upgrades).
 
-Opening ticket Chat shows the ticket's [thread list](tickets.md#ticket-chat);
-selecting a row opens exactly one transcript and reconciles
+Opening ticket Chat shows the ticket's [thread list](tickets.md#ticket-chat).
+Card excerpts use the live transcript or read up to three recent item pages from
+stored history, without resuming the thread or populating the transcript cache.
+Tool activity is excluded. If stored history cannot be read, the card remains selectable.
+Selecting a card opens exactly one transcript and reconciles
 recoverable execution state. Running or waiting chats retain their live activity,
 and untouched empty chats need no resume. Sidebar chats hide the internal
 `uncertain` status and recover only when selected. The conversation shows a
