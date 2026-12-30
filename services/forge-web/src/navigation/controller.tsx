@@ -188,12 +188,11 @@ export const createModalNavigation = (currentLocation: () => Location, navigate:
 				&& modal.selection === selection
 			)
 				return;
-			void navigate(target, {
-				state:
-					!nested && owner === "ticket" && modal?.owner === "ticket"
-						? advanceModal(navigationState(current))
-						: nextModal(current, owner, selection),
-			});
+			const state =
+				!nested && owner === "ticket" && modal?.owner === "ticket"
+					? { modal: { id: modal.id, owner, depth: modal.depth + 1, parent: modal.parent } }
+					: nextModal(current, owner, selection);
+			void navigate(target, { state });
 		},
 		select: (url: string, replace = false, expectedKey?: string) => {
 			const current = currentLocation();
@@ -201,6 +200,47 @@ export const createModalNavigation = (currentLocation: () => Location, navigate:
 			if (url === current.pathname + current.search + current.hash && !replace) return;
 			const latest = navigationState(current);
 			void navigate(url, { replace, state: replace ? latest : advanceModal(latest) });
+		},
+		selectTicketTab: (tab: string, displayedTab: string) => {
+			const current = currentLocation();
+			const state = navigationState(current);
+			const modal = state.modal;
+			if (modal?.owner !== "ticket" || modal.ticketThread) return;
+			const query = new URLSearchParams(current.search);
+			const activeTab = query.get("tab") ?? displayedTab;
+			const replace = modal.previousTicketTab !== undefined;
+			const tabUrl = (value: string) => {
+				query.set("tab", value);
+				return `${current.pathname}?${query}${current.hash}`;
+			};
+			// Pin the opening tab before leaving a ticket whose workflow is still loading.
+			if (!query.has("tab")) void navigate(tabUrl(activeTab), { replace: true, state });
+			if (tab === activeTab) return;
+			void navigate(tabUrl(tab), {
+				replace,
+				state: {
+					...state,
+					modal: {
+						...modal,
+						depth: modal.depth + (replace ? 0 : 1),
+						previousTicketTab: modal.previousTicketTab ?? activeTab,
+					},
+				},
+			});
+		},
+		openTicketThread: (id: string) => {
+			const current = currentLocation();
+			const state = navigationState(current);
+			const modal = state.modal;
+			if (
+				modal?.owner !== "ticket"
+				|| modal.ticketThread
+				|| new URLSearchParams(current.search).get("tab") !== "chat"
+			)
+				return;
+			void navigate(current.pathname + current.search + current.hash, {
+				state: { ...state, modal: { ...modal, depth: modal.depth + 1, ticketThread: id } },
+			});
 		},
 		replace: (owner: ModalOwner, url: string) => {
 			const latest = navigationState(currentLocation());
@@ -225,7 +265,7 @@ export const createModalNavigation = (currentLocation: () => Location, navigate:
 			await navigate(modal.parent.url, { replace: true, state: advanceModal(modal.parent.state) });
 			if (depth) await navigate(-depth);
 		},
-		back: () => void navigate(-1),
+		back: (steps = 1) => void navigate(-steps),
 	};
 };
 

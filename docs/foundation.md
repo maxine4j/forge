@@ -26,7 +26,8 @@ Later duplicates and UUID-shaped slugs append `~` and the project UUID. Existing
 UUID URLs redirect to the slug with the section, query and fragment preserved.
 
 React Router owns navigation and modal history. Deliberate opens and section
-changes add entries; selecting the displayed section does not. Back and Forward
+changes add entries, with [bounded tab history for tickets](tickets.md#task-navigation).
+Selecting the displayed section does not add an entry. Back and Forward
 traverse one entry. X/Cancel and Escape dismiss the top modal to its parent,
 skipping its section history without pushing a closing entry. After Forge entries
 are exhausted, Back follows normal browser history. Project, ticket and epic

@@ -18,7 +18,7 @@ import {
 	type EpicSummary,
 	type TicketExecutionSettings,
 } from "@forge/contracts/tickets";
-import { useEffect, useLayoutEffect, useRef, useState, useId } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, useId } from "react";
 import { useLocation } from "react-router";
 
 import { Conversation } from "../agents/agent-chat.tsx";
@@ -78,13 +78,67 @@ const useTicketSection = (fieldId: string) => {
 	const navigation = useModalNavigation();
 	const explicitTab = new URLSearchParams(location.search).get("tab");
 	const section = tabs.find((name) => name === explicitTab);
-	const setTab = (tab: TicketTab) => {
-		const query = new URLSearchParams(location.search);
-		query.set("tab", tab);
-		navigation.select(`${location.pathname}?${query}${location.hash}`);
-		document.getElementById(`${fieldId}-tab-${tab}`)?.focus();
+	const [rememberedThread, rememberThread] = useState<string>();
+	const [pending, setPending] = useState<{
+		key: string;
+		modalId: string;
+		depth: number;
+		tab: TicketTab;
+		displayedTab: TicketTab;
+		thread?: string;
+	}>();
+	const showTab = useCallback(
+		(tab: TicketTab, displayedTab: TicketTab, thread?: string) => {
+			navigation.selectTicketTab(tab, displayedTab);
+			document.getElementById(`${fieldId}-tab-${tab}`)?.focus();
+			if (thread) {
+				navigation.openTicketThread(thread);
+				rememberThread(undefined);
+			}
+		},
+		[navigation, fieldId],
+	);
+	useLayoutEffect(() => {
+		const target = pending;
+		if (!target || target.key === location.key) return;
+		// Release the retained conversation together with the router's tab update.
+		startTransition(() => {
+			setPending(undefined);
+			if (navigation.modal?.id === target.modalId && navigation.modal.depth === target.depth) {
+				showTab(target.tab, section ?? target.displayedTab, target.thread);
+			}
+		});
+	}, [location.key, navigation.modal, pending, section, showTab]);
+	const setTab = (tab: TicketTab, displayedTab: TicketTab, thread?: string) => {
+		const modal = navigation.modal;
+		if (modal?.owner !== "ticket" || pending) return;
+		if (modal.ticketThread) {
+			if (tab === "chat") return;
+			rememberThread(modal.ticketThread);
+		} else if (tab === "chat" && (thread || displayedTab !== "chat")) {
+			thread ??= rememberedThread;
+		}
+		// Return to the opening entry before leaving a thread. A new tab push
+		// then clears the old thread and list from Forward history together.
+		const steps = modal.ticketThread ? (modal.previousTicketTab ? 2 : 1) : Number(tab === modal.previousTicketTab);
+		if (steps) {
+			setPending({
+				key: location.key,
+				modalId: modal.id,
+				depth: modal.depth - steps,
+				tab,
+				displayedTab,
+				thread,
+			});
+			navigation.back(steps);
+		} else startTransition(() => showTab(tab, displayedTab, thread));
 	};
-	return { section, setTab };
+	let ticketModal = navigation.modal;
+	while (ticketModal && ticketModal.owner !== "ticket") ticketModal = ticketModal.parent.state.modal;
+	// Keep the conversation mounted during tab changes so in-flight actions and
+	// transcript state survive the intermediate history traversal.
+	const retainedThread = section !== "chat" || pending ? (pending?.thread ?? rememberedThread) : undefined;
+	return { section, setTab, selectedThread: ticketModal?.ticketThread ?? retainedThread };
 };
 
 const ticketPanel = (fieldId: string, tab: TicketTab, name: TicketTab) => ({
@@ -244,7 +298,7 @@ export const TicketPending = ({
 					<div className='ticket-title ticket-title-placeholder' aria-hidden='true'>
 						<SkeletonBar width='min(75%, 22rem)' />
 					</div>
-					<TicketSections fieldId={fieldId} tab={tab} setTab={setTab} />
+					<TicketSections fieldId={fieldId} tab={tab} setTab={(target) => setTab(target, tab)} />
 					{tabs.map((name) => (
 						<div
 							key={name}
@@ -314,17 +368,13 @@ export const TicketDetails = ({
 	const returning = useRef(false);
 	const [returnPending, setReturnPending] = useState(false);
 	const fieldId = useId();
-	const { section, setTab } = useTicketSection(fieldId);
+	const { section, setTab, selectedThread } = useTicketSection(fieldId);
 	const poller = useRef<ResourcePoller<TicketWorkflow> | undefined>(undefined);
 	const [job, setJob] = useState<TicketWorkflow>();
-	const [selectedThread, setSelectedThread] = useState<string>();
 	const chatPanel = useRef<HTMLDivElement>(null);
 	const backToThreads = useRef<HTMLButtonElement>(null);
 	const focusThread = useRef<string>(undefined);
-	const openThread = (id: string) => {
-		focusThread.current = id;
-		setSelectedThread(id);
-	};
+	const lastThread = useRef<string>(undefined);
 	const [workflowUnavailable, setWorkflowUnavailable] = useState(false);
 	const [feedbackPending, setFeedbackPending] = useState(false);
 	const [utility, setUtility] = useState<{ pending?: string; success?: string; error?: string }>({});
@@ -592,13 +642,15 @@ export const TicketDetails = ({
 		tab === "chat" && !selectedThread,
 	);
 	useLayoutEffect(() => {
-		if (tab !== "chat" || !focusThread.current) return;
-		if (selectedThread) {
-			backToThreads.current?.focus();
-			focusThread.current = undefined;
-		} else {
+		const previousThread = lastThread.current;
+		lastThread.current = selectedThread;
+		if (tab !== "chat") return;
+		if (selectedThread && selectedThread !== previousThread) backToThreads.current?.focus();
+		if (!selectedThread) {
+			focusThread.current = previousThread ?? focusThread.current;
+			if (!focusThread.current) return;
 			const row = chatPanel.current?.querySelector<HTMLButtonElement>(
-				`[data-thread-id="${focusThread.current}"]`,
+				`[data-thread-id="${CSS.escape(focusThread.current)}"]`,
 			);
 			if (row) {
 				row.focus();
@@ -1012,7 +1064,7 @@ export const TicketDetails = ({
 					</button>
 				</div>
 			</dialog>
-			<TicketSections fieldId={fieldId} tab={tab} setTab={setTab} />
+			<TicketSections fieldId={fieldId} tab={tab} setTab={(target) => setTab(target, tab)} />
 			{job?.resetError && (
 				<div className='ticket-recovery'>
 					<button type='button' disabled={acting} onClick={() => act("reconcile", {})}>
@@ -1132,8 +1184,7 @@ export const TicketDetails = ({
 										type='button'
 										onClick={() => {
 											if (!job?.plannerId) return;
-											openThread(job.plannerId);
-											setTab("chat");
+											setTab("chat", tab, job.plannerId);
 										}}
 										disabled={!job?.plannerId}
 									>
@@ -1217,14 +1268,7 @@ export const TicketDetails = ({
 				{selectedThread ? (
 					<>
 						<div className='ticket-thread-navigation'>
-							<button
-								type='button'
-								ref={backToThreads}
-								onClick={() => {
-									focusThread.current = selectedThread;
-									setSelectedThread(undefined);
-								}}
-							>
+							<button type='button' ref={backToThreads} onClick={() => navigation.back()}>
 								Back to threads
 							</button>
 						</div>
@@ -1265,7 +1309,7 @@ export const TicketDetails = ({
 						{chatAlerts}
 						{threadsUnavailable && <p role='status'>Could not load ticket threads. Retrying…</p>}
 						{threads?.length ? (
-							<TicketChatThreads threads={threads} openThread={openThread} />
+							<TicketChatThreads threads={threads} openThread={(id) => setTab("chat", tab, id)} />
 						) : !threads ? (
 							tab === "chat" && !threadsUnavailable && <p role='status'>Loading threads…</p>
 						) : (

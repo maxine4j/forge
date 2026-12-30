@@ -26,6 +26,8 @@ export interface ModalEntry {
 	depth: number;
 	parent: { url: string; state: NavigationState };
 	selection?: string;
+	previousTicketTab?: string;
+	ticketThread?: string;
 }
 export interface NavigationState {
 	modal?: ModalEntry;

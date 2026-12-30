@@ -232,10 +232,13 @@ The application owns ticket selection, mutations, draft/reading caches and one
 shared ticket, epic and notification collection. Its details host sits outside
 retained hidden pages, with agent options and visible error notifications.
 The opening entry resolves the
-remembered/default section in place, without another Back step; subsequent
-updates preserve an explicit section. Back/Forward and reload restore
-that section. Modal ownership, parent location and section depth live in typed
-router state; form contents remain in memory.
+remembered/default section in place, without another Back step. The first tab
+change adds an entry and later tab changes replace it, so Back can restore the
+opening tab before leaving the ticket. Opening a chat thread adds one entry
+above its Chat list. Browser Back and Back to threads return to that list,
+and Forward can restore the thread. Reload restores the current tab and thread.
+Modal ownership, parent location, section depth and selected thread live in
+typed router state. Form contents remain in memory.
 
 Ticket/epic creation, Board settings, archive and return confirmations use the
 same modal history as ticket and epic details. Back from a confirmation dismisses

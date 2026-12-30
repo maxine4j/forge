@@ -1101,9 +1101,7 @@ test("iPhone Safari visitors get Add to Home Screen guidance for browser push", 
 });
 
 for (const width of [1280, 390]) {
-	test(`modal history retraces tabs, dismisses to parent and restores explicit sections at ${width}px`, async ({
-		page,
-	}) => {
+	test(`ticket history keeps one previous tab and restores explicit sections at ${width}px`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 900 });
 		await setup(page);
 		await page.getByRole("tab", { name: "Backlog", exact: true }).click();
@@ -1115,21 +1113,14 @@ for (const width of [1280, 390]) {
 			await tab.click();
 			await expect(tab).toHaveAttribute("aria-selected", "true");
 		}
-		for (const name of ["History", "Chat", "Diff", "Details"]) {
-			if (name === "History") {
-				// Exercise the native dialog cancellation path separately from a
-				// browser POP. A real Android gesture still needs device verification.
-				expect(
-					await dialog.evaluate((element) =>
-						element.dispatchEvent(new Event("cancel", { cancelable: true })),
-					),
-				).toBe(false);
-			} else await page.goBack();
-			await expect(dialog.getByRole("tab", { name, exact: true })).toHaveAttribute("aria-selected", "true");
-		}
+		await page.goBack();
+		await expect(dialog.getByRole("tab", { name: "Details", exact: true })).toHaveAttribute(
+			"aria-selected",
+			"true",
+		);
 		await page.goBack();
 		await expect(dialog).toHaveCount(0);
-		for (const name of ["Details", "Diff", "Chat", "History", "Cost"]) {
+		for (const name of ["Details", "Cost"]) {
 			await page.goForward();
 			await expect(dialog.getByRole("tab", { name, exact: true })).toHaveAttribute("aria-selected", "true");
 		}
@@ -1139,6 +1130,42 @@ for (const width of [1280, 390]) {
 		await expect(page).toHaveURL(backlogPath);
 		await page.goBack();
 		await expect(page).toHaveURL(boardPath);
+		await expect(dialog).toHaveCount(0);
+	});
+
+	test(`ticket thread history returns to the list before leaving Chat at ${width}px`, async ({ page }) => {
+		await page.setViewportSize({ width, height: 900 });
+		await setup(page, false, true);
+		await page.goto(`${boardPath}?ticket=TASK-1&tab=details`);
+		const dialog = page.getByRole("dialog", { name: "TASK-1", exact: true });
+		const tab = (name: string) => dialog.getByRole("tab", { name, exact: true });
+		await tab("Chat").click();
+		const thread = dialog.getByRole("button", { name: "Attempt 1", exact: true });
+		const back = dialog.getByRole("button", { name: "Back to threads", exact: true });
+		await thread.click();
+		await expect(back).toBeFocused();
+		await page.goBack();
+		await expect(thread).toBeFocused();
+		await page.goForward();
+		await expect(back).toBeVisible();
+		await page.reload();
+		await expect(back).toBeVisible();
+		if (width === 390) {
+			expect(
+				await dialog.evaluate((element) => element.dispatchEvent(new Event("cancel", { cancelable: true }))),
+			).toBe(false);
+		} else await back.click();
+		await expect(thread).toBeVisible();
+		await page.goBack();
+		await expect(tab("Details")).toHaveAttribute("aria-selected", "true");
+		await page.goForward();
+		await thread.click();
+		await expect(back).toBeVisible();
+		await tab("History").click();
+		await expect(tab("History")).toHaveAttribute("aria-selected", "true");
+		await page.goBack();
+		await expect(tab("Details")).toHaveAttribute("aria-selected", "true");
+		await page.goBack();
 		await expect(dialog).toHaveCount(0);
 	});
 
@@ -5917,6 +5944,7 @@ test("ticket thread navigation isolates history, preserves drafts and follows se
 	await modal.getByRole("tab", { name: "Details", exact: true }).click();
 	await expect(modal.getByRole("button", { name: "Approve plan" })).toHaveCount(0);
 	await modal.getByRole("tab", { name: "Chat", exact: true }).click();
+	await expect(message).toBeVisible();
 	releaseFeedback!();
 	await expect.poll(() => state).toBe("queued");
 	state = "running";
@@ -7123,7 +7151,6 @@ test("closing a linked ticket restores the source ticket chat", async ({ page })
 	await expect(target).toBeVisible();
 	await target.getByRole("button", { name: "Close ticket" }).click();
 	await expect(source.getByRole("tab", { name: "Chat", exact: true })).toHaveAttribute("aria-selected", "true");
-	await source.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await expect(draft).toHaveValue("Keep ticket chat draft");
 	await expect.poll(() => history.evaluate((element) => element.scrollTop)).toBe(40);
 });
