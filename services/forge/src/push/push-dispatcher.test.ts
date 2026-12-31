@@ -206,6 +206,20 @@ test("formats the preview copy for every feed condition", () => {
 		[chatEntry("42", "Background chat", agentRequestFixture("file")), "Background chat", "Approval required"],
 		[chatEntry("42", "", agentRequestFixture("input")), "Forge chat", "Feedback required"],
 		[chatEntry("42", "   ", agentRequestFixture("command")), "Forge chat", "Approval required"],
+		[
+			{
+				id: "42",
+				at: "2026-01-01T00:00:00.000Z",
+				kind: "chat-completed",
+				projectId: "forge",
+				projectName: "Forge",
+				chatId: "chat",
+				title: "Background chat",
+				excerpt: "**Done**\n\n- First step\n- Second step",
+			},
+			"Forge — Background chat",
+			"**Done** - First step - Second step",
+		],
 	];
 	for (const [notification, title, body] of cases)
 		expect(pushPayload(notification)).toBe(JSON.stringify({ tag: "42", title, body, url: "/notifications" }));

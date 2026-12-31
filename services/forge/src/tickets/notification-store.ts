@@ -51,13 +51,14 @@ const notificationMetadataSchema = z.object({
 	excerpt: z.string().nullable(),
 });
 
-/** Bounds a chat completion excerpt to 240 Unicode code points, including the truncation ellipsis. */
+/** Preserves Markdown structure within the 240-code-point excerpt, including the truncation ellipsis. */
 export function normalizeChatExcerpt(value?: string): string {
 	const text = value
-		?.replace(/[\p{Cc}]+/gu, " ")
-		.replace(/\s+/gu, " ")
-		.trim();
-	if (!text) return "Response complete";
+		?.replace(/\r\n?/g, "\n")
+		.replace(/\p{Cc}/gu, (character) => (character === "\n" || character === "\t" ? character : " "))
+		.replace(/^(?:[ \t]*\n)+/, "")
+		.trimEnd();
+	if (!text?.trim()) return "Response complete";
 	const codePoints = Array.from(text);
 	if (codePoints.length <= 240) return text;
 	return `${codePoints.slice(0, 239).join("")}…`;

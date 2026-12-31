@@ -16,7 +16,7 @@ const notificationCopy = (notification: TicketNotification): { title: string; bo
 	if (notification.kind === "chat-completed")
 		return {
 			title: `${notification.projectName.trim() || "Forge"} — ${notification.title}`,
-			body: notification.excerpt,
+			body: notification.excerpt.replace(/\s+/gu, " ").trim(),
 		};
 	if (notification.kind === "chat-request") {
 		const title = notification.title.trim();

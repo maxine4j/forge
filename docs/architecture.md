@@ -301,8 +301,9 @@ it can clean up archived request sources.
 Standalone chat completion decisions use the existing `ticket_notifications`
 columns and deduplicate by source (`chat-completion:<public chat ID>`) and
 condition (runtime turn ID). Delivery stores a null `archivedAt` and a bounded
-plain-text excerpt (at most 240 Unicode code points including any truncation
-ellipsis), with “Response complete” for an unusable answer. Suppression stores
+Markdown excerpt (at most 240 Unicode code points including any truncation
+ellipsis), with “Response complete” for an unusable answer. Previously stored
+plain-text excerpts have flattened line breaks. Suppression stores
 the observation time in `archivedAt` and a null excerpt. The first stored decision,
 observation time and excerpt survive duplicates, including legacy suppressions.
 The feed resolves current project and chat labels from

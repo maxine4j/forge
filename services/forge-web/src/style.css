@@ -5874,13 +5874,20 @@ progress.calculating-bar::-webkit-progress-bar {
 	display: grid;
 	place-items: center;
 }
-.notification-header .ticket-details-heading {
+.notification-header .ticket-details-heading,
+.notification-chat-heading {
 	grid-column: 1;
 	grid-row: 1;
 	min-width: 0;
 }
-.notification-title {
-	grid-column: 1 / -1;
+.notification-chat-context {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 12px;
+	margin-top: 4px;
+	color: #8b949e;
+	font-size: 14px;
 }
 .notification-header .ticket-details-heading,
 .notification-header .ticket-details-key-row {
@@ -5898,30 +5905,34 @@ progress.calculating-bar::-webkit-progress-bar {
 	color: inherit;
 	font-weight: 700;
 }
-.notification-header a:hover {
-	text-decoration: underline;
+.notification-chat-link,
+.notification-excerpt a {
+	text-decoration: none;
+}
+.notification-header a:hover,
+.notification-excerpt a:hover {
+	color: #79c0ff;
 }
 .notification-title {
+	grid-column: 1 / -1;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
 }
-.notification-title h3 {
+.notification-title h3,
+.notification-chat-heading h3 {
 	margin: 0;
 	font-size: 22px;
 }
-.notification-title .notification-project-name {
-	display: block;
-	color: #8b949e;
-	font-size: 14px;
-	font-weight: 400;
-}
 .notification-excerpt {
 	color: #8b949e;
+	min-width: 0;
+}
+.notification-header .ticket-details-heading time {
+	margin-inline-start: auto;
 }
 .notification-header time {
-	margin-inline-start: auto;
 	color: #8b949e;
 	font-size: 12px;
 	white-space: nowrap;

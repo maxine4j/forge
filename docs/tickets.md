@@ -119,18 +119,24 @@ follow the same threshold. Notification feed failures retain the last
 successful count and cards and expose Retry; opening a tab or ticket never
 dismisses a condition. Actions check the current identity, prevent repeated local
 submission, then refresh on success or failure. Only authoritative resolution
-removes a card. Cards use the ticket modal's breadcrumb and status pill, show
+removes a card. Ticket cards use the ticket modal's breadcrumb and status pill, show
 the notification's relative age, and align submission and recovery actions to
 the right. The ticket ID opens ticket Chat. Request drafts share Chat's in-memory
 draft map and survive tab changes and failed submissions. Notifications
 has no creation or backlog-filter toolbar. See [agent request lifecycle](agents.md#notification-request-lifecycle)
 and [metadata persistence](architecture.md#notification-metadata).
 
+Standalone chat notification headers lead with the linked chat title, with the
+relative age below and the archive action alongside the title. Completion cards
+also show the project name next to the age. Notification header and excerpt links
+are styled without underlines.
+
 A standalone project chat completion that Forge receives while nobody actively
 views that chat adds a `chat-completed` card carrying the project name, the
 chat display title (falling back to “Forge chat” when blank), the completion
-timestamp and a bounded plain-text excerpt of at most 240 Unicode code points
-including any truncation ellipsis. The excerpt falls back to “Response complete”
+timestamp and a Markdown excerpt of at most 240 Unicode code points including
+any truncation ellipsis. The feed renders the excerpt using Chat's Markdown renderer.
+The excerpt falls back to “Response complete”
 when the turn carries no usable answer. The chat title links to the selected
 project chat; the card has no reply or action form. Suppressed completions
 record an archived decision and never appear. Completion decisions survive

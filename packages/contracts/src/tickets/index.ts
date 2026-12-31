@@ -403,7 +403,7 @@ const chatRequestNotificationSchema = z.strictObject({
 	title: z.string(),
 	request: agentRequestSchema,
 });
-/** Standalone chat completion. Carries only public labels and the bounded plain-text excerpt. */
+/** Standalone chat completion. Carries only public labels and the bounded Markdown excerpt. */
 const chatCompletedNotificationSchema = z.strictObject({
 	...notificationIdentity,
 	kind: z.literal("chat-completed"),
@@ -411,7 +411,9 @@ const chatCompletedNotificationSchema = z.strictObject({
 	projectName: z.string(),
 	chatId: z.uuid(),
 	title: z.string(),
-	excerpt: z.string().max(240),
+	excerpt: z
+		.string()
+		.refine((text) => Array.from(text).length <= 240, "Excerpt must be at most 240 Unicode code points"),
 });
 export const ticketNotificationSchema = z.union([
 	ticketWorkflowNotificationSchema,

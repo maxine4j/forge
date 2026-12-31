@@ -528,6 +528,8 @@ test("background chat requests join the bell, link to chat and remain actionable
 	const card = page.locator('[data-notification="101"]');
 	const link = card.getByRole("link", { name: title });
 	await expect(link).toHaveAttribute("href", `/projects/${projectId}/chats?chat=${chatId}`);
+	await expect(link).toHaveCSS("text-decoration-line", "none");
+	await expect(card.getByRole("navigation", { name: "Ticket breadcrumb" })).toHaveCount(0);
 	await card.getByRole("button", { name: "Allow once" }).click();
 	await expect(card).toHaveCount(0);
 
@@ -571,7 +573,7 @@ test("completed chat cards show the project, excerpt, open the chat and archive"
 		projectName: "Forge",
 		chatId,
 		title,
-		excerpt: "The rollout finished with no errors.",
+		excerpt: "**The rollout finished**\n\n- No errors\n- See the [report](/projects/forge/chats)",
 	};
 	const thread = { id: chatId, projectId, title, createdAt };
 	const view = () => ({
@@ -601,14 +603,18 @@ test("completed chat cards show the project, excerpt, open the chat and archive"
 	await page.getByRole("link", { name: "Notifications (1)" }).click();
 	const card = page.locator('[data-notification="103"]');
 	await expect(card).toBeVisible();
-	await expect(card.locator(".notification-title")).toContainText("Forge");
-	await expect(card.locator(".notification-excerpt")).toHaveText("The rollout finished with no errors.");
-	await expect(card.getByRole("link", { name: title })).toHaveAttribute(
-		"href",
-		`/projects/${projectId}/chats?chat=${chatId}`,
-	);
+	await expect(card.getByText("Forge", { exact: true })).toBeVisible();
+	await expect(card.locator(".notification-excerpt strong")).toHaveText("The rollout finished");
+	await expect(card.getByRole("listitem")).toHaveText(["No errors", "See the report"]);
+	const report = card.getByRole("link", { name: "report" });
+	await expect(report).toHaveAttribute("href", "/projects/forge/chats");
+	await expect(report).toHaveCSS("text-decoration-line", "none");
+	const chatLink = card.getByRole("heading", { name: title }).getByRole("link");
+	await expect(chatLink).toHaveAttribute("href", `/projects/${projectId}/chats?chat=${chatId}`);
+	await chatLink.hover();
+	await expect(chatLink).toHaveCSS("text-decoration-line", "none");
 	await expect(card.locator("time")).toHaveCount(1);
-	await card.getByRole("link", { name: title }).click();
+	await chatLink.click();
 	await expect(page).toHaveURL(chatPath);
 	await expect(page.getByRole("button", { name: title })).toBeVisible();
 	await page.getByRole("link", { name: "Notifications (1)" }).click();

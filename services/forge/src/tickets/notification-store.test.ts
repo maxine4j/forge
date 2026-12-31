@@ -206,8 +206,11 @@ test("visible metadata pages through interleaved archived IDs and the feed break
 	}
 });
 
-test("chat completion excerpts normalize control characters, whitespace and Unicode length", () => {
-	expect(normalizeChatExcerpt("  hello\u0000\u0007  world\n\n\tdone  ")).toBe("hello world done");
+test("chat completion excerpts preserve Markdown structure, replace control characters and bound Unicode length", () => {
+	expect(normalizeChatExcerpt("\r\n**Done**\r\n\r\n- First\u0000step\r\n\t- Nested  ")).toBe(
+		"**Done**\n\n- First step\n\t- Nested",
+	);
+	expect(normalizeChatExcerpt("    indented code")).toBe("    indented code");
 	expect(normalizeChatExcerpt(undefined)).toBe("Response complete");
 	expect(normalizeChatExcerpt("   ")).toBe("Response complete");
 	expect(normalizeChatExcerpt("\u0000\u0001\u0002")).toBe("Response complete");

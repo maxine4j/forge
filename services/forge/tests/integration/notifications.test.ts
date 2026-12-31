@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { mkdtemp, rm } from "@forge/backend-infrastructure/file";
-import type { TicketNotification } from "@forge/contracts/tickets";
+import { ticketNotificationsSchema, type TicketNotification } from "@forge/contracts/tickets";
 import { expect, test, vi } from "vitest";
 
 import { AgentThreadStore } from "../../src/agents/agent-thread-store.ts";
@@ -280,7 +280,7 @@ test("chat completions join the shared bell with current labels, order, archive 
 		await metadata.recordChatCompletion(chatId, "turn-1", "2026-11-14T02:30:00.000Z", { kind: "deliver" });
 		await metadata.recordChatCompletion(chatId, "turn-2", "2026-11-14T02:00:00.000Z", {
 			kind: "deliver",
-			excerpt: "  First line\u0000 second   line  ",
+			excerpt: "**Done**\r\n\r\n- First\u0000step\r\n- Second step  ",
 		});
 		await metadata.recordChatCompletion(otherChatId, "turn-1", "2026-11-14T03:00:00.000Z", { kind: "deliver" });
 		await metadata.recordChatCompletion(missingChatId, "turn-1", "2026-11-14T04:00:00.000Z", { kind: "deliver" });
@@ -294,7 +294,7 @@ test("chat completions join the shared bell with current labels, order, archive 
 			projectName: "Alpha project",
 			chatId,
 			title: "Follow-up chat",
-			excerpt: "First line second line",
+			excerpt: "**Done**\n\n- First step\n- Second step",
 		});
 		expect(listed[1]).toMatchObject({ at: "2026-11-14T03:00:00.000Z", chatId: otherChatId, title: "Forge chat" });
 		// Archival hides the entry and keeps the row archived; reopening the chat does not revive it.
@@ -314,17 +314,15 @@ test("chat completions join the shared bell with current labels, order, archive 
 		// A later successful turn adds a separate entry; the archived one stays hidden.
 		await environment.metadata.recordChatCompletion(chatId, "turn-3", "2026-11-14T06:00:00.000Z", {
 			kind: "deliver",
-			excerpt: "Third answer",
+			excerpt: `**Third answer** ${"🎉".repeat(125)}`,
 		});
 		expect(
-			(await environment.feed.list(owner)).map((item) => [
-				completedView(item).kind,
-				completedView(item).chatId,
-				completedView(item).excerpt,
-			]),
+			ticketNotificationsSchema
+				.parse(await environment.feed.list(owner))
+				.map((item) => [completedView(item).kind, completedView(item).chatId, completedView(item).excerpt]),
 		).toEqual([
 			["chat-completed", otherChatId, "Response complete"],
-			["chat-completed", chatId, "Third answer"],
+			["chat-completed", chatId, `**Third answer** ${"🎉".repeat(125)}`],
 		]);
 		// Ineligible targets are skipped without loading transcripts.
 		await environment.chats.update({ ...(await environment.chats.get(otherChatId))!, managed: true });

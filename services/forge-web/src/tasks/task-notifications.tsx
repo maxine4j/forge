@@ -130,70 +130,82 @@ const NotificationCard = ({
 						<path d='M5 8v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8m-9 4h4' />
 					</svg>
 				</button>
-				<div className='ticket-details-heading'>
-					{!chatCard && (
-						<nav className='ticket-details-key-row' aria-label='Ticket breadcrumb'>
-							{item.epic && (
-								<>
-									<a
-										className='ticket-epic-link'
-										href={`/notifications?epic=${item.epic.id}`}
-										aria-label={`${item.epic.id} ${item.epic.title}`}
-										title={item.epic.title}
-										onClick={(event) => {
-											event.preventDefault();
-											openEpic(item.epic!.id);
-										}}
-									>
-										<EpicIcon /> <span>{item.epic.id}</span>
-									</a>
-									<span className='ticket-breadcrumb-divider' aria-hidden='true'>
-										/
-									</span>
-								</>
-							)}
-							<a
-								className='notification-ticket-link'
-								href={`/notifications?ticket=${item.ticket.id}&tab=chat`}
-								onClick={(event) => {
-									event.preventDefault();
-									open(item.ticket);
-								}}
-							>
-								<span
-									className={`ticket-type ${item.ticket.status === "done" ? "ticket-complete" : ""}`}
-									aria-hidden='true'
-								>
-									✓
-								</span>
-								{item.ticket.id}
-							</a>
-							<span className={`ticket-status-pill ticket-status-${item.ticket.status}`}>
-								{ticketLabels[item.ticket.status]}
-							</span>
-						</nav>
-					)}
-					<time dateTime={item.at} title={date.toLocaleString()}>
-						{formatNotificationAge(date)}
-					</time>
-				</div>
-				<div className='notification-title'>
-					{chatCard ? (
+				{chatCard ? (
+					<div className='notification-chat-heading'>
 						<h3>
-							{item.kind === "chat-completed" && (
-								<span className='notification-project-name'>{item.projectName}</span>
-							)}
-							<Link to={`${projectPath(item.projectId, "chats")}?chat=${item.chatId}`}>{item.title}</Link>
+							<Link
+								className='notification-chat-link'
+								to={`${projectPath(item.projectId, "chats")}?chat=${item.chatId}`}
+							>
+								{item.title}
+							</Link>
 						</h3>
-					) : (
-						<>
+						<div className='notification-chat-context'>
+							{item.kind === "chat-completed" && <span>{item.projectName}</span>}
+							<time dateTime={item.at} title={date.toLocaleString()}>
+								{formatNotificationAge(date)}
+							</time>
+						</div>
+					</div>
+				) : (
+					<>
+						<div className='ticket-details-heading'>
+							<nav className='ticket-details-key-row' aria-label='Ticket breadcrumb'>
+								{item.epic && (
+									<>
+										<a
+											className='ticket-epic-link'
+											href={`/notifications?epic=${item.epic.id}`}
+											aria-label={`${item.epic.id} ${item.epic.title}`}
+											title={item.epic.title}
+											onClick={(event) => {
+												event.preventDefault();
+												openEpic(item.epic!.id);
+											}}
+										>
+											<EpicIcon /> <span>{item.epic.id}</span>
+										</a>
+										<span className='ticket-breadcrumb-divider' aria-hidden='true'>
+											/
+										</span>
+									</>
+								)}
+								<a
+									className='notification-ticket-link'
+									href={`/notifications?ticket=${item.ticket.id}&tab=chat`}
+									onClick={(event) => {
+										event.preventDefault();
+										open(item.ticket);
+									}}
+								>
+									<span
+										className={`ticket-type ${item.ticket.status === "done" ? "ticket-complete" : ""}`}
+										aria-hidden='true'
+									>
+										✓
+									</span>
+									{item.ticket.id}
+								</a>
+								<span className={`ticket-status-pill ticket-status-${item.ticket.status}`}>
+									{ticketLabels[item.ticket.status]}
+								</span>
+							</nav>
+							<time dateTime={item.at} title={date.toLocaleString()}>
+								{formatNotificationAge(date)}
+							</time>
+						</div>
+						<div className='notification-title'>
 							<h3>{item.ticket.title}</h3>
 							<TicketIndicator ticket={item.ticket} />
-						</>
-					)}
-				</div>
+						</div>
+					</>
+				)}
 			</div>
-			{item.kind === "chat-completed" && <p className='notification-excerpt'>{item.excerpt}</p>}
+			{item.kind === "chat-completed" && (
+				<div className='notification-excerpt agent-markdown'>
+					<PlanMarkdown text={item.excerpt} linkTickets tables />
+				</div>
+			)}
 			{request && requestAgentId && (
 				<RequestCard
 					request={request}
