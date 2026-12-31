@@ -4292,6 +4292,45 @@ test("agent icons poll from queued to working to idle, and attention takes prece
 	await expect(page.getByRole("dialog")).toBeVisible();
 });
 
+test("board cards fit full ticket keys on phones and shorten them when space runs out", async ({ page }) => {
+	await page.setViewportSize({ width: 320, height: 844 });
+	const fixture = await setup(page);
+	const ticket = {
+		...fixture.tickets()[0]!,
+		id: "TASK-8888",
+		epicId: "EPIC-888",
+		needsAttention: true as const,
+		assignee: { name: "Maxine", avatarColour: "Coral", avatarSymbol: "Star" },
+	};
+	fixture.tickets().push(ticket, { ...ticket, id: "TASK-8888888", epicId: "EPIC-8888888" });
+	await page.reload();
+
+	const full = page.locator('[data-ticket-id="TASK-8888"]');
+	const epic = full.getByText("EPIC-888", { exact: true });
+	const task = full.getByText("TASK-8888", { exact: true });
+	await expect(epic).toBeVisible();
+	await expect(task).toBeVisible();
+	const epicBounds = (await epic.boundingBox())!;
+	const taskBounds = (await task.boundingBox())!;
+	expect(taskBounds.y).toBe(epicBounds.y);
+	const indicator = (await full.locator(".ticket-indicators").boundingBox())!;
+	expect(taskBounds.x + taskBounds.width).toBeLessThan(indicator.x);
+
+	const board = (await page.locator(".kanban-columns").boundingBox())!;
+	const next = (await page.getByRole("region", { name: "Ready for development", exact: true }).boundingBox())!;
+	expect(board.x + board.width - next.x).toBeGreaterThanOrEqual(16);
+
+	const longer = page.locator('[data-ticket-id="TASK-8888888"]');
+	await expect(longer.getByText("E-8888888", { exact: true })).toBeVisible();
+	await expect(longer.getByText("T-8888888", { exact: true })).toBeVisible();
+	await expect(
+		longer.getByRole("button", { name: "TASK-8888888 First task", exact: true }),
+	).toHaveAccessibleDescription(/EPIC-8888888/);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await expect(longer.getByText("TASK-8888888", { exact: true })).toBeVisible();
+	await expect(longer.getByText("EPIC-8888888", { exact: true })).toBeVisible();
+});
+
 test("mobile agent icons reserve room for long titles and metadata", async ({ page }) => {
 	const publish = await mockLiveUpdates(page);
 	await page.setViewportSize({ width: 390, height: 844 });

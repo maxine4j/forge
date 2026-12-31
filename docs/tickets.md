@@ -557,7 +557,11 @@ membership. The board has four columns: Backlog, Ready for development, In progr
 Done. The corresponding API statuses are `backlog`, `todo`, `in-progress` and
 `done`. The bottom-left corner of each card shows its ticket icon and key,
 prefixed by the epic icon and key followed by a slash when the ticket belongs
-to an epic. Done shows only the past seven days: a ticket appears for seven
+to an epic. The keys stay on one line with room for `EPIC-888 / TASK-8888`
+at phone widths and space to see the edge of the next column. When the full
+keys exceed the available space, the card uses the shorter `E-` and `T-`
+prefixes and exposes the full keys in its tooltip and accessible button text.
+Done shows only the past seven days: a ticket appears for seven
 elapsed 24-hour days after Forge records its move to Done, newest completions
 first, and drops off the board when its completion reaches exactly seven days old.
 The column count and empty state describe those visible cards. Tickets with the

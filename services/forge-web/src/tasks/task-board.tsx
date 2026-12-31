@@ -6,7 +6,7 @@ import {
 	type TicketStatus,
 	type MoveTicket,
 } from "@forge/contracts/tickets";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 
 import { EpicIcon } from "./epic-icon.tsx";
 import { ticketLabels as labels } from "./ticket-details.tsx";
@@ -24,21 +24,50 @@ export type TaskViewProps = {
 	open: (ticket: Ticket) => void;
 };
 
-const TicketCardKey = ({ ticket }: { ticket: Ticket }) => (
-	<span className='ticket-key'>
-		{ticket.epicId && (
-			<>
-				<EpicIcon />
-				{ticket.epicId}
-				<span aria-hidden='true'>/</span>
-			</>
-		)}
-		<span className={`ticket-type ${ticket.status === "done" ? "ticket-complete" : ""}`} aria-hidden='true'>
-			✓
+const TicketCardKey = ({ ticket }: { ticket: Ticket }) => {
+	const { epicId, id, status } = ticket;
+	const available = useRef<HTMLSpanElement>(null);
+	const full = useRef<HTMLSpanElement>(null);
+	const [compact, setCompact] = useState(false);
+	useLayoutEffect(() => {
+		const container = available.current;
+		const row = full.current;
+		if (!container || !row) return;
+		const measure = () => setCompact(row.getBoundingClientRect().width > container.getBoundingClientRect().width);
+		const observer = new ResizeObserver(measure);
+		observer.observe(container);
+		observer.observe(row);
+		measure();
+		return () => observer.disconnect();
+	}, [epicId, id]);
+
+	const keys = (epic: string | null | undefined, task: string) => (
+		<>
+			{epic && (
+				<>
+					<EpicIcon />
+					<span className='ticket-key-label-text'>{epic}</span>
+					<span>/</span>
+				</>
+			)}
+			<span className={`ticket-type ${status === "done" ? "ticket-complete" : ""}`}>✓</span>
+			<span className='ticket-key-label-text'>{task}</span>
+		</>
+	);
+
+	return (
+		<span ref={available} className='ticket-key' aria-hidden='true' title={epicId ? `${epicId} / ${id}` : id}>
+			<span ref={full} className={`ticket-key-row${compact ? " is-measuring" : ""}`}>
+				{keys(epicId, id)}
+			</span>
+			{compact && (
+				<span className='ticket-key-row ticket-key-compact'>
+					{keys(epicId?.replace(/^EPIC-/, "E-"), id.replace(/^TASK-/, "T-"))}
+				</span>
+			)}
 		</span>
-		{ticket.id}
-	</span>
-);
+	);
+};
 
 export const TaskBoard = ({
 	tickets,
