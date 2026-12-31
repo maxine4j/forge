@@ -354,16 +354,19 @@ new-chat drafts expose no annotation controls.
 
 Assistant messages and native plans in standalone chats and [ticket Chat](tickets.md#ticket-chat)
 render GitHub Flavored Markdown tables during live updates and when history is
-reopened. Wide tables scroll horizontally within a labeled, keyboard-focusable
-region. Assistant Markdown keeps HTML and images disabled. Completed,
-untruncated final-answer messages whose reply ends with a JSON object display an
-expandable tree with a copy control preserving the original JSON payload. The
-object may be the whole reply or the last value in it, bare or inside a JSON code
-fence; any text above stays visible as Markdown. Arrays, scalars and objects with
-trailing text after them stay Markdown. If a completed turn ends with an assistant
-message containing a JSON report, chat can format it even when the provider omits
-the final-answer phase. This also applies when reopening saved transcripts. Chat
-uses the same JSON extraction as
+reopened. Table cells wrap prose and long unbroken strings within a capped
+column width. Tables that still exceed the available width scroll horizontally
+within a labeled, keyboard-focusable region. Assistant Markdown keeps HTML and
+images disabled.
+
+Completed, untruncated final-answer messages whose reply ends with a JSON object
+display an expandable tree with a copy control preserving the original JSON
+payload. The object may be the whole reply or the last value in it, bare or inside
+a JSON code fence; any text above stays visible as Markdown. Arrays, scalars and
+objects with trailing text after them stay Markdown. If a completed turn ends
+with an assistant message containing a JSON report, chat can format it even when
+the provider omits the final-answer phase. This also applies when reopening saved
+transcripts. Chat uses the same JSON extraction as
 [managed completion reports](#managed-implementer-completion-reports) before
 checking for other trailing objects it can display. The display marker is
 separate from managed report capture, and transcript text is unchanged.

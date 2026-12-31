@@ -6143,12 +6143,13 @@ progress.calculating-bar::-webkit-progress-bar {
 	outline-offset: -2px;
 }
 .agent-markdown-table table {
-	width: max-content;
 	border-collapse: collapse;
 	white-space: normal;
 }
 .agent-markdown-table th,
 .agent-markdown-table td {
+	min-width: 4rem;
+	max-width: 32ch;
 	padding: 4px 10px;
 	border: 1px solid #30363d;
 }

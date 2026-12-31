@@ -15,9 +15,13 @@ const cells = [
 const malformed = "| Mismatched header | Extra column |\n| --- |\n| Stays as text |";
 const fenced = "| Fenced header |\n| --- |\n| Fenced example |";
 const incompleteText = "Verification results\n\n| Result | Command |";
+const longDescription = "A longer description with enough words to wrap across several lines in the chat panel.";
+const longIdentifier = "verylongunbrokenidentifier".repeat(4);
 const completedText = [
 	"Verification results",
 	`| ${headers.join(" | ")} |\n| ${headers.map(() => "---").join(" | ")} |\n| ${cells.join(" | ")} |`,
+	`| Item | Description |\n| --- | --- |\n| Example | ${longDescription} |`,
+	`| Name | Identifier | State |\n| --- | --- | --- |\n| Example | \`${longIdentifier}\` | Ready |`,
 	"https://example.test/plain",
 	`\`\`\`markdown\n${fenced}\n\`\`\``,
 	malformed,
@@ -80,12 +84,13 @@ export async function serveChatTableUpdates(page: Page, metadata: AgentViewMetad
 	};
 }
 
-export async function expectChatTable(page: Page, chat: Locator) {
+export async function expectChatTable(page: Page, chat: Locator, { wideTableScrolls = true } = {}) {
 	const transcript = chat.getByLabel("Conversation history", { exact: true });
 	const reply = transcript.getByRole("article", { name: "Codex" }).filter({ hasText: "Verification results" });
-	const region = reply.getByRole("region", { name: "Markdown table" });
+	const regions = reply.getByRole("region", { name: "Markdown table" });
+	const region = regions.filter({ has: page.getByRole("columnheader", { name: "Command", exact: true }) });
 	const table = region.getByRole("table");
-	await expect(reply.getByRole("table")).toHaveCount(1);
+	await expect(reply.getByRole("table")).toHaveCount(3);
 	await expect(table.locator("thead > tr > th")).toHaveText(headers);
 	await expect(table.locator("tbody > tr > td")).toHaveText([
 		"Passed",
@@ -109,14 +114,30 @@ export async function expectChatTable(page: Page, chat: Locator) {
 	await expect(reply.getByText(malformed)).toBeVisible();
 	await expect(reply.locator("input, img")).toHaveCount(0);
 
+	for (const content of [longDescription, longIdentifier]) {
+		const cell = reply.getByRole("cell", { name: content, exact: true });
+		const wrappingRegion = regions.filter({ has: page.getByRole("cell", { name: content, exact: true }) });
+		expect(await wrappingRegion.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+		expect(
+			await cell.evaluate((element) => {
+				const range = document.createRange();
+				range.selectNodeContents(element.querySelector("code") ?? element);
+				return range.getClientRects().length;
+			}),
+		).toBeGreaterThan(1);
+	}
+
 	await expect(region).toHaveAttribute("tabindex", "0");
 	await region.focus();
 	await expect(region).toBeFocused();
-	expect(await region.evaluate((element) => element.scrollWidth)).toBeGreaterThan(
-		await region.evaluate((element) => element.clientWidth),
-	);
-	await region.press("ArrowRight");
-	await expect.poll(() => region.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+	const overflow = await region.evaluate((element) => element.scrollWidth - element.clientWidth);
+	if (wideTableScrolls) {
+		expect(overflow).toBeGreaterThan(0);
+		await region.press("ArrowRight");
+		await expect.poll(() => region.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+	} else {
+		expect(overflow).toBe(0);
+	}
 	expect(await transcript.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(
 		0,

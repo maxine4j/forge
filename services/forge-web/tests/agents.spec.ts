@@ -342,8 +342,9 @@ test("assistant Markdown tables survive streaming and reopening a standalone cha
 	const chat = page.getByRole("region", { name: "Chat conversation", exact: true });
 	await updates.complete(chat.getByLabel("Conversation history", { exact: true }));
 	await expectChatTable(page, chat);
+	await page.setViewportSize({ width: 1280, height: 900 });
 	await updates.reload();
-	await expectChatTable(page, chat);
+	await expectChatTable(page, chat, { wideTableScrolls: false });
 });
 
 test("chat renders a final JSON report below Markdown prose", async ({ page }) => {

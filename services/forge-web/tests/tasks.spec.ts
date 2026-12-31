@@ -7124,7 +7124,6 @@ test("assistant Markdown tables survive streaming and reopening ticket Chat", as
 	const planCells = chat.getByRole("table").filter({ hasText: "Plan step" }).locator("tbody td");
 	await expect(planCells).toHaveText(["Verify", "Codex"]);
 	await updates.reload();
-	await chat.getByRole("button", { name: "Attempt 1", exact: true }).click();
 	await expectChatTable(page, chat);
 	await expect(planCells).toHaveText(["Verify", "Codex"]);
 });
