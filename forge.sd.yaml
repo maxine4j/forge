@@ -10,7 +10,8 @@ resources:
         replicas: 1
         rolloutStrategy: recreate
         ingress:
-            public: false
+            network: internet
+            auth: true
             port: 8080
         healthcheckUrl: /health
         metrics:
