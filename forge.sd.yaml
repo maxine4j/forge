@@ -39,7 +39,8 @@ resources:
         replicas: 1
         rolloutStrategy: recreate
         ingress:
-            public: true
+            network: internet
+            auth: false
             port: 8080
         env:
             - name: OLLAMA_RELAY_TOKEN
