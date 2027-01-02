@@ -10,7 +10,7 @@ resources:
         replicas: 1
         rolloutStrategy: recreate
         ingress:
-            network: internet
+            network: tailscale
             auth: true
             port: 8080
         healthcheckUrl: /health
